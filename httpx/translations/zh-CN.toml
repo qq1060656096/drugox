@@ -1,0 +1,154 @@
+# httpx 自带的中文翻译，见 TranslationsFS。
+# 消息 ID 就是代码里的英文原文，改原文时要同时改这里。
+
+# HTTP 状态标题：Problem 的 title，原文是 http.StatusText 的返回值
+
+["Bad Request"]
+other = "请求错误"
+
+["Unauthorized"]
+other = "未认证"
+
+["Forbidden"]
+other = "禁止访问"
+
+["Not Found"]
+other = "未找到"
+
+["Method Not Allowed"]
+other = "不允许的请求方法"
+
+["Request Timeout"]
+other = "请求超时"
+
+["Conflict"]
+other = "冲突"
+
+["Request Entity Too Large"]
+other = "请求体过大"
+
+["Unsupported Media Type"]
+other = "不支持的媒体类型"
+
+["Unprocessable Entity"]
+other = "请求数据校验失败"
+
+["Too Many Requests"]
+other = "请求过于频繁"
+
+["Internal Server Error"]
+other = "服务器内部错误"
+
+["Not Implemented"]
+other = "未实现"
+
+["Bad Gateway"]
+other = "网关错误"
+
+["Service Unavailable"]
+other = "服务不可用"
+
+["Gateway Timeout"]
+other = "网关超时"
+
+# 解析请求体：Bind
+
+["Request body is empty"]
+other = "请求体不能为空"
+
+["Request body is not valid JSON"]
+other = "请求体不是合法的 JSON"
+
+["Request body is invalid"]
+other = "请求体无效"
+
+["Request body contains unknown field {{.Field}}"]
+other = "请求体包含未知字段 {{.Field}}"
+
+["Request body must not exceed {{.Limit}} bytes"]
+other = "请求体不能超过 {{.Limit}} 字节"
+
+["Field {{.Field}} has an invalid type"]
+other = "字段 {{.Field}} 的类型不正确"
+
+# 鉴权
+
+["Invalid credentials"]
+other = "凭证无效"
+
+["Authentication required"]
+other = "需要身份认证"
+
+# 校验提示语：Field 是字段名，Param 是规则参数
+
+["{{.Field}} is required"]
+other = "{{.Field}} 不能为空"
+
+["{{.Field}} must be a valid email address"]
+other = "{{.Field}} 必须是有效的邮箱地址"
+
+["{{.Field}} must be a valid URL"]
+other = "{{.Field}} 必须是有效的 URL"
+
+["{{.Field}} must be a valid UUID"]
+other = "{{.Field}} 必须是有效的 UUID"
+
+["{{.Field}} must be at least {{.Param}}"]
+other = "{{.Field}} 不能小于 {{.Param}}"
+
+["{{.Field}} length must be at least {{.Param}}"]
+other = "{{.Field}} 长度不能少于 {{.Param}} 个字符"
+
+["{{.Field}} item count must be at least {{.Param}}"]
+other = "{{.Field}} 至少要有 {{.Param}} 项"
+
+["{{.Field}} must be at most {{.Param}}"]
+other = "{{.Field}} 不能大于 {{.Param}}"
+
+["{{.Field}} length must be at most {{.Param}}"]
+other = "{{.Field}} 长度不能超过 {{.Param}} 个字符"
+
+["{{.Field}} item count must be at most {{.Param}}"]
+other = "{{.Field}} 最多只能有 {{.Param}} 项"
+
+["{{.Field}} must be equal to {{.Param}}"]
+other = "{{.Field}} 必须等于 {{.Param}}"
+
+["{{.Field}} length must be {{.Param}}"]
+other = "{{.Field}} 长度必须是 {{.Param}} 个字符"
+
+["{{.Field}} item count must be {{.Param}}"]
+other = "{{.Field}} 必须正好有 {{.Param}} 项"
+
+["{{.Field}} must be greater than {{.Param}}"]
+other = "{{.Field}} 必须大于 {{.Param}}"
+
+["{{.Field}} length must be greater than {{.Param}}"]
+other = "{{.Field}} 长度必须多于 {{.Param}} 个字符"
+
+["{{.Field}} item count must be greater than {{.Param}}"]
+other = "{{.Field}} 必须多于 {{.Param}} 项"
+
+["{{.Field}} must be less than {{.Param}}"]
+other = "{{.Field}} 必须小于 {{.Param}}"
+
+["{{.Field}} length must be less than {{.Param}}"]
+other = "{{.Field}} 长度必须少于 {{.Param}} 个字符"
+
+["{{.Field}} item count must be less than {{.Param}}"]
+other = "{{.Field}} 必须少于 {{.Param}} 项"
+
+["{{.Field}} must be one of: {{.Param}}"]
+other = "{{.Field}} 必须是以下值之一：{{.Param}}"
+
+["{{.Field}} must be a number"]
+other = "{{.Field}} 必须是数字"
+
+["{{.Field}} must contain only letters and numbers"]
+other = "{{.Field}} 只能包含字母和数字"
+
+["{{.Field}} must be a date/time in the format {{.Param}}"]
+other = "{{.Field}} 必须是 {{.Param}} 格式的日期时间"
+
+["{{.Field}} is invalid"]
+other = "{{.Field}} 无效"
