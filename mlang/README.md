@@ -58,14 +58,14 @@ import (
 	"embed"
 	"io/fs"
 
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
 //go:embed translations
 var translations embed.FS
 
-func newTranslator(src *config.Source) (*mlang.Translator, error) {
+func newTranslator(src *mconfig.Source) (*mlang.Translator, error) {
 	var cfg mlang.Config
 	if err := src.Decode("lang", &cfg); err != nil {
 		return nil, err
@@ -156,7 +156,7 @@ mlang: default_language "fr" is not in languages
 mlang: negotiation[1]: unknown method "session"
 ```
 
-`New` 会先调用 `Validate`；`Config` 实现了 `config.Validator`，也可以和其他组件的配置一起用 `config.Validate` 校验。语言没有内置的复数规则时 `New` 报错，如 `mlang: language "tlh": no plural rule registered for tlh`。
+`New` 会先调用 `Validate`；`Config` 实现了 `mconfig.Validator`，也可以和其他组件的配置一起用 `mconfig.Validate` 校验。语言没有内置的复数规则时 `New` 报错，如 `mlang: language "tlh": no plural rule registered for tlh`。
 
 ## 翻译
 

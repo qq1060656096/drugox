@@ -58,14 +58,14 @@ import (
 	"embed"
 	"io/fs"
 
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
 //go:embed translations
 var translations embed.FS
 
-func newTranslator(src *config.Source) (*mlang.Translator, error) {
+func newTranslator(src *mconfig.Source) (*mlang.Translator, error) {
 	var cfg mlang.Config
 	if err := src.Decode("lang", &cfg); err != nil {
 		return nil, err
@@ -156,7 +156,7 @@ mlang: default_language "fr" is not in languages
 mlang: negotiation[1]: unknown method "session"
 ```
 
-`New` calls `Validate` first. `Config` implements `config.Validator`, so it can also be validated together with other components' configuration using `config.Validate`. `New` returns an error when a language has no built-in plural rule, such as `mlang: language "tlh": no plural rule registered for tlh`.
+`New` calls `Validate` first. `Config` implements `mconfig.Validator`, so it can also be validated together with other components' configuration using `mconfig.Validate`. `New` returns an error when a language has no built-in plural rule, such as `mlang: language "tlh": no plural rule registered for tlh`.
 
 ## Translation
 
