@@ -1,0 +1,103 @@
+// Package postgres 是 mdb 包的 PostgreSQL 驱动，在 init() 里以 postgres 为名注册。
+//
+// 应用空导入本包后，配置里就可以写 driver: postgres：
+//
+//	import _ "github.com/qq1060656096/drugox/mdb/postgres"
+//
+// PostgreSQL 不能在一个连接上换库，所以 mdb 的"库"在这里是 schema：db_names 里写 schema 名，
+// Use 把连接的 search_path 设成这个 schema，schema 不存在时切库失败；TargetDSN 在 DSN 上加 search_path 参数。
+// schema 名原样使用（加引号，区分大小写），PostgreSQL 里不加引号建的 schema 名是小写。
+//
+// 底层用 gorm.io/driver/postgres（pgx）打开连接池。
+package postgres
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	gormpostgres "gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
+)
+
+// Name 是本驱动注册的名字。
+const Name = "postgres"
+
+// maxIdentLen 是 PostgreSQL 标识符的最大字节数（NAMEDATALEN-1），更长的名字会被 PostgreSQL 截断。
+const maxIdentLen = 63
+
+func init() {
+	mdb.Register(Name, Driver{})
+}
+
+// Driver 是 PostgreSQL 驱动，实现 mdb.Driver。
+type Driver struct{}
+
+var _ mdb.Driver = Driver{}
+
+// Dialector 用 gorm.io/driver/postgres 创建 Dialector。
+func (Driver) Dialector(dsn string) gorm.Dialector {
+	return gormpostgres.Open(dsn)
+}
+
+// DSNWithDatabase 在 dsn 上加 search_path 参数，连上之后 search_path 就是 schema database，其他参数保持不变。
+// dsn 可以是 URL（postgres://...）或 keyword/value（host=... dbname=...）格式。
+func (Driver) DSNWithDatabase(dsn, database string) (string, error) {
+	if err := checkSchema(database); err != nil {
+		return "", err
+	}
+	value := quoteIdent(database)
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return "", fmt.Errorf("postgres: parse dsn: %w", err)
+		}
+		q := u.Query()
+		q.Set("search_path", value)
+		u.RawQuery = q.Encode()
+		return u.String(), nil
+	}
+	// keyword/value 格式里同名参数后出现的覆盖前面的
+	escaped := strings.ReplaceAll(strings.ReplaceAll(value, `\`, `\\`), `'`, `\'`)
+	return strings.TrimSpace(dsn) + " search_path='" + escaped + "'", nil
+}
+
+// UseStatement 返回把 search_path 设成 schema database 的语句。
+// 用 regnamespace 转换检查 schema：不存在时语句报错，不会留下一个指向空 schema 的 search_path。
+func (Driver) UseStatement(database string) (string, error) {
+	if err := checkSchema(database); err != nil {
+		return "", err
+	}
+	return "SELECT set_config('search_path', " + quoteLiteral(quoteIdent(database)) + "::regnamespace::text, false)", nil
+}
+
+// checkSchema 检查 schema 名：不能为空，不能超过 63 字节，不能含 NUL。
+func checkSchema(name string) error {
+	switch {
+	case name == "":
+		return errors.New("postgres: empty schema name")
+	case len(name) > maxIdentLen:
+		return fmt.Errorf("postgres: schema name longer than %d bytes", maxIdentLen)
+	case strings.ContainsRune(name, 0):
+		return errors.New("postgres: schema name contains NUL")
+	}
+	return nil
+}
+
+// quoteIdent 用双引号包裹标识符，内部的双引号写成两个。
+func quoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// quoteLiteral 返回字符串字面量：单引号写成两个；含反斜杠时改用 E'...' 并把反斜杠写成两个，
+// 这样不管 standard_conforming_strings 是什么都不会被转义。
+func quoteLiteral(s string) string {
+	s = strings.ReplaceAll(s, `'`, `''`)
+	if strings.Contains(s, `\`) {
+		return `E'` + strings.ReplaceAll(s, `\`, `\\`) + `'`
+	}
+	return `'` + s + `'`
+}

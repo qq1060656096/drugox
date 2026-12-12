@@ -1,0 +1,84 @@
+package sqlserver_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/microsoft/go-mssqldb/msdsn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mdb/sqlserver"
+)
+
+func TestRegistered(t *testing.T) {
+	assert.Contains(t, mdb.Drivers(), sqlserver.Name)
+}
+
+func TestUseStatement(t *testing.T) {
+	tests := []struct {
+		name     string
+		database string
+		want     string
+		wantErr  string
+	}{
+		{name: "plain database name", database: "tenant_1", want: "USE [tenant_1]"},
+		{name: "closing bracket is doubled", database: "a]b", want: "USE [a]]b]"},
+		{name: "injection string is treated as a whole database name", database: "a]; DROP DATABASE [b", want: "USE [a]]; DROP DATABASE [b]"},
+		{name: "128 characters", database: strings.Repeat("库", 128), want: "USE [" + strings.Repeat("库", 128) + "]"},
+		{name: "more than 128 characters", database: strings.Repeat("a", 129), wantErr: "sqlserver: database name longer than 128 characters"},
+		{name: "empty", database: "", wantErr: "sqlserver: empty database name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sqlserver.Driver{}.UseStatement(tt.database)
+			if tt.wantErr != "" {
+				assert.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDSNWithDatabase(t *testing.T) {
+	tests := []struct {
+		name string
+		dsn  string
+	}{
+		{name: "URL without a database name", dsn: "sqlserver://sa:p%40ss@db.example.com:1433?encrypt=disable&app+name=api"},
+		{name: "URL replaces an existing database name", dsn: "sqlserver://sa:secret@db.example.com:1433?database=old&encrypt=disable"},
+		{name: "URL parameter name in upper case", dsn: "sqlserver://sa:secret@db.example.com:1433?Database=old&encrypt=disable"},
+		{name: "URL with an instance name", dsn: "sqlserver://sa:secret@db.example.com/SQLEXPRESS?encrypt=disable"},
+		{name: "ADO", dsn: "server=db.example.com,1433;user id=sa;password=secret;encrypt=disable"},
+		{name: "ADO replaces initial catalog", dsn: "server=db.example.com;user id=sa;password=\"se;cret\";initial catalog=old;"},
+		{name: "ODBC", dsn: "odbc:server=db.example.com;user id=sa;password={se;cret};database=old"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sqlserver.Driver{}.DSNWithDatabase(tt.dsn, "tenant_1")
+			require.NoError(t, err)
+
+			// 重新解析：库名换了，其他参数不变
+			want, err := msdsn.Parse(tt.dsn)
+			require.NoError(t, err)
+			cfg, err := msdsn.Parse(got)
+			require.NoError(t, err)
+			assert.Equal(t, "tenant_1", cfg.Database)
+			assert.Equal(t, want.Host, cfg.Host)
+			assert.Equal(t, want.Instance, cfg.Instance)
+			assert.Equal(t, want.Port, cfg.Port)
+			assert.Equal(t, want.User, cfg.User)
+			assert.Equal(t, want.Password, cfg.Password)
+			assert.Equal(t, want.Encryption, cfg.Encryption)
+			assert.Equal(t, want.AppName, cfg.AppName)
+		})
+	}
+
+	_, err := sqlserver.Driver{}.DSNWithDatabase("sqlserver://sa@localhost", "")
+	assert.EqualError(t, err, "sqlserver: empty database name")
+	_, err = sqlserver.Driver{}.DSNWithDatabase("sqlserver://sa@localhost?encrypt=disable&encrypt=true", "tenant_1")
+	assert.ErrorContains(t, err, "sqlserver: parse dsn: ")
+}

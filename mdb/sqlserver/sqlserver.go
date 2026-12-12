@@ -1,0 +1,102 @@
+// Package sqlserver 是 mdb 包的 SQL Server 驱动，在 init() 里以 sqlserver 为名注册。
+//
+// 应用空导入本包后，配置里就可以写 driver: sqlserver：
+//
+//	import _ "github.com/qq1060656096/drugox/mdb/sqlserver"
+//
+// Use 用 USE [库名] 切库；TargetDSN 设置 DSN 的 database 参数。
+// 底层用 gorm.io/driver/sqlserver 打开连接池，用 github.com/microsoft/go-mssqldb 解析 DSN。
+package sqlserver
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/microsoft/go-mssqldb/msdsn"
+	gormsqlserver "gorm.io/driver/sqlserver"
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
+)
+
+// Name 是本驱动注册的名字。
+const Name = "sqlserver"
+
+// maxIdentLen 是 SQL Server 标识符（sysname）的最大字符数。
+const maxIdentLen = 128
+
+func init() {
+	mdb.Register(Name, Driver{})
+}
+
+// Driver 是 SQL Server 驱动，实现 mdb.Driver。
+type Driver struct{}
+
+var _ mdb.Driver = Driver{}
+
+// Dialector 用 gorm.io/driver/sqlserver 创建 Dialector。
+func (Driver) Dialector(dsn string) gorm.Dialector {
+	return gormsqlserver.Open(dsn)
+}
+
+// DSNWithDatabase 把 dsn 的库名换成 database，其他参数保持不变。
+// dsn 可以是 URL（sqlserver://...）、ADO（server=...;user id=...）或 ODBC（odbc:server=...）格式。
+func (Driver) DSNWithDatabase(dsn, database string) (string, error) {
+	if err := checkName(database); err != nil {
+		return "", err
+	}
+	if _, err := msdsn.Parse(dsn); err != nil {
+		return "", fmt.Errorf("sqlserver: parse dsn: %w", err)
+	}
+
+	var out string
+	switch {
+	case strings.HasPrefix(dsn, "sqlserver://"):
+		u, err := url.Parse(dsn)
+		if err != nil {
+			return "", fmt.Errorf("sqlserver: parse dsn: %w", err)
+		}
+		// 参数名不区分大小写，同一个参数出现两次会报错，所以先删掉所有写法的 database
+		q := u.Query()
+		for k := range q {
+			if strings.EqualFold(k, "database") {
+				q.Del(k)
+			}
+		}
+		q.Set("database", database)
+		u.RawQuery = q.Encode()
+		out = u.String()
+	case strings.HasPrefix(dsn, "odbc:"):
+		// ODBC 格式里后出现的同名参数覆盖前面的；花括号里的 } 写成两个
+		out = strings.TrimRight(dsn, "; ") + ";database={" + strings.ReplaceAll(database, "}", "}}") + "}"
+	default:
+		// ADO 格式里后出现的同名参数覆盖前面的（initial catalog 是 database 的别名）；双引号里的 " 写成两个
+		out = strings.TrimRight(dsn, "; ") + `;database="` + strings.ReplaceAll(database, `"`, `""`) + `"`
+	}
+
+	if _, err := msdsn.Parse(out); err != nil {
+		return "", fmt.Errorf("sqlserver: dsn with database %q: %w", database, err)
+	}
+	return out, nil
+}
+
+// UseStatement 返回 USE [database]，库名里的 ] 写成两个。
+func (Driver) UseStatement(database string) (string, error) {
+	if err := checkName(database); err != nil {
+		return "", err
+	}
+	return "USE [" + strings.ReplaceAll(database, "]", "]]") + "]", nil
+}
+
+// checkName 检查库名：不能为空，不能超过 128 个字符。
+func checkName(name string) error {
+	switch {
+	case name == "":
+		return errors.New("sqlserver: empty database name")
+	case len([]rune(name)) > maxIdentLen:
+		return fmt.Errorf("sqlserver: database name longer than %d characters", maxIdentLen)
+	}
+	return nil
+}

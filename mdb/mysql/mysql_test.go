@@ -1,0 +1,76 @@
+package mysql_test
+
+import (
+	"testing"
+
+	gosqlmysql "github.com/go-sql-driver/mysql"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mdb/mysql"
+)
+
+func TestRegistered(t *testing.T) {
+	assert.Contains(t, mdb.Drivers(), mysql.Name)
+}
+
+func TestUseStatement(t *testing.T) {
+	tests := []struct {
+		name     string
+		database string
+		want     string
+		wantErr  bool
+	}{
+		{name: "plain database name", database: "test_data_1", want: "USE `test_data_1`"},
+		{name: "backtick is doubled", database: "a`b", want: "USE `a``b`"},
+		{name: "injection string is treated as a whole database name", database: "a`; USE `b", want: "USE `a``; USE ``b`"},
+		{name: "empty database name", database: "", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := mysql.Driver{}.UseStatement(tt.database)
+			if tt.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDSNWithDatabase(t *testing.T) {
+	tests := []struct {
+		name     string
+		dsn      string
+		database string
+		wantErr  bool
+	}{
+		{name: "DSN without a database name", dsn: "root:secret@tcp(127.0.0.1:43306)/?parseTime=true&multiStatements=true", database: "test_data_1"},
+		{name: "replaces an existing database name", dsn: "root:secret@tcp(127.0.0.1:43306)/old?parseTime=true&multiStatements=true", database: "test_data_2"},
+		{name: "special characters in the password", dsn: "root:p@ss/w:rd@tcp(db.example.com:3306)/?parseTime=true&multiStatements=true", database: "test_data_3"},
+		{name: "empty database name removes the database name", dsn: "root:secret@tcp(127.0.0.1:43306)/old?parseTime=true&multiStatements=true", database: ""},
+		{name: "invalid DSN", dsn: "not a dsn", database: "test_data_1", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := mysql.Driver{}.DSNWithDatabase(tt.dsn, tt.database)
+			if tt.wantErr {
+				assert.ErrorContains(t, err, "mysql: parse dsn: ")
+				return
+			}
+			require.NoError(t, err)
+
+			// 重新解析：库名换了，其他参数不变
+			want, err := gosqlmysql.ParseDSN(tt.dsn)
+			require.NoError(t, err)
+			want.DBName = tt.database
+			cfg, err := gosqlmysql.ParseDSN(got)
+			require.NoError(t, err)
+			assert.Equal(t, want, cfg)
+			assert.True(t, cfg.ParseTime)
+			assert.True(t, cfg.MultiStatements)
+		})
+	}
+}
