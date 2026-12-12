@@ -1,0 +1,222 @@
+# drugox-standard 开发规范
+
+本项目由 [drugox](https://github.com/qq1060656096/drugox) 的 standard profile 生成：单库 MySQL + Redis，带缓存和一个增删改查示例模块 `article`。应用内核、中间件、错误格式、翻译等都由 drugox 提供，项目里只写业务模块。新模块照 `internal/module/article` 写。
+
+## 常用命令
+
+```bash
+cp .env.example .env    # 第一次运行前：本地环境变量（.env 不提交）
+docker compose up       # 启动 MySQL、Redis 和应用：先执行数据库迁移，再热重载运行，默认监听 :8080
+make up                 # 同上，后台启动，等到都健康后返回；make down 停止，make logs 看日志
+make migrate            # 在 compose 的 MySQL 上执行还没执行的迁移；make migrate-status 看迁移状态
+make test               # 单元测试
+make test-integration   # 集成测试：先启动 compose 里的 MySQL 和 Redis
+make check              # 提交前检查：格式 + vet + lint + 单元测试
+make lang               # 从源码提取待翻译文本，更新翻译文件
+make build              # 编译到 bin/
+make docker-build       # 构建生产镜像
+make help               # 列出所有 make 目标
+```
+
+应用自带的命令行（`go run ./cmd/app <命令>`，编译后是 `bin/drugox-standard <命令>`；容器里是 `docker compose exec app go run ./cmd/app <命令>`）：
+
+```bash
+serve           # 启动 HTTP 服务，收到 SIGINT、SIGTERM 后优雅关闭
+config check    # 加载并校验配置，打印生效的配置（敏感值打码）
+module list     # 按注册顺序列出模块、它们依赖的模块和加的命令
+route list      # 启动应用（不启动 HTTP），按路径列出所有路由和注册它们的模块
+job list        # 按模块注册顺序列出所有模块的任务（app.Module 的 Jobs），名字是 <模块名>:<任务名>
+job run <名字>  # 启动应用（不启动 HTTP），执行一次任务，如 job run article:clean_drafts；给 crontab、K8s CronJob 调用，失败时退出码非零
+lang extract    # 提取待翻译文本（make lang 调用的就是它）
+version         # 打印应用、drugox 和 Go 的版本
+```
+
+模块也可以加自己的命令（`app.Module` 的 `Commands`），示例模块的写在 `internal/module/article/entry/cmd.go`：
+
+```bash
+article get 1                    # 按 ID 打印一篇文章（JSON）
+article create --title Hello     # 新建文章并打印；校验规则和 HTTP 接口相同，提示语按 lang.default_language 翻译
+```
+
+全局参数 `--config`（默认 `config/config.yaml`）、`--env-file`（默认 `.env`，不存在时忽略）。配置文件、`.env`、`translations/`、`runtime/` 都相对当前目录，命令要在项目根目录执行。
+
+## 目录结构
+
+```
+cmd/app/main.go                     入口：options() 里注册所有模块（Modules）和迁移（Migrations），app.Main 执行命令行
+cmd/app/main_integration_test.go    集成测试：用真实配置和测试库启动应用，走一遍增删改查
+config/config.yaml                  配置（提交），敏感值写成 ${VAR}，值放在 .env
+.env.example                        环境变量示例（提交），复制成 .env 使用（不提交）
+.drugox.yaml                        drugox new 写入：记录生成项目用的 profile，drugox module new 按它选样板（提交）
+docker-compose.yml                  开发环境：mysql、redis、migrate（执行数据库迁移）、app（热重载）
+migrations/embed.go                 把迁移文件嵌入程序（migrations.FS），见「表结构」
+migrations/embed_test.go            单元测试：迁移文件符合 mmigrate 的规则（mmigrate.Check），不用连数据库
+migrations/default/                 default 分组（单库）的迁移文件 <序号>_<日期>_<名字>.<模块>.<驱动>.sql，各模块共用一条序号线
+internal/infra/<用途>/              可选：多个模块共用的项目级基础设施，见「约定」
+internal/module/<模块>/             业务模块，一个模块一个目录
+internal/module/article/            示例模块：文章的增删改查，模块内参考 Kratos 分成 entry、service、biz、data 四层
+  module.go                         Module()：模块名、嵌入的翻译；Boot 里按 data → biz → service 组装，Routes、Commands 里注册入口
+  translations/zh-CN.toml           本模块的中文翻译，子包里的文本也写在这里
+  entry/doc.go                      入口层的说明：每种调用方一个文件
+  entry/http.go                     HTTP 接口：路由、路径和查询参数、JSON，service 的错误转成 HTTP 状态码
+  entry/cmd.go                      命令行子命令：article get、article create
+  entry/http_test.go                HTTP 接口单元测试：内存 ArticleRepo + httptest
+  entry/cmd_test.go                 命令行单元测试：内存 ArticleRepo
+  service/article.go                应用层：各入口共用的输入输出类型和校验规则（validate 标签），调用 ArticleUsecase
+  service/article_test.go           应用层单元测试：内存 ArticleRepo，直接调用方法
+  service/imports_test.go           检查 service 不引用 net/http、chi、mhttpx、cobra
+  biz/article.go                    业务层：Article 领域对象、状态常量、ErrNotFound、ArticleRepo 接口、ArticleUsecase
+  biz/article_test.go               usecase 单元测试：记录调用的假 ArticleRepo
+  biz/biztest/repo.go               ArticleRepo 的内存实现，service、entry 的单元测试共用
+  data/article.go                   数据层：ArticleRepo 的实现，gorm 存取 + 单篇文章的读缓存
+  data/article_test.go              单元测试：表名和本模块的迁移（文件名里的模块是 article）建的表一致
+  data/article_integration_test.go  集成测试：临时库 + 执行项目的迁移 + memory 缓存
+translations/                       可选：项目级翻译，放模块外的文本，可以覆盖 drugox 和模块的翻译
+runtime/logs/app.log                文件日志（不提交）
+```
+
+内置的 HTTP 地址：`/healthz`（进程活着就返回 200）、`/readyz`（检查 MySQL 和 Redis，失败返回 503），不要对公网开放。
+
+## 新增模块
+
+以 `article` 为样板：
+
+1. 生成模块：`drugox module new <名字>`（按 `.drugox.yaml` 记录的 standard profile，复制 `internal/module/article` 并改名，再把 article 的建表迁移改名后复制到 `migrations/default/`，序号接在最后一个迁移后面），或者照 `internal/module/article` 手写。名字只用小写字母、数字、下划线，例如 `order_item`。
+2. 在 `cmd/app/main.go` 的 `options()` 里，`Modules` 加上 `<名字>.Module()`，模块按注册顺序启动。模块用到别的模块时，在 `Requires` 里写上被依赖的模块名，并把被依赖的模块注册在前面，否则启动时报错。
+3. 改 `biz` 里的领域对象、`data` 里的 `record`（表的一行）和 `migrations/default/` 里新模块的建表迁移（文件名里的模块是新模块名；还没执行过，可以直接改），然后 `make migrate`（或重启 `docker compose up`）建表。
+4. 按需改 `biz`（业务规则）、`data`（存取和缓存）、`service`（输入输出类型和校验规则）、`entry`（路由和命令；用不到的入口文件可以删掉，同时删掉 `module.go` 里对应的 `Routes` 或 `Commands`）。
+5. 模块需要配置时，在 `config/config.yaml` 加一个和模块同名的顶层段，在 `Boot` 里用 `a.Config.Decode("<名字>", &cfg)` 解码。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
+6. 写测试，`make check`、`make test-integration` 通过后再提交。
+
+`app.Module` 的字段：`Name`（模块名，也是配置段名和建议的日志通道名）、`Requires`（依赖的模块名，必须注册在本模块前面）、`Translations`（嵌入的翻译目录，先 `fs.Sub` 到 `translations`）、`Boot`（启动时组装服务）、`Routes`（注册路由，拿到的是本模块独立的路由分组）、`Shutdown`（关闭时释放资源）、`Commands`（模块自己的子命令）、`Jobs`（模块的任务：跑完就结束，由系统定时任务调用 `job run <模块名>:<任务名>` 执行；任务名不带模块名，在本模块里不重复即可；同一个任务不能同时执行几份时在 `Run` 里自己加锁）。
+
+### 分层
+
+模块内参考 Kratos 分成四个子包，依赖方向是 entry → service → biz ← data，只有模块根目录的 `module.go` 同时认识各层：
+
+```
+entry（HTTP、命令行等入口） → service（应用层：输入输出、校验） → biz（领域对象、业务规则） ← data（存取、缓存）
+```
+
+- `entry`：入口层，每种调用方一个文件：`http.go`（HTTP 接口）、`cmd.go`（命令行子命令），要加任务（`Jobs`）时写在 `job.go`，以后加 gRPC、Kafka 消费者时照样加 `grpc.go`、`kafka.go`。只做格式转换：解析路径参数、查询参数、命令行参数，HTTP 请求体用 `mhttpx.ReadJSON` 只解码；调用 service；把 service 的错误转成调用方能理解的形式（`biz.ErrNotFound` 在 HTTP 里是 404，在命令行里是翻译后的提示），把结果写成响应或打印出来。只调用 service，不直接调用 biz。
+- `service`：应用层，各入口共用。输入输出类型（`CreateInput`、`ListQuery`、`Output`……）和校验规则（`validate` 标签）都在这里；方法先用 `mvalid.Validate` 校验，再转成 `biz.Article` 调用 `ArticleUsecase`，结果转成输出类型。不写业务规则；不引用 `net/http`、chi、mhttpx、cobra（`service/imports_test.go` 检查），不知道是谁在调用。返回的错误只有三类：`*mvalid.Error`（校验失败）、`biz.ErrNotFound`、其他错误。
+- `biz`：领域对象（`Article`）、业务规则（`ArticleUsecase`，如新建文章默认是草稿）和它需要的存取接口 `ArticleRepo`（接口定义在使用方）。不引用 mhttpx、gorm、cache，不认识输入输出类型和表结构；找不到时返回包内的 `ErrNotFound`。
+- `data`：实现 `biz.ArticleRepo`，管数据库和缓存。表的一行和缓存里的 JSON 用本包的 `record`，和 `biz.Article` 互相转换，表结构、缓存格式和领域对象可以各自变化。找不到时返回 `biz.ErrNotFound`，其他错误用 `%w` 包装后返回，gorm 的错误不漏到上层。
+- `Boot` 里组装：`data.NewArticleRepo(a.DB.MustDefault(), a.Cache.MustBin("default"))` → `biz.NewArticleUsecase(repo)` → `service.NewArticleService(uc)`；`Routes` 里调用 `entry.NewHTTP(svc).Routes(r)`，`Commands` 里返回 `entry.Command(func() *service.ArticleService { return svc })`：构造命令时还没有 Boot，所以传取 svc 的函数，执行命令时再取。`Must*` 只在 Boot 这类启动装配阶段用。
+- 跨层用到的类型和构造函数要导出，并写以名字开头的注释；只在本层用的（如处理器方法、`record`）不导出。
+- `ArticleService` 在 Boot 里才创建，service 和 entry 的测试直接用 `biztest.NewRepo` 构造 usecase 和 service，不要靠 `Module().Routes(r, nil)`，见 `entry/http_test.go`。
+- 模块很小也保持四个子包，所有模块结构一致；一个模块里有多个实体（如订单和订单项）时，每层按实体分文件（如 `biz/order.go`、`biz/order_item.go`），entry 按调用方分文件。
+
+## 数据库
+
+- 配置在 `database.default.default`，DSN 写在 `.env` 的 `DB_DEFAULT_DSN`（带库名，`parseTime=true`）。本项目是单库，按 drugox 的约定只有 default 分组的 default 连接。
+- 模块在 `Boot` 里用 `a.DB.MustDefault()`（即 `a.DB.MustConn("default", "default")`）取一次 `*gorm.DB`，交给 data 层复用；每次查询都要 `db.WithContext(ctx)`，请求取消或超时时查询才会停下。
+- gorm 找不到记录返回 `gorm.ErrRecordNotFound`，data 层里转成 `biz.ErrNotFound`，不要让 gorm 的错误漏到 biz、service。
+- 表约定：InnoDB、utf8mb4；主键 `BIGINT UNSIGNED AUTO_INCREMENT`；时间用 `DATETIME(3)`，写入前截断到毫秒（见 `data/article.go` 的 `now`），写入后返回的时间和之后读出来的一致；常用的查询条件加索引。
+- 只更新部分列时用 `Updates(map[string]any{...})`。MySQL 默认只统计值真正变了的行，`RowsAffected == 0` 不一定是不存在；`data/article.go` 的 `Update` 更新后读回整行，用它判断是否存在。
+
+### 表结构
+
+表结构用 drugox 的数据库迁移管理（[mmigrate](https://pkg.go.dev/github.com/qq1060656096/drugox/mmigrate)），只能往前：
+
+- 项目的迁移文件都放在根目录的 `migrations/<分组>/`，分组是 `database` 配置里的分组，单库只用 `default`。每个分组一条序号线，各模块的迁移按建的先后排在同一条线上，跨模块的改动也按序号执行。
+- 文件名是 `<序号>_<日期>_<名字>.<模块>.<驱动>.sql`，如 `000002_20261215_add_articles_slug.article._.sql`：序号从 `000001` 连续编号，日期是建文件那天的 UTC 日期，名字说明这个迁移做什么，模块是这个迁移属于哪个模块（只是标签，写进记录表和日志），驱动写 `_` 表示所有数据库通用。分组目录里只放迁移文件。
+- 新建迁移用 `drugox migrate new <模块> <名字>`：生成下一个序号、当天日期的空文件，在里面写 SQL。给租户库加迁移时加 `--group business`。
+- 迁移文件嵌入程序：`migrations/embed.go` 里 `//go:embed */*.sql`，`cmd/app/main.go` 的 `options()` 把 `migrations.FS` 交给 `app.Options` 的 `Migrations`。`migrations/embed_test.go` 用 `mmigrate.Check` 检查文件名、序号和语句，`make test` 时就能发现问题。
+- 一个文件可以写多条语句，每条以 `;` 结尾；存储过程、触发器这类语句里本身带 `;` 的，前后加一行 `-- +mmigrate StatementBegin`、`-- +mmigrate StatementEnd`。
+- 执行：`docker compose up` 时 migrate 服务先执行 `go run ./cmd/app migrate up`，再启动应用；compose 已经在运行时用 `make migrate`。`make migrate-status` 列出每个库执行到的序号和待执行的迁移。应用在宿主机运行时直接 `go run ./cmd/app migrate up`。
+- 执行过的迁移记在每个库的表 `mmigrate_history` 里，不会再执行。同一个库里按序号执行：被依赖的模块的表先建，它的迁移序号就小。
+- 出错就停，错误里有库、序号、文件名和第几条语句；修好后重新执行，从失败的那个迁移接着执行。MySQL 的 DDL 不能回滚，同一个文件里前面已经执行的语句不会撤销，所以一个迁移只做一件事，执行前先确认语句。
+- 改表结构：用 `drugox migrate new` 新增一个迁移（序号是这个分组里最大的序号加 1），写 `ALTER TABLE`。已经执行过（尤其已经上线）的迁移不改、不删、不重新编号；没有回退，要撤销改动就再新增一个迁移。还没执行过、也没提交的迁移可以直接改。
+- 两个分支各加了同一个序号的迁移时，合并后执行报 `duplicate version`：把后合并的那个改成下一个序号，日期不用改。
+- 部署：镜像里的程序带着迁移，发布前用新镜像执行一次 `migrate up`，成功后再更新应用，见 README 的「构建」。`migrate up` 不加锁，只从一个地方执行，不要写进每个副本的启动命令。
+
+## 缓存
+
+- `cache` 段配了两个 bin：`default`（redis，所有实例共享，默认过期 1 小时）和 `local`（memory，每个进程一份，重启清空）。在 `Boot` 里用 `a.Cache.MustBin("default")` 取，交给 data 层复用：缓存属于数据层，biz 不知道有缓存。
+- key 自动加上前缀 `<prefix>:<bin>:`，`prefix` 默认是应用名，可以用环境变量 `CACHE_PREFIX` 覆盖；多个应用或环境共用一个 Redis 时前缀要不同。模块里的 key 以模块名开头，如 `article:42`。
+- 读：`mcache.Remember(ctx, c, key, ttl, fn)` 先读缓存，没有就调用 fn 并写入，fn 出错时不缓存（找不到的文章不会被缓存）；也可以用 `mcache.GetJSON`、`mcache.SetJSON`，没有时返回 `mcache.ErrMiss`。ttl 为 0 用 bin 的默认过期时间。
+- 写：修改、删除数据之后 `c.Delete(ctx, key)` 删除缓存，见 `data/article.go` 的 `Update`、`Delete`。
+- `Remember` 在进程内合并同一个 key 的并发调用（防击穿），多个实例各自最多执行一次。合并时 fn 收到的 ctx 不随请求取消，fn 里查库要自己设超时，见 `data/article.go` 的 `findTimeout`。
+
+## 开启多租户
+
+本项目默认单库，多租户的配置在 `config/config.yaml` 里只留了注释示例。需要按租户分库时（每个租户一个库，同一个 MySQL 实例上的租户库共用一个连接池）：
+
+1. 配置 `database.business`：每个连接是一个 MySQL 实例，`dsn` 不带库名，`db_names` 列出这个实例上的租户库，`max_open_conns` 是这个实例上所有租户库共用的上限。DSN 写进 `.env`（如 `DB_CLUSTER1_DSN`）。运行时开通的新租户库用 `a.DB.AddDatabase("business", "cluster_1", "<库名>")` 登记（只登记，不建库）。
+2. 配置 `tenant` 段：识别方式（`header`、`subdomain`、`query`、`path`），`required: true` 时识别不出租户响应 400。租户中间件只作用于模块的路由，`/healthz`、`/readyz` 不受影响。请求头、子域名等都是客户端可以随意填写的，不能当作访问授权，业务里还要检查当前用户能不能访问这个租户。
+3. 业务里用 `mtenant.IDFromContext(ctx)` 取租户 ID，按项目自己的规则映射成库名（如 `"tenant_" + id`，或者查 default 连接的库里的租户表），再用 `a.DB.Use(ctx, "business", 库名, fn)` 在租户库上执行：
+
+   ```go
+   id, ok := mtenant.IDFromContext(ctx)
+   if !ok {
+   	return mhttpx.BadRequest(mlang.T(ctx, "Invalid or missing tenant"))
+   }
+   ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+   defer cancel()
+   err := a.DB.Use(ctx, "business", "tenant_"+id, func(tx *gorm.DB) error {
+   	// data 层只依赖 *gorm.DB 和缓存 bin，在回调里用 tx 创建；tenantBin 是 scope: tenant 的 bin（见第 5 条）
+   	// 往下传 ctx 时用 tx.Statement.Context
+   	return data.NewArticleRepo(tx, tenantBin).Create(tx.Statement.Context, &art)
+   })
+   ```
+
+   回调里只用 `tx`，不要把 `tx` 带出回调，不要在回调里再调用 `Use`，不要做慢操作；ctx 要带截止时间。完整规则见 [mdb](https://pkg.go.dev/github.com/qq1060656096/drugox/mdb) 包文档。
+4. 租户库的表：迁移写在项目的 `migrations/business/` 里（目录名就是分组名，`drugox migrate new <模块> <名字> --group business` 生成），这个分组有自己的一条序号线，`migrate up` 在 `business` 分组的每个租户库上各执行一遍。新租户开库并写进配置的 `db_names` 后，用 `go run ./cmd/app migrate up --group business --database <库名>` 只给它执行。`migrate up` 只认配置里的库，运行时用 `AddDatabase` 登记的库要先写进配置。
+5. 存租户数据的缓存 bin 设 `scope: tenant`：key 里自动带上租户 ID，不同租户互不可见；ctx 里没有租户 ID 时读写返回 `mcache.ErrNoTenant`。
+
+新项目需要多租户时可以直接用 saas profile（`drugox new --profile saas`）：租户库、按租户隔离的缓存、命令行的 `--tenant` 都已经配好，样板模块的数据存在租户库里。
+
+## 约定
+
+- 处理器写成 `func(w http.ResponseWriter, r *http.Request) error`，用 `mhttpx.Handle` 包装后注册路由，成功时用 `mhttpx.WriteJSON` 写响应。
+- HTTP 处理器是 `entry` 包里 `HTTP` 的方法（不导出），service 的方法和命令行子命令也一样按动作命名：`list`、`get`、`create`、`update`、`delete`（service 里导出成 `List`、`Get`……）；输入输出类型也按动作命名，如 `CreateInput`、`ListQuery`、`ListOutput`。这些名字、界面文本、翻译和命令的帮助文字里都不要出现模块名（如 `Article`、`article`、`articles`）：`drugox module new` 按字符串替换模块名的各个词形，写进去会被一起换掉。命令名例外：`entry.Command` 的命令名就是模块名，生成新模块时正好换成新模块名。不导出的标识符也不要以小写的模块名开头（用 `gormRepo`、`record`，不用 `articleRepo`）：换成 `order_item` 这类名字后会带下划线。
+- 错误用 `mhttpx` 的错误类型直接 `return`，响应是 RFC 9457 的 problem JSON：
+  - `mhttpx.BadRequest`、`mhttpx.NotFound`、`mhttpx.Conflict` 等返回对应状态码，说明用 `mlang.T` 翻译；
+  - 校验在 service 里做：规则写在输入类型的 `validate` 标签里，service 的方法用 `mvalid.Validate(ctx, in)` 校验，失败时返回 `*mvalid.Error`，HTTP 处理器原样返回，响应 422 和字段错误列表；
+  - JSON 请求体用 `mhttpx.ReadJSON(r, &in)` 只解码，请求体为空、不是合法 JSON、有未知字段时响应 400；
+  - 其他错误原样返回，响应 500，错误详情只写日志，不返回给客户端。
+- 多个模块共用的项目级代码（如第三方服务的客户端、租户 ID 到库名的映射）放在 `internal/infra/<用途>/`，子包按用途命名，如 `internal/infra/sms`、`internal/infra/tenantdb`；不要建 common、util、platform 这类看名字不知道放什么的包。drugox 已经提供的直接用，不要再包一层，如取库用 `a.DB.MustDefault()`、取缓存用 `a.Cache.MustBin("default")`。没有共用代码时不建 `internal/infra`。
+- 模块的错误用 biz 包里的包级变量 `var ErrXxx = errors.New("<模块名>: ...")`，调用方用 `errors.Is` 判断；包装错误用 `%w`。
+- 界面文本（响应里给人看的文字）用 `mlang.T(ctx, "...")` 写英文原文，原文必须是字符串字面量；占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
+- 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会自动带上 request_id。日志同时输出到控制台和 `runtime/logs/app.log`（JSON）。
+- 代码注释用中文；导出的标识符都要有以名字开头的注释；错误信息字符串用英文、小写开头、不带句号。
+- 提交前 `make check`，改了数据库相关代码再跑 `make test-integration`。
+
+## 测试
+
+- 单元测试不依赖外部服务，表驱动，断言用 testify。按层测：biz 的 usecase 用记录调用的假 `ArticleRepo`（见 `biz/article_test.go`）；service 直接调用方法，`ArticleRepo` 用 `biz/biztest` 的内存实现（见 `service/article_test.go`）；entry 的 HTTP 接口用 `httptest`，命令用 `ExecuteContext` 执行，同样用内存实现（见 `entry/http_test.go`、`entry/cmd_test.go`）；data 依赖数据库和缓存，用集成测试，缓存用 memory 驱动。
+- 需要 MySQL、Redis 的测试文件第一行写 `//go:build integration`，从环境变量 `DRUGOX_TEST_MYSQL_DSN`（不带库名）、`DRUGOX_TEST_REDIS_ADDR` 取连接信息，没设置就 `t.Skip`。
+- 集成测试自己建随机名字的库、执行迁移建表（data 层直接用 mmigrate，`cmd/app` 执行 `migrate up` 命令），在 `t.Cleanup` 里删除；写 Redis 时用随机的 key 前缀并在结束时删除，不要 FLUSHDB、FLUSHALL。参考 `internal/module/article/data/article_integration_test.go` 和 `cmd/app/main_integration_test.go`。
+- `make test-integration` 会启动 compose 里的 MySQL 和 Redis 并设置这两个环境变量；改过宿主机端口时传入 `make test-integration MYSQL_PORT=... REDIS_PORT=...`。
+
+## 更新翻译
+
+1. 代码里写英文原文：`mlang.T(ctx, "Record not found")`。
+2. 执行 `make lang`：扫描源码（跳过测试文件），模块里的文本写进 `internal/module/<模块>/translations/<语言>.toml`，模块外的写进 `translations/<语言>.toml`；已有的翻译保留，新文本写空值占位。目标语言是配置 `lang.languages` 里除源语言外的语言。
+3. 在 TOML 文件里填上译文，空值视为没翻译，显示原文：
+
+   ```toml
+   ["Record not found"]
+   other = "记录不存在"
+   ```
+
+`make lang` 会重写整个翻译文件，文件里的注释不会保留。改了原文就是一条新消息，要重新翻译。
+
+请求的语言按这个顺序协商，都没有时用 `lang.default_language`：查询参数 `?lang=zh-CN` → cookie `lang` → 请求头 `X-Language` → `Accept-Language`。
+
+## drugox 文档
+
+各包的完整文档：<https://pkg.go.dev/github.com/qq1060656096/drugox>
+
+- [app](https://pkg.go.dev/github.com/qq1060656096/drugox/app)：应用内核、模块、生命周期、配置段、命令行
+- [mhttpx](https://pkg.go.dev/github.com/qq1060656096/drugox/mhttpx)：处理器写法、RFC 9457 错误、请求体解析、中间件、鉴权接口
+- [mvalid](https://pkg.go.dev/github.com/qq1060656096/drugox/mvalid)：按 validate 标签校验、校验提示语的翻译
+- [mdb](https://pkg.go.dev/github.com/qq1060656096/drugox/mdb)：分组和连接、多租户切库（Use）的规则
+- [mcache](https://pkg.go.dev/github.com/qq1060656096/drugox/mcache)：bin、key 格式、Remember、按租户隔离
+- [mtenant](https://pkg.go.dev/github.com/qq1060656096/drugox/mtenant)：租户识别方式和配置
+- [mlang](https://pkg.go.dev/github.com/qq1060656096/drugox/mlang)：翻译、带语境的翻译、复数、语言协商
+- [mconfig](https://pkg.go.dev/github.com/qq1060656096/drugox/mconfig)：配置文件、`.env` 和 `${VAR}` 展开
+- [mlog](https://pkg.go.dev/github.com/qq1060656096/drugox/mlog)：日志通道和输出
+- [mjob](https://pkg.go.dev/github.com/qq1060656096/drugox/mjob)：模块的任务、任务日志、不做调度和加锁
+- [mredis](https://pkg.go.dev/github.com/qq1060656096/drugox/mredis)：Redis 客户端
