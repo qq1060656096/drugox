@@ -1,0 +1,160 @@
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"slices"
+
+	"github.com/go-viper/mapstructure/v2"
+	"github.com/spf13/viper"
+)
+
+var (
+	// ErrNotFound 表示配置文件不存在。
+	ErrNotFound = errors.New("config: file not found")
+	// ErrMissingEnv 表示配置引用的环境变量没有设置，也没有写默认值。
+	ErrMissingEnv = errors.New("config: missing environment variables")
+)
+
+// Option 是 Load 的可选参数。
+type Option func(*options)
+
+type options struct {
+	envFile   string
+	lookupEnv func(string) (string, bool)
+}
+
+// WithEnvFile 指定要加载的 .env 文件，文件不存在时忽略。多次调用以最后一次为准。
+//
+// .env 里的变量只用于展开配置里的 ${VAR}，不会写进进程环境变量；
+// 进程环境变量里已有同名变量时，以进程环境变量为准。
+func WithEnvFile(path string) Option {
+	return func(o *options) { o.envFile = path }
+}
+
+// WithLookupEnv 替换读取进程环境变量的函数，默认是 os.LookupEnv，主要用于测试。
+func WithLookupEnv(fn func(string) (string, bool)) Option {
+	return func(o *options) {
+		if fn != nil {
+			o.lookupEnv = fn
+		}
+	}
+}
+
+// Source 是加载并展开好环境变量的配置源，可以按段解码成各组件的配置结构体。
+type Source struct {
+	v *viper.Viper
+}
+
+// Load 读取 YAML 配置文件 file，加载 env 文件，展开 ${VAR}，返回配置源。
+//
+// 文件不存在时返回包装了 ErrNotFound 的错误；引用的环境变量缺失时返回包装了
+// ErrMissingEnv 的错误，错误里列出所有缺失的变量名。
+func Load(file string, opts ...Option) (*Source, error) {
+	o := options{lookupEnv: os.LookupEnv}
+	for _, opt := range opts {
+		opt(&o)
+	}
+
+	fileEnv, err := readEnvFile(o.envFile)
+	if err != nil {
+		return nil, err
+	}
+	// 进程环境变量优先，其次是 env 文件
+	lookup := func(name string) (string, bool) {
+		if v, ok := o.lookupEnv(name); ok {
+			return v, true
+		}
+		v, ok := fileEnv[name]
+		return v, ok
+	}
+
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, file)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	raw := viper.New()
+	raw.SetConfigType("yaml")
+	if err := raw.ReadConfig(bytes.NewReader(data)); err != nil {
+		return nil, fmt.Errorf("config: parse %s: %w", file, err)
+	}
+
+	// 先解析 YAML 再展开字符串，环境变量的值里有 #、": " 也不会破坏 YAML 结构
+	settings := raw.AllSettings()
+	e := expander{lookup: lookup}
+	e.value(settings) // 就地展开
+	if err := e.err(); err != nil {
+		return nil, err
+	}
+
+	v := viper.New()
+	if err := v.MergeConfigMap(settings); err != nil {
+		return nil, fmt.Errorf("config: merge %s: %w", file, err)
+	}
+	return &Source{v: v}, nil
+}
+
+// readEnvFile 读取并解析 env 文件，path 为空或文件不存在时返回 nil。
+func readEnvFile(path string) (map[string]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	defer f.Close()
+
+	env, err := parseEnv(f)
+	if err != nil {
+		return nil, fmt.Errorf("config: parse env file %s: %w", path, err)
+	}
+	return env, nil
+}
+
+// Decode 把 key 对应的配置段解码到 out（结构体指针等），key 为空表示整个文件。
+//
+// 解码是严格的：配置里有、out 里没有的字段会报错，用来发现拼写错误。
+// 字符串可以解码成 time.Duration（如 "30s"），数字形式的字符串可以解码成整数。
+// key 不存在时 out 保持不变，可以先在 out 里填好默认值。
+func (s *Source) Decode(key string, out any) error {
+	strict := func(c *mapstructure.DecoderConfig) {
+		c.ErrorUnused = true
+		c.DecodeHook = mapstructure.StringToTimeDurationHookFunc()
+	}
+	if key == "" {
+		if err := s.v.Unmarshal(out, strict); err != nil {
+			return fmt.Errorf("config: decode: %w", err)
+		}
+		return nil
+	}
+	if err := s.v.UnmarshalKey(key, out, strict); err != nil {
+		return fmt.Errorf("config: decode %s: %w", key, err)
+	}
+	return nil
+}
+
+// Has 报告 key 是否在配置里，嵌套的 key 用 . 分隔，如 "database.public"。
+func (s *Source) Has(key string) bool {
+	return s.v.IsSet(key)
+}
+
+// Keys 返回排好序的顶层 key。
+func (s *Source) Keys() []string {
+	return slices.Sorted(maps.Keys(s.v.AllSettings()))
+}
+
+// Viper 返回底层的 viper 实例，供本包没有覆盖到的场景兜底使用，不要修改它。
+func (s *Source) Viper() *viper.Viper {
+	return s.v
+}

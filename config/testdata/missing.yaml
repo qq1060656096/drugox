@@ -1,0 +1,6 @@
+a: "${MISSING_B}"
+b:
+  - "${MISSING_A}"
+  - "${SET:-ok}"
+c:
+  d: "${MISSING_B}-${MISSING_C}"

@@ -1,0 +1,305 @@
+package config
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	testConfig = "testdata/config.yaml"
+	testEnv    = "testdata/app.env"
+)
+
+// noEnv 模拟一个空的进程环境。
+func noEnv(string) (string, bool) { return "", false }
+
+func TestLoad(t *testing.T) {
+	tests := []struct {
+		name  string
+		file  string
+		opts  []Option
+		check func(t *testing.T, s *Source)
+	}{
+		{
+			name: "env file",
+			file: testConfig,
+			opts: []Option{WithEnvFile(testEnv), WithLookupEnv(noEnv)},
+			check: func(t *testing.T, s *Source) {
+				v := s.Viper()
+				assert.Equal(t, "from-env-file", v.GetString("app.secret"))
+				// 值里的 # 和 ": " 不破坏结构，同一段里的其他 key 还在
+				assert.Equal(t, "root:p#ss: word@tcp(127.0.0.1:3306)/shop", v.GetString("database.public.default.dsn"))
+				assert.Equal(t, 100, v.GetInt("database.public.default.max_open_conns"))
+				assert.Equal(t, "mysql", v.GetString("database.public.default.driver"))
+				// 默认值
+				assert.Equal(t, "root@tcp(127.0.0.1:3306)/shop", v.GetString("database.public.replica.dsn"))
+				// 字符串切片里的变量也展开
+				assert.Equal(t, []string{"api.local", "example.com"}, v.GetStringSlice("http.hosts"))
+				// $$ 变成 $，其他 $ 原样保留
+				assert.Equal(t, "pa$word$abc", v.GetString("http.password"))
+			},
+		},
+		{
+			name: "process env overrides env file",
+			file: testConfig,
+			opts: []Option{WithEnvFile(testEnv), WithLookupEnv(mapLookup(map[string]string{
+				"APP_SECRET":     "from-process",
+				"DB_REPLICA_DSN": "replica#1: dsn",
+			}))},
+			check: func(t *testing.T, s *Source) {
+				v := s.Viper()
+				assert.Equal(t, "from-process", v.GetString("app.secret"))
+				assert.Equal(t, "replica#1: dsn", v.GetString("database.public.replica.dsn"))
+				assert.Equal(t, "api.local", v.GetStringSlice("http.hosts")[0])
+			},
+		},
+		{
+			name: "process env only",
+			file: testConfig,
+			opts: []Option{WithEnvFile("testdata/not-exist.env"), WithLookupEnv(mapLookup(map[string]string{
+				"APP_SECRET":    "s",
+				"DB_PUBLIC_DSN": "dsn",
+				"HTTP_HOST":     "h",
+			}))},
+			check: func(t *testing.T, s *Source) {
+				assert.Equal(t, "dsn", s.Viper().GetString("database.public.default.dsn"))
+			},
+		},
+		{
+			name: "keys and has",
+			file: testConfig,
+			opts: []Option{WithEnvFile(testEnv), WithLookupEnv(noEnv)},
+			check: func(t *testing.T, s *Source) {
+				assert.Equal(t, []string{"app", "database", "http"}, s.Keys())
+				assert.True(t, s.Has("database"))
+				assert.True(t, s.Has("database.public.default"))
+				assert.True(t, s.Has("HTTP.Shutdown_Timeout"))
+				assert.False(t, s.Has("cache"))
+				assert.False(t, s.Has("database.private"))
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := Load(tt.file, tt.opts...)
+			require.NoError(t, err)
+			tt.check(t, s)
+		})
+	}
+}
+
+func TestLoadDefaultLookupEnv(t *testing.T) {
+	t.Setenv("APP_SECRET", "from-os")
+	t.Setenv("DB_PUBLIC_DSN", "dsn")
+	t.Setenv("HTTP_HOST", "h")
+
+	s, err := Load(testConfig, WithEnvFile(testEnv))
+	require.NoError(t, err)
+	assert.Equal(t, "from-os", s.Viper().GetString("app.secret"))
+}
+
+func TestLoadError(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		opts    []Option
+		wantIs  error
+		wantErr string
+	}{
+		{
+			name:    "config file not found",
+			file:    "testdata/not-exist.yaml",
+			wantIs:  ErrNotFound,
+			wantErr: "config: file not found: testdata/not-exist.yaml",
+		},
+		{
+			name:    "missing env reported at once",
+			file:    "testdata/missing.yaml",
+			opts:    []Option{WithLookupEnv(noEnv)},
+			wantIs:  ErrMissingEnv,
+			wantErr: "config: missing environment variables: MISSING_A, MISSING_B, MISSING_C",
+		},
+		{
+			name:    "missing env without env file",
+			file:    testConfig,
+			opts:    []Option{WithLookupEnv(noEnv)},
+			wantIs:  ErrMissingEnv,
+			wantErr: "config: missing environment variables: APP_SECRET, DB_PUBLIC_DSN, HTTP_HOST",
+		},
+		{
+			name:    "bad env file",
+			file:    testConfig,
+			opts:    []Option{WithEnvFile("testdata/bad.env")},
+			wantErr: `config: parse env file testdata/bad.env: line 2: missing "="`,
+		},
+		{
+			name:    "invalid yaml",
+			file:    "testdata/invalid.yaml",
+			opts:    []Option{WithLookupEnv(noEnv)},
+			wantErr: "config: parse testdata/invalid.yaml: ",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := Load(tt.file, tt.opts...)
+			require.Error(t, err)
+			assert.Nil(t, s)
+			if tt.wantIs != nil {
+				assert.ErrorIs(t, err, tt.wantIs)
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// dbConn 模拟组件的数据库连接配置。
+type dbConn struct {
+	Driver          string `mapstructure:"driver"`
+	DSN             string `mapstructure:"dsn"`
+	MaxOpenConns    int    `mapstructure:"max_open_conns"`
+	ConnMaxLifetime int    `mapstructure:"conn_max_lifetime"`
+}
+
+// httpConfig 模拟组件的 HTTP 配置。
+type httpConfig struct {
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
+	Hosts           []string      `mapstructure:"hosts"`
+	Password        string        `mapstructure:"password"`
+}
+
+// appConfig 模拟应用的配置。
+type appConfig struct {
+	Name   string `mapstructure:"name"`
+	Secret string `mapstructure:"secret"`
+}
+
+// fileConfig 对应整个测试配置文件。
+type fileConfig struct {
+	App      appConfig                    `mapstructure:"app"`
+	Database map[string]map[string]dbConn `mapstructure:"database"`
+	HTTP     httpConfig                   `mapstructure:"http"`
+}
+
+func TestDecode(t *testing.T) {
+	s, err := Load(testConfig, WithEnvFile(testEnv), WithLookupEnv(noEnv))
+	require.NoError(t, err)
+
+	wantDatabase := map[string]map[string]dbConn{
+		"public": {
+			"default": {Driver: "mysql", DSN: "root:p#ss: word@tcp(127.0.0.1:3306)/shop", MaxOpenConns: 100, ConnMaxLifetime: 3600},
+			// max_open_conns 是展开后的字符串 "10"，也能解成 int
+			"replica": {Driver: "mysql", DSN: "root@tcp(127.0.0.1:3306)/shop", MaxOpenConns: 10, ConnMaxLifetime: 60},
+		},
+	}
+	wantHTTP := httpConfig{ShutdownTimeout: 30 * time.Second, Hosts: []string{"api.local", "example.com"}, Password: "pa$word$abc"}
+
+	tests := []struct {
+		name string
+		key  string
+		out  any
+		want any
+	}{
+		{
+			name: "nested map of struct",
+			key:  "database",
+			out:  &map[string]map[string]dbConn{},
+			want: &wantDatabase,
+		},
+		{
+			name: "single struct with int",
+			key:  "database.public.default",
+			out:  &dbConn{},
+			want: &dbConn{Driver: "mysql", DSN: "root:p#ss: word@tcp(127.0.0.1:3306)/shop", MaxOpenConns: 100, ConnMaxLifetime: 3600},
+		},
+		{
+			name: "duration string",
+			key:  "http",
+			out:  &httpConfig{},
+			want: &wantHTTP,
+		},
+		{
+			name: "whole file",
+			key:  "",
+			out:  &fileConfig{},
+			want: &fileConfig{App: appConfig{Name: "myshop", Secret: "from-env-file"}, Database: wantDatabase, HTTP: wantHTTP},
+		},
+		{
+			name: "missing key keeps defaults",
+			key:  "cache",
+			out:  &httpConfig{ShutdownTimeout: 5 * time.Second},
+			want: &httpConfig{ShutdownTimeout: 5 * time.Second},
+		},
+		{
+			name: "defaults kept for absent fields",
+			key:  "app",
+			out: &struct {
+				Name    string `mapstructure:"name"`
+				Secret  string `mapstructure:"secret"`
+				Version string `mapstructure:"version"`
+			}{Version: "v1"},
+			want: &struct {
+				Name    string `mapstructure:"name"`
+				Secret  string `mapstructure:"secret"`
+				Version string `mapstructure:"version"`
+			}{Name: "myshop", Secret: "from-env-file", Version: "v1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, s.Decode(tt.key, tt.out))
+			assert.Equal(t, tt.want, tt.out)
+		})
+	}
+}
+
+func TestDecodeError(t *testing.T) {
+	typo, err := Load("testdata/typo.yaml", WithLookupEnv(noEnv))
+	require.NoError(t, err)
+	full, err := Load(testConfig, WithEnvFile(testEnv), WithLookupEnv(noEnv))
+	require.NoError(t, err)
+
+	tests := []struct {
+		name    string
+		src     *Source
+		key     string
+		out     any
+		wantErr []string
+	}{
+		{
+			name:    "misspelled field",
+			src:     typo,
+			key:     "database",
+			out:     &map[string]map[string]dbConn{},
+			wantErr: []string{"config: decode database: ", "max_open_con"},
+		},
+		{
+			name:    "unknown top level key",
+			src:     full,
+			key:     "",
+			out:     &struct{ App appConfig }{},
+			wantErr: []string{"config: decode: ", "database", "http"},
+		},
+		{
+			name: "invalid duration",
+			src:  full,
+			key:  "app",
+			out: &struct {
+				Name   time.Duration
+				Secret string
+			}{},
+			wantErr: []string{"config: decode app: ", "invalid duration"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.src.Decode(tt.key, tt.out)
+			require.Error(t, err)
+			for _, want := range tt.wantErr {
+				assert.ErrorContains(t, err, want)
+			}
+		})
+	}
+}

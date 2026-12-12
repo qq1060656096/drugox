@@ -1,0 +1,22 @@
+# 测试用配置文件：敏感值只写 ${VAR} 占位
+app:
+  name: myshop
+  secret: "${APP_SECRET}"
+database:
+  public:
+    default:
+      driver: mysql
+      dsn: "${DB_PUBLIC_DSN}"
+      max_open_conns: 100
+      conn_max_lifetime: 3600
+    replica:
+      driver: mysql
+      dsn: "${DB_REPLICA_DSN:-root@tcp(127.0.0.1:3306)/shop}"
+      max_open_conns: "${DB_REPLICA_MAX_OPEN:-10}"
+      conn_max_lifetime: 60
+http:
+  shutdown_timeout: 30s
+  hosts:
+    - "${HTTP_HOST}"
+    - example.com
+  password: "pa$$word$abc"

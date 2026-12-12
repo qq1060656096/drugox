@@ -1,0 +1,5 @@
+database:
+  public:
+    default:
+      driver: mysql
+      max_open_con: 100
