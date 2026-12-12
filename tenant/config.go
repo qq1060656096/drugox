@@ -1,0 +1,81 @@
+package tenant
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+)
+
+// 可以在配置里使用的识别方式名。
+const (
+	resolverHeader    = "header"
+	resolverSubdomain = "subdomain"
+	resolverQuery     = "query"
+	resolverPath      = "path"
+)
+
+// 默认的请求头名和查询参数名。
+const (
+	defaultHeader = "X-Tenant-ID"
+	defaultQuery  = "tenant"
+)
+
+// Config 是租户识别配置。登录凭证和自定义域名需要业务提供函数，不能从配置构造。
+type Config struct {
+	// Resolvers 是按顺序尝试的识别方式：header、subdomain、query、path。
+	Resolvers []string `mapstructure:"resolvers"`
+	// Required 为 true 时识别不出租户返回错误，传给 Middleware 的 Required 选项使用。
+	Required bool `mapstructure:"required"`
+	// Header 是 header 方式使用的请求头名，默认 X-Tenant-ID。
+	Header string `mapstructure:"header"`
+	// BaseDomain 是 subdomain 方式的基础域名，用了 subdomain 时必填。
+	BaseDomain string `mapstructure:"base_domain"`
+	// Query 是 query 方式使用的查询参数名，默认 tenant。
+	Query string `mapstructure:"query"`
+	// PathSegment 是 path 方式取第几段路径，从 1 开始，用了 path 时必填。
+	PathSegment int `mapstructure:"path_segment"`
+}
+
+// Validate 校验配置：识别方式名合法，用了 subdomain 时 base_domain 不能为空，
+// 用了 path 时 path_segment 不能小于 1。所有错误用 errors.Join 一次返回。
+func (c Config) Validate() error {
+	var errs []error
+	for i, name := range c.Resolvers {
+		switch name {
+		case resolverHeader, resolverQuery:
+		case resolverSubdomain:
+			if c.BaseDomain == "" {
+				errs = append(errs, errors.New("tenant: base_domain is required by subdomain resolver"))
+			}
+		case resolverPath:
+			if c.PathSegment < 1 {
+				errs = append(errs, fmt.Errorf("tenant: path_segment must be >= 1 for path resolver, got %d", c.PathSegment))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("tenant: resolvers[%d]: unknown resolver %q", i, name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// FromConfig 校验配置，按 Resolvers 的顺序构造识别方式。
+// Required 不在这里处理，用 Middleware 的 Required 选项传入。
+func FromConfig(c Config) ([]Resolver, error) {
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	rs := make([]Resolver, 0, len(c.Resolvers))
+	for _, name := range c.Resolvers {
+		switch name {
+		case resolverHeader:
+			rs = append(rs, Header(cmp.Or(c.Header, defaultHeader)))
+		case resolverSubdomain:
+			rs = append(rs, Subdomain(c.BaseDomain))
+		case resolverQuery:
+			rs = append(rs, Query(cmp.Or(c.Query, defaultQuery)))
+		case resolverPath:
+			rs = append(rs, PathSegment(c.PathSegment))
+		}
+	}
+	return rs, nil
+}

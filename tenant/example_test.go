@@ -1,0 +1,78 @@
+package tenant_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+
+	"github.com/qq1060656096/drugox/tenant"
+)
+
+// 从请求头识别租户 ID，Required 为 true 时识别不出返回 400。
+func ExampleMiddleware() {
+	mw := tenant.Middleware([]tenant.Resolver{tenant.Header("X-Tenant-ID")}, tenant.Required(true))
+	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 本包只提取 ID；ID 对应哪个库、能不能访问由业务决定
+		id, _ := tenant.IDFromContext(r.Context())
+		fmt.Fprintf(w, "tenant=%s", id)
+	}))
+
+	for _, id := range []string{"acme", "", "bad id!"} {
+		req := httptest.NewRequest(http.MethodGet, "/orders", nil)
+		if id != "" {
+			req.Header.Set("X-Tenant-ID", id)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		fmt.Println(rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+	// Output:
+	// 200 tenant=acme
+	// 400 tenant: not found
+	// 400 tenant: invalid id
+}
+
+// 从配置构造识别链：按顺序尝试，第一个识别出的生效。
+func ExampleFromConfig() {
+	resolvers, err := tenant.FromConfig(tenant.Config{
+		Resolvers:  []string{"subdomain", "header"},
+		BaseDomain: "example.com",
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	h := tenant.Middleware(resolvers)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := tenant.IDFromContext(r.Context())
+		fmt.Printf("%q %v\n", id, ok)
+	}))
+
+	// 子域名优先：acme.example.com → acme
+	req := httptest.NewRequest(http.MethodGet, "http://acme.example.com/orders", nil)
+	req.Header.Set("X-Tenant-ID", "globex")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	// 子域名识别不出时用请求头（header 默认 X-Tenant-ID）
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/orders", nil)
+	req.Header.Set("X-Tenant-ID", "globex")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	// Required 默认 false：都识别不出时直接放行，ctx 里没有租户 ID
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/orders", nil)
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	// Output:
+	// "acme" true
+	// "globex" true
+	// "" false
+}
+
+// 配置写错时，Validate（FromConfig 也会调用它）一次返回所有错误。
+func ExampleConfig_Validate() {
+	err := tenant.Config{Resolvers: []string{"subdomain", "path", "cookie"}}.Validate()
+	fmt.Println(err)
+	// Output:
+	// tenant: base_domain is required by subdomain resolver
+	// tenant: path_segment must be >= 1 for path resolver, got 0
+	// tenant: resolvers[2]: unknown resolver "cookie"
+}
