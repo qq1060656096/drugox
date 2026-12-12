@@ -1,0 +1,125 @@
+# 开发环境：MySQL（平台库和两个示例租户库）、Redis、Kafka、数据库迁移、热重载的应用和消息队列的消费者。
+# 第一次启动前 cp .env.example .env；启动 docker compose up（或 make up 后台启动），停止 make down。
+# 应用启动前 migrate 服务先执行数据库迁移、建 topic，应用用 air 热重载运行，修改源码后自动重新编译、重启；
+# 消费者不热重载，改了代码后 docker compose restart consumer。
+# 宿主机端口默认 8080、13306、16379、19092，可以用 APP_PORT、MYSQL_PORT、REDIS_PORT、KAFKA_PORT 覆盖（写在 .env 里），见 .env.example。
+
+# migrate、app、consumer 共用的设置：Dockerfile 的 dev 阶段（golang + air），挂载源码和 go 的缓存
+x-dev: &dev
+  build:
+    context: .
+    target: dev
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - .:/src                    # 源码挂载进容器，修改后 air 自动重新编译
+    - go-mod:/go/pkg/mod        # go 模块缓存，重建容器后不用重新下载依赖
+    - go-build:/root/.cache/go-build  # go 编译缓存
+
+services:
+  mysql:
+    image: mysql:9.7
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}   # 取自 .env
+      MYSQL_DATABASE: ${MYSQL_DATABASE}             # 第一次启动时创建的平台库
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 第一次启动（数据卷为空）时执行里面的 .sql，建示例租户库 tenant_1、tenant_2；之后再加租户库见 01-tenants.sql
+      - ./docker/mysql:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${MYSQL_PORT:-13306}:3306"
+    healthcheck:
+      # 用 TCP 连接检查：初始化期间的临时服务不监听网络，初始化完成后才算健康
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  redis:
+    image: redis:8.8
+    ports:
+      - "${REDIS_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # 单节点的 Kafka（KRaft 模式，broker 和 controller 在一个进程里），只给开发用。
+  # 容器之间用 kafka:9092，宿主机上用 127.0.0.1:19092（KAFKA_PORT）。数据不挂 volume，make down 后清空，
+  # 下次启动时 migrate 服务重新建 topic
+  kafka:
+    image: apache/kafka:4.3.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:${KAFKA_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # 只有一个 broker：内部 topic 的副本数都是 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0   # 消费者加入消费组时不等 3 秒
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "${KAFKA_PORT:-19092}:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  # 数据库迁移和建 topic：执行 migrate up（按序号执行 migrations/ 里还没执行的迁移：default/ 在平台库上执行，
+  # 包括建队列的表；business/ 在每个租户库上各执行一遍），
+  # 再执行 queue topic create（建出配置里还没有的 topic：mysql 连接上的建在库里，kafka 连接上的因为 .env 里
+  # KAFKA_CREATE_TOPICS=true 建在 Kafka 里），执行完退出。已经执行过的迁移、已有的 topic 不会重复建，
+  # 每次启动都执行一遍也没关系；新增迁移、topic 后 make migrate 或重启 compose。
+  # 第一次启动要下载依赖、编译，app、consumer 和它共用 go 的缓存。
+  migrate:
+    <<: *dev
+    command: ["sh", "-c", "go run ./cmd/app migrate up && go run ./cmd/app queue topic create"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  app:
+    <<: *dev
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 120s          # 第一次启动要编译
+
+  # 消息队列的消费者：运行所有模块的消费者。先编译再 exec，docker compose stop 发的 SIGTERM 直接到应用，
+  # 处理完手上的消息再退出（最多 handle_timeout，30 秒）；不热重载，改了代码后 docker compose restart consumer
+  consumer:
+    <<: *dev
+    command: ["sh", "-c", "go build -o /tmp/consumer ./cmd/app && exec /tmp/consumer queue consumer run"]
+    stop_grace_period: 40s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  go-mod:
+  go-build:
