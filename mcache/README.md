@@ -1,20 +1,20 @@
-# cache
+# mcache
 
 简体中文 | [English](README.en.md)
 
-`cache` 包照 Drupal 的 cache bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，key 自动加前缀，bin 可以设为按租户隔离。
+`mcache` 包照 Drupal 的 cache bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，key 自动加前缀，bin 可以设为按租户隔离。
 
 ```go
-import "github.com/qq1060656096/drugox/cache"
+import "github.com/qq1060656096/drugox/mcache"
 ```
 
 驱动照 `database/sql` 的方式注册：本包不导入任何驱动，由应用空导入需要的驱动包。内置三个驱动：
 
 | 驱动 | 包 | 用途 |
 | --- | --- | --- |
-| `memory` | `cache/memory` | 进程内缓存，LRU 淘汰；适合单机部署、进程内热点数据和测试 |
-| `redis` | `cache/redis` | Redis 缓存，多实例共享 |
-| `null` | `cache/null` | 什么都不存，读永远没命中；用来关掉某个 bin |
+| `memory` | `mcache/memory` | 进程内缓存，LRU 淘汰；适合单机部署、进程内热点数据和测试 |
+| `redis` | `mcache/redis` | Redis 缓存，多实例共享 |
+| `null` | `mcache/null` | 什么都不存，读永远没命中；用来关掉某个 bin |
 
 ## 特点
 
@@ -54,20 +54,20 @@ cache:
 import (
 	"github.com/redis/go-redis/v9"
 
-	"github.com/qq1060656096/drugox/cache"
-	_ "github.com/qq1060656096/drugox/cache/memory" // 空导入即注册驱动
-	_ "github.com/qq1060656096/drugox/cache/null"
-	_ "github.com/qq1060656096/drugox/cache/redis"
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mcache"
+	_ "github.com/qq1060656096/drugox/mcache/memory" // 空导入即注册驱动
+	_ "github.com/qq1060656096/drugox/mcache/null"
+	_ "github.com/qq1060656096/drugox/mcache/redis"
+	"github.com/qq1060656096/drugox/mconfig"
 )
 
-func newCache(src *config.Source, rdb redis.UniversalClient) (*cache.Manager, error) {
-	var cfg cache.Config
+func newCache(src *mconfig.Source, rdb redis.UniversalClient) (*mcache.Manager, error) {
+	var cfg mcache.Config
 	if err := src.Decode("cache", &cfg); err != nil {
 		return nil, err
 	}
 	// redis 驱动按配置里的 connection 名字取客户端；客户端由应用创建和关闭
-	env := cache.Env{
+	env := mcache.Env{
 		Redis: func(name string) (redis.UniversalClient, error) {
 			if name != "default" {
 				return nil, fmt.Errorf("redis connection %q is not configured", name)
@@ -75,7 +75,7 @@ func newCache(src *config.Source, rdb redis.UniversalClient) (*cache.Manager, er
 			return rdb, nil
 		},
 	}
-	return cache.New(cfg, env) // New 会先校验配置
+	return mcache.New(cfg, env) // New 会先校验配置
 }
 ```
 
@@ -91,7 +91,7 @@ defer m.Close()
 c := m.MustBin("default") // 启动装配阶段取一次，之后复用；同一个名字每次返回同一个实例
 
 // 先读缓存，没有再计算并写入；ttl 为 0 用 bin 的默认值（这里是 1h）
-u, err := cache.Remember(ctx, c, "user:1", 0, func(ctx context.Context) (User, error) {
+u, err := mcache.Remember(ctx, c, "user:1", 0, func(ctx context.Context) (User, error) {
 	return loadUser(ctx, 1)
 })
 
@@ -132,10 +132,10 @@ type BinConfig struct {
 cache.bins.Local: invalid bin name, only a-z, 0-9 and _ are allowed
 cache.bins.default.driver: required
 cache.bins.local.scope: invalid scope "user", must be global or tenant
-cache.bins.orders.driver: cache: unknown driver "memcache"
+cache.bins.orders.driver: mcache: unknown driver "memcache"
 ```
 
-`New` 会先调用 `Validate`；`Config` 实现了 `config.Validator`，也可以和其他组件的配置一起用 `config.Validate` 校验，一次报出所有组件的错误。驱动参数在 `New` 创建 Store 时由驱动校验，错误里带 bin 名，如 `cache: open bin default: connection is required`。某个 bin 创建失败时，`New` 会关闭已经创建的 Store 再返回。
+`New` 会先调用 `Validate`；`Config` 实现了 `mconfig.Validator`，也可以和其他组件的配置一起用 `mconfig.Validate` 校验，一次报出所有组件的错误。驱动参数在 `New` 创建 Store 时由驱动校验，错误里带 bin 名，如 `mcache: open bin default: connection is required`。某个 bin 创建失败时，`New` 会关闭已经创建的 Store 再返回。
 
 ## key 格式
 
@@ -169,7 +169,7 @@ if err := c.Set(ctx, "user:1", data, 10*time.Minute); err != nil {
 
 b, err := c.Get(ctx, "user:1")
 switch {
-case errors.Is(err, cache.ErrMiss):
+case errors.Is(err, mcache.ErrMiss):
 	// 不存在或已过期
 case err != nil:
 	// Redis 连不上、ctx 里没有租户 ID 等
@@ -193,7 +193,7 @@ if err != nil {
 err = c.SetMultiTTL(ctx, map[string][]byte{"user:2": b2, "user:3": b3}, time.Hour)
 
 // 每项单独的过期时间
-err = c.SetMulti(ctx, map[string]cache.Item{
+err = c.SetMulti(ctx, map[string]mcache.Item{
 	"user:2": {Value: b2, TTL: time.Hour},
 	"user:3": {Value: b3, TTL: 0}, // 0 用 bin 的默认值
 })
@@ -229,12 +229,12 @@ redis 驱动的 `DeleteAll` 用 `SCAN` 遍历整个 Redis 节点，耗时取决�
 
 ```go
 keys := []string{"user:1", "user:2", "user:3"}
-got, err := cache.GetMultiJSON[User](ctx, c, keys...) // 没命中的 key 不在 got 里
+got, err := mcache.GetMultiJSON[User](ctx, c, keys...) // 没命中的 key 不在 got 里
 if err != nil {
 	return err
 }
 missed := loadMissing(ctx, keys, got)                  // 查库补上没命中的，返回 map[string]User
-err = cache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // 写回缓存，整批同一个过期时间
+err = mcache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // 写回缓存，整批同一个过期时间
 ```
 
 ## Remember
@@ -242,7 +242,7 @@ err = cache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // 写回缓存，整批�
 `Remember` 先读缓存，没有就调用 `fn` 并写入缓存，值用 JSON 编码：
 
 ```go
-u, err := cache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) (User, error) {
+u, err := mcache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) (User, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second) // fn 收到的 ctx 不随调用方取消，自己设超时
 	defer cancel()
 	return loadUser(ctx, 1)
@@ -272,24 +272,24 @@ u, err := cache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) 
 
 ## 按租户隔离
 
-`scope: tenant` 的 bin 用 `tenant.IDFromContext` 从 ctx 取租户 ID 拼进 key，不同租户的数据互不可见。租户 ID 通常由 `tenant.Middleware` 在请求链路里放进 ctx。
+`scope: tenant` 的 bin 用 `mtenant.IDFromContext` 从 ctx 取租户 ID 拼进 key，不同租户的数据互不可见。租户 ID 通常由 `mtenant.Middleware` 在请求链路里放进 ctx。
 
 ```go
 c := m.MustBin("tenant_data")
 
-acme := tenant.WithID(ctx, "acme") // 请求链路里由 tenant 中间件放进 ctx；这里手动放
+acme := mtenant.WithID(ctx, "acme") // 请求链路里由 tenant 中间件放进 ctx；这里手动放
 _ = c.Set(acme, "settings", []byte("acme settings"), 0)
 
-globex := tenant.WithID(ctx, "globex")
+globex := mtenant.WithID(ctx, "globex")
 _, err := c.Get(globex, "settings") // 同一个 key，别的租户看不到
-errors.Is(err, cache.ErrMiss)       // true
+errors.Is(err, mcache.ErrMiss)       // true
 
 _, err = c.Get(context.Background(), "settings") // ctx 里没有租户 ID
-errors.Is(err, cache.ErrNoTenant)                // true
+errors.Is(err, mcache.ErrNoTenant)                // true
 ```
 
 - ctx 里没有租户 ID 时，`Cache` 的所有方法（包括 `Remember`）都直接返回 `ErrNoTenant`，不会读写全局 key。
-- 租户 ID 必须通过 `tenant.ValidID` 校验（1~64 个字符，只能是 `A-Z`、`a-z`、`0-9`、`_`、`-`），否则返回错误，避免租户 `a` 的 `DeleteAll` 删到租户 `a:b` 的 key。
+- 租户 ID 必须通过 `mtenant.ValidID` 校验（1~64 个字符，只能是 `A-Z`、`a-z`、`0-9`、`_`、`-`），否则返回错误，避免租户 `a` 的 `DeleteAll` 删到租户 `a:b` 的 key。
 - `DeleteAll` 只删除当前租户的 key。
 - `global` 范围的 bin 不看 ctx 里的租户 ID，所有租户共用。
 
@@ -304,7 +304,7 @@ errors.Is(err, cache.ErrNoTenant)                // true
 ### memory
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/memory"
+import _ "github.com/qq1060656096/drugox/mcache/memory"
 ```
 
 - 数据只在当前进程里，多个实例之间不共享。多实例部署时 `Delete`、`DeleteAll` 也只删除当前进程里的数据，其他实例里同一个 key 的旧值还在，直到过期或被淘汰；修改数据后要所有实例立即看到的，用 redis 驱动。
@@ -312,15 +312,15 @@ import _ "github.com/qq1060656096/drugox/cache/memory"
 - 写入和读出时都会复制值，调用方之后修改自己的切片不会影响缓存里的数据。
 - `DeleteAll` 需要遍历全部条目。
 
-不经过 `Manager` 也可以直接用：`memory.New(maxEntries)` 返回实现了 `cache.Store` 的 `*memory.Store`，`Len()` 返回当前条目数（包括已经过期但还没删除的）。
+不经过 `Manager` 也可以直接用：`memory.New(maxEntries)` 返回实现了 `mcache.Store` 的 `*memory.Store`，`Len()` 返回当前条目数（包括已经过期但还没删除的）。
 
 ### redis
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/redis"
+import _ "github.com/qq1060656096/drugox/mcache/redis"
 ```
 
-- 客户端由应用创建和管理，通过 `cache.Env.Redis` 按名字传入，多个 bin 可以共用一个客户端；`Manager.Close` 不会关闭客户端。
+- 客户端由应用创建和管理，通过 `mcache.Env.Redis` 按名字传入，多个 bin 可以共用一个客户端；`Manager.Close` 不会关闭客户端。
 - 没有传 `Env.Redis`、`connection` 没写，或者 `Env.Redis` 返回错误时，`New` 报错。
 - `GetMulti`、`SetMulti`、`Delete` 用 pipeline 逐个 key 发送 `GET`、`SET`、`UNLINK`：一批只需要一次往返，集群模式下也不会因为 key 分布在不同 slot 而报 `CROSSSLOT`。
 - `DeleteAll` 用 `SCAN` + `UNLINK` 分批删除，不用 `KEYS`，不会长时间阻塞 Redis；集群模式下对每个主节点分别执行。`SCAN` 要遍历整个节点的 key，耗时取决于 Redis 里 key 的总数，而不是这个 bin 的 key 数。
@@ -328,7 +328,7 @@ import _ "github.com/qq1060656096/drugox/cache/redis"
 ### null
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/null"
+import _ "github.com/qq1060656096/drugox/mcache/null"
 ```
 
 开发或排查问题时想关掉某个 bin，只改配置，不改代码：
@@ -377,7 +377,7 @@ package mycache
 import (
 	"errors"
 
-	"github.com/qq1060656096/drugox/cache"
+	"github.com/qq1060656096/drugox/mcache"
 )
 
 type options struct {
@@ -385,9 +385,9 @@ type options struct {
 }
 
 func init() {
-	cache.Register("mycache", func(opts map[string]any, env cache.Env) (cache.Store, error) {
+	mcache.Register("mycache", func(opts map[string]any, env mcache.Env) (mcache.Store, error) {
 		var o options
-		if err := cache.DecodeOptions(opts, &o); err != nil {
+		if err := mcache.DecodeOptions(opts, &o); err != nil {
 			return nil, err
 		}
 		if o.Addr == "" {
@@ -400,7 +400,7 @@ func init() {
 
 - `DecodeOptions` 把 bin 的驱动参数解码到结构体：未知参数报错；字符串会自动转换成目标类型（配置里 `${VAR}` 展开后都是字符串）；`time.Duration` 字段支持 `"30s"` 这样的写法；参数里没有的字段保持原值，可以先填好默认值再解码。
 - 需要 Redis 客户端时用 `env.Redis` 按名字取，不要自己创建连接。
-- `Factory` 返回的错误不需要带包名和 bin 名，`New` 会统一加上，如 `cache: open bin default: addr is required`。
+- `Factory` 返回的错误不需要带包名和 bin 名，`New` 会统一加上，如 `mcache: open bin default: addr is required`。
 - 名字重复或 `Factory` 为 nil 时 `Register` 会 panic，同 `database/sql.Register`。`Drivers()` 返回已注册的驱动名。
 
 ## 和 Drupal 的对应关系
@@ -441,12 +441,12 @@ func init() {
 
 ```go
 c, err := m.Bin("orders")
-if errors.Is(err, cache.ErrBinNotFound) {
+if errors.Is(err, mcache.ErrBinNotFound) {
 	// 配置里没有 orders 这个 bin
 }
 ```
 
-本包返回的其他错误都以 `cache:` 开头，如租户 ID 不合法时的 `cache: invalid tenant id "a:b"`、JSON 解码失败时的 `cache: decode "user:1": ...`。驱动的网络错误（如 Redis 连不上）原样返回。
+本包返回的其他错误都以 `mcache:` 开头，如租户 ID 不合法时的 `mcache: invalid tenant id "a:b"`、JSON 解码失败时的 `mcache: decode "user:1": ...`。驱动的网络错误（如 Redis 连不上）原样返回。
 
 ## API 一览
 
@@ -471,7 +471,7 @@ if errors.Is(err, cache.ErrBinNotFound) {
 完整文档：
 
 ```bash
-go doc -all github.com/qq1060656096/drugox/cache
+go doc -all github.com/qq1060656096/drugox/mcache
 ```
 
 ## 测试
@@ -485,9 +485,9 @@ go test ./cache/...
 业务代码的单元测试里可以直接配一个 memory 驱动的 bin，不需要 Redis：
 
 ```go
-m, err := cache.New(cache.Config{
-	Bins: map[string]cache.BinConfig{"default": {Driver: "memory"}},
-}, cache.Env{})
+m, err := mcache.New(mcache.Config{
+	Bins: map[string]mcache.BinConfig{"default": {Driver: "memory"}},
+}, mcache.Env{})
 ```
 
 redis 驱动的集成测试需要一个真实的 Redis，没有设置 `DRUGOX_TEST_REDIS_ADDR` 时会被跳过：

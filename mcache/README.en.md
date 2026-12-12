@@ -1,20 +1,20 @@
-# cache
+# mcache
 
 [简体中文](README.md) | English
 
-The `cache` package manages caches the way Drupal's cache bins do: each bin is configured separately with its own driver, default expiry and isolation scope, keys get a prefix automatically, and a bin can be isolated per tenant.
+The `mcache` package manages caches the way Drupal's cache bins do: each bin is configured separately with its own driver, default expiry and isolation scope, keys get a prefix automatically, and a bin can be isolated per tenant.
 
 ```go
-import "github.com/qq1060656096/drugox/cache"
+import "github.com/qq1060656096/drugox/mcache"
 ```
 
 Drivers are registered the way `database/sql` does it: this package imports no drivers, and the application blank-imports the driver packages it needs. Three drivers are built in:
 
 | Driver | Package | Purpose |
 | --- | --- | --- |
-| `memory` | `cache/memory` | In-process cache with LRU eviction; suited to single-machine deployments, in-process hot data and tests |
-| `redis` | `cache/redis` | Redis cache, shared across instances |
-| `null` | `cache/null` | Stores nothing; reads never hit. Use it to turn off a bin |
+| `memory` | `mcache/memory` | In-process cache with LRU eviction; suited to single-machine deployments, in-process hot data and tests |
+| `redis` | `mcache/redis` | Redis cache, shared across instances |
+| `null` | `mcache/null` | Stores nothing; reads never hit. Use it to turn off a bin |
 
 ## Features
 
@@ -54,20 +54,20 @@ Code:
 import (
 	"github.com/redis/go-redis/v9"
 
-	"github.com/qq1060656096/drugox/cache"
-	_ "github.com/qq1060656096/drugox/cache/memory" // a blank import registers the driver
-	_ "github.com/qq1060656096/drugox/cache/null"
-	_ "github.com/qq1060656096/drugox/cache/redis"
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mcache"
+	_ "github.com/qq1060656096/drugox/mcache/memory" // a blank import registers the driver
+	_ "github.com/qq1060656096/drugox/mcache/null"
+	_ "github.com/qq1060656096/drugox/mcache/redis"
+	"github.com/qq1060656096/drugox/mconfig"
 )
 
-func newCache(src *config.Source, rdb redis.UniversalClient) (*cache.Manager, error) {
-	var cfg cache.Config
+func newCache(src *mconfig.Source, rdb redis.UniversalClient) (*mcache.Manager, error) {
+	var cfg mcache.Config
 	if err := src.Decode("cache", &cfg); err != nil {
 		return nil, err
 	}
 	// the redis driver looks up the client by the connection name in the config; the application creates and closes the client
-	env := cache.Env{
+	env := mcache.Env{
 		Redis: func(name string) (redis.UniversalClient, error) {
 			if name != "default" {
 				return nil, fmt.Errorf("redis connection %q is not configured", name)
@@ -75,7 +75,7 @@ func newCache(src *config.Source, rdb redis.UniversalClient) (*cache.Manager, er
 			return rdb, nil
 		},
 	}
-	return cache.New(cfg, env) // New validates the config first
+	return mcache.New(cfg, env) // New validates the config first
 }
 ```
 
@@ -91,7 +91,7 @@ defer m.Close()
 c := m.MustBin("default") // get it once during startup wiring and reuse it; the same name always returns the same instance
 
 // read the cache first, and compute and write it if missing; ttl 0 uses the bin's default (1h here)
-u, err := cache.Remember(ctx, c, "user:1", 0, func(ctx context.Context) (User, error) {
+u, err := mcache.Remember(ctx, c, "user:1", 0, func(ctx context.Context) (User, error) {
 	return loadUser(ctx, 1)
 })
 
@@ -132,10 +132,10 @@ type BinConfig struct {
 cache.bins.Local: invalid bin name, only a-z, 0-9 and _ are allowed
 cache.bins.default.driver: required
 cache.bins.local.scope: invalid scope "user", must be global or tenant
-cache.bins.orders.driver: cache: unknown driver "memcache"
+cache.bins.orders.driver: mcache: unknown driver "memcache"
 ```
 
-`New` calls `Validate` first. `Config` implements `config.Validator`, so it can also be validated together with other components' configuration using `config.Validate`, reporting the errors of all components at once. Driver options are validated by the driver when `New` creates the Store, and the error carries the bin name, such as `cache: open bin default: connection is required`. If creating a bin fails, `New` closes the Stores already created before returning.
+`New` calls `Validate` first. `Config` implements `mconfig.Validator`, so it can also be validated together with other components' configuration using `mconfig.Validate`, reporting the errors of all components at once. Driver options are validated by the driver when `New` creates the Store, and the error carries the bin name, such as `mcache: open bin default: connection is required`. If creating a bin fails, `New` closes the Stores already created before returning.
 
 ## Key format
 
@@ -169,7 +169,7 @@ if err := c.Set(ctx, "user:1", data, 10*time.Minute); err != nil {
 
 b, err := c.Get(ctx, "user:1")
 switch {
-case errors.Is(err, cache.ErrMiss):
+case errors.Is(err, mcache.ErrMiss):
 	// does not exist or has expired
 case err != nil:
 	// Redis unreachable, no tenant ID in ctx, and so on
@@ -193,7 +193,7 @@ if err != nil {
 err = c.SetMultiTTL(ctx, map[string][]byte{"user:2": b2, "user:3": b3}, time.Hour)
 
 // a separate expiry for each item
-err = c.SetMulti(ctx, map[string]cache.Item{
+err = c.SetMulti(ctx, map[string]mcache.Item{
 	"user:2": {Value: b2, TTL: time.Hour},
 	"user:3": {Value: b3, TTL: 0}, // 0 uses the bin's default
 })
@@ -229,12 +229,12 @@ In a batch write, if any item fails to encode, nothing is written.
 
 ```go
 keys := []string{"user:1", "user:2", "user:3"}
-got, err := cache.GetMultiJSON[User](ctx, c, keys...) // keys that missed are not in got
+got, err := mcache.GetMultiJSON[User](ctx, c, keys...) // keys that missed are not in got
 if err != nil {
 	return err
 }
 missed := loadMissing(ctx, keys, got)                  // query the database for the misses, returning map[string]User
-err = cache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // write back to the cache with the same expiry for the whole batch
+err = mcache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // write back to the cache with the same expiry for the whole batch
 ```
 
 ## Remember
@@ -242,7 +242,7 @@ err = cache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // write back to the cach
 `Remember` reads the cache first, and if the value is missing it calls `fn` and writes the result to the cache. Values are JSON-encoded:
 
 ```go
-u, err := cache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) (User, error) {
+u, err := mcache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) (User, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second) // the ctx fn receives is not canceled with the caller; set your own timeout
 	defer cancel()
 	return loadUser(ctx, 1)
@@ -272,24 +272,24 @@ For concurrent calls with the same full key (including the tenant ID) in the sam
 
 ## Per-tenant isolation
 
-A bin with `scope: tenant` takes the tenant ID from ctx with `tenant.IDFromContext` and puts it into the key, so data of different tenants is invisible to each other. The tenant ID is usually put into ctx on the request path by `tenant.Middleware`.
+A bin with `scope: tenant` takes the tenant ID from ctx with `mtenant.IDFromContext` and puts it into the key, so data of different tenants is invisible to each other. The tenant ID is usually put into ctx on the request path by `mtenant.Middleware`.
 
 ```go
 c := m.MustBin("tenant_data")
 
-acme := tenant.WithID(ctx, "acme") // on the request path the tenant middleware puts it into ctx; here we do it by hand
+acme := mtenant.WithID(ctx, "acme") // on the request path the tenant middleware puts it into ctx; here we do it by hand
 _ = c.Set(acme, "settings", []byte("acme settings"), 0)
 
-globex := tenant.WithID(ctx, "globex")
+globex := mtenant.WithID(ctx, "globex")
 _, err := c.Get(globex, "settings") // same key, but other tenants can't see it
-errors.Is(err, cache.ErrMiss)       // true
+errors.Is(err, mcache.ErrMiss)       // true
 
 _, err = c.Get(context.Background(), "settings") // no tenant ID in ctx
-errors.Is(err, cache.ErrNoTenant)                // true
+errors.Is(err, mcache.ErrNoTenant)                // true
 ```
 
 - When ctx has no tenant ID, every `Cache` method (including `Remember`) returns `ErrNoTenant` directly and never reads or writes a global key.
-- The tenant ID must pass `tenant.ValidID` (1 to 64 characters, only `A-Z`, `a-z`, `0-9`, `_` and `-`), otherwise an error is returned, so that tenant `a`'s `DeleteAll` can't delete tenant `a:b`'s keys.
+- The tenant ID must pass `mtenant.ValidID` (1 to 64 characters, only `A-Z`, `a-z`, `0-9`, `_` and `-`), otherwise an error is returned, so that tenant `a`'s `DeleteAll` can't delete tenant `a:b`'s keys.
 - `DeleteAll` deletes only the current tenant's keys.
 - A bin with `global` scope ignores the tenant ID in ctx and is shared by all tenants.
 
@@ -304,7 +304,7 @@ errors.Is(err, cache.ErrNoTenant)                // true
 ### memory
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/memory"
+import _ "github.com/qq1060656096/drugox/mcache/memory"
 ```
 
 - Data lives only in the current process and is not shared between instances. In multi-instance deployments, `Delete` and `DeleteAll` also delete only the data in the current process; the old value of the same key in other instances stays until it expires or is evicted. If all instances must see changes immediately, use the redis driver.
@@ -312,15 +312,15 @@ import _ "github.com/qq1060656096/drugox/cache/memory"
 - Values are copied on write and on read, so a caller modifying its own slice afterward doesn't affect the cached data.
 - `DeleteAll` has to walk all entries.
 
-You can also use it directly without a `Manager`: `memory.New(maxEntries)` returns a `*memory.Store` that implements `cache.Store`, and `Len()` returns the current number of entries (including those that have expired but haven't been deleted yet).
+You can also use it directly without a `Manager`: `memory.New(maxEntries)` returns a `*memory.Store` that implements `mcache.Store`, and `Len()` returns the current number of entries (including those that have expired but haven't been deleted yet).
 
 ### redis
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/redis"
+import _ "github.com/qq1060656096/drugox/mcache/redis"
 ```
 
-- The client is created and managed by the application and passed in by name through `cache.Env.Redis`; several bins can share one client, and `Manager.Close` does not close the client.
+- The client is created and managed by the application and passed in by name through `mcache.Env.Redis`; several bins can share one client, and `Manager.Close` does not close the client.
 - `New` returns an error when `Env.Redis` isn't provided, `connection` isn't set, or `Env.Redis` returns an error.
 - `GetMulti`, `SetMulti` and `Delete` use a pipeline to send `GET`, `SET` and `UNLINK` key by key: a batch needs only one round trip, and cluster mode doesn't raise `CROSSSLOT` because keys are spread across different slots.
 - `DeleteAll` deletes in batches with `SCAN` + `UNLINK`, never uses `KEYS`, and doesn't block Redis for long; in cluster mode it runs on each primary node separately. `SCAN` has to walk all keys on a node, so its duration depends on the total number of keys in Redis, not on the number of keys in this bin.
@@ -328,7 +328,7 @@ import _ "github.com/qq1060656096/drugox/cache/redis"
 ### null
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/null"
+import _ "github.com/qq1060656096/drugox/mcache/null"
 ```
 
 To turn off a bin during development or troubleshooting, change only the configuration, not the code:
@@ -377,7 +377,7 @@ package mycache
 import (
 	"errors"
 
-	"github.com/qq1060656096/drugox/cache"
+	"github.com/qq1060656096/drugox/mcache"
 )
 
 type options struct {
@@ -385,9 +385,9 @@ type options struct {
 }
 
 func init() {
-	cache.Register("mycache", func(opts map[string]any, env cache.Env) (cache.Store, error) {
+	mcache.Register("mycache", func(opts map[string]any, env mcache.Env) (mcache.Store, error) {
 		var o options
-		if err := cache.DecodeOptions(opts, &o); err != nil {
+		if err := mcache.DecodeOptions(opts, &o); err != nil {
 			return nil, err
 		}
 		if o.Addr == "" {
@@ -400,7 +400,7 @@ func init() {
 
 - `DecodeOptions` decodes the bin's driver options into a struct: unknown options are an error; strings are converted to the target type automatically (after `${VAR}` is expanded in the config, everything is a string); `time.Duration` fields accept forms like `"30s"`; fields absent from the options keep their values, so you can fill in default values before decoding.
 - When you need a Redis client, get it by name from `env.Redis`; don't create a connection yourself.
-- Errors returned by a `Factory` don't need to include the package name or bin name; `New` adds them uniformly, such as `cache: open bin default: addr is required`.
+- Errors returned by a `Factory` don't need to include the package name or bin name; `New` adds them uniformly, such as `mcache: open bin default: addr is required`.
 - `Register` panics on a duplicate name or a nil `Factory`, like `database/sql.Register`. `Drivers()` returns the registered driver names.
 
 ## Relationship to Drupal
@@ -441,12 +441,12 @@ They may all come back wrapped; check them with `errors.Is`:
 
 ```go
 c, err := m.Bin("orders")
-if errors.Is(err, cache.ErrBinNotFound) {
+if errors.Is(err, mcache.ErrBinNotFound) {
 	// the config has no bin named orders
 }
 ```
 
-Other errors returned by this package start with `cache:`, such as `cache: invalid tenant id "a:b"` for an invalid tenant ID, and `cache: decode "user:1": ...` for a JSON decoding failure. Driver network errors (such as Redis being unreachable) are returned as is.
+Other errors returned by this package start with `mcache:`, such as `mcache: invalid tenant id "a:b"` for an invalid tenant ID, and `mcache: decode "user:1": ...` for a JSON decoding failure. Driver network errors (such as Redis being unreachable) are returned as is.
 
 ## API overview
 
@@ -471,7 +471,7 @@ Other errors returned by this package start with `cache:`, such as `cache: inval
 Full documentation:
 
 ```bash
-go doc -all github.com/qq1060656096/drugox/cache
+go doc -all github.com/qq1060656096/drugox/mcache
 ```
 
 ## Tests
@@ -485,9 +485,9 @@ The examples in `example_test.go` (`ExampleRemember`, `ExampleGetMultiJSON`, `Ex
 Unit tests of business code can simply configure a bin with the memory driver, with no Redis needed:
 
 ```go
-m, err := cache.New(cache.Config{
-	Bins: map[string]cache.BinConfig{"default": {Driver: "memory"}},
-}, cache.Env{})
+m, err := mcache.New(mcache.Config{
+	Bins: map[string]mcache.BinConfig{"default": {Driver: "memory"}},
+}, mcache.Env{})
 ```
 
 Integration tests of the redis driver need a real Redis, and are skipped when `DRUGOX_TEST_REDIS_ADDR` is not set:
