@@ -1,4 +1,4 @@
-package tenant
+package mtenant
 
 import (
 	"net/http"
@@ -29,7 +29,7 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name:    "unknown resolver",
 			cfg:     Config{Resolvers: []string{"header", "cookie"}},
-			wantMsg: []string{`tenant: resolvers[1]: unknown resolver "cookie"`},
+			wantMsg: []string{`mtenant: resolvers[1]: unknown resolver "cookie"`},
 		},
 		{
 			name:    "resolver name is case sensitive",
@@ -39,12 +39,12 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name:    "subdomain without base domain",
 			cfg:     Config{Resolvers: []string{"subdomain"}},
-			wantMsg: []string{"tenant: base_domain is required by subdomain resolver"},
+			wantMsg: []string{"mtenant: base_domain is required by subdomain resolver"},
 		},
 		{
 			name:    "path segment zero",
 			cfg:     Config{Resolvers: []string{"path"}},
-			wantMsg: []string{"tenant: path_segment must be >= 1 for path resolver, got 0"},
+			wantMsg: []string{"mtenant: path_segment must be >= 1 for path resolver, got 0"},
 		},
 		{
 			name:    "path segment negative",
@@ -96,14 +96,14 @@ func TestFromConfig(t *testing.T) {
 				BaseDomain: "example.com", PathSegment: 2,
 			},
 			header: http.Header{"X-Tenant-Id": {"h"}},
-			target: "http://s.example.com/v1/p?tenant=q",
+			target: "http://s.example.com/v1/p?x-tenant-id=q",
 			want:   []string{"q", "h", "p", "s"},
 		},
 		{
 			name:   "custom names",
-			cfg:    Config{Resolvers: []string{"header", "query"}, Header: "X-Org", Query: "org"},
+			cfg:    Config{Resolvers: []string{"header", "query"}, Header: "X-Org", QueryParam: "org"},
 			header: http.Header{"X-Org": {"h"}, "X-Tenant-Id": {"default"}},
-			target: "/?org=q&tenant=default",
+			target: "/?org=q&x-tenant-id=default",
 			want:   []string{"h", "q"},
 		},
 	}
@@ -129,13 +129,13 @@ func TestFromConfig(t *testing.T) {
 }
 
 func TestConfigDecode(t *testing.T) {
-	// 模拟 config 包从 YAML 解出来的 map
+	// 模拟 mconfig 包从 YAML 解出来的 map
 	raw := map[string]any{
 		"resolvers":    []any{"header", "subdomain"},
 		"required":     true,
 		"header":       "X-Tenant-ID",
 		"base_domain":  "example.com",
-		"query":        "tenant",
+		"query_param":  "x-tenant-id",
 		"path_segment": 1,
 	}
 	var cfg Config
@@ -146,7 +146,7 @@ func TestConfigDecode(t *testing.T) {
 		Required:    true,
 		Header:      "X-Tenant-ID",
 		BaseDomain:  "example.com",
-		Query:       "tenant",
+		QueryParam:  "x-tenant-id",
 		PathSegment: 1,
 	}
 	assert.Equal(t, want, cfg)

@@ -1,4 +1,4 @@
-package tenant_test
+package mtenant_test
 
 import (
 	"fmt"
@@ -6,15 +6,15 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	"github.com/qq1060656096/drugox/tenant"
+	"github.com/qq1060656096/drugox/mtenant"
 )
 
 // 从请求头识别租户 ID，Required 为 true 时识别不出返回 400。
 func ExampleMiddleware() {
-	mw := tenant.Middleware([]tenant.Resolver{tenant.Header("X-Tenant-ID")}, tenant.Required(true))
+	mw := mtenant.Middleware([]mtenant.Resolver{mtenant.Header("X-Tenant-ID")}, mtenant.Required(true))
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 本包只提取 ID；ID 对应哪个库、能不能访问由业务决定
-		id, _ := tenant.IDFromContext(r.Context())
+		id, _ := mtenant.IDFromContext(r.Context())
 		fmt.Fprintf(w, "tenant=%s", id)
 	}))
 
@@ -29,13 +29,13 @@ func ExampleMiddleware() {
 	}
 	// Output:
 	// 200 tenant=acme
-	// 400 tenant: not found
-	// 400 tenant: invalid id
+	// 400 mtenant: not found
+	// 400 mtenant: invalid id
 }
 
 // 从配置构造识别链：按顺序尝试，第一个识别出的生效。
 func ExampleFromConfig() {
-	resolvers, err := tenant.FromConfig(tenant.Config{
+	resolvers, err := mtenant.FromConfig(mtenant.Config{
 		Resolvers:  []string{"subdomain", "header"},
 		BaseDomain: "example.com",
 	})
@@ -43,8 +43,8 @@ func ExampleFromConfig() {
 		fmt.Println(err)
 		return
 	}
-	h := tenant.Middleware(resolvers)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := tenant.IDFromContext(r.Context())
+	h := mtenant.Middleware(resolvers)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := mtenant.IDFromContext(r.Context())
 		fmt.Printf("%q %v\n", id, ok)
 	}))
 
@@ -69,10 +69,10 @@ func ExampleFromConfig() {
 
 // 配置写错时，Validate（FromConfig 也会调用它）一次返回所有错误。
 func ExampleConfig_Validate() {
-	err := tenant.Config{Resolvers: []string{"subdomain", "path", "cookie"}}.Validate()
+	err := mtenant.Config{Resolvers: []string{"subdomain", "path", "cookie"}}.Validate()
 	fmt.Println(err)
 	// Output:
-	// tenant: base_domain is required by subdomain resolver
-	// tenant: path_segment must be >= 1 for path resolver, got 0
-	// tenant: resolvers[2]: unknown resolver "cookie"
+	// mtenant: base_domain is required by subdomain resolver
+	// mtenant: path_segment must be >= 1 for path resolver, got 0
+	// mtenant: resolvers[2]: unknown resolver "cookie"
 }

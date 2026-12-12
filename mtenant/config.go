@@ -1,4 +1,4 @@
-package tenant
+package mtenant
 
 import (
 	"cmp"
@@ -14,11 +14,9 @@ const (
 	resolverPath      = "path"
 )
 
-// 默认的请求头名和查询参数名。
-const (
-	defaultHeader = "X-Tenant-ID"
-	defaultQuery  = "tenant"
-)
+// Key 是租户 ID 在各处统一使用的名字：header、query 识别方式默认的请求头名和查询参数名，
+// app 加进日志的字段名，mqueue 随消息发送的 header 名。请求头不区分大小写，X-Tenant-ID 也能识别。
+const Key = "x-tenant-id"
 
 // Config 是租户识别配置。登录凭证和自定义域名需要业务提供函数，不能从配置构造。
 type Config struct {
@@ -26,12 +24,12 @@ type Config struct {
 	Resolvers []string `mapstructure:"resolvers"`
 	// Required 为 true 时识别不出租户返回错误，传给 Middleware 的 Required 选项使用。
 	Required bool `mapstructure:"required"`
-	// Header 是 header 方式使用的请求头名，默认 X-Tenant-ID。
+	// Header 是 header 方式使用的请求头名，默认 Key（x-tenant-id）。
 	Header string `mapstructure:"header"`
 	// BaseDomain 是 subdomain 方式的基础域名，用了 subdomain 时必填。
 	BaseDomain string `mapstructure:"base_domain"`
-	// Query 是 query 方式使用的查询参数名，默认 tenant。
-	Query string `mapstructure:"query"`
+	// QueryParam 是 query 方式使用的查询参数名，默认 Key（x-tenant-id）。
+	QueryParam string `mapstructure:"query_param"`
 	// PathSegment 是 path 方式取第几段路径，从 1 开始，用了 path 时必填。
 	PathSegment int `mapstructure:"path_segment"`
 }
@@ -45,14 +43,14 @@ func (c Config) Validate() error {
 		case resolverHeader, resolverQuery:
 		case resolverSubdomain:
 			if c.BaseDomain == "" {
-				errs = append(errs, errors.New("tenant: base_domain is required by subdomain resolver"))
+				errs = append(errs, errors.New("mtenant: base_domain is required by subdomain resolver"))
 			}
 		case resolverPath:
 			if c.PathSegment < 1 {
-				errs = append(errs, fmt.Errorf("tenant: path_segment must be >= 1 for path resolver, got %d", c.PathSegment))
+				errs = append(errs, fmt.Errorf("mtenant: path_segment must be >= 1 for path resolver, got %d", c.PathSegment))
 			}
 		default:
-			errs = append(errs, fmt.Errorf("tenant: resolvers[%d]: unknown resolver %q", i, name))
+			errs = append(errs, fmt.Errorf("mtenant: resolvers[%d]: unknown resolver %q", i, name))
 		}
 	}
 	return errors.Join(errs...)
@@ -68,11 +66,11 @@ func FromConfig(c Config) ([]Resolver, error) {
 	for _, name := range c.Resolvers {
 		switch name {
 		case resolverHeader:
-			rs = append(rs, Header(cmp.Or(c.Header, defaultHeader)))
+			rs = append(rs, Header(cmp.Or(c.Header, Key)))
 		case resolverSubdomain:
 			rs = append(rs, Subdomain(c.BaseDomain))
 		case resolverQuery:
-			rs = append(rs, Query(cmp.Or(c.Query, defaultQuery)))
+			rs = append(rs, Query(cmp.Or(c.QueryParam, Key)))
 		case resolverPath:
 			rs = append(rs, PathSegment(c.PathSegment))
 		}

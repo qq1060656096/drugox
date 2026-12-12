@@ -1,4 +1,4 @@
-package tenant
+package mtenant
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 
 var (
 	// ErrNotFound 表示 Required 为 true 时所有识别方式都没有识别出租户。
-	ErrNotFound = errors.New("tenant: not found")
+	ErrNotFound = errors.New("mtenant: not found")
 	// ErrInvalidID 表示识别出的租户 ID 没有通过 ValidID 校验。
-	ErrInvalidID = errors.New("tenant: invalid id")
+	ErrInvalidID = errors.New("mtenant: invalid id")
 )
 
 // options 是 Middleware 的选项。
@@ -38,7 +38,7 @@ func OnError(fn func(w http.ResponseWriter, r *http.Request, err error)) Option 
 }
 
 // OnResolved 设置识别出租户后的回调：租户 ID 放进 ctx 后调用，返回的 ctx 交给后续 handler，
-// 常用来把 tenant_id 加进日志字段。
+// 常用来把租户 ID 加进日志字段，字段名用 Key。
 func OnResolved(fn func(ctx context.Context, id string) context.Context) Option {
 	return func(o *options) { o.onResolved = fn }
 }
@@ -52,7 +52,7 @@ func OnResolved(fn func(ctx context.Context, id string) context.Context) Option 
 // resolvers 里有 nil 时 panic。
 func Middleware(resolvers []Resolver, opts ...Option) func(http.Handler) http.Handler {
 	if slices.Contains(resolvers, nil) {
-		panic("tenant: nil resolver")
+		panic("mtenant: nil resolver")
 	}
 	resolvers = slices.Clone(resolvers)
 	var o options

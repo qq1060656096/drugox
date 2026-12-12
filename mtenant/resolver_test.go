@@ -1,4 +1,4 @@
-package tenant
+package mtenant
 
 import (
 	"context"
@@ -133,6 +133,6 @@ func TestResolvers(t *testing.T) {
 }
 
 func TestResolverNilFuncPanics(t *testing.T) {
-	assert.PanicsWithValue(t, "tenant: nil host lookup", func() { Host(nil) })
-	assert.PanicsWithValue(t, "tenant: nil credential func", func() { Credential(nil) })
+	assert.PanicsWithValue(t, "mtenant: nil host lookup", func() { Host(nil) })
+	assert.PanicsWithValue(t, "mtenant: nil credential func", func() { Credential(nil) })
 }

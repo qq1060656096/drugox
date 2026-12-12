@@ -1,4 +1,4 @@
-package tenant
+package mtenant
 
 import (
 	"context"
@@ -163,10 +163,10 @@ func TestMiddlewareDefaultOnError(t *testing.T) {
 		opts      []Option
 		wantBody  string
 	}{
-		{name: "not found", opts: []Option{Required(true)}, wantBody: "tenant: not found\n"},
-		{name: "invalid id", resolvers: []Resolver{static("a b", true)}, wantBody: "tenant: invalid id\n"},
+		{name: "not found", opts: []Option{Required(true)}, wantBody: "mtenant: not found\n"},
+		{name: "invalid id", resolvers: []Resolver{static("a b", true)}, wantBody: "mtenant: invalid id\n"},
 		{name: "resolver error", resolvers: []Resolver{fail(errors.New("lookup failed"))}, wantBody: "lookup failed\n"},
-		{name: "nil OnError uses default", opts: []Option{Required(true), OnError(nil)}, wantBody: "tenant: not found\n"},
+		{name: "nil OnError uses default", opts: []Option{Required(true), OnError(nil)}, wantBody: "mtenant: not found\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,7 +223,7 @@ func TestMiddlewareOnResolved(t *testing.T) {
 }
 
 func TestMiddlewareNilResolverPanics(t *testing.T) {
-	assert.PanicsWithValue(t, "tenant: nil resolver", func() {
+	assert.PanicsWithValue(t, "mtenant: nil resolver", func() {
 		Middleware([]Resolver{Header("X-Tenant-ID"), nil})
 	})
 }

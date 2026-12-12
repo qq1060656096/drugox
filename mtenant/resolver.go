@@ -1,4 +1,4 @@
-package tenant
+package mtenant
 
 import (
 	"net"
@@ -82,7 +82,7 @@ func PathSegment(index int) Resolver {
 // 传给 lookup 的主机名已去掉端口和末尾的点，并转成小写。lookup 为 nil 时 panic。
 func Host(lookup func(host string) (string, bool)) Resolver {
 	if lookup == nil {
-		panic("tenant: nil host lookup")
+		panic("mtenant: nil host lookup")
 	}
 	return ResolverFunc(func(r *http.Request) (string, bool, error) {
 		id, ok := lookup(hostname(r))
@@ -94,7 +94,7 @@ func Host(lookup func(host string) (string, bool)) Resolver {
 // 所以租户中间件要放在鉴权中间件之后。fn 为 nil 时 panic。
 func Credential(fn func(r *http.Request) (string, bool)) Resolver {
 	if fn == nil {
-		panic("tenant: nil credential func")
+		panic("mtenant: nil credential func")
 	}
 	return ResolverFunc(func(r *http.Request) (string, bool, error) {
 		id, ok := fn(r)

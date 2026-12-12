@@ -1,4 +1,4 @@
-// Package tenant 提供租户 ID 识别中间件：按顺序尝试多种识别方式（登录凭证、自定义域名、
+// Package mtenant 提供租户 ID 识别中间件：按顺序尝试多种识别方式（登录凭证、自定义域名、
 // 子域名、URL、请求头），把第一个识别出的租户 ID 放进请求的 ctx。
 //
 // 本包只负责提取租户 ID，不做租户到数据库的映射，不查数据库，也不缓存租户信息。
@@ -16,10 +16,13 @@
 //
 //	Header(name)         请求头，如 X-Tenant-ID: acme
 //	Subdomain(base)      子域名，base 为 example.com 时 acme.example.com → acme
-//	Query(name)          查询参数，如 ?tenant=acme
+//	Query(name)          查询参数，如 ?x-tenant-id=acme
 //	PathSegment(index)   路径第 index 段（从 1 开始），index 为 1 时 /acme/orders → acme
 //	Host(lookup)         自定义域名，由业务查表，如 shop.acme.com → acme
 //	Credential(fn)       登录凭证，由业务从鉴权中间件放进 ctx 的身份里取
+//
+// 租户 ID 在各处用同一个名字 Key（x-tenant-id）：header 和 query 默认的请求头名和查询参数名、
+// app 加进日志的字段名、mqueue 随消息发送的 header 名。请求头不区分大小写，X-Tenant-ID 也能识别。
 //
 // 识别出的 ID 必须通过 ValidID 校验：长度 1~64，只包含字母、数字、_ 和 -。
 // 自定义识别方式实现 Resolver 接口，或者用 ResolverFunc 包装一个函数。
@@ -31,20 +34,20 @@
 //	tenant:
 //	  resolvers: [header, subdomain]   # 按顺序尝试；可选 header / subdomain / query / path
 //	  required: false                  # true 时识别不出租户返回错误
-//	  header: X-Tenant-ID              # header 用，默认 X-Tenant-ID
+//	  header: x-tenant-id              # header 用，默认 x-tenant-id
 //	  base_domain: example.com         # subdomain 用，必填：acme.example.com → acme
-//	  query: tenant                    # query 用，默认 tenant：?tenant=acme
+//	  query_param: x-tenant-id         # query 用，默认 x-tenant-id：?x-tenant-id=acme
 //	  path_segment: 1                  # path 用，必填：/acme/orders 的第 1 段 → acme
 //
-//	var cfg tenant.Config
+//	var cfg mtenant.Config
 //	if err := src.Decode("tenant", &cfg); err != nil {
 //		return err
 //	}
-//	resolvers, err := tenant.FromConfig(cfg)
+//	resolvers, err := mtenant.FromConfig(cfg)
 //	if err != nil {
 //		return err
 //	}
-//	r.Use(tenant.Middleware(resolvers, tenant.Required(cfg.Required)))
+//	r.Use(mtenant.Middleware(resolvers, mtenant.Required(cfg.Required)))
 //
 // # 在代码里组合
 //
@@ -52,32 +55,32 @@
 // 下面的例子凭证优先，其次子域名，最后请求头；Credential 依赖鉴权结果，
 // 所以租户中间件要放在鉴权中间件之后：
 //
-//	resolvers := []tenant.Resolver{
-//		tenant.Credential(func(r *http.Request) (string, bool) {
+//	resolvers := []mtenant.Resolver{
+//		mtenant.Credential(func(r *http.Request) (string, bool) {
 //			u, ok := auth.UserFromContext(r.Context())
 //			if !ok {
 //				return "", false
 //			}
 //			return u.TenantID, true
 //		}),
-//		tenant.Subdomain("example.com"),
-//		tenant.Header("X-Tenant-ID"),
+//		mtenant.Subdomain("example.com"),
+//		mtenant.Header(mtenant.Key),
 //	}
 //	r.Use(authMiddleware)
-//	r.Use(tenant.Middleware(resolvers,
-//		tenant.Required(true),
-//		tenant.OnResolved(func(ctx context.Context, id string) context.Context {
-//			return log.WithAttrs(ctx, slog.String("tenant_id", id))
+//	r.Use(mtenant.Middleware(resolvers,
+//		mtenant.Required(true),
+//		mtenant.OnResolved(func(ctx context.Context, id string) context.Context {
+//			return log.WithAttrs(ctx, slog.String(mtenant.Key, id))
 //		}),
 //	))
 //
 // 业务代码里用 IDFromContext 取租户 ID：
 //
-//	id, ok := tenant.IDFromContext(r.Context())
+//	id, ok := mtenant.IDFromContext(r.Context())
 //
 // # 出错处理
 //
 // 某个识别方式返回错误、识别出的 ID 不合法（ErrInvalidID）、或 Required 为 true 但没有识别出租户
 // （ErrNotFound）时，中间件调用 OnError 设置的函数并停止处理请求。默认写 400 纯文本，
 // 内容是错误文本；需要统一的错误格式时用 OnError 自定义。
-package tenant
+package mtenant
