@@ -1,4 +1,4 @@
-package cache
+package mcache
 
 import (
 	"context"
@@ -55,10 +55,10 @@ func Register(name string, f Factory) {
 	driversMu.Lock()
 	defer driversMu.Unlock()
 	if f == nil {
-		panic("cache: Register factory is nil")
+		panic("mcache: Register factory is nil")
 	}
 	if _, dup := drivers[name]; dup {
-		panic("cache: Register called twice for driver " + name)
+		panic("mcache: Register called twice for driver " + name)
 	}
 	drivers[name] = f
 }

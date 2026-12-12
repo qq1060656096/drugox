@@ -1,4 +1,4 @@
-package cache
+package mcache
 
 import (
 	"context"
@@ -19,7 +19,7 @@ func GetJSON[T any](ctx context.Context, c Cache, key string) (T, error) {
 	}
 	var v T
 	if err := json.Unmarshal(b, &v); err != nil {
-		return zero, fmt.Errorf("cache: decode %q: %w", key, err)
+		return zero, fmt.Errorf("mcache: decode %q: %w", key, err)
 	}
 	return v, nil
 }
@@ -28,7 +28,7 @@ func GetJSON[T any](ctx context.Context, c Cache, key string) (T, error) {
 func SetJSON(ctx context.Context, c Cache, key string, v any, ttl time.Duration) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("cache: encode %q: %w", key, err)
+		return fmt.Errorf("mcache: encode %q: %w", key, err)
 	}
 	return c.Set(ctx, key, b, ttl)
 }
@@ -64,7 +64,7 @@ func SetMultiJSON[T any](ctx context.Context, c Cache, items map[string]JSONItem
 	for k, it := range items {
 		b, err := json.Marshal(it.Value)
 		if err != nil {
-			return fmt.Errorf("cache: encode %q: %w", k, err)
+			return fmt.Errorf("mcache: encode %q: %w", k, err)
 		}
 		raw[k] = Item{Value: b, TTL: it.TTL}
 	}
@@ -78,7 +78,7 @@ func SetMultiTTLJSON[T any](ctx context.Context, c Cache, items map[string]T, tt
 	for k, v := range items {
 		b, err := json.Marshal(v)
 		if err != nil {
-			return fmt.Errorf("cache: encode %q: %w", k, err)
+			return fmt.Errorf("mcache: encode %q: %w", k, err)
 		}
 		raw[k] = b
 	}
@@ -126,7 +126,7 @@ func Remember[T any](ctx context.Context, c Cache, key string, ttl time.Duration
 		}
 		b, err := json.Marshal(v)
 		if err != nil {
-			return nil, fmt.Errorf("cache: encode %q: %w", key, err)
+			return nil, fmt.Errorf("mcache: encode %q: %w", key, err)
 		}
 		return b, c.Set(ctx, key, b, ttl)
 	}
@@ -140,7 +140,7 @@ func Remember[T any](ctx context.Context, c Cache, key string, ttl time.Duration
 	}
 	var v T
 	if derr := json.Unmarshal(b, &v); derr != nil {
-		return zero, errors.Join(fmt.Errorf("cache: decode %q: %w", key, derr), err)
+		return zero, errors.Join(fmt.Errorf("mcache: decode %q: %w", key, derr), err)
 	}
 	return v, err
 }

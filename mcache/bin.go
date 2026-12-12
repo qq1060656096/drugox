@@ -1,4 +1,4 @@
-package cache
+package mcache
 
 import (
 	"context"
@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/qq1060656096/drugox/tenant"
+	"github.com/qq1060656096/drugox/mtenant"
 )
 
 var (
 	// ErrMiss 表示 key 不存在或已过期。
-	ErrMiss = errors.New("cache: miss")
+	ErrMiss = errors.New("mcache: miss")
 	// ErrNoTenant 表示按租户隔离的 bin 在 ctx 里取不到租户 ID。
-	ErrNoTenant = errors.New("cache: tenant id not in context")
+	ErrNoTenant = errors.New("mcache: tenant id not in context")
 )
 
 // bin 的隔离范围，写在配置的 scope 里。
@@ -78,17 +78,17 @@ func newBin(prefix, name string, bc BinConfig, s Store) *bin {
 // keyPrefix 返回 ctx 下这个 bin 的 key 前缀：global 是 <prefix>:<bin>:，
 // tenant 是 <prefix>:<bin>:t:<租户ID>:。
 //
-// 租户 ID 必须通过 tenant.ValidID 校验（不含 :），否则租户 a 的 DeleteAll 可能删到租户 a:b 的 key。
+// 租户 ID 必须通过 mtenant.ValidID 校验（不含 :），否则租户 a 的 DeleteAll 可能删到租户 a:b 的 key。
 func (b *bin) keyPrefix(ctx context.Context) (string, error) {
 	if !b.tenant {
 		return b.prefix, nil
 	}
-	id, ok := tenant.IDFromContext(ctx)
+	id, ok := mtenant.IDFromContext(ctx)
 	if !ok {
 		return "", ErrNoTenant
 	}
-	if !tenant.ValidID(id) {
-		return "", fmt.Errorf("cache: invalid tenant id %q", id)
+	if !mtenant.ValidID(id) {
+		return "", fmt.Errorf("mcache: invalid tenant id %q", id)
 	}
 	return b.prefix + "t:" + id + ":", nil
 }

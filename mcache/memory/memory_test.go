@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/cache"
-	"github.com/qq1060656096/drugox/cache/memory"
+	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mcache/memory"
 )
 
 // keys 返回 s 里 candidates 中还存在的 key，按 candidates 的顺序。会刷新这些 key 的最近使用时间。
-func keys(t *testing.T, s cache.Store, candidates ...string) []string {
+func keys(t *testing.T, s mcache.Store, candidates ...string) []string {
 	t.Helper()
 	var got []string
 	for _, k := range candidates {
@@ -25,7 +25,7 @@ func keys(t *testing.T, s cache.Store, candidates ...string) []string {
 			got = append(got, k)
 			continue
 		}
-		require.ErrorIs(t, err, cache.ErrMiss)
+		require.ErrorIs(t, err, mcache.ErrMiss)
 	}
 	return got
 }
@@ -35,7 +35,7 @@ func TestStoreGetSet(t *testing.T) {
 	s := memory.New(0)
 
 	_, err := s.Get(ctx, "k")
-	require.ErrorIs(t, err, cache.ErrMiss)
+	require.ErrorIs(t, err, mcache.ErrMiss)
 
 	in := []byte("v1")
 	require.NoError(t, s.Set(ctx, "k", in, 0))
@@ -177,7 +177,7 @@ func TestStoreConcurrent(t *testing.T) {
 				k := fmt.Sprintf("k%d", (g*200+i)%100)
 				_ = s.Set(ctx, k, []byte(k), time.Minute)
 				_, _ = s.Get(ctx, k)
-				_ = s.SetMulti(ctx, map[string]cache.Item{k: {Value: []byte(k)}, k + "m": {Value: []byte(k), TTL: time.Minute}})
+				_ = s.SetMulti(ctx, map[string]mcache.Item{k: {Value: []byte(k)}, k + "m": {Value: []byte(k), TTL: time.Minute}})
 				_, _ = s.GetMulti(ctx, k, k+"m", "missing")
 				if i%50 == 0 {
 					_ = s.Delete(ctx, k)
@@ -198,7 +198,7 @@ func TestStoreMulti(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got, "no error when nothing is found")
 
-	in := map[string]cache.Item{"a": {Value: []byte("1")}, "b": {Value: []byte("2")}}
+	in := map[string]mcache.Item{"a": {Value: []byte("1")}, "b": {Value: []byte("2")}}
 	require.NoError(t, s.SetMulti(ctx, in))
 	in["a"].Value[0] = 'x' // 修改传入的切片不影响缓存
 	require.NoError(t, s.SetMulti(ctx, nil), "does nothing when there are no items")
@@ -221,7 +221,7 @@ func TestStoreMultiExpire(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		s := memory.New(0)
-		require.NoError(t, s.SetMulti(ctx, map[string]cache.Item{
+		require.NoError(t, s.SetMulti(ctx, map[string]mcache.Item{
 			"short":    {Value: []byte("v"), TTL: 10 * time.Second},
 			"long":     {Value: []byte("v"), TTL: time.Minute},
 			"zero":     {Value: []byte("v"), TTL: 0},
@@ -254,14 +254,14 @@ func TestStoreMultiLRU(t *testing.T) {
 	require.NoError(t, s.Set(ctx, "b", []byte("b"), 0))
 	_, err := s.GetMulti(ctx, "a")
 	require.NoError(t, err)
-	require.NoError(t, s.SetMulti(ctx, map[string]cache.Item{"c": {Value: []byte("c")}}))
+	require.NoError(t, s.SetMulti(ctx, map[string]mcache.Item{"c": {Value: []byte("c")}}))
 	assert.Equal(t, []string{"a", "c"}, keys(t, s, "a", "b", "c"), "a, read by GetMulti, should stay")
 
-	require.NoError(t, s.SetMulti(ctx, map[string]cache.Item{"d": {}, "e": {}, "f": {}}))
+	require.NoError(t, s.SetMulti(ctx, map[string]mcache.Item{"d": {}, "e": {}, "f": {}}))
 	assert.Equal(t, 2, s.Len(), "when a batch exceeds the limit only that many entries remain")
 }
 
-// TestDriver 验证通过 cache.New 使用 memory 驱动：参数解码和校验。
+// TestDriver 验证通过 mcache.New 使用 memory 驱动：参数解码和校验。
 func TestDriver(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -272,14 +272,14 @@ func TestDriver(t *testing.T) {
 		{name: "no options", wantMax: 0},
 		{name: "max_entries", options: map[string]any{"max_entries": 2}, wantMax: 2},
 		{name: "max_entries as a string", options: map[string]any{"max_entries": "2"}, wantMax: 2},
-		{name: "negative max_entries", options: map[string]any{"max_entries": -1}, wantMax: -1, wantErr: "cache: open bin local: max_entries must not be negative"},
-		{name: "unknown option", options: map[string]any{"size": 2}, wantMax: -1, wantErr: "cache: open bin local: decode options: "},
+		{name: "negative max_entries", options: map[string]any{"max_entries": -1}, wantMax: -1, wantErr: "mcache: open bin local: max_entries must not be negative"},
+		{name: "unknown option", options: map[string]any{"size": 2}, wantMax: -1, wantErr: "mcache: open bin local: decode options: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, err := cache.New(cache.Config{Bins: map[string]cache.BinConfig{
+			m, err := mcache.New(mcache.Config{Bins: map[string]mcache.BinConfig{
 				"local": {Driver: memory.Name, Options: tt.options},
-			}}, cache.Env{})
+			}}, mcache.Env{})
 			if tt.wantMax < 0 {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

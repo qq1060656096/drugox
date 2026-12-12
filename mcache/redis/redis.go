@@ -1,16 +1,16 @@
-// Package redis 是 cache 包的 Redis 驱动，在 init() 里以 redis 为名注册。
+// Package redis 是 mcache 包的 Redis 驱动，在 init() 里以 redis 为名注册。
 //
 // 应用空导入本包后，bin 配置里就可以写 driver: redis：
 //
-//	import _ "github.com/qq1060656096/drugox/cache/redis"
+//	import _ "github.com/qq1060656096/drugox/mcache/redis"
 //
 //	cache:
 //	  bins:
 //	    default:
 //	      driver: redis
-//	      connection: default   # 必填：用 redis 配置里的哪个客户端，通过 cache.Env.Redis 取得
+//	      connection: default   # 必填：用 redis 配置里的哪个客户端，通过 mcache.Env.Redis 取得
 //
-// 客户端由应用创建和管理，通过 cache.Env.Redis 按名字传入，多个 bin 可以共用一个客户端；关闭 Store 不会关闭客户端。
+// 客户端由应用创建和管理，通过 mcache.Env.Redis 按名字传入，多个 bin 可以共用一个客户端；关闭 Store 不会关闭客户端。
 //
 // GetMulti、SetMulti 和删除一样用 pipeline 逐个 key 发送 GET、SET、UNLINK：一批只需要一次往返，
 // 集群模式下也不会因为 key 分布在不同 slot 而报 CROSSSLOT（MGET、MSET、多 key 的 UNLINK
@@ -30,7 +30,7 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/qq1060656096/drugox/cache"
+	"github.com/qq1060656096/drugox/mcache"
 )
 
 // Name 是本驱动注册的名字。
@@ -40,7 +40,7 @@ const Name = "redis"
 const scanCount = 1000
 
 func init() {
-	cache.Register(Name, factory)
+	mcache.Register(Name, factory)
 }
 
 // options 是 redis 驱动的参数。
@@ -50,9 +50,9 @@ type options struct {
 }
 
 // factory 按 bin 的驱动参数，通过 env.Redis 取得客户端并创建 Store。
-func factory(opts map[string]any, env cache.Env) (cache.Store, error) {
+func factory(opts map[string]any, env mcache.Env) (mcache.Store, error) {
 	var o options
-	if err := cache.DecodeOptions(opts, &o); err != nil {
+	if err := mcache.DecodeOptions(opts, &o); err != nil {
 		return nil, err
 	}
 	if o.Connection == "" {
@@ -68,23 +68,23 @@ func factory(opts map[string]any, env cache.Env) (cache.Store, error) {
 	return New(c), nil
 }
 
-// Store 是基于 Redis 的缓存存储，实现 cache.Store，可以并发使用。
+// Store 是基于 Redis 的缓存存储，实现 mcache.Store，可以并发使用。
 type Store struct {
 	client goredis.UniversalClient
 }
 
-var _ cache.Store = (*Store)(nil)
+var _ mcache.Store = (*Store)(nil)
 
 // New 用 client 创建 Store。client 由调用方管理，Store.Close 不会关闭它。
 func New(client goredis.UniversalClient) *Store {
 	return &Store{client: client}
 }
 
-// Get 返回 key 的值，不存在或已过期时返回 cache.ErrMiss。
+// Get 返回 key 的值，不存在或已过期时返回 mcache.ErrMiss。
 func (s *Store) Get(ctx context.Context, key string) ([]byte, error) {
 	b, err := s.client.Get(ctx, key).Bytes()
 	if errors.Is(err, goredis.Nil) {
-		return nil, cache.ErrMiss
+		return nil, mcache.ErrMiss
 	}
 	return b, err
 }
@@ -128,7 +128,7 @@ func (s *Store) Set(ctx context.Context, key string, value []byte, ttl time.Dura
 }
 
 // SetMulti 用一个 pipeline 写入 items，每项的 TTL 小于等于 0 表示不过期。
-func (s *Store) SetMulti(ctx context.Context, items map[string]cache.Item) error {
+func (s *Store) SetMulti(ctx context.Context, items map[string]mcache.Item) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -150,7 +150,7 @@ func (s *Store) Delete(ctx context.Context, keys ...string) error {
 // prefix 为空时返回错误，避免误删整个库。
 func (s *Store) DeletePrefix(ctx context.Context, prefix string) error {
 	if prefix == "" {
-		return errors.New("cache/redis: empty prefix")
+		return errors.New("mcache/redis: empty prefix")
 	}
 	match := globEscaper.Replace(prefix) + "*"
 	if cc, ok := s.client.(*goredis.ClusterClient); ok {

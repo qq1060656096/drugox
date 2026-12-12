@@ -1,4 +1,4 @@
-package cache_test
+package mcache_test
 
 import (
 	"context"
@@ -9,16 +9,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/cache"
-	"github.com/qq1060656096/drugox/cache/memory"
-	"github.com/qq1060656096/drugox/tenant"
+	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mcache/memory"
+	"github.com/qq1060656096/drugox/mtenant"
 )
 
 // ctxWithTenant 返回带租户 ID 的 ctx，id 为空时不带。
 func ctxWithTenant(id string) context.Context {
 	ctx := context.Background()
 	if id != "" {
-		ctx = tenant.WithID(ctx, id)
+		ctx = mtenant.WithID(ctx, id)
 	}
 	return ctx
 }
@@ -33,7 +33,7 @@ func assertKeys(t *testing.T, s *memory.Store, present, absent []string) {
 	}
 	for _, k := range absent {
 		_, err := s.Get(ctx, k)
-		assert.ErrorIs(t, err, cache.ErrMiss, "should not have %s", k)
+		assert.ErrorIs(t, err, mcache.ErrMiss, "should not have %s", k)
 	}
 }
 
@@ -47,15 +47,15 @@ func TestBinKey(t *testing.T) {
 		want   string // Store 里的完整 key
 	}{
 		{name: "global by default", prefix: "myshop", want: "myshop:pages:k"},
-		{name: "global explicit", prefix: "myshop", scope: cache.ScopeGlobal, want: "myshop:pages:k"},
+		{name: "global explicit", prefix: "myshop", scope: mcache.ScopeGlobal, want: "myshop:pages:k"},
 		{name: "global ignores tenant ID", prefix: "myshop", tenant: "t1", want: "myshop:pages:k"},
-		{name: "tenant", prefix: "myshop", scope: cache.ScopeTenant, tenant: "t1", want: "myshop:pages:t:t1:k"},
+		{name: "tenant", prefix: "myshop", scope: mcache.ScopeTenant, tenant: "t1", want: "myshop:pages:t:t1:k"},
 		{name: "empty prefix", want: "pages:k"},
-		{name: "tenant with empty prefix", scope: cache.ScopeTenant, tenant: "Shop_2-b", want: "pages:t:Shop_2-b:k"},
+		{name: "tenant with empty prefix", scope: mcache.ScopeTenant, tenant: "Shop_2-b", want: "pages:t:Shop_2-b:k"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newManager(t, cache.Config{Prefix: tt.prefix, Bins: map[string]cache.BinConfig{"pages": sharedBin(t, tt.scope)}})
+			m := newManager(t, mcache.Config{Prefix: tt.prefix, Bins: map[string]mcache.BinConfig{"pages": sharedBin(t, tt.scope)}})
 			c := m.MustBin("pages")
 			ctx := ctxWithTenant(tt.tenant)
 
@@ -77,26 +77,26 @@ func TestBinKey(t *testing.T) {
 func TestBinTenantRequired(t *testing.T) {
 	ops := []struct {
 		name string
-		do   func(ctx context.Context, c cache.Cache) error
+		do   func(ctx context.Context, c mcache.Cache) error
 	}{
-		{name: "Get", do: func(ctx context.Context, c cache.Cache) error { _, err := c.Get(ctx, "k"); return err }},
-		{name: "GetMulti", do: func(ctx context.Context, c cache.Cache) error { _, err := c.GetMulti(ctx, "k"); return err }},
-		{name: "GetMulti without keys", do: func(ctx context.Context, c cache.Cache) error { _, err := c.GetMulti(ctx); return err }},
-		{name: "Set", do: func(ctx context.Context, c cache.Cache) error { return c.Set(ctx, "k", []byte("v"), 0) }},
-		{name: "SetMulti", do: func(ctx context.Context, c cache.Cache) error {
-			return c.SetMulti(ctx, map[string]cache.Item{"k": {Value: []byte("v")}})
+		{name: "Get", do: func(ctx context.Context, c mcache.Cache) error { _, err := c.Get(ctx, "k"); return err }},
+		{name: "GetMulti", do: func(ctx context.Context, c mcache.Cache) error { _, err := c.GetMulti(ctx, "k"); return err }},
+		{name: "GetMulti without keys", do: func(ctx context.Context, c mcache.Cache) error { _, err := c.GetMulti(ctx); return err }},
+		{name: "Set", do: func(ctx context.Context, c mcache.Cache) error { return c.Set(ctx, "k", []byte("v"), 0) }},
+		{name: "SetMulti", do: func(ctx context.Context, c mcache.Cache) error {
+			return c.SetMulti(ctx, map[string]mcache.Item{"k": {Value: []byte("v")}})
 		}},
-		{name: "SetMulti without keys", do: func(ctx context.Context, c cache.Cache) error { return c.SetMulti(ctx, nil) }},
-		{name: "SetMultiTTL", do: func(ctx context.Context, c cache.Cache) error {
+		{name: "SetMulti without keys", do: func(ctx context.Context, c mcache.Cache) error { return c.SetMulti(ctx, nil) }},
+		{name: "SetMultiTTL", do: func(ctx context.Context, c mcache.Cache) error {
 			return c.SetMultiTTL(ctx, map[string][]byte{"k": []byte("v")}, 0)
 		}},
-		{name: "Remember", do: func(ctx context.Context, c cache.Cache) error {
-			_, err := cache.Remember(ctx, c, "k", 0, func(context.Context) (int, error) { return 1, nil })
+		{name: "Remember", do: func(ctx context.Context, c mcache.Cache) error {
+			_, err := mcache.Remember(ctx, c, "k", 0, func(context.Context) (int, error) { return 1, nil })
 			return err
 		}},
-		{name: "Delete", do: func(ctx context.Context, c cache.Cache) error { return c.Delete(ctx, "k") }},
-		{name: "Delete without keys", do: func(ctx context.Context, c cache.Cache) error { return c.Delete(ctx) }},
-		{name: "DeleteAll", do: func(ctx context.Context, c cache.Cache) error { return c.DeleteAll(ctx) }},
+		{name: "Delete", do: func(ctx context.Context, c mcache.Cache) error { return c.Delete(ctx, "k") }},
+		{name: "Delete without keys", do: func(ctx context.Context, c mcache.Cache) error { return c.Delete(ctx) }},
+		{name: "DeleteAll", do: func(ctx context.Context, c mcache.Cache) error { return c.DeleteAll(ctx) }},
 	}
 	tenants := []struct {
 		name    string
@@ -104,14 +104,14 @@ func TestBinTenantRequired(t *testing.T) {
 		wantIs  error
 		wantErr string
 	}{
-		{name: "no tenant ID", ctx: context.Background(), wantIs: cache.ErrNoTenant, wantErr: "cache: tenant id not in context"},
-		{name: "empty tenant ID", ctx: tenant.WithID(context.Background(), ""), wantIs: cache.ErrNoTenant, wantErr: "cache: tenant id not in context"},
-		{name: "tenant ID contains a colon", ctx: tenant.WithID(context.Background(), "a:b"), wantErr: `cache: invalid tenant id "a:b"`},
+		{name: "no tenant ID", ctx: context.Background(), wantIs: mcache.ErrNoTenant, wantErr: "mcache: tenant id not in context"},
+		{name: "empty tenant ID", ctx: mtenant.WithID(context.Background(), ""), wantIs: mcache.ErrNoTenant, wantErr: "mcache: tenant id not in context"},
+		{name: "tenant ID contains a colon", ctx: mtenant.WithID(context.Background(), "a:b"), wantErr: `mcache: invalid tenant id "a:b"`},
 	}
 	for _, tn := range tenants {
 		for _, op := range ops {
 			t.Run(tn.name+"/"+op.name, func(t *testing.T) {
-				m := newManager(t, cache.Config{Prefix: "p", Bins: map[string]cache.BinConfig{"b": sharedBin(t, cache.ScopeTenant)}})
+				m := newManager(t, mcache.Config{Prefix: "p", Bins: map[string]mcache.BinConfig{"b": sharedBin(t, mcache.ScopeTenant)}})
 				err := op.do(tn.ctx, m.MustBin("b"))
 				require.EqualError(t, err, tn.wantErr)
 				if tn.wantIs != nil {
@@ -125,13 +125,13 @@ func TestBinTenantRequired(t *testing.T) {
 
 // TestBinTenantIsolation 验证不同租户的同名 key 互不可见。
 func TestBinTenantIsolation(t *testing.T) {
-	m := newManager(t, cache.Config{Prefix: "p", Bins: map[string]cache.BinConfig{"b": sharedBin(t, cache.ScopeTenant)}})
+	m := newManager(t, mcache.Config{Prefix: "p", Bins: map[string]mcache.BinConfig{"b": sharedBin(t, mcache.ScopeTenant)}})
 	c := m.MustBin("b")
 	t1, t2 := ctxWithTenant("t1"), ctxWithTenant("t2")
 
 	require.NoError(t, c.Set(t1, "k", []byte("v1"), 0))
 	_, err := c.Get(t2, "k")
-	require.ErrorIs(t, err, cache.ErrMiss, "t2 should not see t1's data")
+	require.ErrorIs(t, err, mcache.ErrMiss, "t2 should not see t1's data")
 
 	require.NoError(t, c.Set(t2, "k", []byte("v2"), 0))
 	for ctx, want := range map[context.Context]string{t1: "v1", t2: "v2"} {
@@ -158,7 +158,7 @@ func TestBinTTL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				m := newManager(t, cache.Config{Bins: map[string]cache.BinConfig{"b": {Driver: memory.Name, TTL: tt.binTTL}}})
+				m := newManager(t, mcache.Config{Bins: map[string]mcache.BinConfig{"b": {Driver: memory.Name, TTL: tt.binTTL}}})
 				c := m.MustBin("b")
 				ctx := context.Background()
 				require.NoError(t, c.Set(ctx, "k", []byte("v"), tt.ttl))
@@ -174,7 +174,7 @@ func TestBinTTL(t *testing.T) {
 				require.NoError(t, err, "not expired yet")
 				time.Sleep(time.Nanosecond)
 				_, err = c.Get(ctx, "k")
-				assert.ErrorIs(t, err, cache.ErrMiss, "should have expired")
+				assert.ErrorIs(t, err, mcache.ErrMiss, "should have expired")
 			})
 		})
 	}
@@ -182,9 +182,9 @@ func TestBinTTL(t *testing.T) {
 
 // TestBinMulti 验证批量读写：Store 里是完整 key，结果里是不带前缀的 key，不同租户互不可见。
 func TestBinMulti(t *testing.T) {
-	m := newManager(t, cache.Config{Prefix: "p", Bins: map[string]cache.BinConfig{
-		"g": sharedBin(t, cache.ScopeGlobal),
-		"t": sharedBin(t, cache.ScopeTenant),
+	m := newManager(t, mcache.Config{Prefix: "p", Bins: map[string]mcache.BinConfig{
+		"g": sharedBin(t, mcache.ScopeGlobal),
+		"t": sharedBin(t, mcache.ScopeTenant),
 	}})
 	g, tb := m.MustBin("g"), m.MustBin("t")
 	ctx, t1, t2 := context.Background(), ctxWithTenant("t1"), ctxWithTenant("t2")
@@ -197,11 +197,14 @@ func TestBinMulti(t *testing.T) {
 	got, err = g.GetMulti(ctx)
 	require.NoError(t, err)
 	assert.NotNil(t, got, "returns an empty map when there are no keys")
+	require.NoError(t, g.SetMulti(ctx, nil))
+	require.NoError(t, tb.SetMultiTTL(t1, map[string][]byte{}, 0))
+	assert.Zero(t, s.Len(), "writing no items should not touch the store")
 
-	require.NoError(t, g.SetMulti(ctx, map[string]cache.Item{"a": {Value: []byte("1")}, "b": {Value: []byte("2")}}))
+	require.NoError(t, g.SetMulti(ctx, map[string]mcache.Item{"a": {Value: []byte("1")}, "b": {Value: []byte("2")}}))
 	require.NoError(t, g.SetMultiTTL(ctx, map[string][]byte{"c": []byte("3")}, 0))
 	require.NoError(t, tb.SetMultiTTL(t1, map[string][]byte{"a": []byte("t1")}, 0))
-	require.NoError(t, tb.SetMulti(t2, map[string]cache.Item{"a": {Value: []byte("t2")}}))
+	require.NoError(t, tb.SetMulti(t2, map[string]mcache.Item{"a": {Value: []byte("t2")}}))
 	assertKeys(t, s, []string{"p:g:a", "p:g:b", "p:g:c", "p:t:t:t1:a", "p:t:t:t2:a"}, nil)
 	assert.Equal(t, 5, s.Len())
 
@@ -224,10 +227,10 @@ func TestBinMulti(t *testing.T) {
 // 0 用 bin 的默认值，小于 0 不过期。
 func TestBinMultiTTL(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := newManager(t, cache.Config{Bins: map[string]cache.BinConfig{"b": {Driver: memory.Name, TTL: time.Hour}}})
+		m := newManager(t, mcache.Config{Bins: map[string]mcache.BinConfig{"b": {Driver: memory.Name, TTL: time.Hour}}})
 		c := m.MustBin("b")
 		ctx := context.Background()
-		require.NoError(t, c.SetMulti(ctx, map[string]cache.Item{
+		require.NoError(t, c.SetMulti(ctx, map[string]mcache.Item{
 			"default": {Value: []byte("v")},
 			"ten":     {Value: []byte("v"), TTL: 10 * time.Second},
 			"forever": {Value: []byte("v"), TTL: -1},
@@ -259,9 +262,9 @@ func TestBinMultiTTL(t *testing.T) {
 }
 
 func TestBinDelete(t *testing.T) {
-	m := newManager(t, cache.Config{Prefix: "p", Bins: map[string]cache.BinConfig{
-		"g": sharedBin(t, cache.ScopeGlobal),
-		"t": sharedBin(t, cache.ScopeTenant),
+	m := newManager(t, mcache.Config{Prefix: "p", Bins: map[string]mcache.BinConfig{
+		"g": sharedBin(t, mcache.ScopeGlobal),
+		"t": sharedBin(t, mcache.ScopeTenant),
 	}})
 	g, tb := m.MustBin("g"), m.MustBin("t")
 	ctx, t1, t2 := context.Background(), ctxWithTenant("t1"), ctxWithTenant("t2")
@@ -284,10 +287,10 @@ func TestBinDelete(t *testing.T) {
 // TestBinDeleteAll 验证 DeleteAll 只删除本 bin 的 key，按租户隔离的 bin 只删除当前租户的 key。
 // 所有 bin 共用一个 Store，并且有名字是前缀关系的 bin（page 和 page_v2）。
 func TestBinDeleteAll(t *testing.T) {
-	m := newManager(t, cache.Config{Prefix: "p", Bins: map[string]cache.BinConfig{
-		"page":    sharedBin(t, cache.ScopeGlobal),
-		"page_v2": sharedBin(t, cache.ScopeGlobal),
-		"tn":      sharedBin(t, cache.ScopeTenant),
+	m := newManager(t, mcache.Config{Prefix: "p", Bins: map[string]mcache.BinConfig{
+		"page":    sharedBin(t, mcache.ScopeGlobal),
+		"page_v2": sharedBin(t, mcache.ScopeGlobal),
+		"tn":      sharedBin(t, mcache.ScopeTenant),
 	}})
 	page, pageV2, tn := m.MustBin("page"), m.MustBin("page_v2"), m.MustBin("tn")
 	ctx, t1, t2, t10 := context.Background(), ctxWithTenant("t1"), ctxWithTenant("t2"), ctxWithTenant("t10")
@@ -312,4 +315,14 @@ func TestBinDeleteAll(t *testing.T) {
 		[]string{"p:tn:t:t1:k1", "p:tn:t:t1:k2"},
 	)
 	assert.Equal(t, 6, s.Len())
+}
+
+// TestBinGetMultiStoreError 验证 Store 批量读取出错时 GetMulti 原样返回错误，不返回部分结果。
+func TestBinGetMultiStoreError(t *testing.T) {
+	m := newManager(t, mcache.Config{Bins: map[string]mcache.BinConfig{
+		"b": {Driver: spyDriver, Options: map[string]any{"fail_get": true}},
+	}})
+	got, err := m.MustBin("b").GetMulti(context.Background(), "a", "b")
+	require.ErrorIs(t, err, errGet)
+	assert.Nil(t, got)
 }

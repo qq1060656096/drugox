@@ -1,4 +1,4 @@
-package cache
+package mcache
 
 import (
 	"errors"
@@ -12,9 +12,9 @@ import (
 
 var (
 	// ErrBinNotFound 表示没有配置这个 bin。
-	ErrBinNotFound = errors.New("cache: bin not found")
+	ErrBinNotFound = errors.New("mcache: bin not found")
 	// ErrUnknownDriver 表示 bin 使用的驱动没有注册。
-	ErrUnknownDriver = errors.New("cache: unknown driver")
+	ErrUnknownDriver = errors.New("mcache: unknown driver")
 )
 
 // binNameRE 匹配合法的 bin 名。
@@ -95,7 +95,7 @@ func New(cfg Config, env Env) (*Manager, error) {
 		f, _ := lookupDriver(bc.Driver) // Validate 已经保证驱动已注册
 		s, err := f(bc.Options, env)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("cache: open bin %s: %w", name, err), m.closeAll())
+			return nil, errors.Join(fmt.Errorf("mcache: open bin %s: %w", name, err), m.closeAll())
 		}
 		m.bins[name] = newBin(cfg.Prefix, name, bc, s)
 		m.names = append(m.names, name)
@@ -134,7 +134,7 @@ func (m *Manager) closeAll() error {
 	var errs []error
 	for _, name := range slices.Backward(m.names) {
 		if err := m.bins[name].store.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("cache: close bin %s: %w", name, err))
+			errs = append(errs, fmt.Errorf("mcache: close bin %s: %w", name, err))
 		}
 	}
 	return errors.Join(errs...)

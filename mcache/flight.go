@@ -1,4 +1,4 @@
-package cache
+package mcache
 
 import (
 	"context"
@@ -52,7 +52,7 @@ func (g *group) do(ctx context.Context, key string, fn func() ([]byte, error)) (
 func (g *group) run(key string, c *call, fn func() ([]byte, error)) {
 	defer func() {
 		if r := recover(); r != nil {
-			c.val, c.err = nil, fmt.Errorf("cache: remember %q panicked: %v\n%s", key, r, debug.Stack())
+			c.val, c.err = nil, fmt.Errorf("mcache: remember %q panicked: %v\n%s", key, r, debug.Stack())
 		}
 		g.mu.Lock()
 		delete(g.calls, key)

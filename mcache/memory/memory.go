@@ -1,8 +1,8 @@
-// Package memory 是 cache 包的进程内驱动，在 init() 里以 memory 为名注册。
+// Package memory 是 mcache 包的进程内驱动，在 init() 里以 memory 为名注册。
 //
 // 应用空导入本包后，bin 配置里就可以写 driver: memory：
 //
-//	import _ "github.com/qq1060656096/drugox/cache/memory"
+//	import _ "github.com/qq1060656096/drugox/mcache/memory"
 //
 //	cache:
 //	  bins:
@@ -29,14 +29,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/qq1060656096/drugox/cache"
+	"github.com/qq1060656096/drugox/mcache"
 )
 
 // Name 是本驱动注册的名字。
 const Name = "memory"
 
 func init() {
-	cache.Register(Name, factory)
+	mcache.Register(Name, factory)
 }
 
 // options 是 memory 驱动的参数。
@@ -46,9 +46,9 @@ type options struct {
 }
 
 // factory 按 bin 的驱动参数创建 Store。
-func factory(opts map[string]any, _ cache.Env) (cache.Store, error) {
+func factory(opts map[string]any, _ mcache.Env) (mcache.Store, error) {
 	var o options
-	if err := cache.DecodeOptions(opts, &o); err != nil {
+	if err := mcache.DecodeOptions(opts, &o); err != nil {
 		return nil, err
 	}
 	if o.MaxEntries < 0 {
@@ -57,7 +57,7 @@ func factory(opts map[string]any, _ cache.Env) (cache.Store, error) {
 	return New(o.MaxEntries), nil
 }
 
-// Store 是进程内的缓存存储，实现 cache.Store，可以并发使用。
+// Store 是进程内的缓存存储，实现 mcache.Store，可以并发使用。
 type Store struct {
 	mu         sync.Mutex
 	maxEntries int
@@ -77,7 +77,7 @@ func (e *entry) expired(now time.Time) bool {
 	return !e.expireAt.IsZero() && !now.Before(e.expireAt)
 }
 
-var _ cache.Store = (*Store)(nil)
+var _ mcache.Store = (*Store)(nil)
 
 // New 创建 Store。maxEntries 大于 0 时最多保存这么多条，超过时淘汰最久没有读写的条目（LRU）；
 // 小于等于 0 表示不限。
@@ -89,13 +89,13 @@ func New(maxEntries int) *Store {
 	}
 }
 
-// Get 返回 key 的值的副本，不存在或已过期时返回 cache.ErrMiss，过期的条目同时删除。
+// Get 返回 key 的值的副本，不存在或已过期时返回 mcache.ErrMiss，过期的条目同时删除。
 func (s *Store) Get(_ context.Context, key string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.get(key, time.Now())
 	if !ok {
-		return nil, cache.ErrMiss
+		return nil, mcache.ErrMiss
 	}
 	return v, nil
 }
@@ -126,7 +126,7 @@ func (s *Store) Set(_ context.Context, key string, value []byte, ttl time.Durati
 
 // SetMulti 保存 items 里每个值的副本，每项的 TTL 小于等于 0 表示不过期。整批只加一次锁；
 // 超过 maxEntries 时淘汰最久没用的条目，items 比 maxEntries 还多时同一批里先写入的也会被淘汰。
-func (s *Store) SetMulti(_ context.Context, items map[string]cache.Item) error {
+func (s *Store) SetMulti(_ context.Context, items map[string]mcache.Item) error {
 	now := time.Now()
 	es := make([]*entry, 0, len(items))
 	for k, it := range items {

@@ -1,4 +1,4 @@
-package cache_test
+package mcache_test
 
 import (
 	"context"
@@ -6,19 +6,19 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/qq1060656096/drugox/cache"
-	_ "github.com/qq1060656096/drugox/cache/memory" // 注册 memory 驱动；app 已经空导入了内置驱动
-	"github.com/qq1060656096/drugox/tenant"
+	"github.com/qq1060656096/drugox/mcache"
+	_ "github.com/qq1060656096/drugox/mcache/memory" // 注册 memory 驱动；app 已经空导入了内置驱动
+	"github.com/qq1060656096/drugox/mtenant"
 )
 
 // Remember 先读缓存，没有就调用 fn 并写入缓存。
 func ExampleRemember() {
-	m, err := cache.New(cache.Config{
+	m, err := mcache.New(mcache.Config{
 		Prefix: "myshop",
-		Bins: map[string]cache.BinConfig{
+		Bins: map[string]mcache.BinConfig{
 			"local": {Driver: "memory", TTL: time.Minute, Options: map[string]any{"max_entries": 1000}},
 		},
-	}, cache.Env{})
+	}, mcache.Env{})
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -40,7 +40,7 @@ func ExampleRemember() {
 
 	for range 2 {
 		// ttl 为 0 时用 bin 的默认过期时间（这里是 1 分钟）
-		u, err := cache.Remember(ctx, c, "user:1", 0, load)
+		u, err := mcache.Remember(ctx, c, "user:1", 0, load)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -54,7 +54,7 @@ func ExampleRemember() {
 		return
 	}
 	_, err = c.Get(ctx, "user:1")
-	fmt.Println(errors.Is(err, cache.ErrMiss))
+	fmt.Println(errors.Is(err, mcache.ErrMiss))
 	// Output:
 	// Gopher calls: 1
 	// Gopher calls: 1
@@ -63,9 +63,9 @@ func ExampleRemember() {
 
 // 列表页一次读出多个 key，没命中的查库补上，再整批写回。
 func ExampleGetMultiJSON() {
-	m, err := cache.New(cache.Config{
-		Bins: map[string]cache.BinConfig{"local": {Driver: "memory", TTL: time.Minute}},
-	}, cache.Env{})
+	m, err := mcache.New(mcache.Config{
+		Bins: map[string]mcache.BinConfig{"local": {Driver: "memory", TTL: time.Minute}},
+	}, mcache.Env{})
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -78,13 +78,13 @@ func ExampleGetMultiJSON() {
 		ID   int    `json:"id"`
 		Name string `json:"name"`
 	}
-	if err := cache.SetJSON(ctx, c, "user:1", user{ID: 1, Name: "Gopher"}, 0); err != nil {
+	if err := mcache.SetJSON(ctx, c, "user:1", user{ID: 1, Name: "Gopher"}, 0); err != nil {
 		fmt.Println(err)
 		return
 	}
 
 	keys := []string{"user:1", "user:2"}
-	users, err := cache.GetMultiJSON[user](ctx, c, keys...) // 一次往返，没命中的 key 不在结果里
+	users, err := mcache.GetMultiJSON[user](ctx, c, keys...) // 一次往返，没命中的 key 不在结果里
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -96,13 +96,13 @@ func ExampleGetMultiJSON() {
 		}
 	}
 	// 整批用同一个过期时间写回；ttl 为 0 时用 bin 的默认值。每项不同时用 SetMultiJSON
-	if err := cache.SetMultiTTLJSON(ctx, c, missed, 0); err != nil {
+	if err := mcache.SetMultiTTLJSON(ctx, c, missed, 0); err != nil {
 		fmt.Println(err)
 		return
 	}
 	fmt.Println("hit:", len(users), "missed:", len(missed))
 
-	users, _ = cache.GetMultiJSON[user](ctx, c, keys...)
+	users, _ = mcache.GetMultiJSON[user](ctx, c, keys...)
 	fmt.Println(users["user:1"].Name, users["user:2"].Name)
 	// Output:
 	// hit: 1 missed: 1
@@ -111,12 +111,12 @@ func ExampleGetMultiJSON() {
 
 // scope: tenant 的 bin 按 ctx 里的租户 ID 隔离，ctx 里没有租户 ID 时返回 ErrNoTenant。
 func ExampleCache_tenantScope() {
-	m, err := cache.New(cache.Config{
+	m, err := mcache.New(mcache.Config{
 		Prefix: "myshop",
-		Bins: map[string]cache.BinConfig{
-			"tenant_data": {Driver: "memory", Scope: cache.ScopeTenant},
+		Bins: map[string]mcache.BinConfig{
+			"tenant_data": {Driver: "memory", Scope: mcache.ScopeTenant},
 		},
-	}, cache.Env{})
+	}, mcache.Env{})
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -125,8 +125,8 @@ func ExampleCache_tenantScope() {
 	c := m.MustBin("tenant_data")
 
 	// 请求链路里由 tenant 中间件放进 ctx；这里手动放
-	acme := tenant.WithID(context.Background(), "acme")
-	globex := tenant.WithID(context.Background(), "globex")
+	acme := mtenant.WithID(context.Background(), "acme")
+	globex := mtenant.WithID(context.Background(), "globex")
 
 	if err := c.Set(acme, "settings", []byte("acme settings"), 0); err != nil {
 		fmt.Println(err)
@@ -136,10 +136,10 @@ func ExampleCache_tenantScope() {
 	fmt.Println(string(v), err)
 
 	_, err = c.Get(globex, "settings") // 同一个 key，别的租户看不到
-	fmt.Println(errors.Is(err, cache.ErrMiss))
+	fmt.Println(errors.Is(err, mcache.ErrMiss))
 
 	_, err = c.Get(context.Background(), "settings") // 没有租户 ID
-	fmt.Println(errors.Is(err, cache.ErrNoTenant))
+	fmt.Println(errors.Is(err, mcache.ErrNoTenant))
 	// Output:
 	// acme settings <nil>
 	// true

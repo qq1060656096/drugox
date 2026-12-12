@@ -1,4 +1,4 @@
-package cache_test
+package mcache_test
 
 import (
 	"slices"
@@ -8,34 +8,34 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/cache"
+	"github.com/qq1060656096/drugox/mcache"
 )
 
 func TestRegister(t *testing.T) {
 	tests := []struct {
 		name      string
 		driver    string
-		f         cache.Factory
+		f         mcache.Factory
 		wantPanic string
 	}{
-		{name: "nil Factory", driver: "nil_driver", f: nil, wantPanic: "cache: Register factory is nil"},
+		{name: "nil Factory", driver: "nil_driver", f: nil, wantPanic: "mcache: Register factory is nil"},
 		{
 			name:      "duplicate name",
 			driver:    sharedDriver,
-			f:         func(map[string]any, cache.Env) (cache.Store, error) { return nil, nil },
-			wantPanic: "cache: Register called twice for driver shared",
+			f:         func(map[string]any, mcache.Env) (mcache.Store, error) { return nil, nil },
+			wantPanic: "mcache: Register called twice for driver shared",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.PanicsWithValue(t, tt.wantPanic, func() { cache.Register(tt.driver, tt.f) })
+			assert.PanicsWithValue(t, tt.wantPanic, func() { mcache.Register(tt.driver, tt.f) })
 		})
 	}
-	assert.NotContains(t, cache.Drivers(), "nil_driver", "a panicking registration must not take effect")
+	assert.NotContains(t, mcache.Drivers(), "nil_driver", "a panicking registration must not take effect")
 }
 
 func TestDrivers(t *testing.T) {
-	got := cache.Drivers()
+	got := mcache.Drivers()
 	assert.Subset(t, got, []string{"memory", sharedDriver, spyDriver})
 	assert.True(t, slices.IsSorted(got), "should be sorted: %v", got)
 }
@@ -61,7 +61,7 @@ func TestDecodeOptions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := options{Size: 10}
-			err := cache.DecodeOptions(tt.in, &got)
+			err := mcache.DecodeOptions(tt.in, &got)
 			if tt.wantErr != "" {
 				assert.ErrorContains(t, err, tt.wantErr)
 				return
@@ -70,4 +70,10 @@ func TestDecodeOptions(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+
+	t.Run("out is not a pointer", func(t *testing.T) {
+		err := mcache.DecodeOptions(map[string]any{"size": 5}, options{})
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "decode options: ", "the decoder cannot be created, nothing is decoded")
+	})
 }

@@ -18,9 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/cache"
 	"github.com/qq1060656096/drugox/internal/testutil"
-	"github.com/qq1060656096/drugox/tenant"
+	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mtenant"
 )
 
 // randomPrefix 返回本次测试独占的随机 key 前缀（不带结尾的冒号）。
@@ -70,7 +70,7 @@ func TestIntegrationStore(t *testing.T) {
 	ctx := testCtx(t)
 
 	_, err := s.Get(ctx, p+"k")
-	require.ErrorIs(t, err, cache.ErrMiss)
+	require.ErrorIs(t, err, mcache.ErrMiss)
 
 	require.NoError(t, s.Set(ctx, p+"k", []byte("v"), 0))
 	got, err := s.Get(ctx, p+"k")
@@ -120,7 +120,7 @@ func TestIntegrationStoreTTL(t *testing.T) {
 		require.NoError(t, s.Set(ctx, p+"short", []byte("v"), 100*time.Millisecond))
 		assert.Eventually(t, func() bool {
 			_, err := s.Get(ctx, p+"short")
-			return errors.Is(err, cache.ErrMiss)
+			return errors.Is(err, mcache.ErrMiss)
 		}, 5*time.Second, 20*time.Millisecond)
 	})
 }
@@ -137,7 +137,7 @@ func TestIntegrationStoreMulti(t *testing.T) {
 	assert.Empty(t, got, "no error when nothing is found")
 
 	require.NoError(t, s.Set(ctx, p+"keep", []byte("old"), time.Hour))
-	require.NoError(t, s.SetMulti(ctx, map[string]cache.Item{
+	require.NoError(t, s.SetMulti(ctx, map[string]mcache.Item{
 		p + "a":    {Value: []byte("1"), TTL: time.Hour},
 		p + "b":    {Value: []byte("2")},
 		p + "keep": {Value: []byte("3"), TTL: -time.Second},
@@ -205,7 +205,7 @@ func TestIntegrationDeletePrefix(t *testing.T) {
 	assert.Equal(t, []string{p + "bi:1", p + "bin_v2:1", p + "bxn:1"}, scanKeys(t, ctx, client, p), "* should match literally")
 }
 
-// TestIntegrationBin 通过 cache.New 走完整流程，验证 Redis 里的完整 key、默认过期时间和 DeleteAll。
+// TestIntegrationBin 通过 mcache.New 走完整流程，验证 Redis 里的完整 key、默认过期时间和 DeleteAll。
 func TestIntegrationBin(t *testing.T) {
 	rdb := goredis.NewClient(&goredis.Options{Addr: testutil.RedisAddr(t)})
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -218,20 +218,20 @@ func TestIntegrationBin(t *testing.T) {
 
 	prefix := randomPrefix()
 	cleanupPrefix(t, rdb, prefix+":")
-	m, err := cache.New(cache.Config{Prefix: prefix, Bins: map[string]cache.BinConfig{
+	m, err := mcache.New(mcache.Config{Prefix: prefix, Bins: map[string]mcache.BinConfig{
 		"pages": {Driver: Name, TTL: time.Hour, Options: map[string]any{"connection": "default"}},
-		"tn":    {Driver: Name, Scope: cache.ScopeTenant, Options: map[string]any{"connection": "default"}},
-	}}, cache.Env{Redis: clients})
+		"tn":    {Driver: Name, Scope: mcache.ScopeTenant, Options: map[string]any{"connection": "default"}},
+	}}, mcache.Env{Redis: clients})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = m.Close() })
 
 	ctx := testCtx(t)
-	t1, t2 := tenant.WithID(ctx, "t1"), tenant.WithID(ctx, "t2")
+	t1, t2 := mtenant.WithID(ctx, "t1"), mtenant.WithID(ctx, "t2")
 	pages, tn := m.MustBin("pages"), m.MustBin("tn")
 	require.NoError(t, pages.Set(ctx, "k", []byte("v"), 0))
 	require.NoError(t, tn.Set(t1, "k", []byte("v1"), 0))
 	require.NoError(t, tn.Set(t2, "k", []byte("v2"), 0))
-	require.ErrorIs(t, tn.Set(ctx, "k", []byte("v"), 0), cache.ErrNoTenant)
+	require.ErrorIs(t, tn.Set(ctx, "k", []byte("v"), 0), mcache.ErrNoTenant)
 
 	p := prefix + ":"
 	assert.Equal(t, []string{p + "pages:k", p + "tn:t:t1:k", p + "tn:t:t2:k"}, scanKeys(t, ctx, rdb, p))
@@ -260,7 +260,7 @@ func TestIntegrationBin(t *testing.T) {
 
 	calls := 0
 	for range 2 {
-		v, err := cache.Remember(t2, tn, "user", 0, func(context.Context) (string, error) {
+		v, err := mcache.Remember(t2, tn, "user", 0, func(context.Context) (string, error) {
 			calls++
 			return "alice", nil
 		})

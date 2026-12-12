@@ -1,13 +1,13 @@
-// Package cache 照 Drupal 的 cache bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，
+// Package mcache 照 Drupal 的 cache bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，
 // key 自动加前缀，bin 可以设为按租户隔离。
 //
 // 驱动照 database/sql 的方式注册：驱动包在 init() 里调用 Register，本包不导入任何驱动，
 // 由应用空导入，例如：
 //
 //	import (
-//		_ "github.com/qq1060656096/drugox/cache/memory"
-//		_ "github.com/qq1060656096/drugox/cache/null"
-//		_ "github.com/qq1060656096/drugox/cache/redis"
+//		_ "github.com/qq1060656096/drugox/mcache/memory"
+//		_ "github.com/qq1060656096/drugox/mcache/null"
+//		_ "github.com/qq1060656096/drugox/mcache/redis"
 //	)
 //
 // 内置三个驱动：memory（进程内，LRU）、redis、null（什么都不存，用来关掉某个 bin）。
@@ -62,7 +62,7 @@
 //
 // # 用法
 //
-//	m, err := cache.New(cfg, cache.Env{Redis: redisManager.Client})
+//	m, err := mcache.New(cfg, mcache.Env{Redis: redisManager.Client})
 //	if err != nil {
 //		return err
 //	}
@@ -73,13 +73,13 @@
 //		return err
 //	}
 //	b, err := c.Get(ctx, "user:1")
-//	if errors.Is(err, cache.ErrMiss) {
+//	if errors.Is(err, mcache.ErrMiss) {
 //		// 没有缓存
 //	}
 //
 // 存取结构体用 GetJSON、SetJSON；先读缓存、没有再计算用 Remember：
 //
-//	u, err := cache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) (User, error) {
+//	u, err := mcache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context) (User, error) {
 //		return loadUser(ctx, 1)
 //	})
 //
@@ -89,18 +89,18 @@
 // 列表页一次读多个 key 用 GetMulti，一次往返；没命中的算出来后用 SetMulti 或 SetMultiTTL 写回：
 //
 //	keys := []string{"user:1", "user:2", "user:3"}
-//	got, err := cache.GetMultiJSON[User](ctx, c, keys...) // 没命中的 key 不在 got 里
+//	got, err := mcache.GetMultiJSON[User](ctx, c, keys...) // 没命中的 key 不在 got 里
 //	missed := loadMissing(ctx, keys, got)                   // 查库补上没命中的，返回 map[string]User
-//	err = cache.SetMultiTTLJSON(ctx, c, missed, time.Hour)  // 写回缓存，整批同一个过期时间
+//	err = mcache.SetMultiTTLJSON(ctx, c, missed, time.Hour)  // 写回缓存，整批同一个过期时间
 //
 // JSON 辅助函数的名字是 Cache 的方法名加 JSON：GetMultiJSON、SetMultiJSON、SetMultiTTLJSON。
 //
 // # 按租户隔离
 //
-// scope: tenant 的 bin 从 ctx 取租户 ID（tenant.IDFromContext，通常由 tenant 中间件放进 ctx），
+// scope: tenant 的 bin 从 ctx 取租户 ID（mtenant.IDFromContext，通常由 tenant 中间件放进 ctx），
 // 拼进 key 里，不同租户的数据互不可见；DeleteAll 只删除当前租户的 key。
 // ctx 里没有租户 ID 时 Cache 的所有方法都直接返回 ErrNoTenant（Remember 也一样），
-// 不会悄悄读写全局 key。租户 ID 不能通过 tenant.ValidID 校验时也返回错误。
+// 不会悄悄读写全局 key。租户 ID 不能通过 mtenant.ValidID 校验时也返回错误。
 //
 // global 范围的 bin 不看 ctx 里的租户 ID，所有租户共用。
 //
@@ -119,9 +119,9 @@
 //	}
 //
 //	func init() {
-//		cache.Register("mycache", func(opts map[string]any, env cache.Env) (cache.Store, error) {
+//		mcache.Register("mycache", func(opts map[string]any, env mcache.Env) (mcache.Store, error) {
 //			var o options
-//			if err := cache.DecodeOptions(opts, &o); err != nil {
+//			if err := mcache.DecodeOptions(opts, &o); err != nil {
 //				return nil, err
 //			}
 //			if o.Addr == "" {
@@ -132,5 +132,5 @@
 //	}
 //
 // 名字重复或 Factory 为 nil 时 Register 会 panic，同 database/sql.Register。
-// Factory 返回的错误不需要带包名和 bin 名，New 会统一加上，如 cache: open bin default: addr is required。
-package cache
+// Factory 返回的错误不需要带包名和 bin 名，New 会统一加上，如 mcache: open bin default: addr is required。
+package mcache

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/cache"
+	"github.com/qq1060656096/drugox/mcache"
 )
 
 func TestGlobEscaper(t *testing.T) {
@@ -31,7 +31,7 @@ func TestGlobEscaper(t *testing.T) {
 	}
 }
 
-// TestDriver 验证通过 cache.New 使用 redis 驱动时的参数校验和取客户端，不连接 Redis。
+// TestDriver 验证通过 mcache.New 使用 redis 驱动时的参数校验和取客户端，不连接 Redis。
 func TestDriver(t *testing.T) {
 	client := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1"})
 	t.Cleanup(func() { _ = client.Close() })
@@ -46,30 +46,30 @@ func TestDriver(t *testing.T) {
 	tests := []struct {
 		name    string
 		options map[string]any
-		env     cache.Env
+		env     mcache.Env
 		wantIs  error
 		wantErr string // 为空表示期望成功
 	}{
-		{name: "success", options: map[string]any{"connection": "default"}, env: cache.Env{Redis: clients}},
-		{name: "connection is required", env: cache.Env{Redis: clients}, wantErr: "cache: open bin default: connection is required"},
-		{name: "Redis not configured", options: map[string]any{"connection": "default"}, wantErr: "cache: open bin default: redis is not configured"},
+		{name: "success", options: map[string]any{"connection": "default"}, env: mcache.Env{Redis: clients}},
+		{name: "connection is required", env: mcache.Env{Redis: clients}, wantErr: "mcache: open bin default: connection is required"},
+		{name: "Redis not configured", options: map[string]any{"connection": "default"}, wantErr: "mcache: open bin default: redis is not configured"},
 		{
 			name:    "client does not exist",
 			options: map[string]any{"connection": "other"},
-			env:     cache.Env{Redis: clients},
+			env:     mcache.Env{Redis: clients},
 			wantIs:  errNotFound,
-			wantErr: "cache: open bin default: client not found",
+			wantErr: "mcache: open bin default: client not found",
 		},
 		{
 			name:    "unknown option",
 			options: map[string]any{"connection": "default", "db": 1},
-			env:     cache.Env{Redis: clients},
-			wantErr: "cache: open bin default: decode options: ",
+			env:     mcache.Env{Redis: clients},
+			wantErr: "mcache: open bin default: decode options: ",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, err := cache.New(cache.Config{Bins: map[string]cache.BinConfig{
+			m, err := mcache.New(mcache.Config{Bins: map[string]mcache.BinConfig{
 				"default": {Driver: Name, Options: tt.options},
 			}}, tt.env)
 			if tt.wantErr != "" {
@@ -95,7 +95,7 @@ func TestStoreNoNetwork(t *testing.T) {
 	s := New(client)
 	ctx := context.Background()
 
-	assert.EqualError(t, s.DeletePrefix(ctx, ""), "cache/redis: empty prefix")
+	assert.EqualError(t, s.DeletePrefix(ctx, ""), "mcache/redis: empty prefix")
 	assert.NoError(t, s.Delete(ctx), "does nothing when there are no keys")
 	got, err := s.GetMulti(ctx)
 	assert.NoError(t, err, "does nothing when there are no keys")
