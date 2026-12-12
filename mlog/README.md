@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`mlog` 包基于标准库 `log/slog` 记录日志，照 Drupal 的 logger channel 设计：按通道（channel）取 logger，一条日志同时写到多个输出（控制台、文件……），每个输出单独设置级别和格式；放进 ctx 的请求字段（`request_id`、`tenant_id` 等）自动加到每条日志上。
+`mlog` 包基于标准库 `log/slog` 记录日志，照 Drupal 的 logger channel 设计：按通道（channel）取 logger，一条日志同时写到多个输出（控制台、文件……），每个输出单独设置级别和格式；放进 ctx 的请求字段（`request_id`、`x-tenant-id` 等）自动加到每条日志上。
 
 ```go
 import "github.com/qq1060656096/drugox/mlog"
@@ -20,7 +20,7 @@ import "github.com/qq1060656096/drugox/mlog"
 - **就是 slog**：`Channel` 返回 `*slog.Logger`，用法和标准库一样；接受 `*slog.Logger` 或 `slog.Handler` 的第三方库都能直接用。
 - **按通道区分**：`l.Channel("order")` 给日志加上 `channel=order`，同名通道复用同一个实例。
 - **多个输出**：一条日志交给所有输出，每个输出单独设置级别、格式、是否记录源文件行号，按 `priority` 决定先后。
-- **请求字段自动带上**：`WithAttrs` 把 `request_id`、`tenant_id` 等放进 ctx，之后用这个 ctx 记录的日志都会带上，不用每次手动传。
+- **请求字段自动带上**：`WithAttrs` 把 `request_id`、`x-tenant-id` 等放进 ctx，之后用这个 ctx 记录的日志都会带上，不用每次手动传。
 - **错误和 panic 结构化**：`Err`、`Recovered` 把错误类型、panic 的调用栈记成单独的字段，便于检索和告警。
 - **日志不静默丢失**：某个输出写失败时，其他输出照常写入，这条日志连同失败原因写到标准输出。
 - **防止无限递归**：输出处理日志时又记录日志，嵌套超过 5 层就停止。
@@ -45,11 +45,11 @@ log:
 
 ```go
 import (
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mlog"
 )
 
-func newLogger(src *config.Source) (*mlog.Logger, error) {
+func newLogger(src *mconfig.Source) (*mlog.Logger, error) {
 	var cfg mlog.Config
 	if err := src.Decode("log", &cfg); err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ mlog: invalid level: outputs[1].level "notice"
 mlog: invalid format: outputs[1].format "xml"
 ```
 
-`New` 会先调用 `Validate`；`Config` 实现了 `config.Validator`，也可以和其他组件的配置一起用 `config.Validate` 校验，一次报出所有组件的错误。驱动参数在 `New` 创建输出时由驱动校验，错误里带输出的位置，如 `mlog: outputs[1] (file): path is required`。某个输出创建失败时，`New` 会关闭已经创建的输出再返回。
+`New` 会先调用 `Validate`；`Config` 实现了 `mconfig.Validator`，也可以和其他组件的配置一起用 `mconfig.Validate` 校验，一次报出所有组件的错误。驱动参数在 `New` 创建输出时由驱动校验，错误里带输出的位置，如 `mlog: outputs[1] (file): path is required`。某个输出创建失败时，`New` 会关闭已经创建的输出再返回。
 
 ## 级别
 
@@ -172,10 +172,10 @@ orderLog.Info("order created", "id", 42) // ... channel=order id=42
 
 ```go
 ctx = mlog.WithAttrs(ctx, slog.String("request_id", "req-1"))
-ctx = mlog.WithAttrs(ctx, slog.String("tenant_id", "acme")) // 追加，不覆盖
+ctx = mlog.WithAttrs(ctx, slog.String("x-tenant-id", "acme")) // 追加，不覆盖
 
 orderLog.InfoContext(ctx, "order paid", "id", 42)
-// ... msg="order paid" channel=order id=42 request_id=req-1 tenant_id=acme
+// ... msg="order paid" channel=order id=42 request_id=req-1 x-tenant-id=acme
 
 orderLog.Info("order paid", "id", 42) // 没传 ctx：字段丢失，不会报错
 // ... msg="order paid" channel=order id=42
@@ -202,11 +202,11 @@ func RequestAttrs(next http.Handler) http.Handler {
 }
 ```
 
-`tenant` 包识别出租户后，用 `tenant.OnResolved` 加上 `tenant_id`：
+`mtenant` 包识别出租户后，用 `mtenant.OnResolved` 加上 `x-tenant-id`：
 
 ```go
-tenant.Middleware(resolvers, tenant.OnResolved(func(ctx context.Context, id string) context.Context {
-	return mlog.WithAttrs(ctx, slog.String("tenant_id", id))
+mtenant.Middleware(resolvers, mtenant.OnResolved(func(ctx context.Context, id string) context.Context {
+	return mlog.WithAttrs(ctx, slog.String(mtenant.Key, id))
 }))
 ```
 

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-The `mlog` package logs with the standard library's `log/slog` and follows Drupal's logger channel design: you get a logger per channel, one log record is written to several outputs (console, file, ...) at once, and each output has its own level and format. Request fields (`request_id`, `tenant_id` and so on) put into ctx are added to every log record automatically.
+The `mlog` package logs with the standard library's `log/slog` and follows Drupal's logger channel design: you get a logger per channel, one log record is written to several outputs (console, file, ...) at once, and each output has its own level and format. Request fields (`request_id`, `x-tenant-id` and so on) put into ctx are added to every log record automatically.
 
 ```go
 import "github.com/qq1060656096/drugox/mlog"
@@ -20,7 +20,7 @@ The logger you get is the standard library's `*slog.Logger`, so business code do
 - **It is just slog**: `Channel` returns a `*slog.Logger`, used exactly like the standard library; any third-party library that accepts a `*slog.Logger` or `slog.Handler` works directly.
 - **Separated by channel**: `l.Channel("order")` adds `channel=order` to log records, and the same channel name reuses the same instance.
 - **Multiple outputs**: a log record goes to all outputs; each output has its own level, format and whether to record the source file and line, and `priority` decides the order.
-- **Request fields added automatically**: `WithAttrs` puts `request_id`, `tenant_id` and so on into ctx, and every log record made with that ctx carries them, with no need to pass them by hand each time.
+- **Request fields added automatically**: `WithAttrs` puts `request_id`, `x-tenant-id` and so on into ctx, and every log record made with that ctx carries them, with no need to pass them by hand each time.
 - **Structured errors and panics**: `Err` and `Recovered` record the error type and the panic's call stack as separate fields, for easy searching and alerting.
 - **Logs are never silently lost**: when one output fails to write, the other outputs still write, and the record is written to standard output together with the failure reason.
 - **No infinite recursion**: when an output logs while handling a log record, nesting stops beyond 5 levels.
@@ -45,11 +45,11 @@ Code:
 
 ```go
 import (
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mlog"
 )
 
-func newLogger(src *config.Source) (*mlog.Logger, error) {
+func newLogger(src *mconfig.Source) (*mlog.Logger, error) {
 	var cfg mlog.Config
 	if err := src.Decode("log", &cfg); err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ mlog: invalid level: outputs[1].level "notice"
 mlog: invalid format: outputs[1].format "xml"
 ```
 
-`New` calls `Validate` first. `Config` implements `config.Validator`, so it can also be validated together with other components' configuration using `config.Validate`, reporting the errors of all components at once. Driver options are validated by the driver when `New` creates the output, and the error carries the output's position, such as `mlog: outputs[1] (file): path is required`. If creating an output fails, `New` closes the outputs already created before returning.
+`New` calls `Validate` first. `Config` implements `mconfig.Validator`, so it can also be validated together with other components' configuration using `mconfig.Validate`, reporting the errors of all components at once. Driver options are validated by the driver when `New` creates the output, and the error carries the output's position, such as `mlog: outputs[1] (file): path is required`. If creating an output fails, `New` closes the outputs already created before returning.
 
 ## Levels
 
@@ -172,10 +172,10 @@ orderLog.Info("order created", "id", 42) // ... channel=order id=42
 
 ```go
 ctx = mlog.WithAttrs(ctx, slog.String("request_id", "req-1"))
-ctx = mlog.WithAttrs(ctx, slog.String("tenant_id", "acme")) // appends, doesn't override
+ctx = mlog.WithAttrs(ctx, slog.String("x-tenant-id", "acme")) // appends, doesn't override
 
 orderLog.InfoContext(ctx, "order paid", "id", 42)
-// ... msg="order paid" channel=order id=42 request_id=req-1 tenant_id=acme
+// ... msg="order paid" channel=order id=42 request_id=req-1 x-tenant-id=acme
 
 orderLog.Info("order paid", "id", 42) // ctx not passed: the fields are lost, with no error
 // ... msg="order paid" channel=order id=42
@@ -202,11 +202,11 @@ func RequestAttrs(next http.Handler) http.Handler {
 }
 ```
 
-Once the `tenant` package identifies the tenant, add `tenant_id` with `tenant.OnResolved`:
+Once the `mtenant` package identifies the tenant, add `x-tenant-id` with `mtenant.OnResolved`:
 
 ```go
-tenant.Middleware(resolvers, tenant.OnResolved(func(ctx context.Context, id string) context.Context {
-	return mlog.WithAttrs(ctx, slog.String("tenant_id", id))
+mtenant.Middleware(resolvers, mtenant.OnResolved(func(ctx context.Context, id string) context.Context {
+	return mlog.WithAttrs(ctx, slog.String(mtenant.Key, id))
 }))
 ```
 
