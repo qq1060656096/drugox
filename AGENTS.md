@@ -13,7 +13,7 @@
 
 - 测试名（`t.Run` 的子测试名）和断言说明。
 - 错误信息、日志、命令行输出和帮助文本，包括 Makefile 里 `make help` 显示的 `## 目标: 说明`。错误信息小写开头、不带句号。
-- 提交信息，沿用 Conventional Commits，如 `feat(mdb): ...`、`docs(cache): ...`。
+- 提交信息，沿用 Conventional Commits，如 `feat(mdb): ...`、`docs(mcache): ...`。
 
 ### 保持原语言
 
@@ -22,7 +22,7 @@
 
 ### drugox 命令行的界面文字
 
-- `cmd/drugox` 显示给用户的文字（帮助、输出、错误信息）都写成 `mlang.T(ctx, "英文原文")`，原文必须是字符串字面量。
+- `cmd/drugox` 显示给用户的文字（帮助、输出、错误信息）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，需要按数量区分单复数时用 `mlang.FormatPlural`。英文原文（包括单数和复数形式）和 `mlang.TC` 的语境参数都必须是字符串字面量。
 - 改了文字后执行 `go generate ./cmd/drugox/internal/cli`，再把 `cmd/drugox/internal/cli/translations/zh-CN.toml` 里新增的空值填上译文。漏翻或有多余条目时 `TestTranslationsComplete` 会失败。
 - 命令行的语言按 `--lang` › `DRUGOX_LANG` › `drugox lang set` 保存的默认语言 › 系统语言 › 英语 的顺序决定，见 `cmd/drugox/main.go` 的包文档。
 
