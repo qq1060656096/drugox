@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"context"
@@ -83,7 +83,7 @@ func TestHealth(t *testing.T) {
 			name:       "panic",
 			checks:     map[string]Check{"db": func(context.Context) error { panic("boom") }},
 			wantStatus: http.StatusServiceUnavailable,
-			wantBody:   `{"status":"fail","checks":{"db":"httpx: health check panic: boom"}}`,
+			wantBody:   `{"status":"fail","checks":{"db":"mhttpx: health check panic: boom"}}`,
 		},
 		{
 			name:       "concurrent",
@@ -124,7 +124,7 @@ func TestHealthDefaultTimeout(t *testing.T) {
 }
 
 func TestHealthNilCheck(t *testing.T) {
-	assert.PanicsWithValue(t, `httpx: nil health check "db"`, func() {
+	assert.PanicsWithValue(t, `mhttpx: nil health check "db"`, func() {
 		Health(map[string]Check{"db": nil})
 	})
 }

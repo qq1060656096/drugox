@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"bytes"
@@ -13,14 +13,16 @@ import (
 
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mlog"
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
-// zhContext 返回带 Translator 的 ctx：默认语言 zh-CN，加载了 TranslationsFS。
+// zhContext 返回带 Translator 的 ctx：默认语言 zh-CN，加载了 TranslationsFS 和 mvalid 的翻译。
 func zhContext(t *testing.T) context.Context {
 	t.Helper()
 	tr, err := mlang.New(mlang.Config{DefaultLanguage: "zh-CN", Languages: []string{"en", "zh-CN"}})
 	require.NoError(t, err)
 	require.NoError(t, tr.Load(TranslationsFS()))
+	require.NoError(t, tr.Load(mvalid.TranslationsFS()))
 	return mlang.WithTranslator(t.Context(), tr)
 }
 

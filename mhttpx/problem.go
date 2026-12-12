@@ -1,10 +1,11 @@
-package httpx
+package mhttpx
 
 import (
 	"encoding/json"
 	"net/http"
 
 	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
 // Problem 是 RFC 9457 定义的错误响应（problem details），
@@ -22,20 +23,10 @@ type Problem struct {
 	Instance string `json:"instance,omitempty"`
 	// Code 是业务错误码，扩展字段。
 	Code string `json:"code,omitempty"`
-	// Errors 是字段校验错误，扩展字段。
-	Errors []FieldError `json:"errors,omitempty"`
+	// Errors 是字段校验错误（见 mvalid.Error），扩展字段。
+	Errors []mvalid.FieldError `json:"errors,omitempty"`
 	// RequestID 是请求 ID，为空时从 ctx 里取（见 RequestID 中间件），扩展字段。
 	RequestID string `json:"request_id,omitempty"`
-}
-
-// FieldError 是一个字段的校验错误。
-type FieldError struct {
-	// Field 是字段路径，用 json 标签名，嵌套字段如 author.name、items[0].sku。
-	Field string `json:"field"`
-	// Rule 是没通过的校验规则（validator 的 tag），如 required。
-	Rule string `json:"rule"`
-	// Message 是已翻译的提示语。
-	Message string `json:"message"`
 }
 
 // WriteProblem 把 p 写成 application/problem+json 响应，先按 Problem 各字段的说明填充默认值。

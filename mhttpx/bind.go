@@ -1,0 +1,106 @@
+package mhttpx
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mvalid"
+)
+
+// MaxBodyBytes 是 ReadJSON、Bind 允许的最大请求体字节数，超过时返回 400。
+const MaxBodyBytes = 1 << 20
+
+// errTrailingData 表示请求体里第一个 JSON 值后面还有其他数据。
+var errTrailingData = errors.New("mhttpx: unexpected data after json value")
+
+// Bind 用 ReadJSON 把请求体解码到 v（v 必须是指针），v 指向结构体时再用 mvalid.Validate 校验。
+//
+// 请求体有问题时返回 400 的 *Error（见 ReadJSON）；校验不通过时返回 *mvalid.Error，WriteError 把它写成 422。
+// 输入交给应用层（如模块的 service）校验时，用 ReadJSON 只解码，不要校验两遍。
+func Bind(r *http.Request, v any) error {
+	if err := ReadJSON(r, v); err != nil {
+		return err
+	}
+	if t := reflect.TypeOf(v); t.Kind() != reflect.Pointer || t.Elem().Kind() != reflect.Struct {
+		return nil // map、切片等只解码，不校验
+	}
+	return mvalid.Validate(r.Context(), v)
+}
+
+// Decode 用 Bind 把请求体解码到新的 T 并返回，T 通常是结构体。
+func Decode[T any](r *http.Request) (T, error) {
+	var v T
+	err := Bind(r, &v)
+	return v, err
+}
+
+// ReadJSON 把 r 的请求体按 JSON 解码到 v（v 必须是非 nil 指针），不校验。
+// 不允许未知字段，最大 MaxBodyBytes，只能有一个 JSON 值。
+//
+// 请求体为空、不是合法 JSON、有未知字段、类型不对、超过 MaxBodyBytes 时返回 400 的 *Error，
+// 说明已用 mlang.T 翻译；v 不是非 nil 指针时原样返回 *json.InvalidUnmarshalError（调用方的错误，响应 500）。
+func ReadJSON(r *http.Request, v any) error {
+	if r.Body == nil {
+		return bodyError(r.Context(), io.EOF)
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil {
+		// 只允许一个 JSON 值，后面只能是空白
+		if _, err = dec.Token(); errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err == nil {
+			err = errTrailingData
+		}
+	}
+	if _, ok := errors.AsType[*json.InvalidUnmarshalError](err); ok {
+		return err // v 不是非 nil 指针，是调用方的错误
+	}
+	return bodyError(r.Context(), err)
+}
+
+// bodyError 把解码请求体的错误转成 400 的 *Error，说明用 ctx 里的语言翻译。
+func bodyError(ctx context.Context, err error) *Error {
+	var (
+		detail    string
+		maxErr    *http.MaxBytesError
+		typeErr   *json.UnmarshalTypeError
+		syntaxErr *json.SyntaxError
+	)
+	field, unknown := unknownField(err)
+	switch {
+	case errors.As(err, &maxErr):
+		detail = mlang.T(ctx, "Request body must not exceed {{.Limit}} bytes", map[string]any{"Limit": maxErr.Limit})
+	case errors.As(err, &typeErr) && typeErr.Field != "":
+		detail = mlang.T(ctx, "Field {{.Field}} has an invalid type", map[string]any{"Field": typeErr.Field})
+	case unknown:
+		detail = mlang.T(ctx, "Request body contains unknown field {{.Field}}", map[string]any{"Field": field})
+	case errors.As(err, &syntaxErr), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, errTrailingData):
+		detail = mlang.T(ctx, "Request body is not valid JSON")
+	case errors.Is(err, io.EOF):
+		detail = mlang.T(ctx, "Request body is empty")
+	default: // 如字段类型自定义的 UnmarshalJSON 返回的错误
+		detail = mlang.T(ctx, "Request body is invalid")
+	}
+	return &Error{Status: http.StatusBadRequest, Detail: detail, Err: err}
+}
+
+// unknownField 从 DisallowUnknownFields 产生的错误里取出未知字段名。
+// encoding/json 没有为它定义错误类型，只能解析错误文本 `json: unknown field "name"`。
+func unknownField(err error) (string, bool) {
+	quoted, ok := strings.CutPrefix(err.Error(), "json: unknown field ")
+	if !ok {
+		return "", false
+	}
+	field, err := strconv.Unquote(quoted)
+	return field, err == nil
+}

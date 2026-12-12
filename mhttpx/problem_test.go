@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
 func TestWriteProblem(t *testing.T) {
@@ -49,12 +51,12 @@ func TestWriteProblem(t *testing.T) {
 			p: Problem{
 				Type: "https://example.com/probs/out-of-credit", Title: "Out of credit", Status: http.StatusForbidden,
 				Detail: "Balance is 30", Instance: "/account/1/msgs/abc", Code: "credit", RequestID: "given",
-				Errors: []FieldError{{Field: "amount", Rule: "max", Message: "amount must be at most 30"}},
+				Errors: []mvalid.FieldError{{Field: "amount", Rule: "max", Message: "amount must be at most 30"}},
 			},
 			want: Problem{
 				Type: "https://example.com/probs/out-of-credit", Title: "Out of credit", Status: http.StatusForbidden,
 				Detail: "Balance is 30", Instance: "/account/1/msgs/abc", Code: "credit", RequestID: "given",
-				Errors: []FieldError{{Field: "amount", Rule: "max", Message: "amount must be at most 30"}},
+				Errors: []mvalid.FieldError{{Field: "amount", Rule: "max", Message: "amount must be at most 30"}},
 			},
 		},
 	}

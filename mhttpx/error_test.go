@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"errors"
@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
 func TestWriteError(t *testing.T) {
-	fields := []FieldError{{Field: "name", Rule: "required", Message: "name is required"}}
+	fields := []mvalid.FieldError{{Field: "name", Rule: "required", Message: "name is required"}}
 	tests := []struct {
 		name     string
 		err      error
@@ -76,7 +78,7 @@ func TestWriteError(t *testing.T) {
 		},
 		{
 			name: "validation",
-			err:  &ValidationError{Fields: fields},
+			err:  &mvalid.Error{Fields: fields},
 			want: Problem{Status: http.StatusUnprocessableEntity, Title: "Unprocessable Entity", Errors: fields},
 		},
 		{
@@ -126,10 +128,10 @@ func TestErrorString(t *testing.T) {
 		err  *Error
 		want string
 	}{
-		{name: "status only", err: &Error{Status: 404}, want: "httpx: status 404"},
-		{name: "detail", err: NotFound("Article not found"), want: "httpx: status 404: Article not found"},
-		{name: "code", err: NewError(409, "article.slug_exists", "Slug exists"), want: "httpx: status 409 (article.slug_exists): Slug exists"},
-		{name: "cause", err: &Error{Status: 404, Detail: "Article not found", Err: cause}, want: "httpx: status 404: Article not found: no rows"},
+		{name: "status only", err: &Error{Status: 404}, want: "mhttpx: status 404"},
+		{name: "detail", err: NotFound("Article not found"), want: "mhttpx: status 404: Article not found"},
+		{name: "code", err: NewError(409, "article.slug_exists", "Slug exists"), want: "mhttpx: status 409 (article.slug_exists): Slug exists"},
+		{name: "cause", err: &Error{Status: 404, Detail: "Article not found", Err: cause}, want: "mhttpx: status 404: Article not found: no rows"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -140,14 +142,6 @@ func TestErrorString(t *testing.T) {
 	err := &Error{Status: 404, Err: cause}
 	assert.ErrorIs(t, err, cause)
 	assert.Equal(t, cause, err.Unwrap())
-}
-
-func TestValidationErrorString(t *testing.T) {
-	err := &ValidationError{Fields: []FieldError{
-		{Field: "name", Rule: "required"},
-		{Field: "author.email", Rule: "email"},
-	}}
-	assert.Equal(t, "httpx: validation failed: name (required), author.email (email)", err.Error())
 }
 
 func TestHandle(t *testing.T) {
@@ -203,5 +197,5 @@ func TestWriteJSONEncodeError(t *testing.T) {
 	// 编码失败时什么都没写，Handle 能正常写 500
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, "Internal Server Error", decodeProblem(t, rec).Title)
-	assert.Contains(t, logs.String(), "httpx: encode json")
+	assert.Contains(t, logs.String(), "mhttpx: encode json")
 }

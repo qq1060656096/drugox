@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func Health(checks map[string]Check) http.Handler {
 func health(checks map[string]Check, timeout time.Duration) http.Handler {
 	for name, check := range checks {
 		if check == nil {
-			panic(fmt.Sprintf("httpx: nil health check %q", name))
+			panic(fmt.Sprintf("mhttpx: nil health check %q", name))
 		}
 	}
 	checks = maps.Clone(checks)
@@ -79,7 +79,7 @@ func runCheck(ctx context.Context, check Check, timeout time.Duration) error {
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- fmt.Errorf("httpx: health check panic: %v", v)
+				done <- fmt.Errorf("mhttpx: health check panic: %v", v)
 			}
 		}()
 		done <- check(ctx)

@@ -1,4 +1,4 @@
-package httpx_test
+package mhttpx_test
 
 import (
 	"context"
@@ -8,19 +8,19 @@ import (
 	"net/http/httptest"
 	"strings"
 
-	"github.com/qq1060656096/drugox/httpx"
+	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
 // 处理器直接 return 错误，Handle 把它写成 RFC 9457 的 problem JSON。
 func ExampleHandle() {
-	h := httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+	h := mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 		id := r.URL.Query().Get("id")
 		if id != "1" {
 			// 给客户端看的说明用 mlang.T 写英文原文，ctx 里有 Translator 时会翻译
-			return httpx.NotFound(mlang.T(r.Context(), "Article not found"))
+			return mhttpx.NotFound(mlang.T(r.Context(), "Article not found"))
 		}
-		return httpx.WriteJSON(w, http.StatusOK, map[string]string{"id": id, "title": "Hello"})
+		return mhttpx.WriteJSON(w, http.StatusOK, map[string]string{"id": id, "title": "Hello"})
 	})
 
 	for _, target := range []string{"/articles?id=1", "/articles?id=2"} {
@@ -42,12 +42,12 @@ func ExampleDecode() {
 		Title  string `json:"title" validate:"required,max=200"`
 		Status string `json:"status" validate:"omitempty,oneof=draft published"`
 	}
-	h := httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
-		in, err := httpx.Decode[createInput](r)
+	h := mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+		in, err := mhttpx.Decode[createInput](r)
 		if err != nil {
 			return err
 		}
-		return httpx.WriteJSON(w, http.StatusCreated, in)
+		return mhttpx.WriteJSON(w, http.StatusCreated, in)
 	})
 
 	for _, body := range []string{
@@ -69,14 +69,14 @@ func ExampleDecode() {
 func ExampleWriteError() {
 	req := httptest.NewRequest(http.MethodPost, "/orders/7/pay", nil)
 
-	e := httpx.Conflict("Order already paid")
+	e := mhttpx.Conflict("Order already paid")
 	e.Code = "order.already_paid" // 业务错误码，写进 code 字段
 	rec := httptest.NewRecorder()
-	httpx.WriteError(rec, req, e)
+	mhttpx.WriteError(rec, req, e)
 	fmt.Println(rec.Code, strings.TrimSpace(rec.Body.String()))
 
 	rec = httptest.NewRecorder()
-	httpx.WriteError(rec, req, errors.New("payment gateway: connection refused"))
+	mhttpx.WriteError(rec, req, errors.New("payment gateway: connection refused"))
 	fmt.Println(rec.Code, strings.TrimSpace(rec.Body.String()))
 	// Output:
 	// 409 {"type":"about:blank","title":"Conflict","status":409,"detail":"Order already paid","instance":"/orders/7/pay","code":"order.already_paid"}
@@ -85,17 +85,17 @@ func ExampleWriteError() {
 
 // 鉴权：BearerAuthenticator 只是示例，令牌怎么签发、怎么校验由业务决定。
 func ExampleBearerAuthenticator() {
-	auth := httpx.BearerAuthenticator(func(ctx context.Context, token string) (*httpx.Account, error) {
+	auth := mhttpx.BearerAuthenticator(func(ctx context.Context, token string) (*mhttpx.Account, error) {
 		if token != "secret-token" {
-			return nil, httpx.ErrUnauthenticated
+			return nil, mhttpx.ErrUnauthenticated
 		}
-		return &httpx.Account{ID: "42", TenantID: "acme"}, nil
+		return &mhttpx.Account{ID: "42", TenantID: "acme"}, nil
 	})
 	me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p, _ := httpx.AccountFromContext(r.Context())
+		p, _ := mhttpx.AccountFromContext(r.Context())
 		_, _ = fmt.Fprintf(w, "user=%s tenant=%s", p.ID, p.TenantID)
 	})
-	h := httpx.Authenticate(auth)(httpx.RequireAuth(me))
+	h := mhttpx.Authenticate(auth)(mhttpx.RequireAuth(me))
 
 	for _, authorization := range []string{"Bearer secret-token", "Bearer wrong", ""} {
 		req := httptest.NewRequest(http.MethodGet, "/me", nil)

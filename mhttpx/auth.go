@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"context"
@@ -10,14 +10,14 @@ import (
 )
 
 // ErrUnauthenticated 表示请求带了凭证，但凭证无效（错误、过期、被吊销等）。
-var ErrUnauthenticated = errors.New("httpx: unauthenticated")
+var ErrUnauthenticated = errors.New("mhttpx: unauthenticated")
 
 // Account 是鉴权识别出的身份，可以是用户，也可以是调用接口的服务（对应 Drupal 的 AccountInterface）。
 // 它只表示"这次请求是谁"，不是业务里的用户实体。
 type Account struct {
 	// ID 是身份标识，如用户 ID。
 	ID string
-	// TenantID 是身份所属的租户，可以交给 tenant.Credential 识别租户。
+	// TenantID 是身份所属的租户，可以交给 mtenant.Credential 识别租户。
 	TenantID string
 	// Claims 是其他身份信息，如角色、权限、令牌声明。
 	Claims map[string]any
@@ -98,7 +98,7 @@ func AccountFromContext(ctx context.Context) (*Account, bool) {
 // （可以包装），返回 nil 身份也按令牌无效处理。verify 为 nil 时 panic。
 func BearerAuthenticator(verify func(ctx context.Context, token string) (*Account, error)) Authenticator {
 	if verify == nil {
-		panic("httpx: nil bearer verify func")
+		panic("mhttpx: nil bearer verify func")
 	}
 	return AuthenticatorFunc(func(r *http.Request) (*Account, error) {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")

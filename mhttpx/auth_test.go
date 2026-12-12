@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"context"
@@ -139,7 +139,7 @@ func TestAccountFromContextEmpty(t *testing.T) {
 }
 
 func TestBearerAuthenticatorNilVerify(t *testing.T) {
-	assert.PanicsWithValue(t, "httpx: nil bearer verify func", func() {
+	assert.PanicsWithValue(t, "mhttpx: nil bearer verify func", func() {
 		BearerAuthenticator(nil)
 	})
 }

@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"bytes"
@@ -177,6 +177,24 @@ func TestResponseWriterInterfaces(t *testing.T) {
 	assert.Contains(t, buf.String(), `"status":200`)
 }
 
+// responseWriter 没有自己实现 SetWriteDeadline，http.ResponseController 要靠 Unwrap 找到原始 ResponseWriter。
+func TestResponseWriterUnwrap(t *testing.T) {
+	var buf bytes.Buffer
+	srv := httptest.NewServer(AccessLog(newLogger(&buf))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, ok := w.(*responseWriter)
+		assert.True(t, ok, "the handler should get the wrapped writer")
+		assert.NoError(t, http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute)),
+			"the deadline should reach the server's writer through Unwrap")
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+}
+
 func TestRecoverer(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -239,6 +257,20 @@ func TestRecoverer(t *testing.T) {
 			assert.Equal(t, "req-1", records[0]["request_id"])
 		})
 	}
+}
+
+func TestRecovererNoPanic(t *testing.T) {
+	var buf bytes.Buffer
+	h := Recoverer(newLogger(&buf))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("created"))
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/articles", nil))
+
+	assert.Equal(t, http.StatusCreated, rec.Code)
+	assert.Equal(t, "created", rec.Body.String())
+	assert.Empty(t, buf.String(), "nothing should be logged without a panic")
 }
 
 func TestRecovererAbortHandler(t *testing.T) {

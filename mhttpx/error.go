@@ -1,4 +1,4 @@
-package httpx
+package mhttpx
 
 import (
 	"encoding/json"
@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/qq1060656096/drugox/mlog"
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
 // Error 是带 HTTP 状态码的错误，WriteError 把它写成对应状态码的 Problem。
@@ -56,7 +57,7 @@ func Conflict(detail string) *Error {
 // Error 返回包含状态码、业务错误码、说明和内部原因的错误文本，用于日志。
 func (e *Error) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "httpx: status %d", e.Status)
+	fmt.Fprintf(&b, "mhttpx: status %d", e.Status)
 	if e.Code != "" {
 		fmt.Fprintf(&b, " (%s)", e.Code)
 	}
@@ -72,21 +73,6 @@ func (e *Error) Error() string {
 // Unwrap 返回内部原因 Err。
 func (e *Error) Unwrap() error {
 	return e.Err
-}
-
-// ValidationError 是请求数据校验失败的错误，WriteError 把它写成 422 和字段错误列表。
-type ValidationError struct {
-	// Fields 是每个没通过校验的字段，提示语已翻译。
-	Fields []FieldError
-}
-
-// Error 返回列出字段和规则的错误文本，如 "httpx: validation failed: name (required), email (email)"。
-func (e *ValidationError) Error() string {
-	fields := make([]string, len(e.Fields))
-	for i, f := range e.Fields {
-		fields[i] = f.Field + " (" + f.Rule + ")"
-	}
-	return "httpx: validation failed: " + strings.Join(fields, ", ")
 }
 
 // HandlerFunc 是可以返回错误的处理器，用 Handle 转成 http.HandlerFunc。
@@ -108,7 +94,7 @@ func Handle(h HandlerFunc) http.HandlerFunc {
 func WriteJSON(w http.ResponseWriter, status int, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("httpx: encode json: %w", err)
+		return fmt.Errorf("mhttpx: encode json: %w", err)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -119,7 +105,7 @@ func WriteJSON(w http.ResponseWriter, status int, v any) error {
 // WriteError 把 err 写成 Problem 响应：
 //
 //   - *Error：用它的状态码、业务错误码和说明；
-//   - *ValidationError：422，errors 是字段错误列表；
+//   - *mvalid.Error：422，errors 是字段错误列表；
 //   - 其他错误：500，响应里不带任何错误信息。
 //
 // 用 errors.As 判断，包装过的错误也可以。5xx 用 slog.ErrorContext 记录 err，
@@ -130,7 +116,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 
 	var (
 		he *Error
-		ve *ValidationError
+		ve *mvalid.Error
 	)
 	switch {
 	case errors.As(err, &he):
