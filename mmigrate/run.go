@@ -1,0 +1,148 @@
+package mmigrate
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
+)
+
+// transactional 是 DDL 能放进事务的方言：每个迁移文件和它的记录在一个事务里执行，失败时整个回滚。
+// MySQL、Oracle 的 DDL 会自动提交，不在其中；不认识的方言也不用事务。
+var transactional = map[string]bool{"postgres": true, "sqlite": true, "sqlserver": true}
+
+// Status 是一个目标库的迁移状态。
+type Status struct {
+	// Target 是目标库。
+	Target mdb.Target
+	// Driver 是目标库的方言，即选迁移文件用的驱动名，如 mysql。
+	Driver string
+	// Version 是已经执行到的序号，即记录表里最大的序号，0 表示还没执行过。
+	Version int
+	// Latest 是迁移文件里最大的序号。Version 比它大表示数据库比代码新（如滚动发布时的旧实例）。
+	Latest int
+	// Pending 是还没执行的序号，升序。
+	Pending []int
+}
+
+// Up 在 f 选中的每个目标库上执行序号比已执行到的序号大的迁移；已经是最新版本不算错误。
+// 迁移只能往前，没有回退：要撤销某个改动，新增一个迁移。
+//
+// 不加锁：多个进程同时 Up 同一个库会互相冲突，只从一个地方执行迁移，如部署时单独跑一次。
+// 出错就停下并返回错误，不再处理后面的迁移和目标库；已执行完的迁移都已记进记录表，
+// 修好后重新 Up 会从失败的那个迁移接着执行。
+func (m *Migrator) Up(ctx context.Context, f Filter) error {
+	tasks, err := m.plan(ctx, f)
+	if err != nil {
+		return err
+	}
+	for _, tk := range tasks {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("mmigrate: up: %w", err)
+		}
+		if err := m.up(ctx, tk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Status 返回 f 选中的每个目标库的迁移状态，顺序和执行顺序一致。
+// 只读；记录表不存在时当作所有迁移都还没执行，不建表。
+func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
+	tasks, err := m.plan(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Status, 0, len(tasks))
+	for _, tk := range tasks {
+		version := 0
+		err := m.pin(ctx, tk.target, func(tx *gorm.DB) error {
+			exists, err := hasHistory(tx, tk.driver)
+			if err != nil || !exists {
+				return err
+			}
+			version, err = appliedVersion(tx)
+			return err
+		})
+		if err != nil {
+			return nil, fmt.Errorf("mmigrate: status %s: %w", tk, err)
+		}
+		st := Status{Target: tk.target, Driver: tk.driver, Version: version, Latest: len(tk.steps)}
+		for _, s := range tk.steps[min(version, len(tk.steps)):] {
+			st.Pending = append(st.Pending, s.version)
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// up 在一个目标库上建记录表，再按序号执行还没执行的迁移。
+func (m *Migrator) up(ctx context.Context, tk task) error {
+	return m.pin(ctx, tk.target, func(tx *gorm.DB) error {
+		if err := ensureHistory(tx, tk.driver); err != nil {
+			return fmt.Errorf("mmigrate: create %s on %s: %w", historyTable, tk, err)
+		}
+		version, err := appliedVersion(tx)
+		if err != nil {
+			return fmt.Errorf("mmigrate: up %s: %w", tk, err)
+		}
+		t := tk.target
+		if version > len(tk.steps) {
+			m.logger.WarnContext(ctx, "mmigrate skipped: database is ahead of files",
+				"group", t.Group, "conn", t.Conn, "database", t.Database, "version", version, "latest", len(tk.steps))
+			return nil
+		}
+		for _, s := range tk.steps[version:] {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("mmigrate: up %s: %w", tk, err)
+			}
+			start := time.Now()
+			if err := apply(tx, transactional[tk.driver] && !s.noTransaction, s); err != nil {
+				return fmt.Errorf("mmigrate: up %s version %0*d (%s): %w", tk, versionDigits, s.version, s.file, err)
+			}
+			m.logger.InfoContext(ctx, "mmigrate applied",
+				"group", t.Group, "conn", t.Conn, "database", t.Database, "version", s.version, "module", s.module,
+				"file", s.file, "duration", time.Since(start))
+		}
+		return nil
+	})
+}
+
+// apply 逐条执行迁移 s 的语句，再插入记录。inTx 为 true 时把这些放在一个事务里，失败时整个回滚；
+// 否则（MySQL、Oracle 或文件写了 NoTransaction）失败时前面执行过的语句已经生效，记录不插入。
+func apply(tx *gorm.DB, inTx bool, s step) error {
+	run := func(tx *gorm.DB) error {
+		for i, stmt := range s.statements {
+			if err := tx.Exec(stmt).Error; err != nil {
+				return fmt.Errorf("statement %d: %w", i+1, err)
+			}
+		}
+		if err := record(tx, s); err != nil {
+			return fmt.Errorf("record in %s: %w", historyTable, err)
+		}
+		return nil
+	}
+	if inTx {
+		return tx.Transaction(run)
+	}
+	return run(tx)
+}
+
+// pin 在目标 t 上借一个固定连接调用 fn，一个文件里的语句在同一个会话上执行：
+// 有库名时用 Use 切到这个库，没有库名时直接从连接的连接池借，和 Use 一样交给 fn 一个新会话。
+func (m *Migrator) pin(ctx context.Context, t mdb.Target, fn func(tx *gorm.DB) error) error {
+	if t.Database != "" {
+		return m.db.Use(ctx, t.Group, t.Database, fn)
+	}
+	db, err := m.db.Conn(t.Group, t.Conn)
+	if err != nil {
+		return fmt.Errorf("mmigrate: %w", err)
+	}
+	return db.WithContext(ctx).Connection(func(tx *gorm.DB) error {
+		return fn(tx.Session(&gorm.Session{NewDB: true}))
+	})
+}

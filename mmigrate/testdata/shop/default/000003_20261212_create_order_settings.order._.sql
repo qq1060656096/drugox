@@ -1,0 +1,4 @@
+CREATE TABLE order_settings (
+  id INTEGER NOT NULL PRIMARY KEY,
+  name VARCHAR(64) NOT NULL
+);

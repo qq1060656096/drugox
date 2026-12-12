@@ -1,0 +1,267 @@
+package mmigrate
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mdb"
+)
+
+// TestPlanChecks 验证还没连数据库就能发现的问题：返回错误，一个库都不动，包括前面合法的迁移。
+func TestPlanChecks(t *testing.T) {
+	const users = "000001_20261210_create_users.user._.sql"
+	tests := []struct {
+		name    string
+		files   map[string]string // 除 users 之外的文件
+		wantErr error
+		wantMsg string
+	}{
+		{
+			name:    "misspelled driver",
+			files:   map[string]string{"000002_20261210_create_orders.order.postgresql.sql": "SELECT 1;"},
+			wantErr: ErrInvalidMigration,
+			wantMsg: `group default: unknown driver "postgresql" in 000002_20261210_create_orders.order.postgresql.sql`,
+		},
+		{
+			name: "down file",
+			files: map[string]string{
+				"000002_20261210_create_orders.order._.sql":    "SELECT 1;",
+				"000002_20261210_create_orders.order.down.sql": "SELECT 1;",
+			},
+			wantErr: ErrInvalidMigration,
+			wantMsg: `unknown driver "down"`,
+		},
+		{
+			// 旧格式的文件名没有模块段和驱动段
+			name:    "old file name",
+			files:   map[string]string{"000002_20261210_create_orders.sql": "SELECT 1;"},
+			wantErr: ErrInvalidMigration,
+			wantMsg: "group default: unexpected file 000002_20261210_create_orders.sql, want <6-digit number>_<YYYYMMDD>_<name>.<module>.<driver or _>.sql",
+		},
+		{
+			name:    "old up file",
+			files:   map[string]string{"000002_20261210_create_orders.up.sql": "SELECT 1;"},
+			wantErr: ErrInvalidMigration,
+			wantMsg: "unexpected file 000002_20261210_create_orders.up.sql",
+		},
+		{
+			name: "unsupported driver",
+			files: map[string]string{
+				"000002_20261210_create_orders.order.mysql.sql":    "SELECT 1;",
+				"000002_20261210_create_orders.order.postgres.sql": "SELECT 1;",
+			},
+			wantErr: ErrUnsupportedDriver,
+			wantMsg: "mmigrate: unsupported driver: group default: version 000002 has neither .sqlite.sql nor ._.sql (target sqlite default.default)",
+		},
+		{
+			name:    "unbalanced block",
+			files:   map[string]string{"000002_20261210_create_orders.order._.sql": "SELECT 1;\n-- +mmigrate StatementBegin\nSELECT 2;\n"},
+			wantErr: ErrInvalidMigration,
+			wantMsg: "000002_20261210_create_orders.order._.sql: line 2: +mmigrate StatementBegin without StatementEnd",
+		},
+		{
+			name:    "bad file name",
+			files:   map[string]string{"create_orders.sql": "SELECT 1;"},
+			wantErr: ErrInvalidMigration,
+			wantMsg: "unexpected file create_orders.sql",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := testContext(t)
+			mgr := singleDatabase(t, sqliteBackend)
+			tt.files[users] = "CREATE TABLE users (id INTEGER PRIMARY KEY);"
+			m, _ := newMigrator(mgr, mapMigrations(tt.files))
+
+			err := m.Up(ctx, Filter{})
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.ErrorContains(t, err, tt.wantMsg)
+			_, err = m.Status(ctx, Filter{})
+			require.ErrorIs(t, err, tt.wantErr)
+			assertTables(t, ctx, sqliteBackend, mgr, defaultTarget, nil, []string{"users", historyTable})
+		})
+	}
+}
+
+func TestCheck(t *testing.T) {
+	const users = "000001_20261210_create_users.user._.sql"
+	t.Run("valid", func(t *testing.T) {
+		for _, dir := range []string{"shop", "block", "broken"} {
+			// broken 的 SQL 执行时才出错，拆语句没问题
+			assert.NoError(t, Check(migrationsOf(t, dir)), dir)
+		}
+		assert.NoError(t, Check(nil), "no migrations")
+	})
+	tests := []struct {
+		name     string
+		files    map[string]string
+		dialects []string
+		wantMsg  string
+	}{
+		{
+			name:    "invalid file name",
+			files:   map[string]string{users: "SELECT 1;", "create_orders.sql": "SELECT 1;"},
+			wantMsg: "create_orders.sql",
+		},
+		{
+			name:    "missing version",
+			files:   map[string]string{users: "SELECT 1;", "000003_20261210_create_orders.order._.sql": "SELECT 1;"},
+			wantMsg: "missing version",
+		},
+		{
+			name:    "misspelled driver",
+			files:   map[string]string{users: "SELECT 1;", "000002_20261210_create_orders.order.postgresql.sql": "SELECT 1;"},
+			wantMsg: `unknown driver "postgresql"`,
+		},
+		{
+			name:    "unclosed StatementBegin",
+			files:   map[string]string{users: "-- +mmigrate StatementBegin\nSELECT 1;\n"},
+			wantMsg: users,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Check(mapMigrations(tt.files), tt.dialects...)
+			require.ErrorIs(t, err, ErrInvalidMigration)
+			assert.ErrorContains(t, err, tt.wantMsg)
+		})
+	}
+
+	t.Run("custom dialect", func(t *testing.T) {
+		files := mapMigrations(map[string]string{"000001_20261210_create_users.user.tidb.sql": "SELECT 1;"})
+		require.ErrorIs(t, Check(files), ErrInvalidMigration)
+		assert.NoError(t, Check(files, "tidb"))
+	})
+
+	t.Run("read error", func(t *testing.T) {
+		files := mapMigrations(map[string]string{users: "SELECT 1;"})
+		files["default/"+users].Mode = fs.ModeSymlink // 指向不存在的文件的链接，打不开
+		files["default/"+users].Data = []byte("missing")
+		err := Check(files)
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, ErrInvalidMigration)
+	})
+}
+
+// TestPlanFilterSkipsChecks 验证没被选中的分组不检查驱动名：一个分组写错了驱动名，不影响别的分组。
+// 文件名不合法的分组照样报错：读迁移目录时就检查所有分组的文件名。
+func TestPlanFilterSkipsChecks(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend)
+	fsys := mapMigrations(map[string]string{"000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);"})
+	fsys["legacy/000001_20261210_create_legacy.legacy.postgresql.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	m, _ := newMigrator(mgr, fsys)
+
+	require.ErrorIs(t, m.Up(ctx, Filter{}), ErrInvalidMigration)
+	require.NoError(t, m.Up(ctx, Filter{Group: "default"}))
+	assertHistory(t, ctx, sqliteBackend, mgr, defaultTarget, "user 20261210_create_users")
+
+	fsys["legacy/create_legacy.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+	require.ErrorIs(t, m.Up(ctx, Filter{Group: "default"}), ErrInvalidMigration)
+}
+
+// TestPlanFilter 验证 Filter 的各个字段。
+func TestPlanFilter(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend)
+	m, _ := newMigrator(mgr, migrationsOf(t, "shop"))
+
+	tests := []struct {
+		name   string
+		filter Filter
+		want   []mdb.Target
+	}{
+		{name: "all", filter: Filter{}, want: []mdb.Target{defaultTarget}},
+		{name: "group", filter: Filter{Group: "default"}, want: []mdb.Target{defaultTarget}},
+		{name: "unconfigured group", filter: Filter{Group: "business"}},
+		{name: "unknown group", filter: Filter{Group: "nope"}},
+		{name: "conn", filter: Filter{Conn: "default"}, want: []mdb.Target{defaultTarget}},
+		{name: "other conn", filter: Filter{Conn: "nope"}},
+		{name: "database", filter: Filter{Database: "tenant_1"}}, // 单库目标的 Database 为空
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			statuses, err := m.Status(ctx, tt.filter)
+			require.NoError(t, err)
+			var got []mdb.Target
+			for _, s := range statuses {
+				got = append(got, s.Target)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestUpLogs 验证每执行完一个迁移记一条 info 日志，带上文件名里的模块。
+func TestUpLogs(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend)
+	m, logs := newMigrator(mgr, migrationsOf(t, "shop"))
+
+	require.NoError(t, m.Up(ctx, Filter{Group: "default"}))
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	require.Len(t, lines, 4)
+	assert.Contains(t, lines[0], `level=INFO msg="mmigrate applied" group=default conn=default database="" version=1 module=user file=000001_20261210_create_users.user.sqlite.sql duration=`)
+	assert.Contains(t, lines[3], `level=INFO msg="mmigrate applied" group=default conn=default database="" version=4 module=order file=000004_20261213_add_order_settings_note.order._.sql duration=`)
+}
+
+// TestUpCanceled 验证 ctx 取消时不再执行迁移。
+func TestUpCanceled(t *testing.T) {
+	mgr := singleDatabase(t, sqliteBackend)
+	m, _ := newMigrator(mgr, migrationsOf(t, "shop"))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := m.Up(ctx, Filter{})
+	require.ErrorIs(t, err, context.Canceled)
+	assertTables(t, testContext(t), sqliteBackend, mgr, defaultTarget, nil, []string{"users"})
+}
+
+// TestNoTransaction 验证 NoTransaction：能用事务的数据库上也不把文件放进事务，失败时前面的语句已经生效。
+func TestNoTransaction(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend)
+	m, _ := newMigrator(mgr, mapMigrations(map[string]string{
+		"000001_20261210_create_orders.order._.sql": "-- +mmigrate NoTransaction\nCREATE TABLE orders (id INTEGER PRIMARY KEY);\nCREATE TABLE broken (id INTEGER PRIMARY KEY;\n",
+	}))
+
+	require.ErrorContains(t, m.Up(ctx, Filter{}), "statement 2: ")
+	assertTables(t, ctx, sqliteBackend, mgr, defaultTarget, []string{"orders"}, []string{"broken"})
+	assertHistory(t, ctx, sqliteBackend, mgr, defaultTarget)
+}
+
+// TestNoMigrations 验证迁移目录为 nil 或者没有分组时什么都不做；目录读不了时返回错误。
+func TestNoMigrations(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend)
+	for name, fsys := range map[string]fs.FS{"nil": nil, "no groups": fstest.MapFS{"embed.go": {Data: []byte("package migrations\n")}}} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := newMigrator(mgr, fsys)
+			require.NoError(t, m.Up(ctx, Filter{}))
+			statuses, err := m.Status(ctx, Filter{})
+			require.NoError(t, err)
+			assert.Empty(t, statuses)
+			assertTables(t, ctx, sqliteBackend, mgr, defaultTarget, nil, []string{historyTable})
+		})
+	}
+
+	m, _ := newMigrator(mgr, os.DirFS("testdata/missing"))
+	err := m.Up(ctx, Filter{})
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.ErrorContains(t, err, "mmigrate: read migrations: ")
+}
+
+// TestNewDefaults 验证没有设置 logger 时用 slog.Default()。
+func TestNewDefaults(t *testing.T) {
+	mgr := openManager(t, mdb.Config{"default": {"default": {Driver: "sqlite", DSN: ":memory:"}}})
+	assert.Same(t, slog.Default(), New(mgr, nil).logger)
+	assert.Same(t, slog.Default(), New(mgr, nil, WithLogger(nil)).logger)
+}
