@@ -22,7 +22,7 @@ In the text below, "database" means whatever `Use` can switch to on one connecti
 
 ## Features
 
-- **Groups and connection names are up to you**: the framework hard-codes no `public` or `business`. There is no default group, and a missing one is an error rather than a fallback to another group.
+- **`default` group, `default` connection by convention**: a single database uses `database.default.default`; add other groups and connections as needed (such as `business` for multi-tenancy). A missing one is an error rather than a fallback to another group.
 - **Tenants share connection pools**: all tenant databases on one database instance share one pool. `Use` borrows a dedicated connection, switches it to the target database, calls the callback, and returns the connection afterward.
 - **Switch databases by changing config only**: MySQL, PostgreSQL, SQL Server, Oracle, and SQLite share one API, and the driver generates the switch statement.
 - **Only allowlisted databases**: `Use` accepts only the databases in the configured `db_names` and those registered at runtime with `AddDatabase`. Any other name is an error and is never put into SQL.
@@ -37,10 +37,10 @@ In the text below, "database" means whatever `Use` can switch to on one connecti
 
 ```yaml
 database:
-  public:                         # group name
+  default:                        # group name
     default:                      # connection name
       driver: mysql
-      dsn: "${DB_PUBLIC_DSN}"     # includes the database name
+      dsn: "${DB_DEFAULT_DSN}"    # includes the database name
       max_idle_conns: 10
       max_open_conns: 100
       conn_max_lifetime: 3600     # seconds
@@ -57,7 +57,7 @@ database:
 `.env`:
 
 ```dotenv
-DB_PUBLIC_DSN=root:secret@tcp(127.0.0.1:3306)/shop?parseTime=true
+DB_DEFAULT_DSN=root:secret@tcp(127.0.0.1:3306)/shop?parseTime=true
 DB_CLUSTER1_DSN=root:secret@tcp(10.0.0.1:3306)/?parseTime=true
 ```
 
@@ -65,13 +65,13 @@ Code:
 
 ```go
 import (
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mdb"
 	_ "github.com/qq1060656096/drugox/mdb/mysql" // a blank import registers the driver
 	"github.com/qq1060656096/drugox/mlog"
 )
 
-func newDB(src *config.Source, l *mlog.Logger) (*mdb.Manager, error) {
+func newDB(src *mconfig.Source, l *mlog.Logger) (*mdb.Manager, error) {
 	var cfg mdb.Config
 	if err := src.Decode("database", &cfg); err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ if err != nil {
 defer m.Close()
 
 // single database: use the pool directly
-db := m.MustConn("public", "default") // get it once during startup wiring, then reuse
+db := m.MustDefault() // the default connection of the default group; get it once during startup wiring, then reuse
 var u User
 err = db.WithContext(ctx).First(&u, id).Error
 
@@ -138,8 +138,8 @@ type ConnConfig struct {
 `Config.Validate` validates names, `driver`, `dsn`, numbers, and database names. All errors are returned at once, each with its config path:
 
 ```text
-database.Public: mdb: invalid name
-database.Public.default.driver: mdb: unknown driver "postgres"
+database.Default: mdb: invalid name
+database.Default.default.driver: mdb: unknown driver "postgres"
 database.business.cluster_2.dsn: required
 database.business.cluster_2.db_names[0]: mdb: duplicate database "tenant_1" (already in cluster_1)
 database.business.pg_1.db_names[0]: mdb: invalid name "...": postgres: schema name longer than 63 bytes
@@ -148,26 +148,26 @@ database.local.default.db_names: mdb: use not supported by driver "sqlite"
 
 In the second line above, the `postgres` driver is not registered because `mdb/postgres` was not blank-imported.
 
-`New` calls `Validate` first. `Config` implements `config.Validator`, so you can also validate it with `config.Validate` together with the configs of other components and get every component's errors at once.
+`New` calls `Validate` first. `Config` implements `mconfig.Validator`, so you can also validate it with `mconfig.Validate` together with the configs of other components and get every component's errors at once.
 
-After validation passes, `New` opens a pool for each connection in group-name, connection-name order. gorm pings the database when opening, so `New` fails if the database is unreachable, for example `mdb: open public.default: dial tcp 127.0.0.1:3306: connect: connection refused`. If a connection fails to open, `New` closes the pools it already opened before returning.
+After validation passes, `New` opens a pool for each connection in group-name, connection-name order. gorm pings the database when opening, so `New` fails if the database is unreachable, for example `mdb: open default.default: dial tcp 127.0.0.1:3306: connect: connection refused`. If a connection fails to open, `New` closes the pools it already opened before returning.
 
 ## Single database
 
-For a connection whose DSN includes the database name, get the pool with `Conn`:
+For a connection whose DSN includes the database name, get the pool with `Conn`. By convention a single database uses the default connection of the default group, and `Default` and `MustDefault` are shorthands for it:
 
 ```go
-db, err := m.Conn("public", "default")
+db, err := m.Conn("default", "default") // same as m.Default()
 if errors.Is(err, mdb.ErrConnNotFound) {
-	// the public group has no connection named default
+	// the default group has no connection named default
 }
 
-db = m.MustConn("public", "default") // panics on error; use only during startup wiring
+db = m.MustDefault() // same as m.MustConn("default", "default"); panics on error, use only during startup wiring
 ```
 
 - The same connection always returns the same `*gorm.DB`. Get it once during startup wiring and reuse it.
 - `Groups()` returns all group names and `Conns(group)` returns all connection names in a group, both sorted.
-- `Ping(ctx)` pings every pool in turn and can be used in health checks. All errors are returned at once, such as `mdb: ping public.default: ...`.
+- `Ping(ctx)` pings every pool in turn and can be used in health checks. All errors are returned at once, such as `mdb: ping default.default: ...`.
 - `Close()` closes all pools in reverse order of opening and is safe to call multiple times.
 
 ## Multi-tenancy
@@ -204,10 +204,10 @@ err := m.Use(ctx, "business", "tenant_1", func(tx *gorm.DB) error {
 - The `tx` passed to the callback is a new session on the dedicated connection, so read-after-write and transactions stay on that connection.
 - ctx governs borrowing the connection and every statement in the callback. When the pool is full, `Use` queues for a connection until ctx is done.
 
-Mapping a tenant ID to a database name is up to the application; this package does not handle it. For example, build the name from the tenant ID identified by the `tenant` package (tenant IDs may contain `-`, database names may not, so convert or look it up yourself):
+Mapping a tenant ID to a database name is up to the application; this package does not handle it. For example, build the name from the tenant ID identified by the `mtenant` package (tenant IDs may contain `-`, database names may not, so convert or look it up yourself):
 
 ```go
-id, ok := tenant.IDFromContext(ctx)
+id, ok := mtenant.IDFromContext(ctx)
 if !ok {
 	return errNoTenant
 }
@@ -297,7 +297,9 @@ MariaDB, other versions, and middleware that reuses or multiplexes backend conne
 
 ## Migrations
 
-Migrations do not go through `Use`; they open a separate connection to each target database. `Targets` returns the targets a group has to process, and `TargetDSN` returns the DSN that connects directly to a target:
+To run the project's SQL migration files group by group, use [mmigrate](../mmigrate/README.en.md): it lists the targets with `Targets` and runs on the pinned connection that `Use` lends (`Conn` for a connection with no registered databases).
+
+When you write migrations yourself, you can also skip `Use` and open a separate connection to each target database. `Targets` returns the targets a group has to process, and `TargetDSN` returns the DSN that connects directly to a target:
 
 ```go
 targets, err := m.Targets("business")
@@ -399,7 +401,7 @@ database:
 - The switch statement is `SELECT set_config('search_path', '"tenant_1"'::regnamespace::text, false)`, which sets `search_path` to this one schema. The `regnamespace` cast makes a missing schema an error (`SET search_path` to a nonexistent schema does not fail).
 - `search_path` contains only the tenant schema, not `public`: a table missing from the tenant schema fails with `relation does not exist` rather than reading a same-named table in `public`. To use tables or functions in `public`, use the full name, such as `public.plans`.
 - Schema names are used as is (double-quoted, case-sensitive). Unquoted schemas created in PostgreSQL are lowercase, so write `db_names` in lowercase too. A schema name is at most 63 bytes, which `Validate` checks.
-- `TargetDSN` adds a `search_path` parameter to the DSN, so the current schema after connecting is the target schema and `AutoMigrate` creates tables in it.
+- `TargetDSN` adds a `search_path` parameter to the DSN, so the current schema after connecting is the target schema and `AutoMigrate` creates tables in it. It returns an error when the DSN cannot be parsed or its ending would swallow the added parameter (for example an unquoted empty value such as `password=` at the end), instead of silently connecting to another schema.
 - pgx caches prepared statements per connection. When tenant schemas have different table structures (for example, mid-migration), the same SQL on a different schema can return different result columns, and PostgreSQL fails with `cached plan must not change result type`. During migrations, change all tenant schemas together where possible, or add `default_query_exec_mode=exec` to the DSN to disable the statement cache.
 
 ### sqlserver
@@ -410,7 +412,7 @@ import _ "github.com/qq1060656096/drugox/mdb/sqlserver"
 
 - The DSN uses the [go-mssqldb](https://github.com/microsoft/go-mssqldb#connection-parameters-and-dsn) format: URL (`sqlserver://sa:secret@10.0.0.3:1433?encrypt=disable`), ADO (`server=...;user id=...`), or ODBC (`odbc:server=...`). A multi-tenant connection's DSN omits `database`, so after login it is on the account's default database.
 - The switch statement is `USE [name]`, with `]` in the name doubled; database names are at most 128 characters.
-- `TargetDSN` sets the DSN's `database` parameter and leaves other parameters unchanged.
+- `TargetDSN` sets the DSN's `database` parameter and leaves other parameters unchanged. It returns an error when an unclosed quote in the DSN keeps the database name from taking effect, instead of silently connecting to another database.
 - go-mssqldb resets the session (`sp_reset_connection`) when it reuses a connection, so a returned connection goes back to the default database and does not stay on a tenant database.
 
 ### oracle
@@ -499,6 +501,7 @@ func init() {
 | Drupal | mdb |
 | --- | --- |
 | `$databases['key']['target']` | `database.<group>.<connection>` |
+| `Database::getConnection()` | `Manager.Default()`, the default connection of the default group |
 | `Database::getConnection($target, $key)` | `Manager.Conn(group, name)` |
 | `Database::setActiveConnection($key)` | `Manager.Use(ctx, group, database, fn)`, in effect only during the callback |
 | `Database::addConnectionInfo()` | `Manager.AddDatabase(group, conn, database)` |
@@ -508,7 +511,7 @@ The following are not implemented:
 | Not implemented | Reason and alternative |
 | --- | --- |
 | Read/write splitting (Drupal's `replica` target) | Not supported yet; later a `replicas` list (replica list) will be added under a connection, and the group and connection levels will not change |
-| A default group, or falling back to another group when not found | A fallback would silently send business reads and writes to another database; a missing group is an error |
+| Falling back to `default` or another group when a group is not found | A fallback would silently send business reads and writes to another database; a missing group is an error |
 | Creating databases, checking whether a database exists | `AddDatabase` only registers the name; creating the database is the job of the tenant provisioning flow |
 | Mapping tenant IDs to database names | Up to the application, see [Multi-tenancy](#multi-tenancy) |
 | Resetting session state when a connection is returned | Only the database switch on the next borrow is guaranteed; do not modify session state in callbacks, see [Rules for callbacks](#rules-for-callbacks) |
@@ -517,8 +520,8 @@ The following are not implemented:
 
 | Error | When |
 | --- | --- |
-| `ErrGroupNotFound` | The group does not exist (`Conn`, `Conns`, `Use`, `AddDatabase`, `Targets`, `TargetDSN`) |
-| `ErrConnNotFound` | The group has no such connection (`Conn`, `AddDatabase`, `TargetDSN`) |
+| `ErrGroupNotFound` | The group does not exist (`Conn`, `Default`, `Conns`, `Use`, `AddDatabase`, `Targets`, `TargetDSN`) |
+| `ErrConnNotFound` | The group has no such connection (`Conn`, `Default`, `AddDatabase`, `TargetDSN`) |
 | `ErrDatabaseNotFound` | The database is not in the group's allowlist (`Use`), or is not registered on the given connection (`TargetDSN`) |
 | `ErrDuplicateDatabase` | The same database name is registered twice in one group (`Validate`, `AddDatabase`) |
 | `ErrInvalidName` | A group, connection, or database name is invalid, or the driver rejects the database name (`Validate`, `AddDatabase`) |
@@ -535,7 +538,7 @@ if errors.Is(err, mdb.ErrDatabaseNotFound) {
 }
 ```
 
-Other errors produced by this package start with `mdb:` and include the connection path, such as `mdb: open public.default: ...`, `mdb: use business.tenant_1: ...`, and `mdb: ping business.cluster_1: ...`. Errors returned by a `Use` callback and `database/sql` errors from borrowing a connection in `Use` are returned as is; errors from running statements through a `*gorm.DB` come from gorm and the driver.
+Other errors produced by this package start with `mdb:` and include the connection path, such as `mdb: open default.default: ...`, `mdb: use business.tenant_1: ...`, and `mdb: ping business.cluster_1: ...`. Errors returned by a `Use` callback and `database/sql` errors from borrowing a connection in `Use` are returned as is; errors from running statements through a `*gorm.DB` come from gorm and the driver.
 
 ## API overview
 
@@ -546,6 +549,8 @@ Other errors produced by this package start with `mdb:` and include the connecti
 | `(Config).Validate() error` | Validates the config; all errors are returned at once |
 | `(*Manager).Conn(group, name) (*gorm.DB, error)` | Returns the pool; the same connection always returns the same instance |
 | `(*Manager).MustConn(group, name) *gorm.DB` | Same as `Conn` but panics on error; use only during startup wiring |
+| `(*Manager).Default() (*gorm.DB, error)` | The pool of the single-database convention, i.e. `Conn("default", "default")` |
+| `(*Manager).MustDefault() *gorm.DB` | Same as `Default` but panics on error; use only during startup wiring |
 | `(*Manager).Use(ctx, group, database, fn) error` | Borrows a dedicated connection, switches it to `database`, and calls `fn` on it |
 | `(*Manager).AddDatabase(group, conn, database) error` | Registers a database on a connection at runtime |
 | `(*Manager).Targets(group) ([]Target, error)` | The target databases a group has to process, for migrations |

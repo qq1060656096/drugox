@@ -22,7 +22,7 @@ import "github.com/qq1060656096/drugox/mdb"
 
 ## 特点
 
-- **分组和连接名由使用者决定**：框架不写死 `public`、`business`，没有默认分组，找不到时直接报错，不会回落到别的分组。
+- **约定 `default` 分组的 `default` 连接**：单库用 `database.default.default`，其他分组和连接由使用者按需添加（如多租户的 `business`）；找不到时直接报错，不会回落到别的分组。
 - **多租户共用连接池**：一个数据库实例上的所有租户库共用一个连接池，`Use` 借一个固定连接，先切到目标库再调用回调，结束后归还。
 - **换数据库只改配置**：MySQL、PostgreSQL、SQL Server、Oracle、SQLite 用同一套 API，切库语句由驱动生成。
 - **只能切到白名单里的库**：`Use` 只接受配置的 `db_names` 和运行时 `AddDatabase` 登记的库，其他库名直接报错，不会拼进 SQL。
@@ -37,10 +37,10 @@ import "github.com/qq1060656096/drugox/mdb"
 
 ```yaml
 database:
-  public:                         # 分组名
+  default:                        # 分组名
     default:                      # 连接名
       driver: mysql
-      dsn: "${DB_PUBLIC_DSN}"     # 带库名
+      dsn: "${DB_DEFAULT_DSN}"    # 带库名
       max_idle_conns: 10
       max_open_conns: 100
       conn_max_lifetime: 3600     # 秒
@@ -57,7 +57,7 @@ database:
 `.env`：
 
 ```dotenv
-DB_PUBLIC_DSN=root:secret@tcp(127.0.0.1:3306)/shop?parseTime=true
+DB_DEFAULT_DSN=root:secret@tcp(127.0.0.1:3306)/shop?parseTime=true
 DB_CLUSTER1_DSN=root:secret@tcp(10.0.0.1:3306)/?parseTime=true
 ```
 
@@ -65,13 +65,13 @@ DB_CLUSTER1_DSN=root:secret@tcp(10.0.0.1:3306)/?parseTime=true
 
 ```go
 import (
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mdb"
 	_ "github.com/qq1060656096/drugox/mdb/mysql" // 空导入即注册驱动
 	"github.com/qq1060656096/drugox/mlog"
 )
 
-func newDB(src *config.Source, l *mlog.Logger) (*mdb.Manager, error) {
+func newDB(src *mconfig.Source, l *mlog.Logger) (*mdb.Manager, error) {
 	var cfg mdb.Config
 	if err := src.Decode("database", &cfg); err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ if err != nil {
 defer m.Close()
 
 // 单库：直接用连接池
-db := m.MustConn("public", "default") // 启动装配阶段取一次，之后复用
+db := m.MustDefault() // 即 default 分组的 default 连接；启动装配阶段取一次，之后复用
 var u User
 err = db.WithContext(ctx).First(&u, id).Error
 
@@ -138,8 +138,8 @@ type ConnConfig struct {
 `Config.Validate` 校验名字、`driver`、`dsn`、数值和库名，所有错误一次返回，每条错误都带配置路径：
 
 ```text
-database.Public: mdb: invalid name
-database.Public.default.driver: mdb: unknown driver "postgres"
+database.Default: mdb: invalid name
+database.Default.default.driver: mdb: unknown driver "postgres"
 database.business.cluster_2.dsn: required
 database.business.cluster_2.db_names[0]: mdb: duplicate database "tenant_1" (already in cluster_1)
 database.business.pg_1.db_names[0]: mdb: invalid name "...": postgres: schema name longer than 63 bytes
@@ -148,26 +148,26 @@ database.local.default.db_names: mdb: use not supported by driver "sqlite"
 
 上面第二行的 `postgres` 驱动没有注册，是因为没有空导入 `mdb/postgres`。
 
-`New` 会先调用 `Validate`；`Config` 实现了 `config.Validator`，也可以和其他组件的配置一起用 `config.Validate` 校验，一次报出所有组件的错误。
+`New` 会先调用 `Validate`；`Config` 实现了 `mconfig.Validator`，也可以和其他组件的配置一起用 `mconfig.Validate` 校验，一次报出所有组件的错误。
 
-校验通过后，`New` 按分组名、连接名的顺序为每个连接打开连接池。打开时 gorm 会 ping 一次数据库，所以数据库连不上时 `New` 就会报错，如 `mdb: open public.default: dial tcp 127.0.0.1:3306: connect: connection refused`。某个连接打开失败时，`New` 会关闭已经打开的连接池再返回。
+校验通过后，`New` 按分组名、连接名的顺序为每个连接打开连接池。打开时 gorm 会 ping 一次数据库，所以数据库连不上时 `New` 就会报错，如 `mdb: open default.default: dial tcp 127.0.0.1:3306: connect: connection refused`。某个连接打开失败时，`New` 会关闭已经打开的连接池再返回。
 
 ## 单库
 
-DSN 带库名的连接直接用 `Conn` 取连接池：
+DSN 带库名的连接直接用 `Conn` 取连接池。约定单库用 default 分组的 default 连接，`Default`、`MustDefault` 是它的简写：
 
 ```go
-db, err := m.Conn("public", "default")
+db, err := m.Conn("default", "default") // 和 m.Default() 相同
 if errors.Is(err, mdb.ErrConnNotFound) {
-	// public 分组里没有 default 这个连接
+	// default 分组里没有 default 这个连接
 }
 
-db = m.MustConn("public", "default") // 出错时 panic，只在启动装配阶段使用
+db = m.MustDefault() // 和 m.MustConn("default", "default") 相同，出错时 panic，只在启动装配阶段使用
 ```
 
 - 同一个连接每次返回同一个 `*gorm.DB`，在启动装配阶段取一次，之后复用。
 - `Groups()` 返回所有分组名，`Conns(group)` 返回一个分组的所有连接名，都排好序。
-- `Ping(ctx)` 逐个 ping 所有连接池，可以用在健康检查里；所有错误一次返回，如 `mdb: ping public.default: ...`。
+- `Ping(ctx)` 逐个 ping 所有连接池，可以用在健康检查里；所有错误一次返回，如 `mdb: ping default.default: ...`。
 - `Close()` 按打开的相反顺序关闭所有连接池，多次调用安全。
 
 ## 多租户
@@ -204,10 +204,10 @@ err := m.Use(ctx, "business", "tenant_1", func(tx *gorm.DB) error {
 - 交给回调的 `tx` 是固定连接上的新会话，先写后读、开事务都留在这个连接上。
 - ctx 控制借连接和回调里的每条语句。连接池满时 `Use` 会排队等连接，直到 ctx 结束。
 
-租户 ID 到库名的映射由应用决定，本包不处理。比如用 `tenant` 包识别出的租户 ID 拼出库名（租户 ID 允许 `-`，库名不允许，要自己转换或查表）：
+租户 ID 到库名的映射由应用决定，本包不处理。比如用 `mtenant` 包识别出的租户 ID 拼出库名（租户 ID 允许 `-`，库名不允许，要自己转换或查表）：
 
 ```go
-id, ok := tenant.IDFromContext(ctx)
+id, ok := mtenant.IDFromContext(ctx)
 if !ok {
 	return errNoTenant
 }
@@ -297,7 +297,9 @@ MariaDB、其他版本，以及 ProxySQL、PgBouncer 等会复用或多路复用
 
 ## 迁移
 
-迁移不经过 `Use`，而是给每个目标库单独建连接。`Targets` 返回一个分组里要处理的目标库，`TargetDSN` 返回直接连到目标库的 DSN：
+按分组执行项目的 SQL 迁移文件用 [mmigrate](../mmigrate/README.md)：它用 `Targets` 列出目标库，在 `Use`（没有登记库的连接用 `Conn`）借出的固定连接上执行。
+
+自己写迁移时，也可以不经过 `Use`，给每个目标库单独建连接。`Targets` 返回一个分组里要处理的目标库，`TargetDSN` 返回直接连到目标库的 DSN：
 
 ```go
 targets, err := m.Targets("business")
@@ -399,7 +401,7 @@ database:
 - 切库语句是 `SELECT set_config('search_path', '"tenant_1"'::regnamespace::text, false)`：把 `search_path` 设成这一个 schema。用 `regnamespace` 转换是为了在 schema 不存在时报错（`SET search_path` 指向不存在的 schema 不会报错）。
 - `search_path` 里只有租户 schema，不带 `public`：租户 schema 里没有的表直接报 `relation does not exist`，不会读到 `public` 里的同名表。要用 `public` 里的表或函数时写全名，如 `public.plans`。
 - schema 名原样使用（加双引号，区分大小写）。PostgreSQL 里不加引号建的 schema 是小写，`db_names` 也写小写；schema 名最长 63 字节，`Validate` 会检查。
-- `TargetDSN` 在 DSN 上加 `search_path` 参数，连上之后当前 schema 就是目标 schema，`AutoMigrate` 会把表建在里面。
+- `TargetDSN` 在 DSN 上加 `search_path` 参数，连上之后当前 schema 就是目标 schema，`AutoMigrate` 会把表建在里面。DSN 解析不了，或者加上的参数会被 DSN 的结尾吞掉（比如以 `password=` 这样没有引号的空值结尾）时返回错误，不会悄悄连到别的 schema。
 - pgx 会按连接缓存预处理语句。各租户 schema 的表结构不一致时（比如迁移到一半），同一条 SQL 换了 schema 之后结果列变了，PostgreSQL 会报 `cached plan must not change result type`。迁移期间尽量让所有租户 schema 一起变，或者在 DSN 上加 `default_query_exec_mode=exec` 关掉语句缓存。
 
 ### sqlserver
@@ -410,7 +412,7 @@ import _ "github.com/qq1060656096/drugox/mdb/sqlserver"
 
 - DSN 是 [go-mssqldb](https://github.com/microsoft/go-mssqldb#connection-parameters-and-dsn) 的格式，URL（`sqlserver://sa:secret@10.0.0.3:1433?encrypt=disable`）、ADO（`server=...;user id=...`）、ODBC（`odbc:server=...`）都可以。多租户连接的 DSN 不写 `database`，登录后在账号的默认库上。
 - 切库语句是 `USE [库名]`，库名里的 `]` 写成两个；库名最长 128 个字符。
-- `TargetDSN` 设置 DSN 的 `database` 参数，其他参数保持不变。
+- `TargetDSN` 设置 DSN 的 `database` 参数，其他参数保持不变。DSN 里有没闭合的引号、设置的库名没有生效时返回错误，不会悄悄连到别的库。
 - go-mssqldb 复用连接时会重置会话（`sp_reset_connection`），归还后的连接回到默认库，不会停在租户库上。
 
 ### oracle
@@ -499,6 +501,7 @@ func init() {
 | Drupal | mdb |
 | --- | --- |
 | `$databases['key']['target']` | `database.<分组名>.<连接名>` |
+| `Database::getConnection()` | `Manager.Default()`，即 default 分组的 default 连接 |
 | `Database::getConnection($target, $key)` | `Manager.Conn(group, name)` |
 | `Database::setActiveConnection($key)` | `Manager.Use(ctx, group, database, fn)`，只在回调期间生效 |
 | `Database::addConnectionInfo()` | `Manager.AddDatabase(group, conn, database)` |
@@ -508,7 +511,7 @@ func init() {
 | 不做 | 原因和替代办法 |
 | --- | --- |
 | 读写分离（Drupal 的 `replica` target） | 暂不支持；以后在连接下面加 `replicas`（从库列表），分组和连接这两层不变 |
-| 默认分组、找不到时回落到别的分组 | 回落会把业务库的读写悄悄打到别的库上；找不到时直接报错 |
+| 找不到分组时回落到 `default` 或别的分组 | 回落会把业务库的读写悄悄打到别的库上；找不到时直接报错 |
 | 建库、检查库是否存在 | `AddDatabase` 只登记库名；建库由开通租户的流程负责 |
 | 租户 ID 到库名的映射 | 由应用决定，见[多租户](#多租户) |
 | 归还连接时重置会话状态 | 只保证下次借出时重新切库；回调里不要改会话状态，见[回调里的规矩](#回调里的规矩) |
@@ -517,8 +520,8 @@ func init() {
 
 | 错误 | 场景 |
 | --- | --- |
-| `ErrGroupNotFound` | 分组不存在（`Conn`、`Conns`、`Use`、`AddDatabase`、`Targets`、`TargetDSN`） |
-| `ErrConnNotFound` | 分组里没有这个连接（`Conn`、`AddDatabase`、`TargetDSN`） |
+| `ErrGroupNotFound` | 分组不存在（`Conn`、`Default`、`Conns`、`Use`、`AddDatabase`、`Targets`、`TargetDSN`） |
+| `ErrConnNotFound` | 分组里没有这个连接（`Conn`、`Default`、`AddDatabase`、`TargetDSN`） |
 | `ErrDatabaseNotFound` | 库不在分组的白名单里（`Use`），或没有登记在指定的连接上（`TargetDSN`） |
 | `ErrDuplicateDatabase` | 同一分组里同一个库名登记了两次（`Validate`、`AddDatabase`） |
 | `ErrInvalidName` | 分组名、连接名或库名不合法，或驱动不接受这个库名（`Validate`、`AddDatabase`） |
@@ -535,7 +538,7 @@ if errors.Is(err, mdb.ErrDatabaseNotFound) {
 }
 ```
 
-本包自己产生的其他错误都以 `mdb:` 开头并带上连接路径，如 `mdb: open public.default: ...`、`mdb: use business.tenant_1: ...`、`mdb: ping business.cluster_1: ...`。`Use` 回调返回的错误、`Use` 借连接时 `database/sql` 的错误原样返回；用 `*gorm.DB` 执行语句的错误是 gorm 和驱动自己的。
+本包自己产生的其他错误都以 `mdb:` 开头并带上连接路径，如 `mdb: open default.default: ...`、`mdb: use business.tenant_1: ...`、`mdb: ping business.cluster_1: ...`。`Use` 回调返回的错误、`Use` 借连接时 `database/sql` 的错误原样返回；用 `*gorm.DB` 执行语句的错误是 gorm 和驱动自己的。
 
 ## API 一览
 
@@ -546,6 +549,8 @@ if errors.Is(err, mdb.ErrDatabaseNotFound) {
 | `(Config).Validate() error` | 校验配置，所有错误一次返回 |
 | `(*Manager).Conn(group, name) (*gorm.DB, error)` | 返回连接池，同一个连接每次返回同一个实例 |
 | `(*Manager).MustConn(group, name) *gorm.DB` | 同 `Conn`，出错时 panic，只在启动装配阶段使用 |
+| `(*Manager).Default() (*gorm.DB, error)` | 单库约定的连接池，即 `Conn("default", "default")` |
+| `(*Manager).MustDefault() *gorm.DB` | 同 `Default`，出错时 panic，只在启动装配阶段使用 |
 | `(*Manager).Use(ctx, group, database, fn) error` | 借一个固定连接切到 `database`，在上面调用 `fn` |
 | `(*Manager).AddDatabase(group, conn, database) error` | 运行时把库登记到连接上 |
 | `(*Manager).Targets(group) ([]Target, error)` | 分组里要处理的目标库，给迁移用 |
