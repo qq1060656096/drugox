@@ -1,0 +1,34 @@
+# drugox 开发约定
+
+## 语言
+
+注释用中文；代码里的字符串用英文；文档默认用中文，并提供可以切换的英文版。
+
+### 用中文
+
+- 代码注释：Go 注释（包括 `doc.go` 包文档和测试文件里的注释），以及配置和构建文件里的注释（`*.yaml`、`*.toml`、`Makefile`、`Dockerfile`、`.env.example`、`.gitignore` 等）。`profiles/` 下的项目模板也一样。
+- 导出的标识符都要有以名字开头的注释，如 `// Config 是……`。
+
+### 用英文
+
+- 测试名（`t.Run` 的子测试名）和断言说明。
+- 错误信息、日志、命令行输出和帮助文本，包括 Makefile 里 `make help` 显示的 `## 目标: 说明`。错误信息小写开头、不带句号。
+- 提交信息，沿用 Conventional Commits，如 `feat(mdb): ...`、`docs(cache): ...`。
+
+### 保持原语言
+
+- 翻译文件 `translations/<语言>.toml`、`testdata/<语言>.toml` 里的译文，如 `zh-CN.toml` 里的中文。
+- 测试里专门用来验证多语言、Unicode 的数据，以及示例里翻译后的输出。
+
+### drugox 命令行的界面文字
+
+- `cmd/drugox` 显示给用户的文字（帮助、输出、错误信息）都写成 `mlang.T(ctx, "英文原文")`，原文必须是字符串字面量。
+- 改了文字后执行 `go generate ./cmd/drugox/internal/cli`，再把 `cmd/drugox/internal/cli/translations/zh-CN.toml` 里新增的空值填上译文。漏翻或有多余条目时 `TestTranslationsComplete` 会失败。
+- 命令行的语言按 `--lang` › `DRUGOX_LANG` › `drugox lang set` 保存的默认语言 › 系统语言 › 英语 的顺序决定，见 `cmd/drugox/main.go` 的包文档。
+
+### 文档：中文为主，附英文版
+
+- 每个 `README.md` 用中文，同目录放一份英文的 `README.en.md`，两份内容一一对应。
+- 两份文件标题下的第一行放切换链接：中文版写 `简体中文 | [English](README.en.md)`，英文版写 `[简体中文](README.md) | English`。
+- 英文版里指向其他包文档的链接指向对方的 `README.en.md`。
+- 改其中一份时同步改另一份；新包加 README 时两份一起加。
