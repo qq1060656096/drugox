@@ -6,6 +6,7 @@ import (
 	gosqlmysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gormmysql "gorm.io/driver/mysql"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mdb/mysql"
@@ -73,4 +74,13 @@ func TestDSNWithDatabase(t *testing.T) {
 			assert.True(t, cfg.MultiStatements)
 		})
 	}
+}
+
+// TestDialector 验证 Dialector 返回带着原 DSN 的 gorm MySQL 方言，创建时不连接数据库。
+func TestDialector(t *testing.T) {
+	const dsn = "root:secret@tcp(127.0.0.1:43306)/shop?parseTime=true"
+	d := mysql.Driver{}.Dialector(dsn)
+	require.IsType(t, &gormmysql.Dialector{}, d)
+	assert.Equal(t, "mysql", d.Name())
+	assert.Equal(t, dsn, d.(*gormmysql.Dialector).DSN)
 }

@@ -171,6 +171,13 @@ func (m *Manager) MustConn(group, name string) *gorm.DB {
 	return db
 }
 
+// Default 返回单库约定用的连接池：default 分组的 default 连接（配置里的 database.default.default），
+// 等价于 Conn("default", "default")。没配这个分组或连接时返回 ErrGroupNotFound 或 ErrConnNotFound。
+func (m *Manager) Default() (*gorm.DB, error) { return m.Conn("default", "default") }
+
+// MustDefault 同 Default，出错时 panic，只在启动装配阶段使用。
+func (m *Manager) MustDefault() *gorm.DB { return m.MustConn("default", "default") }
+
 // Groups 返回排好序的分组名。
 func (m *Manager) Groups() []string {
 	return slices.Sorted(maps.Keys(m.groups))

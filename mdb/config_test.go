@@ -23,7 +23,7 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name: "valid config",
 			cfg: mdb.Config{
-				"public": {"default": {Driver: fakeDriverName, DSN: fakeDSN, MaxIdleConns: 10, MaxOpenConns: 100, ConnMaxLifetime: 3600, ConnMaxIdleTime: 600}},
+				"default": {"default": {Driver: fakeDriverName, DSN: fakeDSN, MaxIdleConns: 10, MaxOpenConns: 100, ConnMaxLifetime: 3600, ConnMaxIdleTime: 600}},
 				"business": {
 					"cluster_1": fakeConn("test_data_1", "test_data_2"),
 					"cluster_2": fakeConn("Test_Data_3", long64),
@@ -45,32 +45,32 @@ func TestConfigValidate(t *testing.T) {
 		},
 		{
 			name:     "invalid connection name",
-			cfg:      mdb.Config{"public": {"Default": fakeConn()}},
+			cfg:      mdb.Config{"default": {"Default": fakeConn()}},
 			wantIs:   []error{mdb.ErrInvalidName},
-			wantErrs: []string{"database.public.Default: mdb: invalid name"},
+			wantErrs: []string{"database.default.Default: mdb: invalid name"},
 		},
 		{
 			name:     "dsn and driver are required",
-			cfg:      mdb.Config{"public": {"default": {}}},
-			wantErrs: []string{"database.public.default.driver: required", "database.public.default.dsn: required"},
+			cfg:      mdb.Config{"default": {"default": {}}},
+			wantErrs: []string{"database.default.default.driver: required", "database.default.default.dsn: required"},
 		},
 		{
 			name:     "driver not registered",
-			cfg:      mdb.Config{"public": {"default": {Driver: "pg", DSN: fakeDSN}}},
+			cfg:      mdb.Config{"default": {"default": {Driver: "pg", DSN: fakeDSN}}},
 			wantIs:   []error{mdb.ErrUnknownDriver},
-			wantErrs: []string{`database.public.default.driver: mdb: unknown driver "pg"`},
+			wantErrs: []string{`database.default.default.driver: mdb: unknown driver "pg"`},
 		},
 		{
 			name: "negative numbers",
-			cfg: mdb.Config{"public": {"default": {
+			cfg: mdb.Config{"default": {"default": {
 				Driver: fakeDriverName, DSN: fakeDSN,
 				MaxIdleConns: -1, MaxOpenConns: -1, ConnMaxLifetime: -1, ConnMaxIdleTime: -1,
 			}}},
 			wantErrs: []string{
-				"database.public.default.max_idle_conns: must not be negative",
-				"database.public.default.max_open_conns: must not be negative",
-				"database.public.default.conn_max_lifetime: must not be negative",
-				"database.public.default.conn_max_idle_time: must not be negative",
+				"database.default.default.max_idle_conns: must not be negative",
+				"database.default.default.max_open_conns: must not be negative",
+				"database.default.default.conn_max_lifetime: must not be negative",
+				"database.default.default.conn_max_idle_time: must not be negative",
 			},
 		},
 		{

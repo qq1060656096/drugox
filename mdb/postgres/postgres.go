@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	gormpostgres "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
@@ -45,24 +46,41 @@ func (Driver) Dialector(dsn string) gorm.Dialector {
 
 // DSNWithDatabase 在 dsn 上加 search_path 参数，连上之后 search_path 就是 schema database，其他参数保持不变。
 // dsn 可以是 URL（postgres://...）或 keyword/value（host=... dbname=...）格式。
+// dsn 解析不了，或者结果里解析出的 search_path 不是 schema database 时（如 dsn 以空值 password= 结尾）返回错误。
 func (Driver) DSNWithDatabase(dsn, database string) (string, error) {
 	if err := checkSchema(database); err != nil {
 		return "", err
 	}
+	// 和连接时一样用 pgconn 解析，没闭合的引号、结尾的反斜杠在这里就报错
+	if _, err := pgconn.ParseConfig(dsn); err != nil {
+		return "", fmt.Errorf("postgres: parse dsn: %w", err)
+	}
+
 	value := quoteIdent(database)
+	var out string
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, err := url.Parse(dsn)
-		if err != nil {
-			return "", fmt.Errorf("postgres: parse dsn: %w", err)
-		}
+		u, _ := url.Parse(dsn) // pgconn.ParseConfig 也是用 url.Parse 解析 URL 的，上面成功了这里就不会出错
 		q := u.Query()
 		q.Set("search_path", value)
 		u.RawQuery = q.Encode()
-		return u.String(), nil
+		out = u.String()
+	} else {
+		// keyword/value 格式里同名参数后出现的覆盖前面的。不去掉 dsn 结尾的空格：
+		// 它可能是转义的（password=abc\ ），去掉后反斜杠会转义掉下面加的分隔空格
+		escaped := strings.ReplaceAll(strings.ReplaceAll(value, `\`, `\\`), `'`, `\'`)
+		out = dsn + " search_path='" + escaped + "'"
 	}
-	// keyword/value 格式里同名参数后出现的覆盖前面的
-	escaped := strings.ReplaceAll(strings.ReplaceAll(value, `\`, `\\`), `'`, `\'`)
-	return strings.TrimSpace(dsn) + " search_path='" + escaped + "'", nil
+
+	// dsn 以没有引号的空值结尾时（如 password=），pgconn 会跳过等号后的空格，
+	// 把加上的 search_path='...' 当成这个参数的值：解析不报错，但 search_path 没变，所以要核对
+	cfg, err := pgconn.ParseConfig(out)
+	if err != nil {
+		return "", fmt.Errorf("postgres: dsn with schema %q: %w", database, err)
+	}
+	if cfg.RuntimeParams["search_path"] != value {
+		return "", fmt.Errorf("postgres: dsn with schema %q: search_path is not applied, check the end of the dsn", database)
+	}
+	return out, nil
 }
 
 // UseStatement 返回把 search_path 设成 schema database 的语句。

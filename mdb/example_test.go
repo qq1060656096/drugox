@@ -17,11 +17,11 @@ type order struct {
 	Qty int
 }
 
-// 单库：按"分组 → 连接"取连接池。分组名、连接名由使用者决定，框架没有默认分组。
+// 单库：按"分组 → 连接"取连接池，约定用 default 分组的 default 连接。
 // 需要能连上 MySQL，所以本示例只编译、不运行。
 func ExampleNew() {
 	m, err := mdb.New(mdb.Config{
-		"public": {
+		"default": {
 			"default": {
 				Driver:          "mysql",
 				DSN:             "root:secret@tcp(127.0.0.1:3306)/shop?parseTime=true", // 带库名
@@ -37,7 +37,7 @@ func ExampleNew() {
 	}
 	defer m.Close()
 
-	db := m.MustConn("public", "default") // 启动装配阶段取一次，之后复用
+	db := m.MustDefault() // 即 default 分组的 default 连接；启动装配阶段取一次，之后复用
 	var o order
 	err = db.WithContext(context.Background()).First(&o, 1).Error
 	fmt.Println(err)
@@ -87,14 +87,14 @@ func ExampleConfig_Validate() {
 			"cluster_1": {Driver: "mysql", DSN: "root@tcp(10.0.0.1:3306)/", DBNames: []string{"tenant_1"}},
 			"cluster_2": {Driver: "mysql", DBNames: []string{"tenant_1"}},
 		},
-		"Public": {
+		"Default": {
 			"default": {Driver: "postgres", DSN: "postgres://localhost/shop"},
 		},
 	}.Validate()
 	fmt.Println(err)
 	// Output:
-	// database.Public: mdb: invalid name
-	// database.Public.default.driver: mdb: unknown driver "postgres"
+	// database.Default: mdb: invalid name
+	// database.Default.default.driver: mdb: unknown driver "postgres"
 	// database.business.cluster_2.dsn: required
 	// database.business.cluster_2.db_names[0]: mdb: duplicate database "tenant_1" (already in cluster_1)
 }

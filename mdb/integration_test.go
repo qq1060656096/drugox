@@ -138,13 +138,13 @@ func countOwner(t *testing.T, dsn, name, owner string) int64 {
 func TestIntegrationConn(t *testing.T) {
 	dsn := testutil.MySQLDSN(t)
 	names := setupDatabases(t, dsn, 1)
-	m, err := mdb.New(mdb.Config{"public": {"default": {
+	m, err := mdb.New(mdb.Config{"default": {"default": {
 		Driver: mysql.Name, DSN: testutil.DSNWithDatabase(t, dsn, names[0]), MaxOpenConns: 2,
 	}}})
 	require.NoError(t, err)
 	defer m.Close()
 
-	db := m.MustConn("public", "default").WithContext(timeoutCtx(t, 10*time.Second))
+	db := m.MustConn("default", "default").WithContext(timeoutCtx(t, 10*time.Second))
 	assert.Equal(t, names[0], mustDB(t, db))
 	assert.Equal(t, names[0], mustOwner(t, db))
 
@@ -498,7 +498,7 @@ func TestIntegrationPingClose(t *testing.T) {
 	dsn := testutil.MySQLDSN(t)
 	names := setupDatabases(t, dsn, 1)
 	m, err := mdb.New(mdb.Config{
-		"public":   {"default": {Driver: mysql.Name, DSN: testutil.DSNWithDatabase(t, dsn, names[0])}},
+		"default":  {"default": {Driver: mysql.Name, DSN: testutil.DSNWithDatabase(t, dsn, names[0])}},
 		"business": {"cluster_1": {Driver: mysql.Name, DSN: dsn, DBNames: names}},
 	})
 	require.NoError(t, err)
@@ -511,7 +511,7 @@ func TestIntegrationPingClose(t *testing.T) {
 	err = m.Ping(ctx)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "mdb: ping business.cluster_1: ")
-	assert.ErrorContains(t, err, "mdb: ping public.default: ")
+	assert.ErrorContains(t, err, "mdb: ping default.default: ")
 
 	err = m.Use(ctx, "business", names[0], func(*gorm.DB) error {
 		assert.Fail(t, "the callback should not be called after close")

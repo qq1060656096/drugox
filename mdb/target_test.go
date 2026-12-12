@@ -11,7 +11,7 @@ import (
 
 func TestTargets(t *testing.T) {
 	m := newManager(t, mdb.Config{
-		"public": {"default": fakeConn()},
+		"default": {"default": fakeConn()},
 		"business": {
 			"cluster_2": fakeConn("t5", "t3"),
 			"cluster_1": fakeConn("t2", "t1"),
@@ -27,8 +27,8 @@ func TestTargets(t *testing.T) {
 	}{
 		{
 			name:  "a single-database connection yields one target with empty Database",
-			group: "public",
-			want:  []mdb.Target{{Group: "public", Conn: "default"}},
+			group: "default",
+			want:  []mdb.Target{{Group: "default", Conn: "default"}},
 		},
 		{
 			name:  "a connection with databases yields one target per database, sorted by connection and database name",
@@ -74,7 +74,7 @@ func TestTargets(t *testing.T) {
 
 func TestTargetDSN(t *testing.T) {
 	m := newManager(t, mdb.Config{
-		"public": {"default": {Driver: fakeDriverName, DSN: "root@tcp(127.0.0.1:1)/public"}},
+		"default": {"default": {Driver: fakeDriverName, DSN: "root@tcp(127.0.0.1:1)/shop"}},
 		"business": {
 			"cluster_1": fakeConn("t1"),
 			"cluster_2": fakeConn("t2"),
@@ -86,7 +86,7 @@ func TestTargetDSN(t *testing.T) {
 		want    string
 		wantErr error
 	}{
-		{name: "empty Database returns the original DSN", target: mdb.Target{Group: "public", Conn: "default"}, want: "root@tcp(127.0.0.1:1)/public"},
+		{name: "empty Database returns the original DSN", target: mdb.Target{Group: "default", Conn: "default"}, want: "root@tcp(127.0.0.1:1)/shop"},
 		{name: "driver swaps in the target database", target: mdb.Target{Group: "business", Conn: "cluster_1", Database: "t1"}, want: fakeDSN + "|t1"},
 		{name: "database not registered", target: mdb.Target{Group: "business", Conn: "cluster_1", Database: "t9"}, wantErr: mdb.ErrDatabaseNotFound},
 		{name: "database registered on another connection", target: mdb.Target{Group: "business", Conn: "cluster_1", Database: "t2"}, wantErr: mdb.ErrDatabaseNotFound},
@@ -108,4 +108,15 @@ func TestTargetDSN(t *testing.T) {
 		_, err := m.TargetDSN(tg)
 		assert.NoError(t, err, tg)
 	}
+}
+
+// TestTargetDSNDriverError 验证驱动生成不了 DSN 时，返回的错误带上目标并包装驱动的错误。
+func TestTargetDSNDriverError(t *testing.T) {
+	database := noDSNPrefix + "t1"
+	m := newManager(t, mdb.Config{"business": {"cluster_1": fakeConn(database)}})
+
+	got, err := m.TargetDSN(mdb.Target{Group: "business", Conn: "cluster_1", Database: database})
+	require.ErrorIs(t, err, errNoDSN)
+	assert.EqualError(t, err, "mdb: target business.cluster_1.nodsn_t1: fake: cannot build dsn")
+	assert.Empty(t, got)
 }

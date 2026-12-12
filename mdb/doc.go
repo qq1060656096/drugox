@@ -14,10 +14,10 @@
 // # 配置
 //
 //	database:
-//	  public:                       # 分组名
+//	  default:                      # 分组名
 //	    default:                    # 连接名
 //	      driver: mysql
-//	      dsn: "${DB_PUBLIC_DSN}"   # 带库名
+//	      dsn: "${DB_DEFAULT_DSN}"  # 带库名
 //	      max_idle_conns: 10        # 最大空闲连接数
 //	      max_open_conns: 100       # 最大打开连接数
 //	      conn_max_lifetime: 3600   # 连接最大生命周期（秒）
@@ -31,8 +31,9 @@
 //	      conn_max_lifetime: 3600
 //	      db_names: [test_data_1, test_data_2, test_data_3, test_data_5]
 //
-// 分组名、连接名都由使用者决定，只能是小写字母、数字、下划线；框架不写死 public、business，
-// 没有默认分组，也不会在找不到业务库时回落到别的分组。库名只能是字母、数字、下划线，最长 64，
+// 分组名、连接名只能是小写字母、数字、下划线。约定单库用 default 分组的 default 连接（database.default.default），
+// 用 Default、MustDefault 取；其他分组、连接由使用者按需添加，如上面多租户用的 business；找不到分组或连接时直接报错，
+// 也不会在找不到业务库时回落到别的分组。库名只能是字母、数字、下划线，最长 64，
 // 同一分组内一个库名只能出现一次（不管在哪个连接上），这样 Use 只凭分组和库名就能找到连接。
 // 数值不填或为 0 时使用 database/sql 的默认值：最多 2 个空闲连接，打开的连接数和连接寿命都不限制。
 //
@@ -42,6 +43,7 @@
 //
 //	Drupal                                     mdb
 //	$databases['key']['target']                database.<分组名>.<连接名>
+//	Database::getConnection()                  Manager.Default()，即 default 分组的 default 连接
 //	Database::getConnection($target, $key)     Manager.Conn(group, name)
 //	Database::setActiveConnection($key)        Manager.Use(ctx, group, database, fn)，只在回调期间生效
 //	Database::addConnectionInfo()              Manager.AddDatabase(group, conn, database)
@@ -54,7 +56,7 @@
 //	}
 //	defer m.Close()
 //
-//	db := m.MustConn("public", "default") // 启动装配阶段取一次，之后复用
+//	db := m.MustDefault() // 即 default 分组的 default 连接；启动装配阶段取一次，之后复用
 //	var u User
 //	err = db.WithContext(ctx).First(&u, id).Error
 //

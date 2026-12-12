@@ -7,6 +7,7 @@ import (
 	"github.com/microsoft/go-mssqldb/msdsn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gormsqlserver "gorm.io/driver/sqlserver"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mdb/sqlserver"
@@ -81,4 +82,59 @@ func TestDSNWithDatabase(t *testing.T) {
 	assert.EqualError(t, err, "sqlserver: empty database name")
 	_, err = sqlserver.Driver{}.DSNWithDatabase("sqlserver://sa@localhost?encrypt=disable&encrypt=true", "tenant_1")
 	assert.ErrorContains(t, err, "sqlserver: parse dsn: ")
+	// 原 DSN 能解析（msdsn 把没闭合的引号当成值的一部分），但加上库名后被引号吞进 server，端口变得无效：
+	// 返回错误，不返回坏掉的 DSN
+	_, err = sqlserver.Driver{}.DSNWithDatabase(`server="db.example.com,1433`, "tenant_1")
+	assert.ErrorContains(t, err, `sqlserver: dsn with database "tenant_1": invalid tcp port`)
+}
+
+// TestDSNWithDatabaseNotApplied 验证原 DSN 末尾有没闭合的引号时返回错误：
+// 加上的库名会被吞进前一个参数的值里，DSN 仍然能解析，但连的是原来的库或默认库。
+func TestDSNWithDatabaseNotApplied(t *testing.T) {
+	tests := []struct {
+		name string
+		dsn  string
+	}{
+		{name: "ADO without a database name", dsn: `server=db.example.com;user id=sa;app name="api`},
+		{name: "ADO keeps the old database", dsn: `server=db.example.com;database=public;app name="api`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sqlserver.Driver{}.DSNWithDatabase(tt.dsn, "tenant_1")
+			require.EqualError(t, err, `sqlserver: dsn with database "tenant_1": database is not applied, check the quotes in the dsn`)
+			assert.Empty(t, got)
+		})
+	}
+}
+
+// TestDSNWithDatabaseSpecialNames 验证库名里的引号、花括号、分号等字符在三种格式里都能原样设置进去。
+func TestDSNWithDatabaseSpecialNames(t *testing.T) {
+	dsns := map[string]string{
+		"URL":  "sqlserver://sa:secret@db.example.com:1433?encrypt=disable",
+		"ADO":  "server=db.example.com;user id=sa;password=secret",
+		"ODBC": "odbc:server=db.example.com;user id=sa;password=secret",
+	}
+	names := []string{`a"b`, `a""b`, `a}b`, `a{b}`, "a;b", "a=b", "a'b", "a b", "库名", "a&b?c#d", "a%20b"}
+	for format, dsn := range dsns {
+		for _, name := range names {
+			t.Run(format+"/"+name, func(t *testing.T) {
+				got, err := sqlserver.Driver{}.DSNWithDatabase(dsn, name)
+				require.NoError(t, err)
+				cfg, err := msdsn.Parse(got)
+				require.NoError(t, err)
+				assert.Equal(t, name, cfg.Database)
+				assert.Equal(t, "db.example.com", cfg.Host)
+				assert.Equal(t, "secret", cfg.Password)
+			})
+		}
+	}
+}
+
+// TestDialector 验证 Dialector 返回带着原 DSN 的 gorm SQL Server 方言，创建时不连接数据库。
+func TestDialector(t *testing.T) {
+	const dsn = "sqlserver://sa:secret@db.example.com:1433?database=shop"
+	d := sqlserver.Driver{}.Dialector(dsn)
+	require.IsType(t, &gormsqlserver.Dialector{}, d)
+	assert.Equal(t, "sqlserver", d.Name())
+	assert.Equal(t, dsn, d.(*gormsqlserver.Dialector).DSN)
 }
