@@ -1,0 +1,116 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"regexp"
+	"slices"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/spf13/cobra"
+
+	"github.com/qq1060656096/drugox/mjob"
+	"github.com/qq1060656096/drugox/mqueue"
+)
+
+var (
+	// ErrInvalidModule 表示模块名不合法、重复，或者和核心配置段重名。
+	ErrInvalidModule = errors.New("app: invalid module")
+	// ErrUnmetRequirement 表示模块 Requires 里的模块没有注册、注册在它后面，或者模块依赖了自己。
+	ErrUnmetRequirement = errors.New("app: unmet module requirement")
+)
+
+// maxModuleName 是模块名的最大长度，和迁移文件名里模块名的最大长度、迁移记录表 mmigrate_history 的 module 列宽度一致。
+const maxModuleName = 64
+
+// moduleNameRe 是合法的模块名：小写字母开头，只包含小写字母、数字、下划线。
+var moduleNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// Module 是一个模块：一块独立的业务功能，自带路由、翻译和启动、关闭逻辑。
+// 模块不带迁移：项目的迁移都在 Options.Migrations 里，每个分组一条序号线，迁移文件名里写上属于哪个模块。
+// 除 Name 外都可选。模块显式传给 Main（或 Options.Modules），注册顺序就是 Boot、Routes 的调用顺序，
+// 依赖的模块要注册在前面，见 Requires。
+type Module struct {
+	// Name 是模块名：小写字母开头，只包含小写字母、数字、下划线，最长 64 个字符，不能和核心配置段重名。
+	// 它同时是建议的日志通道名和模块配置段名。
+	Name string
+	// Requires 是本模块依赖的模块名。New 时检查：
+	// 这些模块都要注册，并且排在本模块前面（先于本模块 Boot、晚于本模块 Shutdown），否则返回 ErrUnmetRequirement。
+	// 只检查，不会自动加入模块或调整顺序。依赖的依赖由那个模块自己声明，这里只写直接依赖的模块。
+	Requires []string
+	// Translations 是模块的 translations 目录，根目录下直接是 <语言>.toml。
+	// 用 embed 时先 fs.Sub 到 translations 目录。
+	Translations fs.FS
+	// Boot 在应用启动时调用，用来组装服务（取 a.DB、a.Cache 等），返回错误时启动失败。
+	Boot func(ctx context.Context, a *App) error
+	// Routes 在所有模块 Boot 之后调用，用来注册路由。r 是这个模块单独的路由分组，
+	// 在 r 上 Use 的中间件只作用于本模块的路由。
+	Routes func(r chi.Router, a *App)
+	// Shutdown 在应用关闭时按注册顺序的倒序调用，只有 Boot 成功的模块才会被调用。
+	Shutdown func(ctx context.Context) error
+	// Commands 返回模块自己的子命令，挂到根命令下。构造命令时 a 还没有初始化，
+	// 只能在命令的 Run/RunE 里使用 a；执行时 a 已经 New 并 Boot，命令结束后 Shutdown。
+	Commands func(a *App) []*cobra.Command
+	// Jobs 返回模块的任务：跑完就结束的工作，由系统定时任务（crontab、K8s CronJob）调用 job run <模块名>:<任务名>
+	// 执行。任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有
+	// 初始化，只能在任务的 Run 里使用 a；执行时 a 已经 New 并 Boot（不启动 HTTP），任务结束后 Shutdown。
+	Jobs func(a *App) []mjob.Job
+	// Consumers 返回模块的消费者（mqueue.Consumer）。消费者名在整个应用里唯一，
+	// 不带模块名，运行参数写在配置的 queue.consumers.<消费者名> 里，由 queue consumer run 命令在常驻进程里运行。
+	// New 创建队列时调用它，这时日志、数据库等组件已经创建，还没有 Boot；Handler 执行时 a 已经 Boot。
+	// 有模块返回消费者时必须配 queue 段。
+	Consumers func(a *App) []mqueue.Consumer
+}
+
+// validateModules 检查模块名合法、不重复、不和核心配置段重名，Requires 里的模块都已注册在前面，所有错误一次返回。
+func validateModules(modules []Module) error {
+	var errs []error
+	seen := make(map[string]bool, len(modules))
+	for i, m := range modules {
+		switch {
+		case !validModuleName(m.Name):
+			errs = append(errs, fmt.Errorf("%w: modules[%d] name %q, must match [a-z][a-z0-9_]* and be at most %d characters",
+				ErrInvalidModule, i, m.Name, maxModuleName))
+		case slices.Contains(coreSections, m.Name):
+			errs = append(errs, fmt.Errorf("%w: modules[%d] name %q is a core config section", ErrInvalidModule, i, m.Name))
+		case seen[m.Name]:
+			errs = append(errs, fmt.Errorf("%w: duplicate module name %q", ErrInvalidModule, m.Name))
+		}
+		seen[m.Name] = true
+	}
+	return errors.Join(append(errs, checkRequires(modules)...)...)
+}
+
+// checkRequires 检查每个模块 Requires 里的模块都已注册，并且排在它前面。
+func checkRequires(modules []Module) []error {
+	index := make(map[string]int, len(modules)) // 模块名 → 第一次出现的位置
+	for i, m := range modules {
+		if _, ok := index[m.Name]; !ok {
+			index[m.Name] = i
+		}
+	}
+	var errs []error
+	for i, m := range modules {
+		for _, req := range m.Requires {
+			j, ok := index[req]
+			switch {
+			case req == m.Name:
+				errs = append(errs, fmt.Errorf("%w: module %s requires itself", ErrUnmetRequirement, m.Name))
+			case !ok:
+				errs = append(errs, fmt.Errorf("%w: module %s requires %s, which is not registered; register %s before %s",
+					ErrUnmetRequirement, m.Name, req, req, m.Name))
+			case j > i:
+				errs = append(errs, fmt.Errorf("%w: module %s requires %s, which is registered after it; register %s before %s",
+					ErrUnmetRequirement, m.Name, req, req, m.Name))
+			}
+		}
+	}
+	return errs
+}
+
+// validModuleName 报告 name 是否是合法的模块名：小写字母开头，只包含小写字母、数字、下划线，最长 64 个字符。
+func validModuleName(name string) bool {
+	return moduleNameRe.MatchString(name) && len(name) <= maxModuleName
+}

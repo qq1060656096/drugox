@@ -1,0 +1,172 @@
+package app
+
+import (
+	"bytes"
+	"path/filepath"
+	"testing"
+	"testing/fstest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mmigrate"
+)
+
+// migrations 返回迁移目录：files 是 <分组>/<文件名> → SQL。
+func migrations(files map[string]string) fstest.MapFS {
+	fsys := fstest.MapFS{}
+	for path, sql := range files {
+		fsys[path] = &fstest.MapFile{Data: []byte(sql)}
+	}
+	return fsys
+}
+
+func TestMigrate(t *testing.T) {
+	// sqliteDatabase 的分组是 local，迁移放在 local 目录下；配置里没有的 business 分组跳过
+	files := map[string]string{
+		"local/000001_20261210_create_users.user._.sql":        "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+		"local/000002_20261211_create_articles.article._.sql":  "CREATE TABLE articles (id INTEGER PRIMARY KEY);",
+		"business/000001_20261210_create_tenants.tenant._.sql": "CREATE TABLE tenants (id INTEGER PRIMARY KEY);",
+	}
+	cfg, _ := writeConfig(t, baseConfig(t)+sqliteDatabase(t))
+	modules := []Module{{Name: "user"}, {Name: "article"}}
+	run := func(t *testing.T, fsys fstest.MapFS, args ...string) (string, string, error) {
+		t.Helper()
+		// 配置文件用 Options.ConfigFile 传入：它是 --config 的默认值
+		opts := Options{Modules: modules, Migrations: fsys, ConfigFile: cfg}
+		return executeOptions(t, testContext(t), opts, append([]string{"migrate"}, args...)...)
+	}
+
+	// 先只有第一个迁移
+	first := migrations(map[string]string{"local/000001_20261210_create_users.user._.sql": files["local/000001_20261210_create_users.user._.sql"]})
+	out, errOut, err := run(t, first, "status")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
+		"local.default  sqlite  -        000001  000001\n", out)
+	assert.Empty(t, errOut)
+
+	_, _, err = run(t, first, "up")
+	require.NoError(t, err)
+	out, _, err = run(t, first, "status")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
+		"local.default  sqlite  000001   000001  -\n", out)
+
+	// 加了 article 的迁移，接在同一条序号线后面；执行全部，再执行一次没有变化
+	all := migrations(files)
+	out, _, err = run(t, all, "status")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
+		"local.default  sqlite  000001   000002  000002\n", out)
+	for range 2 {
+		_, _, err = run(t, all, "up")
+		require.NoError(t, err)
+	}
+	out, _, err = run(t, all, "status", "--group", "local")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
+		"local.default  sqlite  000002   000002  -\n", out)
+
+	// 数据库比代码新（滚动发布时的旧实例）
+	out, _, err = run(t, first, "status")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
+		"local.default  sqlite  000002   000001  ahead of files\n", out)
+
+	// 过滤后没有目标库
+	out, errOut, err = run(t, all, "status", "--database", "tenant_1")
+	require.NoError(t, err)
+	assert.Empty(t, out)
+	assert.Equal(t, "no matching target databases\n", errOut)
+}
+
+func TestMigrateErrors(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	users := migrations(map[string]string{"local/000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);"})
+	run := func(t *testing.T, fsys fstest.MapFS, args ...string) (string, string, error) {
+		t.Helper()
+		opts := Options{Modules: []Module{{Name: "user"}}}
+		if fsys != nil {
+			opts.Migrations = fsys
+		}
+		return executeOptions(t, testContext(t), opts, append([]string{"migrate"}, args...)...)
+	}
+
+	t.Run("no migrations", func(t *testing.T) {
+		for _, sub := range []string{"status", "up"} {
+			// 没有迁移时不读配置，配置文件不存在也能执行
+			out, errOut, err := run(t, nil, sub, "--config", missing)
+			require.NoError(t, err, sub)
+			assert.Empty(t, out, sub)
+			assert.Equal(t, "no migrations registered\n", errOut, sub)
+		}
+	})
+
+	t.Run("no database", func(t *testing.T) {
+		cfg, _ := writeConfig(t, baseConfig(t))
+		_, _, err := run(t, users, "status", "--config", cfg)
+		require.EqualError(t, err, "app: migrate: the database section is not configured")
+	})
+
+	t.Run("config error", func(t *testing.T) {
+		_, _, err := run(t, users, "status", "--config", missing)
+		require.Error(t, err)
+	})
+
+	t.Run("invalid files touch nothing", func(t *testing.T) {
+		cfg, _ := writeConfig(t, baseConfig(t)+sqliteDatabase(t))
+		broken := migrations(map[string]string{
+			"local/000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+			"local/create_broken.sql":                       "CREATE TABLE broken (id INTEGER PRIMARY KEY);",
+		})
+		for _, sub := range []string{"up", "status"} {
+			_, _, err := run(t, broken, sub, "--config", cfg)
+			require.ErrorIs(t, err, mmigrate.ErrInvalidMigration, sub)
+		}
+		out, _, err := run(t, users, "status", "--config", cfg)
+		require.NoError(t, err)
+		assert.Contains(t, out, "local.default  sqlite  -        000001  000001\n", "000001 is not applied either")
+	})
+
+	t.Run("failed migration", func(t *testing.T) {
+		cfg, _ := writeConfig(t, baseConfig(t)+sqliteDatabase(t))
+		bad := migrations(map[string]string{"local/000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY;"})
+		_, _, err := run(t, bad, "up", "--config", cfg)
+		require.ErrorContains(t, err, "mmigrate: up sqlite local.default version 000001 (000001_20261210_create_users.user._.sql): statement 1: ")
+	})
+
+	t.Run("write error", func(t *testing.T) {
+		cfg, _ := writeConfig(t, baseConfig(t)+sqliteDatabase(t))
+		cmd := Command(Options{Migrations: users})
+		cmd.SetArgs([]string{"migrate", "status", "--config", cfg})
+		cmd.SetOut(errWriter{})
+		assert.ErrorIs(t, cmd.ExecuteContext(testContext(t)), errWrite)
+	})
+
+	t.Run("arguments", func(t *testing.T) {
+		_, _, err := run(t, users, "up", "extra")
+		assert.Error(t, err)
+	})
+
+	t.Run("module flag is gone", func(t *testing.T) {
+		_, _, err := run(t, users, "up", "--module", "user", "--config", missing)
+		require.ErrorContains(t, err, "unknown flag: --module")
+	})
+}
+
+// TestWriteMigrations 验证租户库的目标写成 <分组>.<连接>.<库>（SQLite 不能切库，TestMigrate 覆盖不到）。
+func TestWriteMigrations(t *testing.T) {
+	var out bytes.Buffer
+	require.NoError(t, writeMigrations(&out, []mmigrate.Status{
+		{Target: mdb.Target{Group: "business", Conn: "cluster_1", Database: "tenant_2"}, Driver: "mysql", Version: 1, Latest: 3, Pending: []int{2, 3}},
+	}))
+	assert.Equal(t, ""+
+		"TARGET                       DRIVER  VERSION  LATEST  PENDING\n"+
+		"business.cluster_1.tenant_2  mysql   000001   000003  000002, 000003\n", out.String())
+}

@@ -1,0 +1,148 @@
+// Package app 是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），
+// 装配路由和中间件，按顺序启动、关闭模块，并提供命令行（serve、lang extract、config check、module list、route list、
+// job list、job run、migrate status、migrate up、queue topic list、queue topic create、queue consumer list、queue consumer lag、queue consumer run、
+// queue dead-letter list、queue dead-letter show、queue dead-letter replay、queue dead-letter skip、version）。
+//
+// 项目的 main.go 只调用 Main，模块显式传入，不做自动发现；项目的数据库迁移用 Migrations 传入：
+//
+//	func main() {
+//		app.Main(app.Options{
+//			Modules:    []app.Module{article.Module(), user.Module()},
+//			Migrations: migrations.FS,
+//		})
+//	}
+//
+// # 模块
+//
+// 模块用一个 Module 结构体声明自己，除 Name 外都可选：
+//
+//	//go:embed translations
+//	var files embed.FS
+//
+//	func Module() app.Module {
+//		translations, _ := fs.Sub(files, "translations")
+//		var h *handler
+//		return app.Module{
+//			Name:         "article",
+//			Translations: translations,
+//			Boot: func(ctx context.Context, a *app.App) error {
+//				h = newHandler(a.DB.MustDefault(), a.Cache.MustBin("default"))
+//				return nil
+//			},
+//			Routes: func(r chi.Router, a *app.App) {
+//				r.Get("/articles/{id}", mhttpx.Handle(h.get))
+//			},
+//		}
+//	}
+//
+// 各字段的用法：
+//
+//	Name          模块名：小写字母开头，只包含小写字母、数字、下划线，最长 64 个字符，不能和核心配置段重名。
+//	              同时是建议的日志通道名（a.Log.Channel(Name)）和模块配置段名（a.Config.Decode(Name, &cfg)）。
+//	Requires      依赖的模块名。New 时检查它们都已注册并排在本模块前面，否则返回 ErrUnmetRequirement；
+//	              只检查，不会自动加入模块或调整顺序。只写直接依赖的模块。
+//	Translations  translations 目录，根目录下直接是 <语言>.toml，见 mlang 包。
+//	Boot          启动时组装服务：取 a.DB、a.Redis、a.Cache、a.Log 等，返回错误时启动失败。
+//	Routes        所有模块 Boot 之后注册路由。r 是这个模块独立的路由分组，
+//	              在 r 上 Use 的中间件只作用于本模块。
+//	Shutdown      关闭时释放 Boot 里申请的资源，按注册顺序的倒序调用，只调用 Boot 成功的模块。
+//	Commands      模块自己的子命令，挂到根命令下。构造命令时 a 还没有初始化，只能在 Run/RunE 里使用；
+//	              执行时 a 已经 New 并 Boot（不启动 HTTP），cmd.Context() 里带着 a.Lang，命令结束后 Shutdown。
+//	Jobs          模块的任务（mjob.Job），跑完就结束，由系统定时任务调用 job run <模块名>:<任务名> 执行。
+//	              任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有初始化，
+//	              只能在任务的 Run 里使用 a。
+//	Consumers     模块的消息队列消费者（mqueue.Consumer），由 queue consumer run 在常驻进程里运行，serve 不运行。
+//	              消费者名在整个应用里唯一，运行参数写在配置的 queue.consumers.<消费者名> 里。New 创建队列时调用，
+//	              这时组件已经创建、还没有 Boot；Handler 执行时 a 已经 Boot。有模块返回消费者时必须配 queue 段。
+//
+// 模块不带数据库迁移。迁移是项目级的，见「数据库迁移」。
+//
+// # 数据库迁移
+//
+// 项目的迁移放在一个迁移目录里（standard profile 是项目根目录的 migrations/，由 migrations 包 embed），
+// 用 Options.Migrations 传入。每个子目录是 database 配置里的一个分组，每个分组一条序号线，各模块的迁移按建的先后
+// 排在同一条线上；文件名是 <序号>_<日期>_<名字>.<模块>.<驱动>.sql，模块只是标签，所有数据库通用的文件驱动写 _。
+// 规则见 mmigrate 包，新文件用 drugox migrate new <模块> <名字> 生成。迁移由 migrate up 执行，应用启动时不执行。
+//
+// # 生命周期
+//
+//	New        读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog（并设为 slog 默认 logger）
+//	           → 创建 mlang，依次加载 mhttpx、mvalid、app、各模块、项目 translations/ 的翻译（后加载的覆盖先加载的）
+//	           → 按需创建 mdb、mredis、mcache → 收集模块的消费者，按需创建 mqueue → 装配路由。
+//	           中途失败时关闭已经创建的组件。
+//	Boot       Ping 数据库和 Redis → 按注册顺序调用模块 Boot → 按注册顺序调用模块 Routes。
+//	Run        在 http.addr 上启动 HTTP 服务，阻塞到 ctx 取消（返回 nil）或服务出错。
+//	Shutdown   优雅关闭 HTTP 服务 → 倒序调用模块 Shutdown → 关闭 queue → cache → redis → database → log。
+//
+// 中间件顺序：RequestID → 语言协商 → AccessLog → Recoverer → Timeout（http.request_timeout > 0 时）
+// → 租户（配了 tenant 段时，只作用于模块的路由）。404、405 和租户识别失败（400）都返回 RFC 9457 的 problem JSON。
+// /healthz 只要进程活着就返回 200；/readyz 检查数据库和 Redis 的 Ping，失败返回 503。
+// 两个健康检查地址不经过租户中间件，不要对公网开放。
+//
+// # 配置
+//
+// 顶层段只能是下面的核心段和模块名，其他段名报错（防止拼错）。除 app 外都可选，
+// 没配的组件不创建（对应字段为 nil）；没有任何值的段（如 tenant: {}）视为没配：
+//
+//	app:                          # 必填
+//	  name: myshop                # 必填
+//	  env: dev                    # dev / test / prod，默认 prod
+//	http:                         # 不配时都用默认值
+//	  addr: ":8080"
+//	  read_header_timeout: 10s
+//	  read_timeout: 30s
+//	  write_timeout: 30s
+//	  idle_timeout: 120s
+//	  shutdown_timeout: 30s       # 优雅关闭最多等待的时间，必须大于 0
+//	  request_timeout: 0s         # 大于 0 时给每个请求的 ctx 设置截止时间
+//	log: { ... }                  # mlog.Config；不配输出时打到控制台
+//	lang: { ... }                 # mlang.Config；不配时源语言和默认语言都是 en
+//	tenant: { ... }               # mtenant.Config；配了才挂租户中间件
+//	database: { ... }             # mdb.Config
+//	redis: { ... }                # mredis.Config
+//	cache: { ... }                # mcache.Config；用到 redis 驱动时必须配 redis
+//	queue: { ... }                # mqueue.Config；有模块返回消费者时必须配
+//	article: { ... }              # 模块自己的配置段，段名是模块名，由模块自己解码
+//
+// 项目级翻译目录 translations/ 和配置文件、.env 一样按当前目录（项目根目录）查找。
+//
+// # 命令行
+//
+// 全局 flag：--config（默认 Options.ConfigFile，为空时是 config/config.yaml）、
+// --env-file（默认 Options.EnvFile，为空时是 .env；文件不存在时忽略）。
+//
+//	serve                                     New → Boot → Run，收到 SIGINT、SIGTERM 后用 http.shutdown_timeout 调用 Shutdown
+//	lang extract   [--src .] [--module-root internal/module] [--lang ...] [--prune]
+//	                                          提取待翻译文本写进 <module-root>/<模块>/translations/<语言>.toml，
+//	                                          模块外的写进 translations/<语言>.toml；--lang 默认是配置里除源语言外的所有语言
+//	config check                              加载并校验配置，打印生效的配置（敏感值打码），失败返回非零
+//	module list                               按注册顺序列出模块（名字、Requires、提供的部分、命令），
+//	                                          再检查模块名和 Requires，有问题时返回非零；不读配置
+//	route list                                New → Boot 后用 chi.Walk 按路径列出所有路由（方法、完整路径、模块），
+//	                                          匹配所有方法的路由合并成一行 *
+//	job list                                  按模块注册顺序列出所有任务（<模块名>:<任务名>、说明）；不读配置
+//	job run <模块名>:<任务名>                 New → Boot 后执行一次任务，结束后 Shutdown；任务失败时返回非零，
+//	                                          收到 SIGINT、SIGTERM 时取消任务的 ctx
+//	migrate status [--group] [--conn] [--database]
+//	                                          列出每个目标库执行到的序号、最大序号和待执行的序号
+//	migrate up     [--group] [--conn] [--database]
+//	                                          按顺序执行还没执行的迁移，出错就停；不加锁，只从一个地方执行
+//	queue topic list                          列出声明的 topic 和它们在后端里的状态
+//	queue topic create                        建出不存在的 topic 再列出来（跳过不建 topic 的连接，如没开 create_topics 的 kafka），建完还有不一致的 topic 时返回非零
+//	queue consumer list                       列出消费者（名字、连接、订阅的 topic、重试 topic、死信 topic）；不读后端
+//	queue consumer lag [消费者...]            列出消费者（默认所有）在各分区上已提交的位置和积压
+//	queue consumer run [消费者...]            New → Boot 后运行消费者（默认所有），收到 SIGINT、SIGTERM 后
+//	                                          处理完正在处理的消息再 Shutdown；先检查用到的 topic
+//	queue dead-letter list [消费者...]        列出有死信 topic 的消费者（默认所有）在死信各分区上处理到的位置和还没处理的条数
+//	queue dead-letter show <消费者> [--partition] [--limit] [--position]
+//	                                          查看还没处理的死信（默认前 10 条），或者按分区、位置查看一条
+//	queue dead-letter replay <消费者> (--all | --limit n) [--partition]
+//	                                          把还没处理的死信写到消费者的第一个重试 topic，交给运行中的消费者重新处理
+//	queue dead-letter skip <消费者> (--all | --limit n) [--partition]
+//	                                          不处理，把还没处理的死信标为已处理
+//	version                                   打印应用（主模块）、drugox 和 Go 的版本
+//
+// lang extract、config check、module list、job list 不创建组件，也不启动 HTTP。route list、job run 和模块的
+// Commands 一样先 New 并 Boot（不启动 HTTP），结束后 Shutdown；queue consumer run 也是这样。migrate status、migrate up、
+// queue topic list、queue topic create、queue consumer list、queue consumer lag、queue dead-letter 的子命令只 New 不 Boot（模块的 Boot 可能要用到迁移建的表），结束后 Shutdown。模块的 Commands 返回的命令也挂到根命令下。
+package app

@@ -1,0 +1,99 @@
+package app
+
+import (
+	"io/fs"
+	"net"
+	"net/http"
+	"sync"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mconfig"
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mlog"
+	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mredis"
+)
+
+// 默认路径，都相对于当前目录（项目根目录）。
+const (
+	defaultConfigFile = "config/config.yaml"
+	defaultEnvFile    = ".env"
+	// translationsDir 是项目级翻译目录，存在时最后加载，可以覆盖框架和模块的翻译。
+	translationsDir = "translations"
+)
+
+// App 是应用内核：持有按配置创建的组件和注册的模块，
+// 负责启动（Boot）、处理请求（Run）和关闭（Shutdown）。
+//
+// 组件按配置按需创建：没配 database 段时 DB 为 nil，Redis、Cache、Queue 同理。
+// New 之后、Boot 之前就可以使用所有组件。
+type App struct {
+	// Name 是配置里的 app.name。
+	Name string
+	// Env 是配置里的 app.env：dev、test 或 prod。
+	Env string
+	// Config 是配置源，模块用它解码自己的配置段：a.Config.Decode("<模块名>", &cfg)。
+	Config *mconfig.Source
+	// Log 是日志，按通道取 logger：a.Log.Channel("<模块名>")。
+	Log *mlog.Logger
+	// Lang 是翻译器，已按"框架 → 模块 → 项目"的顺序加载好翻译。
+	Lang *mlang.Translator
+	// DB 是数据库连接管理器，没配 database 段时为 nil。
+	DB *mdb.Manager
+	// Redis 是 Redis 客户端管理器，没配 redis 段时为 nil。
+	Redis *mredis.Manager
+	// Cache 是缓存管理器，没配 cache 段时为 nil。
+	Cache *mcache.Manager
+	// Queue 是消息队列，没配 queue 段时为 nil。模块用它发送消息：a.Queue.MustTopic("<topic>").PublishJSON(...)；
+	// 消费者由模块的 Consumers 返回，queue consumer run 命令运行它们。
+	Queue *mqueue.Manager
+	// Router 是给模块注册路由用的路由，已经挂好公共中间件（配了 tenant 段时还有租户中间件）。
+	// Boot 时每个模块的 Routes 会拿到它的一个独立分组。
+	Router chi.Router
+	// Modules 是注册的模块，顺序就是注册顺序。
+	Modules []Module
+
+	http HTTPConfig
+	mux  *chi.Mux // 根路由，Handler 返回它
+
+	// onRoutes 只给 route list 用，为 nil 时不调用。Boot 在每段可能注册路由的代码之后调用它，
+	// owner 是这段新增的路由的注册者：调用模块的 Boot 之前为空（这时只有内置路由），
+	// 之后每个模块的 Boot、Routes 结束时是模块名。
+	onRoutes func(owner string)
+
+	started int // Boot 成功的模块数，Shutdown 只关闭这些模块
+	booted  bool
+
+	mu       sync.Mutex // 保护 server、listener、stopped：Run 和 Shutdown 可能在不同 goroutine
+	server   *http.Server
+	listener net.Listener
+	stopped  bool
+
+	shutdownOnce sync.Once
+	shutdownErr  error
+}
+
+// Options 是 New 的参数。
+type Options struct {
+	// ConfigFile 是配置文件路径，默认 config/config.yaml。
+	ConfigFile string
+	// EnvFile 是 .env 文件路径，默认 .env，不存在时忽略。
+	EnvFile string
+	// Modules 是要注册的模块，按注册顺序 Boot、注册路由，按倒序 Shutdown。
+	Modules []Module
+	// Migrations 是项目的迁移目录，每个子目录是 database 配置里的一个分组（如 default），放这个分组的迁移文件
+	// <序号>_<日期>_<名字>.<模块>.<驱动>.sql，见 mmigrate 包；通常是项目的 migrations 包用 embed 嵌入的 FS。
+	// 迁移由 migrate up 命令执行，应用启动时不执行。为 nil 时没有迁移。
+	Migrations fs.FS
+	// LookupEnv 替换读取环境变量的函数，默认 os.LookupEnv，测试用。
+	LookupEnv func(string) (string, bool)
+}
+
+// Handler 返回装配好的根路由：Boot 之前只有健康检查，Boot 之后有所有模块的路由。
+// Run 用它处理请求，测试里可以交给 httptest。
+func (a *App) Handler() http.Handler {
+	return a.mux
+}

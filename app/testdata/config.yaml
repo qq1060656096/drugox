@@ -1,0 +1,17 @@
+# 单元测试用的基础配置：只有 app、http、log、lang 段，不依赖外部服务。
+# 测试会在后面追加 tenant 等段，写到临时目录里使用。
+app:
+  name: testapp
+  env: test
+http:
+  addr: "127.0.0.1:0"     # 随机空闲端口
+  shutdown_timeout: 5s
+log:
+  level: error            # 测试时少打日志
+  outputs:
+    - driver: console
+      stream: stderr
+lang:
+  source_language: en
+  default_language: en
+  languages: [en, zh-CN]

@@ -1,0 +1,196 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/qq1060656096/drugox/mlang"
+)
+
+// drugoxPath 是 drugox 的 module 路径，version 命令用它在依赖里找 drugox 的版本。
+const drugoxPath = "github.com/qq1060656096/drugox"
+
+// readBuildInfo 是 version 命令读取编译信息用的函数。drugox 自己的测试程序里 drugox 是主模块，
+// 不会出现在依赖里，测试替换它来模拟 drugox 作为依赖、被 replace、没有编译信息等情况。
+var readBuildInfo = debug.ReadBuildInfo
+
+// Main 执行根命令（见 Command），出错时把错误打印到标准错误并以状态码 1 退出。
+// profile 的 main.go 里只调用它，传入注册的模块和项目的迁移：
+//
+//	func main() {
+//		app.Main(app.Options{
+//			Modules:    []app.Module{article.Module(), user.Module()},
+//			Migrations: migrations.FS,
+//		})
+//	}
+func Main(opts Options) {
+	if err := Command(opts).Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+}
+
+// Command 返回应用的根命令。全局 flag 有 --config 和 --env-file，
+// 默认值是 opts 的 ConfigFile、EnvFile，为空时分别是 config/config.yaml、.env。子命令：
+//
+//	serve                启动 HTTP 服务，收到 SIGINT、SIGTERM 后优雅关闭
+//	lang extract         从源码提取待翻译文本，写进各模块和项目的翻译文件
+//	config check         加载并校验配置，打印生效的配置（敏感值打码）
+//	module list          按注册顺序列出模块，并检查模块名和 Requires
+//	route list           启动应用（不启动 HTTP），按路径列出所有路由和注册它们的模块
+//	job list             列出所有模块的任务
+//	job run              启动应用（不启动 HTTP），执行一次指定的任务
+//	migrate status       创建应用（不 Boot），列出每个目标库的迁移状态
+//	migrate up           创建应用（不 Boot），执行所有还没执行的迁移
+//	queue topic list     创建应用（不 Boot），列出声明的 topic 和它们在后端里的状态
+//	queue topic create   创建应用（不 Boot），建出不存在的 topic
+//	queue consumer list  创建应用（不 Boot），列出消费者和它们用到的 topic
+//	queue consumer lag   创建应用（不 Boot），列出消费者在各分区上的积压
+//	queue consumer run   启动应用（不启动 HTTP），运行消费者，收到 SIGINT、SIGTERM 后平滑停止
+//	version              打印应用和 drugox 的版本
+//
+// 模块的 Commands 返回的命令也挂到根命令下，和内置命令重名时 panic；模块的 Jobs 返回的任务名不合法
+// 或者重复时也 panic。
+func Command(opts Options) *cobra.Command {
+	modules := opts.Modules
+	o := &opts
+	root := &cobra.Command{
+		Use:           filepath.Base(os.Args[0]),
+		Short:         "Application built with drugox",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.PersistentFlags().StringVar(&o.ConfigFile, "config", cmp.Or(opts.ConfigFile, defaultConfigFile), "config file")
+	root.PersistentFlags().StringVar(&o.EnvFile, "env-file", cmp.Or(opts.EnvFile, defaultEnvFile), "env file, ignored if it does not exist")
+	// 模块的命令和任务共用一个 App，执行时才初始化
+	a := new(App)
+	commands := make([][]string, len(modules)) // commands[i] 是 modules[i] 加的命令名，给 module list 用
+	root.AddCommand(serveCommand(o), langCommand(o), configCommand(o), moduleCommand(modules, commands),
+		routeCommand(o), jobCommand(o, a, moduleJobs(modules, a)), migrateCommand(o), queueCommand(o, a), versionCommand())
+
+	for i, m := range modules {
+		if m.Commands == nil {
+			continue
+		}
+		for _, c := range m.Commands(a) {
+			for _, existing := range root.Commands() {
+				if existing.Name() == c.Name() {
+					panic(fmt.Sprintf("app: command %q of module %s already exists", c.Name(), m.Name))
+				}
+			}
+			bindApp(c, a, o)
+			root.AddCommand(c)
+			commands[i] = append(commands[i], c.Name())
+		}
+	}
+	return root
+}
+
+// serveCommand 返回 serve 命令：New → Boot → Run，收到 SIGINT、SIGTERM 后用 http.shutdown_timeout 调用 Shutdown。
+func serveCommand(opts *Options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Start the HTTP server",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			a, err := New(*opts)
+			if err != nil {
+				return err
+			}
+			err = a.Boot(ctx)
+			if err == nil {
+				err = a.Run(ctx)
+			}
+			stop() // 优雅关闭期间再收到信号时按默认行为直接退出
+
+			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.http.ShutdownTimeout)
+			defer cancel()
+			return errors.Join(err, a.Shutdown(sctx))
+		},
+	}
+}
+
+// versionCommand 返回 version 命令：打印应用（主模块）、drugox 和 Go 的版本。
+func versionCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the application and drugox versions",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			appPath, appVersion, drugoxVersion := "unknown", "unknown", "unknown"
+			if bi, ok := readBuildInfo(); ok {
+				// go run 单个文件时主模块没有路径和版本
+				appPath, appVersion = cmp.Or(bi.Main.Path, appPath), cmp.Or(bi.Main.Version, "(devel)")
+				if bi.Main.Path == drugoxPath {
+					drugoxVersion = bi.Main.Version
+				}
+				for _, d := range bi.Deps {
+					if d.Path != drugoxPath {
+						continue
+					}
+					if d.Replace != nil {
+						d = d.Replace
+					}
+					drugoxVersion = cmp.Or(d.Version, "(devel)")
+				}
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "app:    %s %s\n", appPath, appVersion)
+			fmt.Fprintf(out, "drugox: %s\n", drugoxVersion)
+			fmt.Fprintf(out, "go:     %s\n", runtime.Version())
+			return nil
+		},
+	}
+}
+
+// bindApp 让 c 和它的所有子命令在执行时先初始化并 Boot a，执行完后 Shutdown。
+func bindApp(c *cobra.Command, a *App, opts *Options) {
+	switch {
+	case c.RunE != nil:
+		run := c.RunE
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			return withApp(cmd, a, *opts, func() error { return run(cmd, args) })
+		}
+	case c.Run != nil:
+		run := c.Run
+		c.Run = nil
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			return withApp(cmd, a, *opts, func() error { run(cmd, args); return nil })
+		}
+	}
+	for _, sub := range c.Commands() {
+		bindApp(sub, a, opts)
+	}
+}
+
+// withApp 初始化并 Boot a，把 a.Lang 放进 cmd 的 ctx 后调用 fn，最后用 http.shutdown_timeout 调用 Shutdown。
+// 命令里 mlang.T(cmd.Context(), ...) 因此按 lang.default_language 翻译，和 HTTP 请求没协商出语言时一致。
+func withApp(cmd *cobra.Command, a *App, opts Options, fn func() error) (err error) {
+	ctx := cmd.Context()
+	if err := a.init(opts); err != nil {
+		return err
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.http.ShutdownTimeout)
+		defer cancel()
+		err = errors.Join(err, a.Shutdown(sctx))
+	}()
+	if err := a.Boot(ctx); err != nil {
+		return err
+	}
+	cmd.SetContext(mlang.WithTranslator(ctx, a.Lang))
+	return fn()
+}

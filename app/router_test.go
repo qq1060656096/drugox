@@ -1,0 +1,206 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"testing/fstest"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mtenant"
+)
+
+func TestRouter(t *testing.T) {
+	a := newTestApp(t, "", Module{
+		Name: "demo",
+		Routes: func(r chi.Router, _ *App) {
+			r.Get("/items", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("items")) })
+			r.Put("/items", func(http.ResponseWriter, *http.Request) {})
+			r.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
+			r.Route("/sub", func(r chi.Router) { // 子路由继承 404/405
+				r.Get("/x", func(http.ResponseWriter, *http.Request) {})
+			})
+		},
+	})
+	require.NoError(t, a.Boot(t.Context()))
+	zh := map[string]string{"Accept-Language": "zh-CN"}
+
+	tests := []struct {
+		name      string
+		method    string
+		path      string
+		header    map[string]string
+		status    int
+		title     string // 不为空时响应必须是 problem JSON
+		allow     string
+		contentLn string
+	}{
+		{name: "healthz", method: http.MethodGet, path: "/healthz", status: http.StatusOK},
+		{name: "readyz without dependencies", method: http.MethodGet, path: "/readyz", status: http.StatusOK},
+		{name: "module route", method: http.MethodGet, path: "/items", status: http.StatusOK},
+		{name: "not found", method: http.MethodGet, path: "/nope", status: http.StatusNotFound, title: "Not Found", contentLn: "en"},
+		{name: "not found in chinese", method: http.MethodGet, path: "/nope", header: zh, status: http.StatusNotFound, title: "未找到", contentLn: "zh-CN"},
+		{name: "method not allowed", method: http.MethodDelete, path: "/items", status: http.StatusMethodNotAllowed, title: "Method Not Allowed", allow: "GET, PUT"},
+		{name: "method not allowed on healthz", method: http.MethodPost, path: "/healthz", header: zh, status: http.StatusMethodNotAllowed, title: "不允许的请求方法", allow: "GET"},
+		{name: "not found in subrouter", method: http.MethodGet, path: "/sub/nope", status: http.StatusNotFound, title: "Not Found"},
+		{name: "method not allowed in subrouter", method: http.MethodPost, path: "/sub/x", status: http.StatusMethodNotAllowed, title: "Method Not Allowed", allow: "GET"},
+		{name: "panic in chinese", method: http.MethodGet, path: "/panic", header: zh, status: http.StatusInternalServerError, title: "服务器内部错误"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serve(a.Handler(), tt.method, tt.path, tt.header)
+			assert.Equal(t, tt.status, rec.Code, rec.Body.String())
+			assert.NotEmpty(t, rec.Header().Get("X-Request-ID"))
+			if tt.title != "" {
+				p := decodeProblem(t, rec)
+				assert.Equal(t, tt.title, p.Title)
+				assert.Equal(t, tt.status, p.Status)
+				assert.Equal(t, tt.path, p.Instance)
+				assert.NotEmpty(t, p.RequestID)
+			}
+			assert.Equal(t, tt.allow, rec.Header().Get("Allow"))
+			if tt.contentLn != "" {
+				assert.Equal(t, tt.contentLn, rec.Header().Get("Content-Language"))
+			}
+		})
+	}
+}
+
+func TestRouterReadiness(t *testing.T) {
+	a := newTestApp(t, sqliteDatabase(t)+unreachableRedis(t))
+
+	rec := serve(a.Handler(), http.MethodGet, "/readyz", nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	var body struct {
+		Status string            `json:"status"`
+		Checks map[string]string `json:"checks"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "fail", body.Status)
+	assert.Equal(t, "ok", body.Checks["database"])
+	assert.Contains(t, body.Checks["redis"], "mredis: ping default")
+}
+
+func TestRouterTenant(t *testing.T) {
+	a := newTestApp(t, "tenant:\n  resolvers: [header]\n  required: true\n", Module{
+		Name: "demo",
+		Routes: func(r chi.Router, _ *App) {
+			r.Get("/whoami", func(w http.ResponseWriter, r *http.Request) {
+				id, _ := mtenant.IDFromContext(r.Context())
+				_, _ = w.Write([]byte(id))
+			})
+		},
+	})
+	require.NoError(t, a.Boot(t.Context()))
+
+	tests := []struct {
+		name   string
+		path   string
+		header map[string]string
+		status int
+		body   string // 200 时的响应体
+		detail string // 400 时 problem 的 detail
+	}{
+		{name: "resolved", path: "/whoami", header: map[string]string{"X-Tenant-ID": "acme"}, status: http.StatusOK, body: "acme"},
+		{name: "missing", path: "/whoami", status: http.StatusBadRequest, detail: "Invalid or missing tenant"},
+		{name: "missing in chinese", path: "/whoami", header: map[string]string{"Accept-Language": "zh-CN"}, status: http.StatusBadRequest, detail: "租户无效或缺失"},
+		{name: "invalid", path: "/whoami", header: map[string]string{"X-Tenant-ID": "a:b"}, status: http.StatusBadRequest, detail: "Invalid or missing tenant"},
+		{name: "health checks need no tenant", path: "/healthz", status: http.StatusOK},
+		{name: "readiness checks need no tenant", path: "/readyz", status: http.StatusOK},
+		{name: "unknown routes need no tenant", path: "/nope", status: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := serve(a.Handler(), http.MethodGet, tt.path, tt.header)
+			require.Equal(t, tt.status, rec.Code, rec.Body.String())
+			switch tt.status {
+			case http.StatusOK:
+				if tt.body != "" {
+					assert.Equal(t, tt.body, rec.Body.String())
+				}
+			case http.StatusBadRequest:
+				assert.Equal(t, tt.detail, decodeProblem(t, rec).Detail)
+			}
+		})
+	}
+}
+
+// TestNewRouterInvalidTenant 检查 newRouter 自己也校验租户配置：New 在加载配置时已经校验过，
+// 这里是兜底，配置不合法时返回错误，不挂租户中间件。
+func TestNewRouterInvalidTenant(t *testing.T) {
+	a := newTestApp(t, "")
+	err := a.newRouter(&mtenant.Config{Resolvers: []string{"cookie"}})
+	require.ErrorContains(t, err, `mtenant: resolvers[0]: unknown resolver "cookie"`)
+	assert.Same(t, a.mux, a.Router, "modules get the plain router")
+}
+
+func TestRouterRequestTimeout(t *testing.T) {
+	route := func(r chi.Router, _ *App) {
+		r.Get("/deadline", func(w http.ResponseWriter, r *http.Request) {
+			_, ok := r.Context().Deadline()
+			_ = json.NewEncoder(w).Encode(ok)
+		})
+	}
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "disabled by default", content: baseConfig(t), want: "false\n"},
+		{name: "enabled", content: "app: {name: x}\nhttp: {request_timeout: 5s}\nlog: {level: error}\n", want: "true\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, env := writeConfig(t, tt.content)
+			a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{Name: "demo", Routes: route}}})
+			require.NoError(t, err)
+			cleanupShutdown(t, a)
+			require.NoError(t, a.Boot(t.Context()))
+			assert.Equal(t, tt.want, serve(a.Handler(), http.MethodGet, "/deadline", nil).Body.String())
+		})
+	}
+}
+
+// 翻译加载顺序：mhttpx → 模块 → 项目 translations/，后加载的覆盖先加载的。
+func TestTranslationOrder(t *testing.T) {
+	base := baseConfig(t)
+	moduleFS := fstest.MapFS{"zh-CN.toml": {Data: []byte("[\"Not Found\"]\nother = \"模块：未找到\"\n")}}
+
+	tests := []struct {
+		name    string
+		module  bool // 模块带翻译
+		project bool // 项目有 translations/
+		want    string
+	}{
+		{name: "framework", want: "未找到"},
+		{name: "module overrides framework", module: true, want: "模块：未找到"},
+		{name: "project overrides module", module: true, project: true, want: "项目：未找到"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir) // 项目 translations/ 相对于当前目录
+			if tt.project {
+				require.NoError(t, os.Mkdir(filepath.Join(dir, "translations"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "translations", "zh-CN.toml"),
+					[]byte("[\"Not Found\"]\nother = \"项目：未找到\"\n"), 0o600))
+			}
+			m := Module{Name: "demo"}
+			if tt.module {
+				m.Translations = moduleFS
+			}
+			cfg, env := writeConfig(t, base)
+			a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{m}})
+			require.NoError(t, err)
+			cleanupShutdown(t, a)
+
+			rec := serve(a.Handler(), http.MethodGet, "/nope", map[string]string{"Accept-Language": "zh-CN"})
+			assert.Equal(t, tt.want, decodeProblem(t, rec).Title)
+		})
+	}
+}

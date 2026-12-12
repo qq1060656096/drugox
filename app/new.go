@@ -1,0 +1,187 @@
+package app
+
+import (
+	"cmp"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+
+	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mconfig"
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mhttpx"
+	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mlog"
+	"github.com/qq1060656096/drugox/mredis"
+	"github.com/qq1060656096/drugox/mvalid"
+)
+
+// translations 是 app 自带的翻译（如租户错误的提示语），在 mhttpx、mvalid 之后、模块之前加载。
+//
+//go:embed translations
+var translations embed.FS
+
+// appTranslations 是 app 自带的翻译文件，根目录下直接是 <语言>.toml（如 zh-CN.toml）。
+var appTranslations, _ = fs.Sub(translations, "translations") // 目录名是合法路径，不会出错
+
+// builtinTranslations 是 drugox 自带的翻译，newTranslator 按顺序在模块之前加载：先 mhttpx、mvalid，再 app。
+// 测试把其中一项换成坏掉的文件系统，检查自带翻译加载失败时的错误。
+var builtinTranslations = []struct {
+	name string // 错误信息里的来源名
+	fsys fs.FS
+}{
+	{"mhttpx", mhttpx.TranslationsFS()},
+	{"mvalid", mvalid.TranslationsFS()},
+	{"app", appTranslations},
+}
+
+// New 读取配置、按需创建组件并装配路由，返回还没有 Boot 的 App：
+//
+//  1. 校验模块名，读取配置文件和 .env；
+//  2. 检查顶层段名：只允许核心段和模块名；
+//  3. 解码各段，所有校验错误一次返回；
+//  4. 创建日志，并把 slog 的默认 logger 设为 app 通道；
+//  5. 创建翻译器，依次加载 mhttpx、mvalid、app、各模块（注册顺序）、项目 translations/ 目录的翻译；
+//  6. 按需创建 database、redis、cache；
+//  7. 收集各模块的消费者，配了 queue 段时创建队列；
+//  8. 装配路由和中间件，注册 /healthz、/readyz。
+//
+// 中途失败时关闭已经创建的组件。
+func New(opts Options) (*App, error) {
+	a := new(App)
+	if err := a.init(opts); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// init 按 New 的步骤初始化 a，失败时关闭已经创建的组件。
+// 模块命令先拿到未初始化的 *App，执行时才调用 init。
+func (a *App) init(opts Options) (err error) {
+	src, s, err := loadConfig(opts)
+	if err != nil {
+		return err
+	}
+	a.Name, a.Env, a.Config, a.Modules, a.http = s.app.Name, s.app.Env, src, opts.Modules, s.http
+
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, a.close())
+		}
+	}()
+
+	if a.Log, err = mlog.New(s.log); err != nil {
+		return err
+	}
+	slog.SetDefault(a.Log.Channel("app")) // mhttpx 记录 5xx 用的是默认 logger
+	if a.Lang, err = newTranslator(s.lang, opts.Modules); err != nil {
+		return err
+	}
+	if len(s.database) > 0 {
+		if a.DB, err = mdb.New(s.database, mdb.WithLogger(a.Log.Channel("database"))); err != nil {
+			return err
+		}
+	}
+	if len(s.redis) > 0 {
+		// mredis.New 只在 cfg.Validate 失败时出错，loadSettings 已经校验过同一份配置，这里不会出错
+		a.Redis, _ = mredis.New(s.redis)
+	}
+	if s.cache != nil {
+		var env mcache.Env
+		if a.Redis != nil {
+			env.Redis = a.Redis.Client
+		}
+		// 用到 redis 驱动但没配 redis 段时，mcache.New 返回 "redis is not configured"
+		if a.Cache, err = mcache.New(*s.cache, env); err != nil {
+			return err
+		}
+	}
+	if err := a.newQueue(s.queue); err != nil {
+		return err
+	}
+	return a.newRouter(s.tenant)
+}
+
+// loadConfig 校验模块名，读取配置并解码、校验各核心段，不创建任何组件。
+func loadConfig(opts Options) (*mconfig.Source, *settings, error) {
+	if err := validateModules(opts.Modules); err != nil {
+		return nil, nil, err
+	}
+	src, err := mconfig.Load(cmp.Or(opts.ConfigFile, defaultConfigFile),
+		mconfig.WithEnvFile(cmp.Or(opts.EnvFile, defaultEnvFile)),
+		mconfig.WithLookupEnv(opts.LookupEnv), // nil 时用 os.LookupEnv
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := loadSettings(src, opts.Modules)
+	if err != nil {
+		return nil, nil, err
+	}
+	return src, s, nil
+}
+
+// newTranslator 创建翻译器，按"mhttpx → mvalid → app → 模块（注册顺序）→ 项目 translations/"的顺序加载翻译，
+// 后加载的覆盖先加载的。
+func newTranslator(cfg mlang.Config, modules []Module) (*mlang.Translator, error) {
+	tr, err := mlang.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range builtinTranslations {
+		if err := tr.Load(b.fsys); err != nil {
+			return nil, fmt.Errorf("app: load %s translations: %w", b.name, err)
+		}
+	}
+	for _, m := range modules {
+		if m.Translations == nil {
+			continue
+		}
+		if err := tr.Load(m.Translations); err != nil {
+			return nil, fmt.Errorf("app: load translations of module %s: %w", m.Name, err)
+		}
+	}
+	switch fi, err := os.Stat(translationsDir); {
+	case err == nil && fi.IsDir():
+		if err := tr.Load(os.DirFS(translationsDir)); err != nil {
+			return nil, fmt.Errorf("app: load project translations: %w", err)
+		}
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("app: %w", err)
+	}
+	return tr, nil
+}
+
+// close 按创建的倒序关闭组件：queue → cache → redis → database → log，没创建的跳过。
+func (a *App) close() error {
+	var errs []error
+	if a.Queue != nil {
+		if err := a.Queue.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("app: close queue: %w", err))
+		}
+	}
+	if a.Cache != nil {
+		if err := a.Cache.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("app: close cache: %w", err))
+		}
+	}
+	if a.Redis != nil {
+		if err := a.Redis.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("app: close redis: %w", err))
+		}
+	}
+	if a.DB != nil {
+		if err := a.DB.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("app: close database: %w", err))
+		}
+	}
+	if a.Log != nil {
+		if err := a.Log.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("app: close log: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
