@@ -1,0 +1,1058 @@
+# app
+
+简体中文 | [English](README.en.md)
+
+`app` 包是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），装配路由和中间件，按顺序启动、关闭模块，并提供命令行（`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`queue dead-letter show`、`queue dead-letter replay`、`queue dead-letter skip`、`version`）。
+
+```go
+import "github.com/qq1060656096/drugox/app"
+```
+
+项目的 `main.go` 只调用 `Main`，模块显式传入，项目的数据库迁移用 `Migrations` 传入：
+
+```go
+func main() {
+	app.Main(app.Options{
+		Modules:    []app.Module{article.Module(), user.Module()},
+		Migrations: migrations.FS,
+	})
+}
+```
+
+业务代码最常用的是这几个：
+
+| 名称 | 用途 |
+| --- | --- |
+| `Main(opts)` | 执行命令行，`main.go` 里调用 |
+| `Options` | 注册的模块（`Modules`）、项目的迁移目录（`Migrations`）等 |
+| `Module` | 声明一个模块：名字、依赖、翻译、启动、路由、关闭、命令、任务、消费者 |
+| `App` | 模块在 `Boot`、`Routes` 里拿到它，取 `DB`、`Cache`、`Queue`、`Log` 等组件 |
+| `New`、`Boot`、`Handler`、`Shutdown` | 不经过命令行使用内核，主要用于测试 |
+
+本包把 mconfig、mlog、mlang、mhttpx、mtenant、mdb、mmigrate、mjob、mredis、mcache、mqueue 这几个包接在一起，组件本身的用法见各包的文档。本包不做模块自动发现、钩子和事件、自动启用依赖的模块、运行时启用或卸载模块，见[不做的事](#不做的事)。
+
+## 特点
+
+- **`main.go` 只调用 `Main`**：模块显式写在 `Options.Modules` 里，注册顺序就是启动顺序，没有扫描目录、注册表或 `init()` 副作用。
+- **组件按配置创建**：没配 `database` 段就没有数据库（`a.DB` 为 nil），Redis、缓存、队列同理；只用到日志和翻译的服务不用准备数据库。
+- **配置写错就启动失败**：顶层段名只能是核心段或模块名，拼错的段名、各段的校验错误一次全部报出来，不会带着默认值悄悄启动。
+- **顺序固定**：模块按注册顺序 `Boot`、注册路由，按倒序 `Shutdown`；`Boot` 失败时只关闭已经启动的模块，组件按创建的倒序关闭。
+- **每个模块一个路由分组**：模块在自己的分组上 `Use` 的中间件不影响其他模块；404、405 和租户识别失败都是 RFC 9457 的 problem JSON，提示语按请求的语言翻译。
+- **翻译可以逐层覆盖**：按 mhttpx → mvalid → app → 模块 → 项目 `translations/` 的顺序加载，项目可以改框架和模块的任何一条译文。
+- **命令行开箱即用**：优雅关闭、提取翻译、检查配置（敏感值打码）、列出模块和路由、执行定时任务、执行数据库迁移、运行队列的消费者、打印版本，模块也能加自己的子命令。
+- **迁移是项目级的**：项目的迁移放在一个迁移目录里，每个分组一条序号线，跨模块的改动按建的先后执行。
+
+## 快速开始
+
+目录结构，所有路径都相对于项目根目录，命令也在项目根目录下执行：
+
+```text
+shop/
+├── cmd/shop/main.go
+├── config/config.yaml
+├── .env                                  # 可选，不存在时忽略
+├── translations/                         # 可选，项目级翻译，最后加载
+└── internal/module/article/
+    ├── module.go
+    └── translations/zh-CN.toml
+```
+
+`config/config.yaml`：
+
+```yaml
+app:
+  name: shop
+  env: dev
+http:
+  addr: "127.0.0.1:8080"
+log:
+  level: info
+  outputs:
+    - driver: console
+lang:
+  default_language: en
+  languages: [en, zh-CN]
+cache:
+  bins:
+    default: {driver: memory}
+article:                     # 模块自己的配置段，段名是模块名
+  page_size: 20
+```
+
+`internal/module/article/module.go`：
+
+```go
+package article
+
+//go:embed translations
+var files embed.FS
+
+type Config struct {
+	PageSize int `mapstructure:"page_size"`
+}
+
+func Module() app.Module {
+	translations, _ := fs.Sub(files, "translations")
+	var cfg Config
+	return app.Module{
+		Name:         "article",
+		Translations: translations,
+		Boot: func(ctx context.Context, a *app.App) error {
+			if err := a.Config.Decode("article", &cfg); err != nil {
+				return err
+			}
+			a.Log.Channel("article").InfoContext(ctx, "article module booted", "page_size", cfg.PageSize)
+			return nil
+		},
+		Routes: func(r chi.Router, a *app.App) {
+			r.Get("/articles/{id}", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+				if chi.URLParam(r, "id") != "1" {
+					return mhttpx.NotFound(mlang.T(r.Context(), "Article not found"))
+				}
+				return mhttpx.WriteJSON(w, http.StatusOK, map[string]any{"id": 1, "title": "Hello"})
+			}))
+		},
+	}
+}
+```
+
+`internal/module/article/translations/zh-CN.toml`：
+
+```toml
+["Article not found"]
+other = "文章不存在"
+```
+
+`cmd/shop/main.go`：
+
+```go
+package main
+
+import (
+	"github.com/qq1060656096/drugox/app"
+
+	"example.com/shop/internal/module/article"
+)
+
+func main() { app.Main(app.Options{Modules: []app.Module{article.Module()}}) }
+```
+
+启动，按 Ctrl+C 优雅关闭：
+
+```text
+$ go run ./cmd/shop serve
+time=2026-12-10T23:44:56.006+08:00 level=INFO msg="article module booted" channel=article page_size=20
+time=2026-12-10T23:44:56.006+08:00 level=INFO msg="http server started" channel=http addr=127.0.0.1:8080
+```
+
+```text
+$ curl localhost:8080/articles/1
+{"id":1,"title":"Hello"}
+
+$ curl -H 'Accept-Language: zh-CN' localhost:8080/articles/2
+{"type":"about:blank","title":"未找到","status":404,"detail":"文章不存在","instance":"/articles/2","request_id":"AIXPG2J3SRZYCQPSGROZDKBVTY"}
+
+$ curl localhost:8080/nope
+{"type":"about:blank","title":"Not Found","status":404,"instance":"/nope","request_id":"E4W2IHUSRJJFOSKYT4QU66IAIZ"}
+
+$ curl -i -X DELETE localhost:8080/articles/1
+HTTP/1.1 405 Method Not Allowed
+Allow: GET
+...
+{"type":"about:blank","title":"Method Not Allowed","status":405,"instance":"/articles/1","request_id":"2BL2SLTIADVKGW6TRWS4GII7UQ"}
+
+$ curl localhost:8080/healthz
+{"status":"ok","checks":{}}
+```
+
+每个请求一条访问日志：
+
+```text
+time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http method=GET path=/articles/2 status=404 bytes=149 duration=62.917µs request_id=AIXPG2J3SRZYCQPSGROZDKBVTY
+```
+
+## 模块
+
+模块是一块独立的业务功能，用一个 `Module` 结构体声明，除 `Name` 外都可选：
+
+| 字段 | 说明 |
+| --- | --- |
+| `Name` | 模块名，见下面的规则。同时是建议的日志通道名（`a.Log.Channel(Name)`）和模块配置段名（`a.Config.Decode(Name, &cfg)`） |
+| `Requires []string` | 依赖的模块名，见[模块依赖](#模块依赖) |
+| `Translations fs.FS` | 模块的 translations 目录，根目录下直接是 `<语言>.toml`，格式见 [mlang](../mlang/README.md#翻译文件)。用 embed 时先 `fs.Sub` 到 translations 目录 |
+| `Boot func(ctx, a) error` | 启动时组装服务：取 `a.DB`、`a.Redis`、`a.Cache`、`a.Log` 等，返回错误时启动失败 |
+| `Routes func(r, a)` | 所有模块 `Boot` 之后注册路由。`r` 是这个模块独立的路由分组，在 `r` 上 `Use` 的中间件只作用于本模块 |
+| `Shutdown func(ctx) error` | 关闭时释放 `Boot` 里申请的资源，按注册顺序的倒序调用，只调用 `Boot` 成功的模块 |
+| `Commands func(a) []*cobra.Command` | 模块自己的子命令，挂到根命令下，见[模块命令](#模块命令) |
+| `Jobs func(a) []mjob.Job` | 模块的任务，跑完就结束，由系统定时任务调用 `job run` 执行，见[模块任务](#模块任务) |
+| `Consumers func(a) []mqueue.Consumer` | 模块的消息队列消费者，由 `queue consumer run` 在常驻进程里运行，见[模块消费者](#模块消费者) |
+
+模块显式写在 `Options.Modules` 里传给 `Main`，不做自动发现。一个模块依赖另一个模块时，在 `Requires` 里写上它，并把它注册在前面。模块不带数据库迁移，迁移是项目级的，见[数据库迁移](#数据库迁移)。
+
+### 模块名
+
+- 小写字母开头，只包含小写字母、数字、下划线，最长 64 个字符；
+- 不能和核心配置段重名：`app`、`http`、`log`、`lang`、`tenant`、`database`、`redis`、`cache`、`queue`；
+- 不能重复。
+
+不合法时 `New` 返回 `ErrInvalidModule`，所有模块的错误一次返回：
+
+```text
+app: invalid module: modules[0] name "Article", must match [a-z][a-z0-9_]* and be at most 64 characters
+app: invalid module: modules[1] name "cache" is a core config section
+app: invalid module: duplicate module name "user"
+```
+
+64 和迁移文件名里模块名的最大长度、迁移记录表 `mmigrate_history` 的 `module` 列宽度一致，见[数据库迁移](#数据库迁移)。
+
+### 模块依赖
+
+模块用到另一个模块时，在 `Requires` 里写上被依赖的模块名：
+
+```go
+app.Module{
+	Name:     "order_item",
+	Requires: []string{"order"},
+	// ...
+}
+```
+
+`New` 检查每个模块 `Requires` 里的模块都已注册，并且排在它前面，这样被依赖的模块先 `Boot`、后 `Shutdown`。不满足时返回 `ErrUnmetRequirement`，和模块名的错误一起一次返回：
+
+```text
+app: unmet module requirement: module order_item requires order, which is not registered; register order before order_item
+app: unmet module requirement: module order_item requires order, which is registered after it; register order before order_item
+app: unmet module requirement: module order requires itself
+```
+
+- 只检查，不会自动加入模块或调整顺序：用到哪些模块、按什么顺序启动，都以 `main.go` 为准。
+- 只写直接依赖的模块，依赖的依赖由那个模块自己声明。
+- 两个模块互相依赖时，不可能都排在对方前面，会报 `registered after it`。
+
+### 模块配置
+
+模块的配置写在和模块同名的顶层段里，模块在 `Boot` 里自己解码、校验，app 只检查段名：
+
+```yaml
+article:
+  page_size: 20
+```
+
+```go
+Boot: func(ctx context.Context, a *app.App) error {
+	cfg := Config{PageSize: 10} // 默认值
+	if err := a.Config.Decode("article", &cfg); err != nil {
+		return err
+	}
+	return cfg.Validate() // 返回错误时启动失败
+},
+```
+
+段不存在时 `Decode` 保持 `cfg` 不变，所以先填默认值再解码。解码是严格的，段里有 `Config` 没有的字段时报错，见 [mconfig](../mconfig/README.md#解码)。
+
+### 路由分组
+
+每个模块的 `Routes` 拿到 `a.Router` 的一个独立分组，分组已经带上公共中间件（配了 `tenant` 段时还有租户中间件）：
+
+```go
+Routes: func(r chi.Router, a *app.App) {
+	r.Use(mhttpx.Authenticate(auth)) // 只作用于本模块的路由
+	r.Get("/articles/{id}", mhttpx.Handle(h.get))
+	r.Route("/admin/articles", func(r chi.Router) {
+		r.Use(mhttpx.RequireAuth)
+		r.Post("/", mhttpx.Handle(h.create))
+	})
+},
+```
+
+分组只隔离中间件，不隔离路径：两个模块注册了同一个方法和路径时，后注册的生效。路径前缀由模块自己决定。
+
+### 模块命令
+
+`Commands` 返回的命令挂到根命令下，可以带子命令：
+
+```go
+Commands: func(a *app.App) []*cobra.Command {
+	reindex := &cobra.Command{
+		Use:   "reindex",
+		Short: "Rebuild the article search index",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			db := a.DB.MustDefault() // 执行时 a 已经 New 并 Boot
+			return rebuild(cmd.Context(), db)
+		},
+	}
+	parent := &cobra.Command{Use: "article", Short: "Article tools"}
+	parent.AddCommand(reindex)
+	return []*cobra.Command{parent}
+},
+```
+
+```bash
+go run ./cmd/shop article reindex
+```
+
+- 构造命令时 `a` 还没有初始化，只能在命令的 `Run`、`RunE` 里使用 `a`。
+- 执行命令时先 `New` 并 `Boot`（调用所有模块的 `Boot` 和 `Routes`，但不启动 HTTP），命令结束后用 `http.shutdown_timeout` 调用 `Shutdown`。`Boot` 失败时不执行命令，返回错误。
+- 执行时 `cmd.Context()` 里已经放好 `a.Lang`，`mlang.T(cmd.Context(), ...)` 按 `lang.default_language` 翻译。
+- 子命令同样处理；只用来分组、没有 `Run` 的父命令不初始化 `a`。
+- 和内置命令（`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`version`）或其他模块的命令重名时，`Command`、`Main` panic。
+
+### 模块任务
+
+`Jobs` 返回模块的任务（[mjob](../mjob/README.md) 的 `Job`）。任务跑完就结束，不常驻，由系统定时任务（crontab、K8s CronJob）调用 `job run <模块名>:<任务名>` 执行：
+
+```go
+Jobs: func(a *app.App) []mjob.Job {
+	return []mjob.Job{{
+		Name:        "clean_drafts", // 完整的任务名是 article:clean_drafts
+		Description: "Delete drafts not updated for 30 days",
+		Run: func(ctx context.Context) error {
+			return cleanDrafts(ctx, a.DB.MustDefault()) // 执行时 a 已经 New 并 Boot
+		},
+	}}
+},
+```
+
+```text
+0 3 * * * cd /srv/shop && ./shop job run article:clean_drafts
+```
+
+- 和 `Commands` 一样，构造任务时 `a` 还没有初始化，只能在任务的 `Run` 里使用 `a`。
+- 任务名小写字母开头，只包含小写字母、数字、下划线，不用带模块名，在本模块里不重复即可；完整的任务名是 `<模块名>:<任务名>`，`job list`、`job run` 和日志里都用它。名字不合法或在模块里重名时 `Command`、`Main` panic。
+- 不做调度、加锁、重试、超时：执行时间写在系统定时任务里；不能同时执行几份的任务由 `Run` 自己加锁。见 [mjob](../mjob/README.md#不做的事)。
+- 任务不接收参数，要参数的写成[模块命令](#模块命令)。
+
+### 模块消费者
+
+`Consumers` 返回模块的消息队列消费者（[mqueue](../mqueue/README.md) 的 `Consumer`）。发送消息用 `a.Queue`，消费者在 `queue consumer run` 常驻进程里运行：
+
+```go
+func Module() app.Module {
+	var svc *service
+	return app.Module{
+		Name: "order",
+		Boot: func(ctx context.Context, a *app.App) error {
+			svc = newService(a.DB.MustDefault(), a.Queue.MustTopic("order_created")) // 发送用的 topic
+			return nil
+		},
+		Consumers: func(a *app.App) []mqueue.Consumer {
+			return []mqueue.Consumer{{
+				Name:   "order_send_email", // 在整个应用里唯一，不带模块名
+				Topics: []string{"order_created"},
+				Handler: func(ctx context.Context, msg mqueue.Message) error {
+					return svc.sendEmail(ctx, msg) // 执行时已经 Boot；同一条消息可能处理多次，必须能重复执行
+				},
+			}}
+		},
+	}
+}
+```
+
+- 消费者的运行参数（超时、重试、死信）写在配置的 `queue.consumers.<消费者名>` 里。代码里注册的消费者和配置里的一一对应，多一个少一个 `New` 都报错，配置的写法见 [mqueue](../mqueue/README.md#配置)。
+- `New` 创建队列时调用 `Consumers`，这时日志、数据库等组件已经创建，还没有 `Boot`；`Handler` 执行时 `a` 已经 `Boot`。有模块返回消费者时必须配 `queue` 段。
+- 消费者名在整个应用里唯一，两个模块用了同一个名字时 `New` 报错。消费者名同时是消费组 ID，上线后不要改。
+- `serve` 不运行消费者：HTTP 服务和消费者分开部署、分开扩容，消费者用 `queue consumer run` 运行，见 [queue 命令](#queue-命令)。
+
+## 数据库迁移
+
+迁移是项目级的：项目的迁移都放在一个迁移目录里，用 `Options.Migrations` 传入。每个子目录是 `database` 配置里的一个分组，每个分组一条序号线，各模块的迁移按建的先后排在同一条线上，文件名里写上属于哪个模块。文件名、按数据库分文件、一个文件里写多条语句的规则见 [mmigrate](../mmigrate/README.md)。
+
+```text
+migrations/
+├── embed.go
+└── default/
+    ├── 000001_20261210_create_users.user._.sql
+    ├── 000002_20261211_create_articles.article._.sql
+    └── 000003_20261212_add_articles_slug.article._.sql
+```
+
+`embed.go` 把迁移嵌入程序，`main.go` 里传给 `Main`：
+
+```go
+// Package migrations 是项目的数据库迁移。
+package migrations
+
+import "embed"
+
+// FS 是嵌入程序的迁移文件，根目录下每个子目录是一个分组。
+//
+//go:embed */*.sql
+var FS embed.FS
+```
+
+```go
+func main() {
+	app.Main(app.Options{
+		Modules:    []app.Module{user.Module(), article.Module()},
+		Migrations: migrations.FS,
+	})
+}
+```
+
+- 新的迁移文件用 `drugox migrate new <模块> <名字>` 生成：序号是分组里最大的序号加 1，日期是当天。
+- 迁移由 [`migrate up`](#migrate-status-和-migrate-up) 执行，`serve` 启动时不执行。
+- 同一个分组里按序号执行，跨模块的改动也按建的先后执行：先建 `users` 表的迁移序号小，就先执行。
+- 文件名里的模块只是标签，写进记录表和日志，不影响执行，也不要求模块已注册；模块改名、删掉后，它执行过的迁移照样留着。
+- 迁移只能往前，没有回退：已经执行过的迁移不改不删，要撤销改动就新增一个迁移。
+
+## 生命周期
+
+| 阶段 | 做什么 |
+| --- | --- |
+| `New` | 读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog → 创建 mlang 并加载翻译 → 按需创建 mdb、mredis、mcache → 收集模块的消费者，按需创建 mqueue → 装配路由 |
+| `Boot` | Ping 数据库和 Redis → 按注册顺序调用模块 `Boot` → 按注册顺序调用模块 `Routes` |
+| `Run` | 在 `http.addr` 上启动 HTTP 服务，阻塞到 ctx 取消或服务出错 |
+| `Shutdown` | 优雅关闭 HTTP 服务 → 倒序调用模块 `Shutdown` → 关闭 queue → cache → redis → database → log |
+
+`serve` 命令就是依次调用这四步。不经过命令行时（比如测试）自己调用：
+
+```go
+a, err := app.New(app.Options{
+	ConfigFile: "config/config.yaml",
+	Modules:    []app.Module{article.Module()},
+})
+if err != nil {
+	return err
+}
+defer a.Shutdown(context.Background()) // Boot 失败也要调用
+
+if err := a.Boot(ctx); err != nil {
+	return err
+}
+return a.Run(ctx)
+```
+
+### New
+
+- `New` 之后、`Boot` 之前就可以使用所有组件。
+- 日志创建后，`slog` 的默认 logger 被设为 `app` 通道（mhttpx 记录 5xx 用的是默认 logger）。
+- 中途失败时关闭已经创建的组件，返回的 `*App` 为 nil，不用再调用 `Shutdown`。
+- 创建 mdb、mredis 的客户端不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不检查后端里的 topic，`queue consumer run` 运行消费者前才检查。
+
+### Boot
+
+- 数据库和 Redis 配了才 Ping，失败返回 `app: ping database: ...`、`app: ping redis: ...`。
+- 某个模块的 `Boot` 失败时立即返回，后面的模块不再 `Boot`，所有模块都不注册路由。
+- `Boot` 只能调用一次，第二次返回错误。
+
+### Run
+
+- ctx 取消时返回 nil，但服务器还在运行，之后调用 `Shutdown` 优雅关闭。监听失败（`app: listen ...`）或服务出错（`app: serve: ...`）时返回错误。
+- 请求的 ctx 继承 ctx 里的值，但不会随 ctx 取消，正在处理的请求由 `Shutdown` 等待完成。
+- `Run` 只能调用一次，`Shutdown` 之后也不能再调用。
+- `http.Server` 自己的错误日志（如 Accept 出错）写进 `http` 通道，级别是 ERROR。
+
+### Shutdown
+
+- 和 `http.Server.Shutdown` 一样用 ctx 控制等待时间：ctx 到期时强制关闭剩下的连接。`serve` 用 `http.shutdown_timeout`（默认 30s）。
+- 只调用 `Boot` 成功的模块的 `Shutdown`：模块 B 的 `Boot` 失败时，只关闭 B 之前的模块。
+- 某一步出错不影响后面的步骤，所有错误用 `errors.Join` 汇总。
+- 多次调用安全，之后的调用返回第一次的结果。
+
+## 配置
+
+配置文件默认是 `config/config.yaml`，`.env` 默认是项目根目录下的 `.env`（不存在时忽略），都可以用命令行的 `--config`、`--env-file` 或 `Options` 改。配置文件里可以写 `${VAR}`、`${VAR:-默认值}`，读取规则见 [mconfig](../mconfig/README.md#环境变量)。
+
+完整的顶层段：
+
+```yaml
+app:                          # 必填
+  name: shop                  # 必填
+  env: dev                    # dev / test / prod，默认 prod
+http:                         # 不配时都用默认值
+  addr: ":8080"
+  read_header_timeout: 10s
+  read_timeout: 30s
+  write_timeout: 30s
+  idle_timeout: 120s
+  shutdown_timeout: 30s       # 优雅关闭最多等待的时间，必须大于 0
+  request_timeout: 0s         # 大于 0 时给每个请求的 ctx 设置截止时间
+log: { ... }                  # mlog.Config；不配输出时打到控制台
+lang: { ... }                 # mlang.Config；不配时源语言和默认语言都是 en
+tenant: { ... }               # mtenant.Config；配了才挂租户中间件
+database: { ... }             # mdb.Config
+redis: { ... }                # mredis.Config
+cache: { ... }                # mcache.Config；用到 redis 驱动时必须配 redis
+queue: { ... }                # mqueue.Config；有模块返回消费者时必须配
+article: { ... }              # 模块自己的配置段，段名是模块名
+```
+
+| 段 | 不配时 | 文档 |
+| --- | --- | --- |
+| `app` | 报错 `app: section is required` | 本文 |
+| `http` | 全部用默认值 | 本文 |
+| `log` | 输出到控制台 | [mlog](../mlog/README.md) |
+| `lang` | 源语言、默认语言都是 `en`，只支持 `en` | [mlang](../mlang/README.md#配置) |
+| `tenant` | 不挂租户中间件 | mtenant 包 |
+| `database` | `a.DB` 为 nil，`/readyz` 不检查数据库 | [mdb](../mdb/README.md#配置) |
+| `redis` | `a.Redis` 为 nil，`/readyz` 不检查 Redis | mredis 包 |
+| `cache` | `a.Cache` 为 nil | [mcache](../mcache/README.md#配置) |
+| `queue` | `a.Queue` 为 nil；有模块返回消费者时报错 | [mqueue](../mqueue/README.md#配置) |
+
+没有任何值的段（如 `tenant: {}`）视为没配。
+
+### http 段
+
+| key | 默认值 | 说明 |
+| --- | --- | --- |
+| `addr` | `:8080` | 监听地址，必填 |
+| `read_header_timeout` | `10s` | 读取请求头的超时时间，0 表示不限制 |
+| `read_timeout` | `30s` | 读取整个请求的超时时间，0 表示不限制 |
+| `write_timeout` | `30s` | 写响应的超时时间，0 表示不限制 |
+| `idle_timeout` | `120s` | keep-alive 连接的空闲超时时间，0 表示不限制 |
+| `shutdown_timeout` | `30s` | 优雅关闭最多等待的时间，必须大于 0 |
+| `request_timeout` | `0s` | 大于 0 时用 `mhttpx.Timeout` 给每个请求的 ctx 设置截止时间，0 表示不设置 |
+
+超时都不能为负。
+
+### 校验
+
+顶层段只能是核心段和模块名，其他段名返回 `ErrUnknownSection`，防止拼错的段被悄悄忽略。段名检查、各段的解码错误和校验错误一次全部返回：
+
+```text
+$ go run ./cmd/shop config check
+Error: app: unknown config section "artcle"
+app.name: required
+app.env: invalid env "staging", must be dev, test or prod
+http.shutdown_timeout: must be positive
+```
+
+各组件段的校验规则见对应包的文档；模块段只检查段名，内容由模块自己校验。
+
+## 路由和中间件
+
+请求经过的中间件，从外到里：
+
+| 顺序 | 中间件 | 作用于 |
+| --- | --- | --- |
+| 1 | `mhttpx.RequestID` | 所有请求 |
+| 2 | `Translator.Middleware`（语言协商） | 所有请求 |
+| 3 | `mhttpx.AccessLog`，`http` 通道 | 所有请求 |
+| 4 | `mhttpx.Recoverer`，`http` 通道 | 所有请求 |
+| 5 | `mhttpx.Timeout`，`http.request_timeout` > 0 时 | 所有请求 |
+| 6 | `mtenant.Middleware`，配了 `tenant` 段时 | 只作用于模块的路由 |
+| 7 | 模块在自己的分组上 `Use` 的中间件 | 只作用于本模块的路由 |
+
+语言协商放在 `Recoverer` 前面，panic 返回的 500 也能用协商出的语言。中间件的细节见 [mhttpx](../mhttpx/README.md#中间件) 和 [mlang](../mlang/README.md#语言协商)。
+
+### 404 和 405
+
+- 没有匹配的路由返回 404，路径存在但方法不对返回 405，都是 problem JSON，`title` 按请求的语言翻译。
+- 405 按 RFC 9110 在 `Allow` 头里列出这个路径支持的方法，如 `Allow: GET, PUT`。
+- 模块里用 `r.Route`、`r.Mount` 建的子路由也继承这两个处理器。
+
+### 租户
+
+配了 `tenant` 段时，模块的路由先识别租户：
+
+```yaml
+tenant:
+  resolvers: [header, subdomain]   # 按顺序尝试：header、subdomain、query、path
+  required: true                   # 识别不出租户时返回 400
+  header: x-tenant-id              # 默认 x-tenant-id，不区分大小写
+  base_domain: example.com         # 用了 subdomain 时必填
+```
+
+- 识别出的租户 ID 放进请求的 ctx（`mtenant.IDFromContext`），同时加到这次请求的所有日志里（`x-tenant-id`）。
+- 识别出的租户 ID 不合法，或 `required: true` 时识别不出租户，返回 400，`detail` 是 `Invalid or missing tenant`（中文是“租户无效或缺失”），具体原因只写日志：
+
+```json
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"Invalid or missing tenant","instance":"/whoami","request_id":"..."}
+```
+
+- `/healthz`、`/readyz` 和没有匹配的路由（404）不经过租户中间件。
+- 登录凭证、自定义域名这些需要业务函数的识别方式不能从配置构造，需要时由模块在自己的分组上挂 `mtenant.Middleware`。
+
+### 健康检查
+
+| 地址 | 检查 | 用途 |
+| --- | --- | --- |
+| `GET /healthz` | 不检查，只要进程活着就返回 200 | 存活探针（liveness） |
+| `GET /readyz` | Ping 数据库和 Redis（配了才检查），全部通过返回 200，否则 503 | 就绪探针（readiness） |
+
+```json
+{"status":"ok","checks":{"database":"ok","redis":"ok"}}
+```
+
+```json
+{"status":"fail","checks":{"database":"ok","redis":"dial tcp 127.0.0.1:6379: connect: connection refused"}}
+```
+
+失败项的值是错误文本，可能含内部地址，两个地址都不要对公网开放。响应格式和超时见 [mhttpx](../mhttpx/README.md#健康检查)。
+
+## 翻译
+
+`New` 按下面的顺序加载翻译，后加载的覆盖先加载的：
+
+1. mhttpx 自带的翻译（HTTP 状态文本、请求体和鉴权错误）；
+2. mvalid 自带的翻译（校验提示语）；
+3. app 自带的翻译（`translations/zh-CN.toml`，目前只有租户错误的提示语）；
+4. 各模块的 `Translations`，按注册顺序；
+5. 项目根目录的 `translations/`，存在时加载。
+
+所以项目想改某条译文（不管是框架的还是模块的），在项目 `translations/<语言>.toml` 里写同一个原文即可：
+
+```toml
+# translations/zh-CN.toml
+["Not Found"]
+other = "页面不存在"
+```
+
+翻译文本的写法、语言协商见 [mlang](../mlang/README.md)。
+
+## 命令行
+
+`Main` 执行 `Command` 返回的根命令，出错时把错误打印到标准错误并以状态码 1 退出。根命令的名字是可执行文件名。
+
+```text
+$ go build -o shop ./cmd/shop && ./shop --help
+Application built with drugox
+
+Usage:
+  shop [command]
+
+Available Commands:
+  completion  Generate the autocompletion script for the specified shell
+  config      Inspect the configuration
+  help        Help about any command
+  job         List and run the modules' jobs
+  lang        Manage interface translations
+  migrate     Run and inspect the database migrations
+  module      Inspect the registered modules
+  queue       Run the consumers and inspect the queue
+  route       Inspect the registered routes
+  serve       Start the HTTP server
+  version     Print the application and drugox versions
+
+Flags:
+      --config string     config file (default "config/config.yaml")
+      --env-file string   env file, ignored if it does not exist (default ".env")
+  -h, --help              help for shop
+```
+
+| 命令 | 说明 | 创建组件 |
+| --- | --- | --- |
+| `serve` | `New` → `Boot` → `Run`，收到 SIGINT、SIGTERM 后优雅关闭 | 是 |
+| `lang extract` | 从源码提取待翻译文本，写进各模块和项目的翻译文件 | 否 |
+| `config check` | 加载并校验配置，打印生效的配置，敏感值打码 | 否 |
+| `module list` | 按注册顺序列出模块，检查模块名和 `Requires` | 否 |
+| `route list` | 按路径列出所有路由和注册它们的模块 | 是，不启动 HTTP |
+| `job list` | 按模块注册顺序列出所有任务 | 否 |
+| `job run <模块名>:<任务名>` | 执行一次任务，给系统定时任务调用 | 是，不启动 HTTP |
+| `migrate status` | 列出每个目标库的迁移状态 | 是，不 `Boot` |
+| `migrate up` | 执行还没执行的迁移 | 是，不 `Boot` |
+| `queue topic list` | 列出声明的 topic 和它们在后端里的状态 | 是，不 `Boot` |
+| `queue topic create` | 建出不存在的 topic | 是，不 `Boot` |
+| `queue consumer list` | 列出消费者和它们用到的 topic | 是，不 `Boot` |
+| `queue consumer lag` | 列出消费者在各分区上的积压 | 是，不 `Boot` |
+| `queue consumer run` | 运行消费者，收到 SIGINT、SIGTERM 后平滑停止 | 是，不启动 HTTP |
+| `queue dead-letter list` | 列出各消费者还没处理的死信条数 | 是，不 `Boot` |
+| `queue dead-letter show` | 查看死信 | 是，不 `Boot` |
+| `queue dead-letter replay` | 把死信写回消费者的第一个重试 topic 重新处理 | 是，不 `Boot` |
+| `queue dead-letter skip` | 不处理，把死信标为已处理 | 是，不 `Boot` |
+| `version` | 打印应用、drugox 和 Go 的版本 | 否 |
+| 模块的命令 | 见[模块命令](#模块命令) | 是，不启动 HTTP |
+
+### serve
+
+- 收到 SIGINT、SIGTERM 后，用 `http.shutdown_timeout` 调用 `Shutdown`；关闭期间再收到信号时按默认行为直接退出。
+- `Boot` 或 `Run` 失败时也会调用 `Shutdown`，返回的错误包含两边的错误。
+
+### config check
+
+加载配置文件和 `.env`，展开 `${VAR}`，检查段名并校验所有段，成功时把生效的配置打印成 YAML（`app`、`http` 填好默认值），失败时返回非零：
+
+```text
+$ go run ./cmd/shop config check
+# config/config.yaml: ok
+app:
+    env: dev
+    name: shop
+article:
+    page_size: 20
+database:
+    default:
+        default:
+            driver: mysql
+            dsn: root:******@tcp(127.0.0.1:3306)/shop?parseTime=true
+http:
+    addr: 127.0.0.1:8080
+    idle_timeout: 2m0s
+    read_header_timeout: 10s
+    read_timeout: 30s
+    request_timeout: 0s
+    shutdown_timeout: 30s
+    write_timeout: 30s
+...
+```
+
+打码规则：
+
+- key 里含 `password`、`secret`、`token`（不区分大小写）的非空值换成 `******`，列表按所在的 key 判断；
+- key 里含 `dsn` 的字符串只把里面的密码换成 `******`，支持 URL 形式（`redis://user:secret@host/0`）和 MySQL 形式（`user:secret@tcp(host:3306)/db`）。
+
+`config check` 不创建组件，不连接数据库和 Redis，适合在发布前检查配置。
+
+### module list
+
+按注册顺序（也就是 `Boot`、`Routes` 的调用顺序）列出传给 `Main` 的模块：
+
+```text
+$ go run ./cmd/shop module list
+NAME     REQUIRES  PROVIDES                    COMMANDS
+user     -         translations, boot, routes  -
+article  user      translations, boot, routes  article
+```
+
+| 列 | 内容 |
+| --- | --- |
+| `NAME` | 模块名 |
+| `REQUIRES` | `Requires` 里的模块 |
+| `PROVIDES` | 模块设置了哪些字段：`translations`、`boot`、`routes`、`jobs`、`shutdown`，按生命周期里用到的顺序排 |
+| `COMMANDS` | `Commands` 加到根命令下的命令名 |
+
+空的列显示 `-`。列完后和 `New` 一样检查模块名和 `Requires`，有问题时列表照常打印，再返回错误、退出码非零。没有注册模块时在标准错误打印 `no modules registered`。
+
+`module list` 不读配置，不创建组件，没有配置文件也能执行。列出的是 `main.go` 里注册的模块，生成了但没写进 `main.go` 的模块不会出现。
+
+### route list
+
+和模块命令一样先 `New`、`Boot`（不启动 HTTP），再用 `chi.Walk` 遍历根路由，按路径、方法排序列出所有路由，包括内置的 `/healthz`、`/readyz`：
+
+```text
+$ go run ./cmd/shop route list
+METHOD  PATH                  MODULE
+POST    /admin/articles/      article
+DELETE  /admin/articles/{id}  article
+GET     /articles             article
+GET     /articles/{id}        article
+*       /files/*              article
+GET     /healthz              -
+GET     /readyz               -
+GET     /users/{id}           user
+```
+
+- `PATH` 是完整路径，已经拼上 `r.Route` 的前缀。`r.Route("/admin/articles", ...)` 里的 `r.Post("/", ...)` 是 `/admin/articles/`，不带末尾斜杠的 `/admin/articles` 也能访问到。
+- `Handle`、`HandleFunc` 注册的路由和 `Mount` 挂的普通 handler 匹配所有方法，合并成一行，方法写 `*`；`Mount` 挂的是 chi 路由时，展开列出里面的路由。
+- `MODULE` 是注册这条路由的模块，内置路由写 `-`。`route list` 在每个模块的 `Boot`、`Routes` 前后各遍历一次路由，新出现的路由就算这个模块的，所以模块在 `Boot` 里直接往 `a.Router` 上注册的路由也能认出来。
+- 只列出最终生效的路由：同一个方法和路径注册了两次时只有一行，模块写的是先注册的那个，看不出被覆盖了。
+- `Boot` 会 Ping 配置里的数据库和 Redis，连不上时不列出路由，返回错误。
+- 日志默认打到标准输出，模块在 `Boot` 里打的日志会和列表混在一起；要干净的输出时把控制台日志配成 `stream: stderr`。
+
+### job list 和 job run
+
+`job list` 按模块注册顺序列出所有模块的[任务](#模块任务)：完整的任务名 `<模块名>:<任务名>` 和说明，没有说明的写 `-`。它和 `module list` 一样不读配置，没有配置文件也能执行：
+
+```text
+$ go run ./cmd/shop job list
+NAME                  DESCRIPTION
+user:purge            Delete users removed 30 days ago
+article:clean_drafts  -
+```
+
+`job run <模块名>:<任务名>` 和模块命令一样先 `New`、`Boot`（不启动 HTTP），执行一次任务，结束后 `Shutdown`：
+
+```text
+$ go run ./cmd/shop job run article:clean_drafts
+time=... level=INFO msg="job started" channel=job job=article:clean_drafts
+time=... level=INFO msg="deleted drafts" channel=article count=3 job=article:clean_drafts
+time=... level=INFO msg="job finished" channel=job duration=206.125µs job=article:clean_drafts
+```
+
+- 开始、结束、失败各一条日志，用 `job` 日志通道，带耗时 `duration`；任务拿到的 ctx 里带着 `job=<模块名>:<任务名>` 和 `a.Lang`，任务里按 ctx 记的日志也带 `job`。
+- 任务返回错误或 panic 时记 `job failed`，`job run` 以状态码 1 退出，定时任务那边可以据此报警。panic 会被恢复，日志里带调用栈。
+- 收到 SIGINT、SIGTERM 时取消任务的 ctx，任务应当尽快返回；任务返回后照常 `Shutdown`。
+- 任务名要写完整，只写 `clean_drafts` 找不到；任务不存在时不启动应用，直接返回错误。`Boot` 失败时不执行任务。
+
+### migrate status 和 migrate up
+
+两个命令执行 `Options.Migrations` 里的[迁移](#数据库迁移)，只 `New`、不 `Boot`：模块的 `Boot` 可能要用到迁移建的表。都可以用 `--group`、`--conn`、`--database` 缩小范围。一个分组只有一条序号线，不能只执行某个模块的迁移。
+
+`migrate status` 列出每个目标库的迁移状态，只读，不建记录表：
+
+```text
+$ go run ./cmd/shop migrate status
+TARGET                       DRIVER  VERSION  LATEST  PENDING
+default.default              mysql   000002   000003  000003
+business.cluster_1.tenant_1  mysql   -        000001  000001
+```
+
+| 列 | 内容 |
+| --- | --- |
+| `TARGET` | 目标库 `<分组>.<连接>[.<库>]`，登记了库（`db_names`）的连接每个库一行 |
+| `DRIVER` | 目标库的方言，决定用哪个 `.<驱动>.sql` |
+| `VERSION` | 已执行到的序号，还没执行过写 `-` |
+| `LATEST` | 迁移文件里最大的序号 |
+| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files` |
+
+`migrate up` 按顺序执行所有待执行的迁移，每执行完一个在 `migrate` 日志通道记一条：
+
+```text
+$ go run ./cmd/shop migrate up
+time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=default database="" version=3 module=article file=000003_20261212_add_articles_slug.article._.sql duration=12.3ms
+```
+
+- 出错就停，错误里带目标库、序号、文件名和第几条语句，退出码非零；修好后重新执行，会从失败的那个迁移接着执行。
+- **不加锁**：几个进程同时执行同一个库会互相冲突。在部署流程里单独执行一次，不要写进每个副本的启动命令。
+- 收到 SIGINT、SIGTERM 时，在两个迁移之间停下。
+- 新租户的库写进配置的 `db_names` 后，可以只给它执行：`migrate up --group business --database tenant_6`。
+- `Options.Migrations` 为 `nil` 时在标准错误打印 `no migrations registered`，不读配置；没配 `database` 段时返回错误。
+
+### queue 命令
+
+`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误。`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag` 和 `queue dead-letter` 的子命令只 `New`、不 `Boot`；`queue consumer run` 和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`。部署时按 `migrate up` → `queue topic create` → `serve`、`queue consumer run` 的顺序执行。
+
+`queue topic list` 按名字列出 `queue.topics` 里声明的 topic 和它们在后端里的状态：
+
+```text
+$ go run ./cmd/shop queue topic list
+NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
+order_created         default     topic        -           12          168h       ok
+order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
+order_mail_retry_10s  default     retry        order_mail  3           24h        missing
+```
+
+| 列 | 内容 |
+| --- | --- |
+| `ROLE` | `topic` 是业务 topic，`retry` 是重试 topic，`dead_letter` 是死信 topic |
+| `CONSUMER` | 重试 topic、死信 topic 所属的消费者，业务 topic 写 `-` |
+| `PARTITIONS`、`RETENTION` | 配置里的分区数和保留时间，保留时间为 0 写 `forever` |
+| `STATUS` | `ok`；后端里没有时写 `missing`；分区数和配置不一致时写 `mismatch: <后端里的分区数> partitions` |
+
+`queue topic create` 建出不存在的 topic，再像 `queue topic list` 一样列出来。已经存在的 topic 不动，可以每次部署都执行；建完还有 topic 和配置不一致（比如已有的 topic 分区数不同）时退出码非零。database 驱动要先用迁移建好表，见 [mqueue](../mqueue/README.md#database-驱动)；kafka 驱动默认不建 topic，由运维用 Kafka 的工具建；测试和本地开发可以在连接上打开 `create_topics`，见 [mqueue](../mqueue/README.md#kafka-驱动)。驱动不建 topic 的连接（没开 `create_topics` 的 kafka）跳过，在 stderr 打印一行 `skipped: ...`，不算失败，之后照样检查它的 topic：运维还没建、分区数不对时退出码非零。所以一个项目同时用 database 和 kafka 时，部署时照样执行 `queue topic create`：建出数据库上的 topic，检查 Kafka 上的。
+
+`queue consumer list` 按名字列出模块注册的消费者和它们用到的 topic，不读后端：
+
+```text
+$ go run ./cmd/shop queue consumer list
+NAME        CONNECTION  TOPICS         RETRY                     DEAD_LETTER
+order_mail  default     order_created  10s:order_mail_retry_10s  order_mail_dlq
+```
+
+`TOPICS` 是订阅的 topic，多个用逗号分隔；`RETRY` 按配置的顺序写成 `<延迟>:<重试 topic>`；没有重试、没有死信时写 `-`。
+
+`queue consumer lag [消费者...]` 列出消费者（默认所有）在订阅的 topic 和重试 topic 各分区上的积压。`COMMITTED` 是已提交的位置，还没提交过写 `-`；`LAG` 是之后还没处理的消息条数：
+
+```text
+$ go run ./cmd/shop queue consumer lag order_mail
+CONSUMER    TOPIC                 PARTITION  COMMITTED  LAG
+order_mail  order_created         0          1523       0
+order_mail  order_created         1          -          12
+order_mail  order_mail_retry_10s  0          -          0
+```
+
+`queue consumer run [消费者...]` 运行消费者（默认所有），一直运行到收到 SIGINT、SIGTERM，日志写进 `queue` 通道：
+
+```text
+$ go run ./cmd/shop queue consumer run
+time=... level=INFO msg="consumer started" channel=queue consumer=order_mail
+time=... level=INFO msg="consumer group rebalanced" channel=queue queue_connection=default member=8546875f890d52d2 assigned="[order_created/0 order_created/1 order_mail_retry_10s/0]" revoked=[] consumer=order_mail
+```
+
+- 它是常驻进程，和 `serve` 分开部署，比如单独的容器或 systemd 服务；同一个消费者跑多个实例时分摊分区。
+- 运行前先检查消费者用到的 topic，缺了或分区数和配置不一致时返回错误，不处理消息。
+- 收到信号后不再读新消息，正在处理的消息处理完（最多 `handle_timeout`）、提交后再 `Shutdown`；平滑停止期间再收到信号时直接退出。
+- 没有模块返回消费者时返回错误；消费者名不存在时返回 `mqueue.ErrConsumerNotFound`。
+
+`queue dead-letter` 的子命令查看、处理消费者的死信。每个有死信 topic 的消费者在死信 topic 上有一个游标：之前的死信处理过（重新处理或跳过），之后的还没处理。处理过的死信不删除，按死信 topic 的 `retention` 过期，见 [mqueue](../mqueue/README.md#死信)。
+
+`queue dead-letter list [消费者...]` 列出有死信 topic 的消费者（默认所有）在死信 topic 各分区上的游标。`HANDLED` 是处理到的位置，还没处理过写 `-`；`PENDING` 是还没处理的条数：
+
+```text
+$ go run ./cmd/shop queue dead-letter list
+CONSUMER    TOPIC           PARTITION  HANDLED  PENDING
+order_mail  order_mail_dlq  0          1        0
+order_mail  order_mail_dlq  1          -        3
+```
+
+`queue dead-letter show <消费者>` 按分区、位置的顺序查看还没处理的死信，默认最多 10 条（`--limit`，0 表示全部），`--partition` 只看这些分区；`--partition` 只写一个时可以用 `--position` 查看这个位置的一条，处理过的也能查。不是 UTF-8 的内容写成 `base64:...`：
+
+```text
+$ go run ./cmd/shop queue dead-letter show order_mail --limit 1
+order_mail_dlq partition 1 position 0
+  time:     2026-12-12T15:24:48.410+08:00
+  origin:   order_created partition 1 position 1523 at 2026-12-12T15:24:43.292+08:00
+  attempts: 2
+  error:    smtp: mailbox unavailable
+  tenant:   shop_1
+  key:      order:1001
+  header:   trace_id: 4bf92f3577b34da6
+  value:    {"id":1001}
+showing 1 of 3 pending dead letters, use --limit to see more
+```
+
+`queue dead-letter replay <消费者>` 把还没处理的死信写到消费者的第一个重试 topic，运行中的消费者过了这一档的延迟后重新处理，还失败时按重试的流程走，最后再进死信；没有重试 topic 的消费者不能重新处理。`queue dead-letter skip <消费者>` 不处理，只把死信标为已处理。两个命令都要写 `--all` 或 `--limit n`（按分区、位置的顺序取前 n 条），`--partition` 只处理这些分区，输出每个分区处理的条数和处理到的位置：
+
+```text
+$ go run ./cmd/shop queue dead-letter replay order_mail --limit 2
+replayed 2 dead letters of order_mail to order_mail_retry_10s
+PARTITION  COUNT  HANDLED
+1          2      1
+```
+
+- 每写完一批（100 条）移动一次游标。收到 SIGINT、SIGTERM 时中止：正在写的这批不移动游标，和没处理的一起留到下次。处理过程中新进来的死信也留到下一次。
+- 只 `New`、不 `Boot`，消费者运行时也可以执行。
+- 消费者不存在时返回 `mqueue.ErrConsumerNotFound`，没有死信 topic 时返回 `mqueue.ErrNoDeadLetterTopic`，`--position` 的死信不存在时返回 `mqueue.ErrDeadLetterNotFound`。
+
+### lang extract
+
+```bash
+go run ./cmd/shop lang extract --src . --module-root internal/module --lang zh-CN,ja --prune
+```
+
+| flag | 默认值 | 说明 |
+| --- | --- | --- |
+| `--src` | `.` | 要扫描的目录 |
+| `--module-root` | `internal/module` | 模块所在的目录 |
+| `--lang` | 配置里 `lang.languages` 除源语言外的所有语言 | 要生成翻译文件的语言 |
+| `--prune` | `false` | 删除代码里已经不用的条目 |
+
+扫描源码里的 `mlang.T`、`TC`、`FormatPlural`，`<module-root>/<模块>/` 下的文本写进 `<module-root>/<模块>/translations/<语言>.toml`，模块外的写进项目的 `translations/<语言>.toml`。已有的翻译保留，新文本写成空占位，文件里的注释不保留：
+
+```text
+$ go run ./cmd/shop lang extract
+internal/module/article/translations/zh-CN.toml: 1 added, 1 kept, 0 obsolete, 0 pruned
+```
+
+没传 `--lang` 时才读取配置；配置里只有源语言时提示 `no target languages` 并直接返回。扫描规则和警告见 [mlang](../mlang/README.md#提取翻译文本)。
+
+### version
+
+```text
+$ go run ./cmd/shop version
+app:    example.com/shop (devel)
+drugox: (devel)
+go:     go1.27.0
+```
+
+版本取自编译信息（`debug.ReadBuildInfo`）：`app` 是主模块的路径和版本，`drugox` 是依赖里 drugox 的版本（有 `replace` 时取替换后的）。`go run` 或用 `replace` 指向本地目录时显示 `(devel)`。
+
+## 驱动
+
+app 空导入了框架自带的这些驱动，配置里可以直接写对应的 `driver`：
+
+| 包 | 配置 |
+| --- | --- |
+| `mdb/mysql` | `database.<组>.<名>.driver: mysql` |
+| `mcache/memory` | `cache.bins.<名>.driver: memory` |
+| `mcache/redis` | `cache.bins.<名>.driver: redis` |
+| `mcache/null` | `cache.bins.<名>.driver: null` |
+| `mqueue/database` | `queue.connections.<名>.driver: database` |
+
+其他数据库驱动需要 cgo 或额外的依赖，用到时在 `main.go` 里自己空导入：
+
+```go
+import (
+	_ "github.com/qq1060656096/drugox/mdb/postgres"
+	// _ "github.com/qq1060656096/drugox/mdb/sqlserver"
+	// _ "github.com/qq1060656096/drugox/mdb/oracle"
+	// _ "github.com/qq1060656096/drugox/mdb/sqlite"
+)
+```
+
+各驱动的说明见 [mdb](../mdb/README.md#驱动)。
+
+## 不做的事
+
+| 不做 | 原因和替代办法 |
+| --- | --- |
+| 模块自动发现（扫描 `modules/` 目录） | 模块显式写在 `Options.Modules` 里，用到哪些模块在 `main.go` 里一眼看清 |
+| 钩子和事件订阅 | 只按注册顺序调用 `Boot`、`Routes`、`Shutdown`；模块之间协作时直接调用对方导出的函数 |
+| 启用模块时自动启用它依赖的模块 | `Requires` 只检查，缺了就报错，要用的模块自己写进 `main.go` |
+| 运行时启用、卸载模块 | 模块在编译时确定，改模块列表要改 `main.go` 重新编译 |
+| 任务调度（一次执行所有模块的任务、请求结束后顺带执行、全局锁） | 每个任务单独执行，执行时间写在 crontab 或 K8s CronJob 里；要加锁的任务自己加 |
+| 在定时任务里顺带处理队列 | 消费者在 `queue consumer run` 常驻进程里运行，有消息就处理 |
+| 回退已执行的迁移、卸载模块 | 迁移只能往前，要撤销改动就新增一个迁移；模块在编译时确定，没有卸载 |
+
+## 错误处理
+
+| 错误 | 场景 |
+| --- | --- |
+| `ErrInvalidModule` | 模块名不合法、重复，或和核心配置段重名 |
+| `ErrUnmetRequirement` | 模块 `Requires` 里的模块没注册、注册在它后面，或模块依赖了自己 |
+| `ErrUnknownSection` | 配置里有既不是核心段、也不是模块名的顶层段 |
+| `mconfig.ErrNotFound` | 配置文件不存在 |
+
+都用 `errors.Is` 判断。`New` 返回的配置错误用 `errors.Join` 汇总，可能同时包含多个：
+
+```go
+_, err := app.New(opts)
+if errors.Is(err, app.ErrUnknownSection) {
+	// 配置里有拼错的段名
+}
+```
+
+`Boot`、`Shutdown` 里模块返回的错误被包装成 `app: boot module <名字>: ...`、`app: shutdown module <名字>: ...`，可以用 `errors.Is`、`errors.As` 取到原始错误。
+
+模块命令和内置命令重名时 `Command`、`Main` panic。本包返回的错误文本都以 `app:` 开头，如 `app: ping database: ...`、`app: listen :8080: ...`；各组件返回的错误保留它们自己的前缀。
+
+## API 一览
+
+| 名称 | 说明 |
+| --- | --- |
+| `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
+| `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run`、`version` 和模块的命令 |
+| `New(opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
+| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Migrations`、`LookupEnv` |
+| `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |
+| `(*App).Boot(ctx) error` | Ping 依赖服务，按注册顺序调用模块的 `Boot` 和 `Routes` |
+| `(*App).Run(ctx) error` | 启动 HTTP 服务并阻塞到 ctx 取消 |
+| `(*App).Shutdown(ctx) error` | 关闭 HTTP 服务、模块和组件 |
+| `(*App).Handler() http.Handler` | 装配好的根路由，测试里交给 `httptest` |
+| `Module` | 模块声明：`Name`、`Requires`、`Translations`、`Boot`、`Routes`、`Shutdown`、`Commands`、`Jobs`、`Consumers` |
+| `HTTPConfig` | `http` 段 |
+| `EnvDev`、`EnvTest`、`EnvProd` | `app.env` 的取值 |
+| `ErrInvalidModule` | 模块名不合法 |
+| `ErrUnmetRequirement` | 模块的依赖没满足 |
+| `ErrUnknownSection` | 未知的顶层配置段 |
+
+完整文档：
+
+```bash
+go doc -all github.com/qq1060656096/drugox/app
+```
+
+## 测试
+
+```bash
+go test ./app/...
+```
+
+`example_test.go` 里有一个完整的示例模块（翻译、`Boot`、`Routes`、`Shutdown`、`Commands`、`Jobs`），`ExampleMain`、`ExampleNew`、`ExampleCommand` 需要配置文件，只编译、不运行。
+
+集成测试检查 `/readyz` 和 Redis 缓存，需要 MySQL 和 Redis：
+
+```bash
+DRUGOX_TEST_MYSQL_DSN='root:secret@tcp(127.0.0.1:3306)/?parseTime=true' \
+DRUGOX_TEST_REDIS_ADDR=127.0.0.1:6379 \
+go test -tags integration ./app/...
+```
+
+没有设置环境变量时，相关测试会被跳过。
+
+模块用 `New` → `Boot` → `Handler` → `Shutdown` 测试，不用启动 HTTP 服务：
+
+```go
+func TestArticle(t *testing.T) {
+	a, err := app.New(app.Options{
+		ConfigFile: "testdata/config.yaml",
+		EnvFile:    "testdata/.env",
+		Modules:    []app.Module{article.Module()},
+		LookupEnv:  func(string) (string, bool) { return "", false }, // 不读系统环境变量
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, a.Shutdown(context.Background())) })
+	require.NoError(t, a.Boot(t.Context()))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/articles/2", nil)
+	req.Header.Set("Accept-Language", "zh-CN")
+	a.Handler().ServeHTTP(rec, req)
+
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Contains(t, rec.Body.String(), "文章不存在")
+}
+```
+
+- 项目的 `translations/` 按当前目录查找；测试在包目录下运行，需要时用 `t.Chdir` 切到项目根目录。
+- `New` 会替换 `slog` 的默认 logger，并行的测试之间会互相影响。
