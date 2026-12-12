@@ -10,13 +10,16 @@ type (
 
 // fallback 是 ctx 里没有 Translator 时使用的 Translator：默认配置（源语言 en），
 // 不加载任何翻译，所以总是按原文渲染。
-var fallback = func() *Translator {
-	t, err := New(Config{})
+var fallback = mustNew(Config{})
+
+// mustNew 同 New，出错时 panic；只用于包初始化时创建 fallback，默认配置不会出错。
+func mustNew(cfg Config) *Translator {
+	t, err := New(cfg)
 	if err != nil {
 		panic(err)
 	}
 	return t
-}()
+}
 
 // WithLanguage 返回带上当前语言 lang 的新 ctx。不校验 lang。
 func WithLanguage(ctx context.Context, lang string) context.Context {

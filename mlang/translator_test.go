@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -145,6 +146,13 @@ func TestLoad(t *testing.T) {
 }
 
 func TestLoadError(t *testing.T) {
+	// dangling 目录里的 zh-CN.toml 是指向不存在文件的符号链接：能列出来，但读不了
+	dangling := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dangling, "en.toml"), []byte("[\"Save\"]\nother = \"Store\"\n"), 0o644))
+	if err := os.Symlink(filepath.Join(dangling, "missing.toml"), filepath.Join(dangling, "zh-CN.toml")); err != nil {
+		t.Skipf("skip: cannot create symlink: %v", err)
+	}
+
 	tests := []struct {
 		name    string
 		fs      fs.FS
@@ -167,6 +175,7 @@ func TestLoadError(t *testing.T) {
 			},
 			wantMsg: "mlang: load zh-CN.toml: reserved keys",
 		},
+		{name: "unreadable file", fs: os.DirFS(dangling), wantMsg: "mlang: load zh-CN.toml: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

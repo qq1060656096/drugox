@@ -138,7 +138,7 @@ func TestConfigWithDefaults(t *testing.T) {
 }
 
 func TestConfigDecode(t *testing.T) {
-	// 模拟 config 包从 YAML 解出来的 map
+	// 模拟 mconfig 包从 YAML 解出来的 map
 	raw := map[string]any{
 		"source_language":  "en",
 		"default_language": "zh-CN",

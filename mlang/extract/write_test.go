@@ -2,6 +2,8 @@ package extract
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -206,6 +208,118 @@ func TestWriteFileStable(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, WriteResult{Kept: 5}, res)
 	assert.Equal(t, first, readFile(t, path))
+}
+
+// TestWriteFileControlCharacters 验证 ID 里的控制字符写成 TOML 转义，文件能解析回原来的 ID。
+func TestWriteFileControlCharacters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "zh-CN.toml")
+	id := "Back\bspace, form\ffeed, CR\r\nLF"
+	res, err := WriteFile(path, []Message{text(id)}, WriteOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, WriteResult{Added: 1}, res)
+
+	content := readFile(t, path)
+	assert.Equal(t, `["Back\bspace, form\ffeed, CR\r\nLF"]`+"\nother = \"\"\n", content)
+	var doc map[string]map[string]string
+	require.NoError(t, toml.Unmarshal([]byte(content), &doc))
+	assert.Equal(t, map[string]map[string]string{id: {"other": ""}}, doc)
+}
+
+// TestWriteFileIOError 验证读写文件出错时返回错误，不留下文件和临时文件。
+func TestWriteFileIOError(t *testing.T) {
+	t.Run("path is a directory", func(t *testing.T) {
+		dir := t.TempDir()
+		res, err := WriteFile(dir, []Message{text("Save")}, WriteOptions{})
+		require.ErrorContains(t, err, "extract: read "+dir+": ")
+		assert.Equal(t, WriteResult{}, res)
+	})
+
+	if os.Geteuid() == 0 {
+		t.Skip("skip: root ignores directory permissions")
+	}
+	tests := []struct {
+		name string
+		rel  string // 翻译文件相对只读目录的路径
+	}{
+		{name: "cannot create directory", rel: "translations/zh-CN.toml"},
+		{name: "cannot create temp file", rel: "zh-CN.toml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ro := t.TempDir()
+			require.NoError(t, os.Chmod(ro, 0o555))
+			t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+
+			res, err := WriteFile(filepath.Join(ro, tt.rel), []Message{text("Save")}, WriteOptions{})
+			require.ErrorContains(t, err, "extract: ")
+			assert.ErrorIs(t, err, os.ErrPermission)
+			assert.Equal(t, WriteResult{}, res)
+			assert.Empty(t, fileNames(t, ro), "nothing should be left behind")
+		})
+	}
+}
+
+// errTempFile 是 faultyFile 注入的错误。
+var errTempFile = errors.New("temp file failure")
+
+// faultyFile 包装真实的临时文件，在 failOn 指定的那一步（write、chmod、close）返回 errTempFile。
+// close 出错时也先关闭真实文件，测试结束后不留打开的文件。
+type faultyFile struct {
+	*os.File
+	failOn string
+}
+
+func (f faultyFile) Write(b []byte) (int, error) {
+	if f.failOn == "write" {
+		return 0, errTempFile
+	}
+	return f.File.Write(b)
+}
+
+func (f faultyFile) Chmod(mode fs.FileMode) error {
+	if f.failOn == "chmod" {
+		return errTempFile
+	}
+	return f.File.Chmod(mode)
+}
+
+func (f faultyFile) Close() error {
+	err := f.File.Close()
+	if f.failOn == "close" {
+		return errTempFile
+	}
+	return err
+}
+
+// TestWriteFileTempFileError 验证写临时文件的任何一步出错时返回错误，原文件不变，临时文件被删除。
+func TestWriteFileTempFileError(t *testing.T) {
+	for _, step := range []string{"write", "chmod", "close"} {
+		t.Run(step, func(t *testing.T) {
+			orig := createTemp
+			t.Cleanup(func() { createTemp = orig })
+			createTemp = func(dir, pattern string) (tempFile, error) {
+				f, err := os.CreateTemp(dir, pattern)
+				if err != nil {
+					return nil, err
+				}
+				return faultyFile{File: f, failOn: step}, nil
+			}
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "zh-CN.toml")
+			old := "[Save]\nother = \"保存\"\n"
+			require.NoError(t, os.WriteFile(path, []byte(old), 0o644))
+
+			res, err := WriteFile(path, []Message{text("Save"), text("Cancel")}, WriteOptions{})
+			require.ErrorIs(t, err, errTempFile)
+			assert.EqualError(t, err, "extract: temp file failure")
+			assert.Equal(t, WriteResult{}, res)
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, old, string(got), "the original file is unchanged")
+			assert.Equal(t, []string{"zh-CN.toml"}, fileNames(t, dir), "the temp file is removed")
+		})
+	}
 }
 
 func TestWriteFileInvalid(t *testing.T) {

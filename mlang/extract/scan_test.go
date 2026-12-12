@@ -158,6 +158,16 @@ func TestScanCalls(t *testing.T) {
 			warnings: []string{"x.go:4: mlang.T: text is not a string literal"},
 		},
 		{
+			name:     "concatenation starting with variable",
+			src:      `mlang.T(ctx, name + ", welcome")`,
+			warnings: []string{"x.go:4: mlang.T: text is not a string literal"},
+		},
+		{
+			name:     "binary operator other than plus",
+			src:      `mlang.T(ctx, "Yes" - "No")`,
+			warnings: []string{"x.go:4: mlang.T: text is not a string literal"},
+		},
+		{
 			name:     "constant context",
 			src:      `tr.TC(ctx, verbCtx, "Open")`,
 			warnings: []string{"x.go:4: tr.TC: msgctx is not a string literal"},

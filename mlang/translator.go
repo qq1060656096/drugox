@@ -99,10 +99,8 @@ func (t *Translator) Load(fsys fs.FS) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, f := range files {
-		// 语言在 New 里登记过，不会出错
-		if err := t.bundle.AddMessages(f.tag, f.msgs...); err != nil {
-			return fmt.Errorf("mlang: load: %w", err)
-		}
+		// AddMessages 只在语言没有复数规则时出错，这些语言在 New 里都登记过，MustAddMessages 不会 panic
+		t.bundle.MustAddMessages(f.tag, f.msgs...)
 	}
 	return nil
 }

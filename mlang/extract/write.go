@@ -198,6 +198,19 @@ func appendQuoted(b []byte, s string) []byte {
 	return append(b, '"')
 }
 
+// tempFile 是 writeAtomic 写入的临时文件，*os.File 实现了它。
+type tempFile interface {
+	Name() string
+	Write(b []byte) (int, error)
+	Chmod(mode fs.FileMode) error
+	Close() error
+}
+
+// createTemp 同 os.CreateTemp，测试换成写入、改权限或关闭时出错的实现。
+var createTemp = func(dir, pattern string) (tempFile, error) {
+	return os.CreateTemp(dir, pattern)
+}
+
 // writeAtomic 把 data 写进 path：先在同一目录写临时文件，再 rename 覆盖，
 // 中途出错不会留下写了一半的文件。目录不存在时创建。
 func writeAtomic(path string, data []byte) error {
@@ -206,7 +219,7 @@ func writeAtomic(path string, data []byte) error {
 		return err
 	}
 	// 临时文件以 . 开头且不以 .toml 结尾，Translator.Load 不会读到它
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
+	f, err := createTemp(dir, "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}

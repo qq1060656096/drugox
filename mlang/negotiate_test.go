@@ -104,6 +104,14 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
+// TestNegotiateUnknownMethod 验证未知的协商方式不确定语言（配置校验会拒绝它，这里直接调用内部方法）。
+func TestNegotiateUnknownMethod(t *testing.T) {
+	tr := newTranslator(t, Config{Languages: []string{"en", "ja"}})
+	lang, ok := tr.negotiate("unknown", newRequest(request{query: "ja", cookie: "ja", header: "ja", accept: "ja"}))
+	assert.False(t, ok)
+	assert.Empty(t, lang)
+}
+
 func TestNegotiateCustomNames(t *testing.T) {
 	tr := newTranslator(t, Config{
 		Languages:  []string{"en", "zh-CN", "ja"},

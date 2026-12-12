@@ -2,6 +2,7 @@ package extract
 
 import (
 	"go/token"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -105,4 +106,24 @@ func TestGroupByDir(t *testing.T) {
 			assert.Equal(t, tt.want, GroupByDir(tt.msgs, root))
 		})
 	}
+}
+
+// TestGroupByDirWithoutWorkingDir 验证取不到当前目录时路径原样使用：
+// 相对路径算不出在模块根目录下的相对位置，消息归到项目级，不会 panic。
+//
+// 当前目录去掉所有权限后 os.Getwd 报 permission denied；root 不受目录权限限制，跳过。
+func TestGroupByDirWithoutWorkingDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("os.Getwd does not fail in a directory without search permission")
+	}
+
+	msgs := []Message{at("A", "internal/module/article/handler.go")}
+	assert.Equal(t, map[string][]Message{"": msgs}, GroupByDir(msgs, "../internal/module"))
 }
