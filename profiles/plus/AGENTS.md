@@ -27,7 +27,7 @@ config check                # 加载并校验配置，打印生效的配置（�
 module list                 # 按注册顺序列出模块、它们依赖的模块和加的命令
 route list                  # 启动应用（不启动 HTTP），按路径列出所有路由和注册它们的模块
 job list                    # 按模块注册顺序列出所有模块的任务（app.Module 的 Jobs），名字是 <模块名>:<任务名>
-job run <名字>              # 启动应用（不启动 HTTP），执行一次任务，如 job run article:clean_drafts；给 crontab、K8s CronJob 调用，失败时退出码非零
+job run <名字>              # 先用 job list 查看已注册的任务，再按名字执行一次（不启动 HTTP）；给 crontab、K8s CronJob 调用，失败时退出码非零
 migrate up                  # 执行还没执行的迁移；migrate status 看状态
 queue topic list            # 列出配置里的 topic 和它们在后端里的状态（ok、missing、分区数不一致）
 queue topic create          # 建出还没有的 topic：mysql 上的建在库里；kafka 上的在开了 create_topics 时建，没开时跳过、只检查
@@ -257,7 +257,7 @@ go run ./cmd/app queue dead-letter skip webhook_process --partition 2 --limit 1 
   - 其他错误原样返回，响应 500，错误详情只写日志，不返回给客户端。
 - 多个模块共用的项目级代码（如第三方服务的客户端、租户 ID 到库名的映射）放在 `internal/infra/<用途>/`，子包按用途命名，如 `internal/infra/sms`、`internal/infra/tenantdb`；不要建 common、util、platform 这类看名字不知道放什么的包。drugox 已经提供的直接用，不要再包一层，如取库用 `a.DB.MustDefault()`、取缓存用 `a.Cache.MustBin("default")`。没有共用代码时不建 `internal/infra`。
 - 模块的错误用 biz 包里的包级变量 `var ErrXxx = errors.New("<模块名>: ...")`，调用方用 `errors.Is` 判断；包装错误用 `%w`。
-- 界面文本（响应里给人看的文字）用 `mlang.T(ctx, "...")` 写英文原文，原文必须是字符串字面量；占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
+- 界面文本（响应里给人看的文字）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，按数量区分单复数时用 `mlang.FormatPlural`。英文原文（含单数和复数形式）和 `mlang.TC` 的语境参数必须是字符串字面量。占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
 - 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会自动带上 request_id。日志同时输出到控制台和 `runtime/logs/app.log`（JSON）。
 - 代码注释用中文；导出的标识符都要有以名字开头的注释；错误信息字符串用英文、小写开头、不带句号。
 - 提交前 `make check`，改了数据库相关代码再跑 `make test-integration`。
