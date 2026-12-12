@@ -1,0 +1,76 @@
+package mredis_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mredis"
+)
+
+func TestNewInvalidConfig(t *testing.T) {
+	m, err := mredis.New(mredis.Config{"default": {}})
+	require.EqualError(t, err, "redis.default.addrs: required")
+	assert.Nil(t, m)
+}
+
+// TestNewClientMode 验证按配置选择单机、集群、哨兵客户端。
+func TestNewClientMode(t *testing.T) {
+	m := newManager(t, mredis.Config{
+		"single":   {Addrs: []string{deadAddr}},
+		"cluster":  {Addrs: []string{deadAddr, "127.0.0.1:2"}},
+		"sentinel": {Addrs: []string{deadAddr}, MasterName: "mymaster"},
+	})
+	tests := []struct {
+		name string
+		want any
+	}{
+		{name: "single", want: &redis.Client{}},
+		{name: "cluster", want: &redis.ClusterClient{}},
+		{name: "sentinel", want: &redis.Client{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := m.Client(tt.name)
+			require.NoError(t, err)
+			assert.IsType(t, tt.want, c)
+		})
+	}
+}
+
+func TestManagerClient(t *testing.T) {
+	m := newManager(t, mredis.Config{"default": {Addrs: []string{deadAddr}}})
+
+	c, err := m.Client("default")
+	require.NoError(t, err)
+	assert.Same(t, c, m.MustClient("default"), "the same name should return the same client")
+
+	_, err = m.Client("nope")
+	require.ErrorIs(t, err, mredis.ErrClientNotFound)
+	assert.EqualError(t, err, "mredis: client not found: nope")
+	assert.PanicsWithError(t, "mredis: client not found: nope", func() { m.MustClient("nope") })
+}
+
+func TestManagerPingError(t *testing.T) {
+	m := newManager(t, mredis.Config{"default": {Addrs: []string{deadAddr}, DialTimeout: 100 * time.Millisecond}})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	assert.ErrorContains(t, m.Ping(ctx), "mredis: ping default: ")
+}
+
+func TestManagerClose(t *testing.T) {
+	m, err := mredis.New(mredis.Config{"a": {Addrs: []string{deadAddr}}, "b": {Addrs: []string{deadAddr}}})
+	require.NoError(t, err)
+	require.NoError(t, m.Close())
+	require.NoError(t, m.Close(), "calling Close more than once should be safe")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for _, name := range []string{"a", "b"} {
+		assert.ErrorIs(t, m.MustClient(name).Ping(ctx).Err(), redis.ErrClosed, name)
+	}
+}
