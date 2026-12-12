@@ -1,11 +1,11 @@
-# httpx
+# mhttpx
 
 [简体中文](README.md) | English
 
-The `httpx` package gives HTTP handlers one consistent style: a handler just does `return err`, and errors are written as JSON following [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (problem details). JSON request bodies are bound and then validated with [validator](https://github.com/go-playground/validator), with multilingual messages. It also provides a few common middleware (request ID, access log, panic recovery, timeout), a health check handler, and the interfaces for authentication middleware plus a Bearer token example.
+The `mhttpx` package gives HTTP handlers one consistent style: a handler just does `return err`, and errors are written as JSON following [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) (problem details). JSON request bodies are parsed strictly and can be validated with [mvalid](../mvalid/README.en.md) right after decoding. It also provides a few common middleware (request ID, access log, panic recovery, timeout), a health check handler, and the interfaces for authentication middleware plus a Bearer token example.
 
 ```go
-import "github.com/qq1060656096/drugox/httpx"
+import "github.com/qq1060656096/drugox/mhttpx"
 ```
 
 These are the names business code uses most:
@@ -14,12 +14,13 @@ These are the names business code uses most:
 | --- | --- | --- |
 | `Handle(h)` | Wraps a handler that returns `error`; writes a Problem response on error | `ExceptionJsonSubscriber` |
 | `NotFound(detail)`, `Conflict(detail)`, etc. | Errors with a status code | `NotFoundHttpException`, etc. |
-| `Decode[T](r)`, `Bind(r, &v)` | Decode a JSON request body and validate it | REST deserialization + entity constraint validation |
+| `Decode[T](r)`, `Bind(r, &v)` | Decode a JSON request body, then validate it with mvalid | REST deserialization + entity constraint validation |
+| `ReadJSON(r, &v)` | Only decode a JSON request body, leaving validation to the application layer | REST deserialization |
 | `WriteJSON(w, status, v)` | Write a JSON response | `JsonResponse` |
 
 Middleware and handlers use the standard library shapes (`func(http.Handler) http.Handler`, `http.Handler`), so routers such as `http.ServeMux` and chi work directly; this package does not depend on chi.
 
-Projects started with the `app` package need no wiring of their own: `app` has already set the slog default logger, loaded httpx's translations first, installed the middleware in the [recommended order](#middleware), written 404 and 405 as Problems too, and registered `/healthz` and `/readyz`. Modules just use `Handle`, `Decode`, the `*Error` helpers, and so on. The [Quick start](#quick-start) below shows how to use httpx on its own, without `app`.
+Projects started with the `app` package need no wiring of their own: `app` has already set the slog default logger, loaded mhttpx's translations first, installed the middleware in the [recommended order](#middleware), written 404 and 405 as Problems too, and registered `/healthz` and `/readyz`. Modules just use `Handle`, `Decode`, the `*Error` helpers, and so on. The [Quick start](#quick-start) below shows how to use mhttpx on its own, without `app`.
 
 This package does not provide a user module, login, or JWT parsing, nor permission and role authorization or response caching.
 
@@ -29,7 +30,7 @@ This package does not provide a user module, login, or JWT parsing, nor permissi
 - **A unified error format**: every error response is `application/problem+json`, with a business error code `code`, field errors `errors`, and `request_id` added to the standard fields.
 - **Internal errors do not leak**: any unrecognized error becomes a 500 with no error message in the response, and the internal cause `Err` of an `*Error` goes only to the log. 5xx errors are logged automatically.
 - **Strict request body parsing**: unknown fields, multiple JSON values, or a body over 1 MiB all return 400, with a message telling the client exactly what is wrong.
-- **Multilingual validation messages**: field names use the json tag names (`author.name`, `items[0].sku`), messages are translated with `mlang.T`, and Chinese translations ship with the package.
+- **Failed validation is always a 422**: `Bind` and `Decode` validate with [mvalid](../mvalid/README.en.md), and `WriteError` writes `*mvalid.Error` as a 422 with a list of field errors; the same holds when validation lives in the application layer (such as a module's service).
 - **A request ID ties responses and logs together**: `RequestID` writes the same ID into the response header, the Problem's `request_id`, and every log line of the request.
 - **Authentication defines only interfaces**: `Authenticator` identifies the caller, and `Authenticate` and `RequireAuth` let requests through or reject them; how tokens are issued and verified is up to the business.
 
@@ -56,15 +57,15 @@ type CreateArticleInput struct {
 }
 
 func createArticle(w http.ResponseWriter, r *http.Request) error {
-	in, err := httpx.Decode[CreateArticleInput](r) // bind + validate
+	in, err := mhttpx.Decode[CreateArticleInput](r) // bind + validate
 	if err != nil {
 		return err // a bad body returns 400, a validation failure returns 422
 	}
-	return httpx.WriteJSON(w, http.StatusCreated, in)
+	return mhttpx.WriteJSON(w, http.StatusCreated, in)
 }
 
 func run() error {
-	src, err := config.Load("config.yaml")
+	src, err := mconfig.Load("config.yaml")
 	if err != nil {
 		return err
 	}
@@ -88,24 +89,27 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := tr.Load(httpx.TranslationsFS()); err != nil { // load httpx's built-in translations first
-		return err
+	// load drugox's built-in translations first: mhttpx's status titles and request body errors, mvalid's validation messages
+	for _, fsys := range []fs.FS{mhttpx.TranslationsFS(), mvalid.TranslationsFS()} {
+		if err := tr.Load(fsys); err != nil {
+			return err
+		}
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /articles", httpx.Handle(createArticle))
-	mux.Handle("GET /healthz", httpx.Health(nil))
-	mux.Handle("GET /readyz", httpx.Health(map[string]httpx.Check{
+	mux.Handle("POST /articles", mhttpx.Handle(createArticle))
+	mux.Handle("GET /healthz", mhttpx.Health(nil))
+	mux.Handle("GET /readyz", mhttpx.Health(map[string]mhttpx.Check{
 		"db": func(ctx context.Context) error { return db.PingContext(ctx) },
 	}))
 
 	// wrap from the inside out; a request passes RequestID → language negotiation → AccessLog → Recoverer → Timeout → mux
 	var h http.Handler = mux
-	h = httpx.Timeout(30 * time.Second)(h)
-	h = httpx.Recoverer(logger.Channel("http"))(h)
-	h = httpx.AccessLog(logger.Channel("access"))(h)
+	h = mhttpx.Timeout(30 * time.Second)(h)
+	h = mhttpx.Recoverer(logger.Channel("http"))(h)
+	h = mhttpx.AccessLog(logger.Channel("access"))(h)
 	h = tr.Middleware(h)
-	h = httpx.RequestID(h)
+	h = mhttpx.RequestID(h)
 	return http.ListenAndServe(":8080", h)
 }
 ```
@@ -134,15 +138,15 @@ With chi, just `r.Use(...)` the middleware in the same order; see [Middleware](#
 ### Handle and WriteJSON
 
 ```go
-r.Get("/articles/{id}", httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+r.Get("/articles/{id}", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 	a, err := svc.Get(r.Context(), chi.URLParam(r, "id"))
 	if errors.Is(err, ErrNotFound) {
-		return httpx.NotFound(mlang.T(r.Context(), "Article not found"))
+		return mhttpx.NotFound(mlang.T(r.Context(), "Article not found"))
 	}
 	if err != nil {
 		return err // unknown error: returns 500; details go to the log and are not exposed in the response
 	}
-	return httpx.WriteJSON(w, http.StatusOK, a)
+	return mhttpx.WriteJSON(w, http.StatusOK, a)
 }))
 ```
 
@@ -166,12 +170,12 @@ type Error struct {
 Common status codes have shortcut functions `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, and `Conflict`; use `NewError(status, code, detail)` for others:
 
 ```go
-e := httpx.Conflict(mlang.T(ctx, "Slug already exists"))
+e := mhttpx.Conflict(mlang.T(ctx, "Slug already exists"))
 e.Code = "article.slug_exists" // clients branch on code, not on the detail text
 e.Err = err                    // internal cause, logged only
 return e
 
-return httpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, "Too many requests, try again later"))
+return mhttpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, "Too many requests, try again later"))
 ```
 
 `Detail` is for the client: write the English source text with `mlang.T` and it is translated into the request's language. `*Error` implements `Unwrap`, so `errors.Is(e, ErrX)` can find `Err`.
@@ -181,7 +185,7 @@ return httpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, "
 | Error (checked with `errors.As`, so wrapped errors work) | Response |
 | --- | --- |
 | `*Error` | Its `Status` (500 if outside 400-599), `Code`, and `Detail` |
-| `*ValidationError` | 422, with `errors` as the field error list |
+| `*mvalid.Error` | 422, with `errors` as the field error list |
 | Anything else | 500, with no error information in the response |
 
 Logging uses slog's default logger with the message `http request failed` and the fields `error` (`mlog.Err`), `method`, and `path`:
@@ -202,11 +206,11 @@ When no route matches, the router responds itself, without going through `Handle
 ```go
 r := chi.NewRouter()
 r.NotFound(func(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusNotFound})
+	mhttpx.WriteProblem(w, r, mhttpx.Problem{Status: http.StatusNotFound})
 })
 r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Allow", "GET, PUT") // RFC 9110 requires an Allow header on 405; compute it from the actual routes
-	httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusMethodNotAllowed})
+	mhttpx.WriteProblem(w, r, mhttpx.Problem{Status: http.StatusMethodNotAllowed})
 })
 ```
 
@@ -238,30 +242,36 @@ The response header is `Content-Type: application/problem+json`. `type`, `title`
 | `detail` | Specific description of this error | Omitted |
 | `instance` | The request that failed | The request path |
 | `code` | Business error code | Omitted |
-| `errors` | Field validation errors: `field`, `rule`, `message` | Omitted |
+| `errors` | Field validation errors (`mvalid.FieldError`): `field`, `rule`, `message` | Omitted |
 | `request_id` | Request ID | Taken from ctx (see [RequestID](#requestid)); omitted if absent |
 
 - To customize `type` or `title`, build a `Problem` and call `WriteProblem(w, r, p)`; unset fields are filled in as in the table above.
 - A 401 response must carry a `WWW-Authenticate` header (RFC 9110); if the response headers do not have one yet, `WriteProblem` sets it to `Bearer`.
-- For `title` translation see [Translations](#translations): httpx ships Chinese titles for the common status codes, and other status codes output English.
+- For `title` translation see [Translations](#translations): mhttpx ships Chinese titles for the common status codes, and other status codes output English.
 
-## Request body binding and validation
+## Request body parsing and validation
 
-### Bind and Decode
+### ReadJSON, Bind, and Decode
 
-The two forms are equivalent: `Decode` returns a new value, and `Bind` decodes into an existing one:
+`ReadJSON` only decodes; `Bind` and `Decode` decode and then validate with [mvalid](../mvalid/README.en.md). `Decode` returns a new value, and `Bind` decodes into an existing one:
 
 ```go
-in, err := httpx.Decode[CreateArticleInput](r)
+in, err := mhttpx.Decode[CreateArticleInput](r) // decode + validate
 ```
 
 ```go
 var in CreateArticleInput
-err := httpx.Bind(r, &in)
+err := mhttpx.Bind(r, &in) // same as above
+```
+
+```go
+var in service.CreateInput
+err := mhttpx.ReadJSON(r, &in) // only decode; the service validates
 ```
 
 - The body is decoded as JSON, unknown fields are not allowed, the maximum size is `MaxBodyBytes` (1 MiB), and there can be only one JSON value (only whitespace may follow).
-- When decoding into a struct (`v` is a pointer to a struct), the result is validated with `Validate`; maps, slices, and so on are decoded without validation.
+- When `Bind` and `Decode` decode into a struct (`v` is a pointer to a struct), the result is validated with `mvalid.Validate`; maps, slices, and so on are decoded without validation.
+- When input is shared by several entry points (HTTP, command line, queue, and so on), put the validation in the application layer (such as a module's service) and use `ReadJSON` in the HTTP handler, so nothing is validated twice.
 - A `v` that is not a non-nil pointer is a caller error and returns `*json.InvalidUnmarshalError` as is, which `WriteError` treats as a 500.
 
 If there is a problem with the body, it returns a 400 `*Error` whose `Detail` is already translated with `mlang.T` and whose original error is in `Err`:
@@ -275,25 +285,11 @@ If there is a problem with the body, it returns a 400 `*Error` whose `Detail` is
 | Exceeds `MaxBodyBytes` | `Request body must not exceed 1048576 bytes` |
 | Anything else, such as a wrong top-level type (an array for a struct) or a body read error | `Request body is invalid` |
 
-### Validation rules
+### Validation
 
-Struct fields declare rules with the `validate` tag; for the syntax see the [validator docs](https://pkg.go.dev/github.com/go-playground/validator/v10):
+For validation rules, field names, custom rules, and messages, see [mvalid](../mvalid/README.en.md). On failed validation, `Bind`, `Decode`, and `mvalid.Validate` all return `*mvalid.Error`; the handler just returns it, and `WriteError` writes it as a 422.
 
-```go
-type CreateArticleInput struct {
-	Title  string   `json:"title" validate:"required,max=200"`
-	Email  string   `json:"email" validate:"omitempty,email"`
-	Status string   `json:"status" validate:"oneof=draft published"`
-	Tags   []string `json:"tags" validate:"max=5,dive,min=1"`
-	Author Author   `json:"author"`
-}
-```
-
-- Field names use the json tag names, with nested fields such as `author.name` and `items[0].sku`; when the json tag is `-` or has no name, the Go field name is used.
-- `WithRequiredStructEnabled` is on: struct-typed fields can also use `required`.
-- Failed validation returns `*ValidationError`, whose `Fields` lists each failing field, and `WriteError` writes it as 422.
-
-For data that is not in the request body, such as query and path parameters, fill it into a struct yourself and validate with `Validate`:
+For data that is not in the request body, such as query and path parameters, fill it into a struct yourself and validate with `mvalid.Validate`:
 
 ```go
 type ListArticlesQuery struct {
@@ -305,58 +301,23 @@ q := ListArticlesQuery{Page: 1, Sort: r.URL.Query().Get("sort")}
 if s := r.URL.Query().Get("page"); s != "" {
 	page, err := strconv.Atoi(s)
 	if err != nil {
-		return httpx.BadRequest(mlang.T(r.Context(), "page must be a number"))
+		return mhttpx.BadRequest(mlang.T(r.Context(), "page must be a number"))
 	}
 	q.Page = page
 }
-if err := httpx.Validate(r.Context(), q); err != nil {
+if err := mvalid.Validate(r.Context(), q); err != nil {
 	return err
 }
 ```
 
-If the argument to `Validate` is not a struct (or a pointer to one), it returns `*validator.InvalidValidationError`.
-
-### Custom rules
-
-`Validator()` returns the `*validator.Validate` shared by `Bind` and `Validate`; register rules at startup:
-
-```go
-err := httpx.Validator().RegisterValidation("slug", func(fl validator.FieldLevel) bool {
-	return slugRE.MatchString(fl.Field().String())
-})
-```
-
-The message for a custom rule is `{{.Field}} is invalid`, such as `slug is invalid`.
-
-### Messages
-
-These rules have dedicated messages; other rules (including custom ones) use `{{.Field}} is invalid`:
-
-| Rule | Message (English source text) |
-| --- | --- |
-| `required` | `{{.Field}} is required` |
-| `email`, `url`, `uuid` | `{{.Field}} must be a valid email address`, `... a valid URL`, `... a valid UUID` |
-| `min`, `gte` | `{{.Field}} must be at least {{.Param}}` |
-| `max`, `lte` | `{{.Field}} must be at most {{.Param}}` |
-| `len` | `{{.Field}} must be equal to {{.Param}}` |
-| `gt`, `lt` | `{{.Field}} must be greater than {{.Param}}`, `... less than {{.Param}}` |
-| `oneof` | `{{.Field}} must be one of: {{.Param}}`, with options joined by `, ` |
-| `numeric` | `{{.Field}} must be a number` |
-| `alphanum` | `{{.Field}} must contain only letters and numbers` |
-| `datetime` | `{{.Field}} must be a date/time in the format {{.Param}}` |
-
-`min`, `max`, `len`, `gte`, `lte`, `gt`, and `lt` use different messages by field type: the table above is for numbers; strings compare length, such as `{{.Field}} length must be at least {{.Param}}`; slices, arrays, and maps compare element count, such as `{{.Field}} item count must be at most {{.Param}}`.
-
-In the template data, `Field` is the field name (such as `author.name`) and `Param` is the rule parameter (such as `200` in `max=200`).
-
 ## Translations
 
-A Problem's `title`, the request body errors' `detail`, validation messages, and authentication errors are all translated with `mlang.T`. The language comes from ctx, so requests must pass through `Translator.Middleware` first. When ctx has no `Translator`, the English source text is output.
+A Problem's `title`, the request body errors' `detail`, and authentication errors are all translated with `mlang.T` (validation messages are translated by mvalid; see [mvalid](../mvalid/README.en.md#translations)). The language comes from ctx, so requests must pass through `Translator.Middleware` first. When ctx has no `Translator`, the English source text is output.
 
-httpx ships Chinese translations (`zh-CN.toml`), available through `TranslationsFS()`. When loading in the order "framework → module → project", load it first; module and project translation files can override the same source text:
+mhttpx ships Chinese translations (`zh-CN.toml`), available through `TranslationsFS()`. When loading in the order "framework → module → project", load it first; module and project translation files can override the same source text:
 
 ```go
-for _, fsys := range []fs.FS{httpx.TranslationsFS(), articleFS, projectFS} {
+for _, fsys := range []fs.FS{mhttpx.TranslationsFS(), mvalid.TranslationsFS(), articleFS, projectFS} {
 	if err := tr.Load(fsys); err != nil {
 		return err
 	}
@@ -366,15 +327,14 @@ for _, fsys := range []fs.FS{httpx.TranslationsFS(), articleFS, projectFS} {
 For example, to phrase something differently in a project, write the same source text in the project's `translations/zh-CN.toml`:
 
 ```toml
-["{{.Field}} is required"]
-other = "请填写 {{.Field}}"
+["Request body is empty"]
+other = "请提交请求体"
 ```
 
 The built-in translations include:
 
 - Titles for common HTTP statuses: 400, 401, 403, 404, 405, 408, 409, 413, 415, 422, 429, 500, 501, 502, 503, 504;
-- Messages for request body errors and authentication errors;
-- All the validation messages listed above.
+- Messages for request body errors and authentication errors.
 
 Other languages are translated by the project itself; see `translations/zh-CN.toml` for the source text. The source text of status titles is the return value of `http.StatusText`, not a string literal, so `mlang/extract` cannot extract it and you must write it into the translation file by hand.
 
@@ -383,11 +343,11 @@ Other languages are translated by the project itself; see `translations/zh-CN.to
 The recommended order:
 
 ```go
-r.Use(httpx.RequestID) // request ID: response header, ctx, log field
-r.Use(tr.Middleware)   // language negotiation: error responses written afterward get the right language
-r.Use(httpx.AccessLog(logger.Channel("access")))
-r.Use(httpx.Recoverer(logger.Channel("http")))
-r.Use(httpx.Timeout(30 * time.Second))
+r.Use(mhttpx.RequestID) // request ID: response header, ctx, log field
+r.Use(tr.Middleware)    // language negotiation: error responses written afterward get the right language
+r.Use(mhttpx.AccessLog(logger.Channel("access")))
+r.Use(mhttpx.Recoverer(logger.Channel("http")))
+r.Use(mhttpx.Timeout(30 * time.Second))
 ```
 
 - `AccessLog` and `Recoverer` must come after `RequestID` for the logs to carry `request_id`, and they must use a logger created by the mlog package, which is what reads the fields in ctx.
@@ -423,8 +383,8 @@ When `l` is nil, `slog.Default()` is used.
 ## Health checks
 
 ```go
-mux.Handle("GET /healthz", httpx.Health(nil)) // liveness: returns 200 as long as the process is alive
-mux.Handle("GET /readyz", httpx.Health(map[string]httpx.Check{ // readiness: returns 200 only when all dependencies are available
+mux.Handle("GET /healthz", mhttpx.Health(nil)) // liveness: returns 200 as long as the process is alive
+mux.Handle("GET /readyz", mhttpx.Health(map[string]mhttpx.Check{ // readiness: returns 200 only when all dependencies are available
 	"db":    func(ctx context.Context) error { return db.PingContext(ctx) },
 	"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 }))
@@ -475,18 +435,18 @@ When `RequireAuth` rejects, it is also a 401, with detail `Authentication requir
 ### BearerAuthenticator
 
 ```go
-auth := httpx.BearerAuthenticator(func(ctx context.Context, token string) (*httpx.Account, error) {
+auth := mhttpx.BearerAuthenticator(func(ctx context.Context, token string) (*mhttpx.Account, error) {
 	s, err := sessions.Get(ctx, token)
 	if errors.Is(err, ErrSessionNotFound) {
-		return nil, httpx.ErrUnauthenticated
+		return nil, mhttpx.ErrUnauthenticated
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &httpx.Account{ID: s.UserID, TenantID: s.TenantID}, nil
+	return &mhttpx.Account{ID: s.UserID, TenantID: s.TenantID}, nil
 })
-r.Use(httpx.Authenticate(auth))
-r.With(httpx.RequireAuth).Get("/me", meHandler)
+r.Use(mhttpx.Authenticate(auth))
+r.With(mhttpx.RequireAuth).Get("/me", meHandler)
 ```
 
 - With no `Authorization` header, or one that is not Bearer (case-insensitive), it returns `nil, nil`, so it can be combined with other schemes; an empty value after `Bearer` returns `ErrUnauthenticated`.
@@ -495,33 +455,33 @@ r.With(httpx.RequireAuth).Get("/me", meHandler)
 
 ### Using it with tenant
 
-The `TenantID` in the identity can be passed to `tenant.Credential` to identify the tenant. The tenant middleware depends on the authentication result, so place it after `Authenticate`:
+The `TenantID` in the identity can be passed to `mtenant.Credential` to identify the tenant. The tenant middleware depends on the authentication result, so place it after `Authenticate`:
 
 ```go
-resolvers := []tenant.Resolver{
-	tenant.Credential(func(r *http.Request) (string, bool) {
-		p, ok := httpx.AccountFromContext(r.Context())
+resolvers := []mtenant.Resolver{
+	mtenant.Credential(func(r *http.Request) (string, bool) {
+		p, ok := mhttpx.AccountFromContext(r.Context())
 		if !ok || p.TenantID == "" {
 			return "", false
 		}
 		return p.TenantID, true
 	}),
-	tenant.Header("X-Tenant-ID"),
+	mtenant.Header(mtenant.Key),
 }
-r.Use(httpx.Authenticate(auth))
-r.Use(tenant.Middleware(resolvers))
+r.Use(mhttpx.Authenticate(auth))
+r.Use(mtenant.Middleware(resolvers))
 ```
 
 ## Mapping to Drupal
 
-| Drupal | httpx |
+| Drupal | mhttpx |
 | --- | --- |
-| `throw new NotFoundHttpException()` | `return httpx.NotFound(detail)`, with the handler wrapped by `Handle` |
+| `throw new NotFoundHttpException()` | `return mhttpx.NotFound(detail)`, with the handler wrapped by `Handle` |
 | `ExceptionJsonSubscriber` turns exceptions into JSON responses | `WriteError` writes an RFC 9457 Problem |
 | `ExceptionLoggingSubscriber` logs exceptions | `WriteError` logs 5xx with slog (`mlog.Err`) |
 | `JsonResponse` | `WriteJSON` |
-| REST deserialization + entity constraint validation, 422 on failure | `Bind`, `Decode`, `Validate`; 422 + field error list on failure |
-| Constraint plugin | `Validator().RegisterValidation` |
+| REST deserialization + entity constraint validation, 422 on failure | `Bind`, `Decode` (validating with mvalid); 422 + field error list on failure |
+| Constraint plugin | `mvalid.Validator().RegisterValidation` |
 | `http_middleware` services, sorted by priority | `func(http.Handler) http.Handler`, in registration order |
 | `_drupal_exception_handler` fallback | `Recoverer` (`mlog.Recovered`) |
 | `hook_requirements('runtime')` | `Health` |
@@ -537,7 +497,7 @@ The following are not implemented:
 | --- | --- |
 | Permission and role authorization (`_permission`, `_role`) | The business decides from `Account.Claims` or its own permission module, and returns `Forbidden` to reject |
 | User module, login, JWT parsing | Only the `Authenticator` interface is defined; the business implements token issuing and verification |
-| Response caching (Page Cache, Dynamic Page Cache) | Use the `cache` package in business code when needed |
+| Response caching (Page Cache, Dynamic Page Cache) | Use the `mcache` package in business code when needed |
 | CSRF validation for cookie login | Only Bearer tokens are considered; add your own CSRF middleware if you log in with cookies |
 
 ## Error handling
@@ -546,12 +506,12 @@ The following are not implemented:
 | --- | --- |
 | `ErrUnauthenticated` | Returned by an `Authenticator` to mean invalid credentials; `Authenticate` responds 401 |
 | `*Error` | An error with a status code; `Bind` and `Decode` return a 400 `*Error` when the body has a problem |
-| `*ValidationError` | `Bind`, `Decode`, or `Validate` failed validation |
+| `*mvalid.Error` | `Bind` or `Decode` failed validation; see [mvalid](../mvalid/README.en.md) |
 
 Check `ErrUnauthenticated` with `errors.Is`, and the other two with `errors.As`:
 
 ```go
-var ve *httpx.ValidationError
+var ve *mvalid.Error
 if errors.As(err, &ve) {
 	for _, f := range ve.Fields {
 		fmt.Println(f.Field, f.Rule, f.Message)
@@ -559,7 +519,7 @@ if errors.As(err, &ve) {
 }
 ```
 
-Caller programming errors panic: `BearerAuthenticator(nil)` and a nil check function in `Health`. This package's own error text all starts with `httpx:` (except the `*json.InvalidUnmarshalError` and `*validator.InvalidValidationError` returned as is), such as `httpx: status 404: Article not found` and `httpx: validation failed: title (required), tags[0] (min)`.
+Caller programming errors panic: `BearerAuthenticator(nil)` and a nil check function in `Health`. This package's own error text all starts with `mhttpx:` (except the `*json.InvalidUnmarshalError` returned as is and mvalid's errors), such as `mhttpx: status 404: Article not found`.
 
 ## API overview
 
@@ -570,13 +530,11 @@ Caller programming errors panic: `BearerAuthenticator(nil)` and a nil check func
 | `WriteJSON(w, status, v) error` | Encodes and writes JSON; returns an error only when encoding fails |
 | `WriteError(w, r, err)` | Writes an error as a Problem by the rules; logs 5xx |
 | `WriteProblem(w, r, p)` | Fills in defaults and writes a `Problem` |
-| `Problem`, `FieldError` | The error response body and field errors |
+| `Problem` | The error response body; `Errors` is `[]mvalid.FieldError` |
 | `Error`, `NewError(status, code, detail)` | An error with a status code |
 | `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict` | Create a 400, 401, 403, 404, or 409 `*Error` |
-| `ValidationError` | A validation failure; `Fields` holds the field errors |
-| `Bind(r, v) error`, `Decode[T](r) (T, error)` | Decode a JSON request body and validate it |
-| `Validate(ctx, v) error` | Validates a struct |
-| `Validator() *validator.Validate` | The shared validator, for registering custom rules |
+| `Bind(r, v) error`, `Decode[T](r) (T, error)` | Decode a JSON request body, then validate it with mvalid |
+| `ReadJSON(r, v) error` | Only decode a JSON request body, without validation |
 | `MaxBodyBytes` | Maximum request body size in bytes, 1 MiB |
 | `TranslationsFS() fs.FS` | The built-in translation files; pass to `mlang.Translator.Load` |
 | `RequestID`, `RequestIDFromContext(ctx)` | The request ID middleware, and getting the request ID from ctx |
@@ -593,13 +551,13 @@ Caller programming errors panic: `BearerAuthenticator(nil)` and a nil check func
 Full documentation:
 
 ```bash
-go doc -all github.com/qq1060656096/drugox/httpx
+go doc -all github.com/qq1060656096/drugox/mhttpx
 ```
 
 ## Testing
 
 ```bash
-go test ./httpx/...
+go test ./mhttpx/...
 ```
 
 `ExampleHandle`, `ExampleDecode`, `ExampleWriteError`, and `ExampleBearerAuthenticator` in `example_test.go` have `// Output:` and run as tests, keeping the output consistent with the documentation.
@@ -609,13 +567,13 @@ go test ./httpx/...
 Test business handlers with `httptest`, with no server needed. When ctx has no `Translator`, messages are the English source text, so you can assert on it directly:
 
 ```go
-h := httpx.Handle(createArticle)
+h := mhttpx.Handle(createArticle)
 rec := httptest.NewRecorder()
 h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/articles", strings.NewReader(`{}`)))
 
 assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
-var p httpx.Problem
+var p mhttpx.Problem
 require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
-assert.Equal(t, []httpx.FieldError{{Field: "title", Rule: "required", Message: "title is required"}}, p.Errors)
+assert.Equal(t, []mvalid.FieldError{{Field: "title", Rule: "required", Message: "title is required"}}, p.Errors)
 ```

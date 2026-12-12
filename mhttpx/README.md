@@ -1,11 +1,11 @@
-# httpx
+# mhttpx
 
 简体中文 | [English](README.en.md)
 
-`httpx` 包给 HTTP 处理器提供统一的写法：处理器直接 `return err`，错误按 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)（problem details）写成 JSON；JSON 请求体绑定后用 [validator](https://github.com/go-playground/validator) 校验，提示语多语言。另外有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，一个健康检查处理器，以及鉴权中间件的接口和一个 Bearer Token 示例。
+`mhttpx` 包给 HTTP 处理器提供统一的写法：处理器直接 `return err`，错误按 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)（problem details）写成 JSON；JSON 请求体严格解析，解码后可以直接用 [mvalid](../mvalid/README.md) 校验。另外有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，一个健康检查处理器，以及鉴权中间件的接口和一个 Bearer Token 示例。
 
 ```go
-import "github.com/qq1060656096/drugox/httpx"
+import "github.com/qq1060656096/drugox/mhttpx"
 ```
 
 业务代码最常用的是这几个：
@@ -14,12 +14,13 @@ import "github.com/qq1060656096/drugox/httpx"
 | --- | --- | --- |
 | `Handle(h)` | 包装返回 `error` 的处理器，出错时写 Problem 响应 | `ExceptionJsonSubscriber` |
 | `NotFound(detail)`、`Conflict(detail)` 等 | 带状态码的错误 | `NotFoundHttpException` 等 |
-| `Decode[T](r)`、`Bind(r, &v)` | 解码 JSON 请求体并校验 | REST 反序列化 + 实体约束校验 |
+| `Decode[T](r)`、`Bind(r, &v)` | 解码 JSON 请求体，再用 mvalid 校验 | REST 反序列化 + 实体约束校验 |
+| `ReadJSON(r, &v)` | 只解码 JSON 请求体，校验交给应用层 | REST 反序列化 |
 | `WriteJSON(w, status, v)` | 写 JSON 响应 | `JsonResponse` |
 
 中间件和处理器都是标准库形态（`func(http.Handler) http.Handler`、`http.Handler`），`http.ServeMux`、chi 等路由都能直接用，本包不依赖 chi。
 
-用 `app` 包启动的项目不用自己装配：`app` 已经设好 slog 默认 logger、最先加载 httpx 的翻译，按[推荐的顺序](#中间件)装好中间件，把 404、405 也写成 Problem，并注册了 `/healthz`、`/readyz`。模块里直接用 `Handle`、`Decode`、`*Error` 这些就行。下面的[快速开始](#快速开始)是不用 `app`、单独使用 httpx 的写法。
+用 `app` 包启动的项目不用自己装配：`app` 已经设好 slog 默认 logger、最先加载 mhttpx 的翻译，按[推荐的顺序](#中间件)装好中间件，把 404、405 也写成 Problem，并注册了 `/healthz`、`/readyz`。模块里直接用 `Handle`、`Decode`、`*Error` 这些就行。下面的[快速开始](#快速开始)是不用 `app`、单独使用 mhttpx 的写法。
 
 本包不做用户模块、登录、JWT 解析，也不做权限和角色授权、响应缓存。
 
@@ -29,7 +30,7 @@ import "github.com/qq1060656096/drugox/httpx"
 - **统一的错误格式**：所有错误响应都是 `application/problem+json`，标准字段之外加了业务错误码 `code`、字段错误 `errors` 和 `request_id`。
 - **内部错误不外泄**：不认识的错误一律 500，响应里不带错误信息；`*Error` 的内部原因 `Err` 只写日志。5xx 自动记日志。
 - **严格的请求体解析**：未知字段、多个 JSON 值、超过 1 MiB 都返回 400，说明告诉客户端具体哪里不对。
-- **校验提示语多语言**：字段名用 json 标签名（`author.name`、`items[0].sku`），提示语用 `mlang.T` 翻译，自带中文翻译。
+- **校验失败统一 422**：`Bind`、`Decode` 用 [mvalid](../mvalid/README.md) 校验，`WriteError` 把 `*mvalid.Error` 写成 422 和字段错误列表；校验写在应用层（如模块的 service）时也一样。
 - **请求 ID 串起响应和日志**：`RequestID` 把同一个 ID 写进响应头、Problem 的 `request_id` 和这次请求的所有日志。
 - **鉴权只定接口**：`Authenticator` 识别身份，`Authenticate`、`RequireAuth` 负责放行和拒绝，令牌怎么签发、怎么校验由业务决定。
 
@@ -56,15 +57,15 @@ type CreateArticleInput struct {
 }
 
 func createArticle(w http.ResponseWriter, r *http.Request) error {
-	in, err := httpx.Decode[CreateArticleInput](r) // 绑定 + 校验
+	in, err := mhttpx.Decode[CreateArticleInput](r) // 绑定 + 校验
 	if err != nil {
 		return err // 请求体有问题返回 400，校验失败返回 422
 	}
-	return httpx.WriteJSON(w, http.StatusCreated, in)
+	return mhttpx.WriteJSON(w, http.StatusCreated, in)
 }
 
 func run() error {
-	src, err := config.Load("config.yaml")
+	src, err := mconfig.Load("config.yaml")
 	if err != nil {
 		return err
 	}
@@ -88,24 +89,27 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if err := tr.Load(httpx.TranslationsFS()); err != nil { // 最先加载 httpx 自带的翻译
-		return err
+	// 最先加载 drugox 自带的翻译：mhttpx 的状态标题和请求体错误，mvalid 的校验提示语
+	for _, fsys := range []fs.FS{mhttpx.TranslationsFS(), mvalid.TranslationsFS()} {
+		if err := tr.Load(fsys); err != nil {
+			return err
+		}
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /articles", httpx.Handle(createArticle))
-	mux.Handle("GET /healthz", httpx.Health(nil))
-	mux.Handle("GET /readyz", httpx.Health(map[string]httpx.Check{
+	mux.Handle("POST /articles", mhttpx.Handle(createArticle))
+	mux.Handle("GET /healthz", mhttpx.Health(nil))
+	mux.Handle("GET /readyz", mhttpx.Health(map[string]mhttpx.Check{
 		"db": func(ctx context.Context) error { return db.PingContext(ctx) },
 	}))
 
 	// 从里往外包，请求经过的顺序是 RequestID → 语言协商 → AccessLog → Recoverer → Timeout → mux
 	var h http.Handler = mux
-	h = httpx.Timeout(30 * time.Second)(h)
-	h = httpx.Recoverer(logger.Channel("http"))(h)
-	h = httpx.AccessLog(logger.Channel("access"))(h)
+	h = mhttpx.Timeout(30 * time.Second)(h)
+	h = mhttpx.Recoverer(logger.Channel("http"))(h)
+	h = mhttpx.AccessLog(logger.Channel("access"))(h)
 	h = tr.Middleware(h)
-	h = httpx.RequestID(h)
+	h = mhttpx.RequestID(h)
 	return http.ListenAndServe(":8080", h)
 }
 ```
@@ -134,15 +138,15 @@ time=2026-12-10T23:32:55.817+08:00 level=INFO msg="http request" channel=access 
 ### Handle 和 WriteJSON
 
 ```go
-r.Get("/articles/{id}", httpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+r.Get("/articles/{id}", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 	a, err := svc.Get(r.Context(), chi.URLParam(r, "id"))
 	if errors.Is(err, ErrNotFound) {
-		return httpx.NotFound(mlang.T(r.Context(), "Article not found"))
+		return mhttpx.NotFound(mlang.T(r.Context(), "Article not found"))
 	}
 	if err != nil {
 		return err // 未知错误：返回 500，日志记录详情，响应里不暴露
 	}
-	return httpx.WriteJSON(w, http.StatusOK, a)
+	return mhttpx.WriteJSON(w, http.StatusOK, a)
 }))
 ```
 
@@ -166,12 +170,12 @@ type Error struct {
 常用状态码有快捷函数 `BadRequest`、`Unauthorized`、`Forbidden`、`NotFound`、`Conflict`，其他用 `NewError(status, code, detail)`：
 
 ```go
-e := httpx.Conflict(mlang.T(ctx, "Slug already exists"))
+e := mhttpx.Conflict(mlang.T(ctx, "Slug already exists"))
 e.Code = "article.slug_exists" // 客户端按 code 判断，不要按 detail 文本判断
 e.Err = err                    // 内部原因，只写日志
 return e
 
-return httpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, "Too many requests, try again later"))
+return mhttpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, "Too many requests, try again later"))
 ```
 
 `Detail` 给客户端看，用 `mlang.T` 写英文原文，按请求语言翻译。`*Error` 实现了 `Unwrap`，`errors.Is(e, ErrX)` 能找到 `Err`。
@@ -181,7 +185,7 @@ return httpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, "
 | 错误（用 `errors.As` 判断，包装过也可以） | 响应 |
 | --- | --- |
 | `*Error` | 它的 `Status`（不在 400~599 时按 500）、`Code`、`Detail` |
-| `*ValidationError` | 422，`errors` 是字段错误列表 |
+| `*mvalid.Error` | 422，`errors` 是字段错误列表 |
 | 其他 | 500，响应里不带任何错误信息 |
 
 日志用 slog 的默认 logger 记录，消息是 `http request failed`，字段有 `error`（`mlog.Err`）、`method`、`path`：
@@ -202,11 +206,11 @@ time=2026-12-10T23:32:55.817+08:00 level=ERROR msg="http request failed" error.m
 ```go
 r := chi.NewRouter()
 r.NotFound(func(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusNotFound})
+	mhttpx.WriteProblem(w, r, mhttpx.Problem{Status: http.StatusNotFound})
 })
 r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Allow", "GET, PUT") // RFC 9110 要求 405 带 Allow 头，按实际路由计算
-	httpx.WriteProblem(w, r, httpx.Problem{Status: http.StatusMethodNotAllowed})
+	mhttpx.WriteProblem(w, r, mhttpx.Problem{Status: http.StatusMethodNotAllowed})
 })
 ```
 
@@ -238,30 +242,36 @@ r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 | `detail` | 这次错误的具体说明 | 不输出 |
 | `instance` | 出错的请求 | 请求路径 |
 | `code` | 业务错误码 | 不输出 |
-| `errors` | 字段校验错误：`field`、`rule`、`message` | 不输出 |
+| `errors` | 字段校验错误（`mvalid.FieldError`）：`field`、`rule`、`message` | 不输出 |
 | `request_id` | 请求 ID | 从 ctx 里取（见 [RequestID](#requestid)），没有时不输出 |
 
 - 需要自定义 `type` 或 `title` 时，直接构造 `Problem` 调用 `WriteProblem(w, r, p)`，没填的字段按上表补上。
 - 401 响应必须带 `WWW-Authenticate` 头（RFC 9110），响应头里还没有时 `WriteProblem` 设为 `Bearer`。
-- `title` 的翻译见[翻译](#翻译)：httpx 自带常用状态码的中文标题，其他状态码输出英文。
+- `title` 的翻译见[翻译](#翻译)：mhttpx 自带常用状态码的中文标题，其他状态码输出英文。
 
-## 请求体绑定和校验
+## 请求体解析和校验
 
-### Bind 和 Decode
+### ReadJSON、Bind 和 Decode
 
-两种写法等价，`Decode` 返回新的值，`Bind` 解码到已有的值：
+`ReadJSON` 只解码；`Bind`、`Decode` 解码后再用 [mvalid](../mvalid/README.md) 校验，`Decode` 返回新的值，`Bind` 解码到已有的值：
 
 ```go
-in, err := httpx.Decode[CreateArticleInput](r)
+in, err := mhttpx.Decode[CreateArticleInput](r) // 解码 + 校验
 ```
 
 ```go
 var in CreateArticleInput
-err := httpx.Bind(r, &in)
+err := mhttpx.Bind(r, &in) // 同上
+```
+
+```go
+var in service.CreateInput
+err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 service 里做
 ```
 
 - 请求体按 JSON 解码，不允许未知字段，最大 `MaxBodyBytes`（1 MiB），只能有一个 JSON 值（后面只能有空白）。
-- 解码到结构体（`v` 是指向结构体的指针）后用 `Validate` 校验；map、切片等只解码不校验。
+- `Bind`、`Decode` 解码到结构体（`v` 是指向结构体的指针）后用 `mvalid.Validate` 校验；map、切片等只解码不校验。
+- 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在应用层（如模块的 service），HTTP 处理器用 `ReadJSON`，不用校验两遍。
 - `v` 不是非 nil 指针是调用方的错误，原样返回 `*json.InvalidUnmarshalError`，`WriteError` 按 500 处理。
 
 请求体有问题时返回 400 的 `*Error`，`Detail` 已用 `mlang.T` 翻译，原始错误放在 `Err`：
@@ -275,25 +285,11 @@ err := httpx.Bind(r, &in)
 | 超过 `MaxBodyBytes` | `Request body must not exceed 1048576 bytes` |
 | 其他，如顶层类型不对（结构体收到数组）、读请求体出错 | `Request body is invalid` |
 
-### 校验规则
+### 校验
 
-结构体字段用 `validate` 标签写规则，语法见 [validator 文档](https://pkg.go.dev/github.com/go-playground/validator/v10)：
+校验规则、字段名、自定义规则和提示语见 [mvalid](../mvalid/README.md)。校验不通过时 `Bind`、`Decode`、`mvalid.Validate` 都返回 `*mvalid.Error`，处理器直接返回，`WriteError` 写成 422。
 
-```go
-type CreateArticleInput struct {
-	Title  string   `json:"title" validate:"required,max=200"`
-	Email  string   `json:"email" validate:"omitempty,email"`
-	Status string   `json:"status" validate:"oneof=draft published"`
-	Tags   []string `json:"tags" validate:"max=5,dive,min=1"`
-	Author Author   `json:"author"`
-}
-```
-
-- 字段名用 json 标签名，嵌套字段如 `author.name`、`items[0].sku`；json 标签是 `-` 或没写名字时用 Go 字段名。
-- 开启了 `WithRequiredStructEnabled`：结构体类型的字段也可以用 `required`。
-- 校验不通过返回 `*ValidationError`，`Fields` 是每个没通过的字段，`WriteError` 写成 422。
-
-查询参数、路径参数等不在请求体里的数据，自己填到结构体里再用 `Validate` 校验：
+查询参数、路径参数等不在请求体里的数据，自己填到结构体里再用 `mvalid.Validate` 校验：
 
 ```go
 type ListArticlesQuery struct {
@@ -305,58 +301,23 @@ q := ListArticlesQuery{Page: 1, Sort: r.URL.Query().Get("sort")}
 if s := r.URL.Query().Get("page"); s != "" {
 	page, err := strconv.Atoi(s)
 	if err != nil {
-		return httpx.BadRequest(mlang.T(r.Context(), "page must be a number"))
+		return mhttpx.BadRequest(mlang.T(r.Context(), "page must be a number"))
 	}
 	q.Page = page
 }
-if err := httpx.Validate(r.Context(), q); err != nil {
+if err := mvalid.Validate(r.Context(), q); err != nil {
 	return err
 }
 ```
 
-`Validate` 的参数不是结构体（或指向结构体的指针）时返回 `*validator.InvalidValidationError`。
-
-### 自定义规则
-
-`Validator()` 返回 `Bind`、`Validate` 共用的 `*validator.Validate`，在启动时注册规则：
-
-```go
-err := httpx.Validator().RegisterValidation("slug", func(fl validator.FieldLevel) bool {
-	return slugRE.MatchString(fl.Field().String())
-})
-```
-
-自定义规则的提示语是 `{{.Field}} is invalid`，如 `slug is invalid`。
-
-### 提示语
-
-这些规则有专门的提示语，其他规则（包括自定义规则）用 `{{.Field}} is invalid`：
-
-| 规则 | 提示语（英文原文） |
-| --- | --- |
-| `required` | `{{.Field}} is required` |
-| `email`、`url`、`uuid` | `{{.Field}} must be a valid email address`、`... a valid URL`、`... a valid UUID` |
-| `min`、`gte` | `{{.Field}} must be at least {{.Param}}` |
-| `max`、`lte` | `{{.Field}} must be at most {{.Param}}` |
-| `len` | `{{.Field}} must be equal to {{.Param}}` |
-| `gt`、`lt` | `{{.Field}} must be greater than {{.Param}}`、`... less than {{.Param}}` |
-| `oneof` | `{{.Field}} must be one of: {{.Param}}`，选项用 `, ` 连接 |
-| `numeric` | `{{.Field}} must be a number` |
-| `alphanum` | `{{.Field}} must contain only letters and numbers` |
-| `datetime` | `{{.Field}} must be a date/time in the format {{.Param}}` |
-
-`min`、`max`、`len`、`gte`、`lte`、`gt`、`lt` 按字段类型用不同的提示语：上表是数值的；字符串比较长度，如 `{{.Field}} length must be at least {{.Param}}`；切片、数组、map 比较元素个数，如 `{{.Field}} item count must be at most {{.Param}}`。
-
-模板数据 `Field` 是字段名（如 `author.name`），`Param` 是规则参数（如 `max=200` 的 `200`）。
-
 ## 翻译
 
-Problem 的 `title`、请求体错误的 `detail`、校验提示语、鉴权错误都用 `mlang.T` 翻译，语言由 ctx 决定，所以请求要先经过 `Translator.Middleware`。ctx 里没有 `Translator` 时输出英文原文。
+Problem 的 `title`、请求体错误的 `detail`、鉴权错误都用 `mlang.T` 翻译（校验提示语由 mvalid 翻译，见 [mvalid](../mvalid/README.md#翻译)），语言由 ctx 决定，所以请求要先经过 `Translator.Middleware`。ctx 里没有 `Translator` 时输出英文原文。
 
-httpx 自带中文翻译（`zh-CN.toml`），用 `TranslationsFS()` 取。按"框架 → 模块 → 项目"的顺序加载时最先加载它，模块和项目的翻译文件可以覆盖同一条原文：
+mhttpx 自带中文翻译（`zh-CN.toml`），用 `TranslationsFS()` 取。按"框架 → 模块 → 项目"的顺序加载时最先加载它，模块和项目的翻译文件可以覆盖同一条原文：
 
 ```go
-for _, fsys := range []fs.FS{httpx.TranslationsFS(), articleFS, projectFS} {
+for _, fsys := range []fs.FS{mhttpx.TranslationsFS(), mvalid.TranslationsFS(), articleFS, projectFS} {
 	if err := tr.Load(fsys); err != nil {
 		return err
 	}
@@ -366,15 +327,14 @@ for _, fsys := range []fs.FS{httpx.TranslationsFS(), articleFS, projectFS} {
 比如项目里想换个说法，在项目的 `translations/zh-CN.toml` 里写同一条原文：
 
 ```toml
-["{{.Field}} is required"]
-other = "请填写 {{.Field}}"
+["Request body is empty"]
+other = "请提交请求体"
 ```
 
 自带的翻译包括：
 
 - 常用 HTTP 状态标题：400、401、403、404、405、408、409、413、415、422、429、500、501、502、503、504；
-- 请求体错误和鉴权错误的说明；
-- 上面列出的所有校验提示语。
+- 请求体错误和鉴权错误的说明。
 
 其他语言由项目自己翻译，原文见 `translations/zh-CN.toml`。状态标题的原文是 `http.StatusText` 的返回值，不是字符串字面量，`mlang/extract` 提取不到，要手工写进翻译文件。
 
@@ -383,11 +343,11 @@ other = "请填写 {{.Field}}"
 推荐的顺序：
 
 ```go
-r.Use(httpx.RequestID) // 请求 ID：响应头、ctx、日志字段
-r.Use(tr.Middleware)   // 语言协商：之后写的错误响应才有对应语言
-r.Use(httpx.AccessLog(logger.Channel("access")))
-r.Use(httpx.Recoverer(logger.Channel("http")))
-r.Use(httpx.Timeout(30 * time.Second))
+r.Use(mhttpx.RequestID) // 请求 ID：响应头、ctx、日志字段
+r.Use(tr.Middleware)    // 语言协商：之后写的错误响应才有对应语言
+r.Use(mhttpx.AccessLog(logger.Channel("access")))
+r.Use(mhttpx.Recoverer(logger.Channel("http")))
+r.Use(mhttpx.Timeout(30 * time.Second))
 ```
 
 - `AccessLog`、`Recoverer` 要放在 `RequestID` 之后，日志才带 `request_id`；并且要用 mlog 包创建的 logger，它才会读 ctx 里的字段。
@@ -423,8 +383,8 @@ r.Use(httpx.Timeout(30 * time.Second))
 ## 健康检查
 
 ```go
-mux.Handle("GET /healthz", httpx.Health(nil)) // 存活：进程活着就返回 200
-mux.Handle("GET /readyz", httpx.Health(map[string]httpx.Check{ // 就绪：依赖的服务都可用才返回 200
+mux.Handle("GET /healthz", mhttpx.Health(nil)) // 存活：进程活着就返回 200
+mux.Handle("GET /readyz", mhttpx.Health(map[string]mhttpx.Check{ // 就绪：依赖的服务都可用才返回 200
 	"db":    func(ctx context.Context) error { return db.PingContext(ctx) },
 	"redis": func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 }))
@@ -475,18 +435,18 @@ mux.Handle("GET /readyz", httpx.Health(map[string]httpx.Check{ // 就绪：依�
 ### BearerAuthenticator
 
 ```go
-auth := httpx.BearerAuthenticator(func(ctx context.Context, token string) (*httpx.Account, error) {
+auth := mhttpx.BearerAuthenticator(func(ctx context.Context, token string) (*mhttpx.Account, error) {
 	s, err := sessions.Get(ctx, token)
 	if errors.Is(err, ErrSessionNotFound) {
-		return nil, httpx.ErrUnauthenticated
+		return nil, mhttpx.ErrUnauthenticated
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &httpx.Account{ID: s.UserID, TenantID: s.TenantID}, nil
+	return &mhttpx.Account{ID: s.UserID, TenantID: s.TenantID}, nil
 })
-r.Use(httpx.Authenticate(auth))
-r.With(httpx.RequireAuth).Get("/me", meHandler)
+r.Use(mhttpx.Authenticate(auth))
+r.With(mhttpx.RequireAuth).Get("/me", meHandler)
 ```
 
 - 没有 `Authorization` 头或不是 Bearer 方式（不区分大小写）时返回 `nil, nil`，可以和其他方式组合；`Bearer` 后面是空的时返回 `ErrUnauthenticated`。
@@ -495,33 +455,33 @@ r.With(httpx.RequireAuth).Get("/me", meHandler)
 
 ### 和 tenant 一起用
 
-身份里的 `TenantID` 可以交给 `tenant.Credential` 识别租户。租户中间件依赖鉴权结果，要放在 `Authenticate` 之后：
+身份里的 `TenantID` 可以交给 `mtenant.Credential` 识别租户。租户中间件依赖鉴权结果，要放在 `Authenticate` 之后：
 
 ```go
-resolvers := []tenant.Resolver{
-	tenant.Credential(func(r *http.Request) (string, bool) {
-		p, ok := httpx.AccountFromContext(r.Context())
+resolvers := []mtenant.Resolver{
+	mtenant.Credential(func(r *http.Request) (string, bool) {
+		p, ok := mhttpx.AccountFromContext(r.Context())
 		if !ok || p.TenantID == "" {
 			return "", false
 		}
 		return p.TenantID, true
 	}),
-	tenant.Header("X-Tenant-ID"),
+	mtenant.Header(mtenant.Key),
 }
-r.Use(httpx.Authenticate(auth))
-r.Use(tenant.Middleware(resolvers))
+r.Use(mhttpx.Authenticate(auth))
+r.Use(mtenant.Middleware(resolvers))
 ```
 
 ## 和 Drupal 的对应关系
 
-| Drupal | httpx |
+| Drupal | mhttpx |
 | --- | --- |
-| `throw new NotFoundHttpException()` | `return httpx.NotFound(detail)`，处理器用 `Handle` 包装 |
+| `throw new NotFoundHttpException()` | `return mhttpx.NotFound(detail)`，处理器用 `Handle` 包装 |
 | `ExceptionJsonSubscriber` 把异常转成 JSON 响应 | `WriteError` 写成 RFC 9457 Problem |
 | `ExceptionLoggingSubscriber` 记录异常 | `WriteError` 用 slog 记录 5xx（`mlog.Err`） |
 | `JsonResponse` | `WriteJSON` |
-| REST 反序列化 + 实体约束校验，失败 422 | `Bind`、`Decode`、`Validate`，失败 422 + 字段错误列表 |
-| Constraint 插件 | `Validator().RegisterValidation` |
+| REST 反序列化 + 实体约束校验，失败 422 | `Bind`、`Decode`（校验用 mvalid），失败 422 + 字段错误列表 |
+| Constraint 插件 | `mvalid.Validator().RegisterValidation` |
 | `http_middleware` 服务，按 priority 排序 | `func(http.Handler) http.Handler`，按注册顺序 |
 | `_drupal_exception_handler` 兜底 | `Recoverer`（`mlog.Recovered`） |
 | `hook_requirements('runtime')` | `Health` |
@@ -537,7 +497,7 @@ Drupal 核心没有请求 ID 和访问日志，这里有 `RequestID`、`AccessLo
 | --- | --- |
 | 权限和角色授权（`_permission`、`_role`） | 由业务按 `Account.Claims` 或自己的权限模块判断，拒绝时返回 `Forbidden` |
 | 用户模块、登录、JWT 解析 | 只定义 `Authenticator` 接口，令牌的签发和校验由业务实现 |
-| 响应缓存（Page Cache、Dynamic Page Cache） | 需要时在业务里用 `cache` 包 |
+| 响应缓存（Page Cache、Dynamic Page Cache） | 需要时在业务里用 `mcache` 包 |
 | cookie 登录的 CSRF 校验 | 只考虑 Bearer 令牌；用 cookie 登录时自己加 CSRF 中间件 |
 
 ## 错误处理
@@ -546,12 +506,12 @@ Drupal 核心没有请求 ID 和访问日志，这里有 `RequestID`、`AccessLo
 | --- | --- |
 | `ErrUnauthenticated` | `Authenticator` 返回它表示凭证无效，`Authenticate` 响应 401 |
 | `*Error` | 带状态码的错误；`Bind`、`Decode` 在请求体有问题时返回 400 的 `*Error` |
-| `*ValidationError` | `Bind`、`Decode`、`Validate` 校验不通过 |
+| `*mvalid.Error` | `Bind`、`Decode` 校验不通过，见 [mvalid](../mvalid/README.md) |
 
 `ErrUnauthenticated` 用 `errors.Is` 判断，另外两个用 `errors.As`：
 
 ```go
-var ve *httpx.ValidationError
+var ve *mvalid.Error
 if errors.As(err, &ve) {
 	for _, f := range ve.Fields {
 		fmt.Println(f.Field, f.Rule, f.Message)
@@ -559,7 +519,7 @@ if errors.As(err, &ve) {
 }
 ```
 
-调用方的编程错误会 panic：`BearerAuthenticator(nil)`、`Health` 的检查函数是 nil。本包自己的错误文本都以 `httpx:` 开头（原样返回的 `*json.InvalidUnmarshalError`、`*validator.InvalidValidationError` 除外），如 `httpx: status 404: Article not found`、`httpx: validation failed: title (required), tags[0] (min)`。
+调用方的编程错误会 panic：`BearerAuthenticator(nil)`、`Health` 的检查函数是 nil。本包自己的错误文本都以 `mhttpx:` 开头（原样返回的 `*json.InvalidUnmarshalError` 和 mvalid 的错误除外），如 `mhttpx: status 404: Article not found`。
 
 ## API 一览
 
@@ -570,13 +530,11 @@ if errors.As(err, &ve) {
 | `WriteJSON(w, status, v) error` | 编码成 JSON 写出，只在无法编码时返回错误 |
 | `WriteError(w, r, err)` | 按规则把错误写成 Problem，5xx 记日志 |
 | `WriteProblem(w, r, p)` | 填默认值后写出 `Problem` |
-| `Problem`、`FieldError` | 错误响应体和字段错误 |
+| `Problem` | 错误响应体，`Errors` 是 `[]mvalid.FieldError` |
 | `Error`、`NewError(status, code, detail)` | 带状态码的错误 |
 | `BadRequest`、`Unauthorized`、`Forbidden`、`NotFound`、`Conflict` | 创建 400、401、403、404、409 的 `*Error` |
-| `ValidationError` | 校验失败，`Fields` 是字段错误 |
-| `Bind(r, v) error`、`Decode[T](r) (T, error)` | 解码 JSON 请求体并校验 |
-| `Validate(ctx, v) error` | 校验结构体 |
-| `Validator() *validator.Validate` | 共用的校验器，用来注册自定义规则 |
+| `Bind(r, v) error`、`Decode[T](r) (T, error)` | 解码 JSON 请求体，再用 mvalid 校验 |
+| `ReadJSON(r, v) error` | 只解码 JSON 请求体，不校验 |
 | `MaxBodyBytes` | 请求体最大字节数，1 MiB |
 | `TranslationsFS() fs.FS` | 自带的翻译文件，交给 `mlang.Translator.Load` |
 | `RequestID`、`RequestIDFromContext(ctx)` | 请求 ID 中间件，取 ctx 里的请求 ID |
@@ -593,13 +551,13 @@ if errors.As(err, &ve) {
 完整文档：
 
 ```bash
-go doc -all github.com/qq1060656096/drugox/httpx
+go doc -all github.com/qq1060656096/drugox/mhttpx
 ```
 
 ## 测试
 
 ```bash
-go test ./httpx/...
+go test ./mhttpx/...
 ```
 
 `example_test.go` 里的 `ExampleHandle`、`ExampleDecode`、`ExampleWriteError`、`ExampleBearerAuthenticator` 带 `// Output:`，会作为测试运行，输出和文档保持一致。
@@ -609,13 +567,13 @@ go test ./httpx/...
 业务处理器用 `httptest` 测试，不用启动服务；ctx 里没有 `Translator` 时提示语是英文原文，直接断言即可：
 
 ```go
-h := httpx.Handle(createArticle)
+h := mhttpx.Handle(createArticle)
 rec := httptest.NewRecorder()
 h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/articles", strings.NewReader(`{}`)))
 
 assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
-var p httpx.Problem
+var p mhttpx.Problem
 require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
-assert.Equal(t, []httpx.FieldError{{Field: "title", Rule: "required", Message: "title is required"}}, p.Errors)
+assert.Equal(t, []mvalid.FieldError{{Field: "title", Rule: "required", Message: "title is required"}}, p.Errors)
 ```
