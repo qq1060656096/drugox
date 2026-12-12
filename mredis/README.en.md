@@ -23,7 +23,7 @@ This package only manages clients and provides no locks, queues, rate limiting o
 - **Standalone, cluster and Sentinel in one configuration**: `addrs` and `master_name` decide which kind of client is used, and you always get a `redis.UniversalClient`, so changing the deployment style doesn't change code.
 - **All configuration errors reported at once**: `Validate` checks every client, and each error carries its configuration path, such as `redis.default.addrs: required`.
 - **Creating doesn't connect**: `New` only creates clients and doesn't connect to Redis; check at startup with `Ping`, which reports all clients that can't connect at once.
-- **Plugs straight into cache**: the signature of `Manager.Client` matches `cache.Env.Redis`, so it can be passed directly to `cache.New`.
+- **Plugs straight into cache**: the signature of `Manager.Client` matches `mcache.Env.Redis`, so it can be passed directly to `mcache.New`.
 
 ## Quick start
 
@@ -41,7 +41,7 @@ redis:
 
 ```go
 func run(ctx context.Context) error {
-	src, err := config.Load("config.yaml")
+	src, err := mconfig.Load("config.yaml")
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ redis:
     write_timeout: 5s
 ```
 
-`Config` is a `map[string]ClientConfig`, whose key is the client name. Sensitive values such as passwords are read from environment variables or `.env` with `${VAR}`; see [config](../config/README.en.md#environment-variables).
+`Config` is a `map[string]ClientConfig`, whose key is the client name. Sensitive values such as passwords are read from environment variables or `.env` with `${VAR}`; see [mconfig](../mconfig/README.en.md#environment-variables).
 
 | Key | Default value | Description |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ redis.default.read_timeout: must not be negative
 redis.queue.addrs: required
 ```
 
-`New` calls `Validate` first, and returns this error without creating any client if it fails. With the [config](../config/README.en.md#validation) package you can validate together with other sections: `config.Validate(redisCfg, cacheCfg, ...)`. An empty `Config` is valid, and `New` returns a `Manager` with no clients.
+`New` calls `Validate` first, and returns this error without creating any client if it fails. With the [mconfig](../mconfig/README.en.md#validation) package you can validate together with other sections: `mconfig.Validate(redisCfg, cacheCfg, ...)`. An empty `Config` is valid, and `New` returns a `Manager` with no clients.
 
 ## Getting a client
 
@@ -201,11 +201,11 @@ defer m.Close()
 
 - Closes all clients in reverse name order and merges all errors with `errors.Join`.
 - Safe to call multiple times; later calls return the first call's result.
-- After closing, commands on the clients return `redis.ErrClosed`. Components that use these clients (such as cache's redis driver) must be closed first, then the `Manager`.
+- After closing, commands on the clients return `redis.ErrClosed`. Components that use these clients (such as mcache's redis driver) must be closed first, then the `Manager`.
 
 ## Using with cache
 
-The cache package's redis driver gets clients by name through `cache.Env.Redis`, and `Manager.Client` can be passed in directly:
+The mcache package's redis driver gets clients by name through `mcache.Env.Redis`, and `Manager.Client` can be passed in directly:
 
 ```yaml
 redis:
@@ -218,9 +218,9 @@ cache:
 ```
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/redis" // registers cache's redis driver
+import _ "github.com/qq1060656096/drugox/mcache/redis" // registers mcache's redis driver
 
-cm, err := cache.New(cacheCfg, cache.Env{Redis: m.Client})
+cm, err := mcache.New(cacheCfg, mcache.Env{Redis: m.Client})
 if err != nil {
 	return err
 }
@@ -228,13 +228,13 @@ defer m.Close()  // closes last
 defer cm.Close() // closes first: cache doesn't close mredis's clients
 ```
 
-Several bins can share one client. When `connection` names a client that isn't in the config, the error returned by `cache.New` wraps `ErrClientNotFound`:
+Several bins can share one client. When `connection` names a client that isn't in the config, the error returned by `mcache.New` wraps `ErrClientNotFound`:
 
 ```text
-cache: open bin default: mredis: client not found: session
+mcache: open bin default: mredis: client not found: session
 ```
 
-For driver details see [cache](../cache/README.en.md#redis).
+For driver details see [mcache](../mcache/README.en.md#redis).
 
 ## go-redis logging
 
@@ -281,7 +281,7 @@ Drupal's redis module has a single connection, while mredis manages multiple cli
 | `$settings['redis.connection']['base']` | `db` |
 | `$settings['redis.connection']['interface']` (PhpRedis, Predis) | No choice needed; go-redis is always used |
 | `ClientFactory::getClient()` | `Manager.Client(name)` |
-| The redis module's cache backend (`cache.backend.redis`) | The cache package's redis driver, choosing the client with `connection` |
+| The redis module's cache backend (`cache.backend.redis`) | The mcache package's redis driver, choosing the client with `connection` |
 
 What is not done:
 
@@ -323,7 +323,7 @@ Runtime command errors (such as `redis.Nil`) are returned by go-redis and not ha
 | `(Config).Validate() error` | Validates all clients, returning the errors at once |
 | `New(cfg) (*Manager, error)` | Validates the config and creates clients, without connecting to Redis |
 | `Manager` | Manages clients by name; safe for concurrent use |
-| `(*Manager).Client(name) (redis.UniversalClient, error)` | Gets a client by name; the signature matches `cache.Env.Redis` |
+| `(*Manager).Client(name) (redis.UniversalClient, error)` | Gets a client by name; the signature matches `mcache.Env.Redis` |
 | `(*Manager).MustClient(name) redis.UniversalClient` | Same as `Client`, but panics on error |
 | `(*Manager).Ping(ctx) error` | Pings all clients one by one |
 | `(*Manager).Close() error` | Closes all clients in reverse name order; safe to call multiple times |

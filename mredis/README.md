@@ -23,7 +23,7 @@ import "github.com/qq1060656096/drugox/mredis"
 - **单机、集群、哨兵一套配置**：由 `addrs` 和 `master_name` 决定用哪种客户端，取到的都是 `redis.UniversalClient`，换部署方式不用改代码。
 - **配置错误一次报全**：`Validate` 检查所有客户端，每条错误都带配置路径，如 `redis.default.addrs: required`。
 - **创建不连接**：`New` 只创建客户端，不连 Redis；启动时用 `Ping` 检查，所有连不上的客户端一次报出来。
-- **和 cache 直接对接**：`Manager.Client` 的签名和 `cache.Env.Redis` 一致，可以直接传给 `cache.New`。
+- **和 cache 直接对接**：`Manager.Client` 的签名和 `mcache.Env.Redis` 一致，可以直接传给 `mcache.New`。
 
 ## 快速开始
 
@@ -41,7 +41,7 @@ redis:
 
 ```go
 func run(ctx context.Context) error {
-	src, err := config.Load("config.yaml")
+	src, err := mconfig.Load("config.yaml")
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ redis:
     write_timeout: 5s
 ```
 
-`Config` 是 `map[string]ClientConfig`，key 是客户端名。密码等敏感值用 `${VAR}` 从环境变量或 `.env` 读取，见 [config](../config/README.md#环境变量)。
+`Config` 是 `map[string]ClientConfig`，key 是客户端名。密码等敏感值用 `${VAR}` 从环境变量或 `.env` 读取，见 [mconfig](../mconfig/README.md#环境变量)。
 
 | key | 默认值 | 说明 |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ redis.default.read_timeout: must not be negative
 redis.queue.addrs: required
 ```
 
-`New` 先调用 `Validate`，不通过时返回这个错误，不创建任何客户端。用 [config](../config/README.md#校验) 包时可以和其他段一起校验：`config.Validate(redisCfg, cacheCfg, ...)`。空的 `Config` 是合法的，`New` 返回一个没有客户端的 `Manager`。
+`New` 先调用 `Validate`，不通过时返回这个错误，不创建任何客户端。用 [mconfig](../mconfig/README.md#校验) 包时可以和其他段一起校验：`mconfig.Validate(redisCfg, cacheCfg, ...)`。空的 `Config` 是合法的，`New` 返回一个没有客户端的 `Manager`。
 
 ## 取客户端
 
@@ -201,11 +201,11 @@ defer m.Close()
 
 - 按名字倒序关闭所有客户端，所有错误用 `errors.Join` 合并。
 - 多次调用安全，之后的调用返回第一次的结果。
-- 关闭后客户端的命令都返回 `redis.ErrClosed`。用到这些客户端的组件（如 cache 的 redis 驱动）要先关闭，再关闭 `Manager`。
+- 关闭后客户端的命令都返回 `redis.ErrClosed`。用到这些客户端的组件（如 mcache 的 redis 驱动）要先关闭，再关闭 `Manager`。
 
 ## 和 cache 一起用
 
-cache 包的 redis 驱动通过 `cache.Env.Redis` 按名字取客户端，`Manager.Client` 可以直接传进去：
+mcache 包的 redis 驱动通过 `mcache.Env.Redis` 按名字取客户端，`Manager.Client` 可以直接传进去：
 
 ```yaml
 redis:
@@ -218,9 +218,9 @@ cache:
 ```
 
 ```go
-import _ "github.com/qq1060656096/drugox/cache/redis" // 注册 cache 的 redis 驱动
+import _ "github.com/qq1060656096/drugox/mcache/redis" // 注册 mcache 的 redis 驱动
 
-cm, err := cache.New(cacheCfg, cache.Env{Redis: m.Client})
+cm, err := mcache.New(cacheCfg, mcache.Env{Redis: m.Client})
 if err != nil {
 	return err
 }
@@ -228,13 +228,13 @@ defer m.Close()  // 后关
 defer cm.Close() // 先关：cache 不会关闭 mredis 的客户端
 ```
 
-多个 bin 可以共用一个客户端。`connection` 写了配置里没有的名字时，`cache.New` 返回的错误里包着 `ErrClientNotFound`：
+多个 bin 可以共用一个客户端。`connection` 写了配置里没有的名字时，`mcache.New` 返回的错误里包着 `ErrClientNotFound`：
 
 ```text
-cache: open bin default: mredis: client not found: session
+mcache: open bin default: mredis: client not found: session
 ```
 
-驱动的细节见 [cache](../cache/README.md#redis)。
+驱动的细节见 [mcache](../mcache/README.md#redis)。
 
 ## go-redis 的日志
 
@@ -281,7 +281,7 @@ Drupal 的 redis 模块只有一个连接，mredis 按名字管理多个客户�
 | `$settings['redis.connection']['base']` | `db` |
 | `$settings['redis.connection']['interface']`（PhpRedis、Predis） | 不需要选，固定用 go-redis |
 | `ClientFactory::getClient()` | `Manager.Client(name)` |
-| redis 模块的缓存后端（`cache.backend.redis`） | cache 包的 redis 驱动，用 `connection` 选客户端 |
+| redis 模块的缓存后端（`cache.backend.redis`） | mcache 包的 redis 驱动，用 `connection` 选客户端 |
 
 下面这些不做：
 
@@ -323,7 +323,7 @@ if _, err := m.Client(name); errors.Is(err, mredis.ErrClientNotFound) {
 | `(Config).Validate() error` | 校验所有客户端，错误一次返回 |
 | `New(cfg) (*Manager, error)` | 校验配置并创建客户端，不连接 Redis |
 | `Manager` | 按名字管理客户端，可以并发使用 |
-| `(*Manager).Client(name) (redis.UniversalClient, error)` | 按名字取客户端，签名和 `cache.Env.Redis` 一致 |
+| `(*Manager).Client(name) (redis.UniversalClient, error)` | 按名字取客户端，签名和 `mcache.Env.Redis` 一致 |
 | `(*Manager).MustClient(name) redis.UniversalClient` | 同 `Client`，出错时 panic |
 | `(*Manager).Ping(ctx) error` | 逐个 ping 所有客户端 |
 | `(*Manager).Close() error` | 按名字倒序关闭所有客户端，多次调用安全 |
