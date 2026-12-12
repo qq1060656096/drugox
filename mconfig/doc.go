@@ -1,4 +1,4 @@
-// Package config 读取 YAML 配置文件和 .env，展开配置里的 ${VAR}，
+// Package mconfig 读取 YAML 配置文件和 .env，展开配置里的 ${VAR}，
 // 按段解码成各组件自己的配置结构体，并汇总校验错误。
 //
 // 本包不知道任何组件的存在：log、database、cache 等组件包只定义自己的 Config 结构体，
@@ -6,7 +6,7 @@
 //
 // # 基本用法
 //
-//	src, err := config.Load("config.yaml", config.WithEnvFile(".env"))
+//	src, err := mconfig.Load("config.yaml", mconfig.WithEnvFile(".env"))
 //	if err != nil {
 //		return err
 //	}
@@ -14,7 +14,7 @@
 //	if err := src.Decode("database", &db); err != nil {
 //		return err
 //	}
-//	if err := config.Validate(&db); err != nil {
+//	if err := mconfig.Validate(&db); err != nil {
 //		return err
 //	}
 //
@@ -70,4 +70,4 @@
 //
 // 配置结构体实现 Validator 接口后，可以用 Validate 一次校验多个结构体，
 // 所有错误用 errors.Join 合并返回，不会只报第一个。
-package config
+package mconfig

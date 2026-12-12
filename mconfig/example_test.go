@@ -1,4 +1,4 @@
-package config_test
+package mconfig_test
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/qq1060656096/drugox/config"
+	"github.com/qq1060656096/drugox/mconfig"
 )
 
 // noProcessEnv 不读进程环境变量，让示例的结果不受运行环境影响。
@@ -33,22 +33,22 @@ http:
   addr: "${HTTP_ADDR:-:8080}"   # default value when HTTP_ADDR is not set
   shutdown_timeout: 30s
 database:
-  public:
+  default:
     default:
       driver: mysql
-      dsn: "${DB_PUBLIC_DSN}"   # sensitive values go in .env
+      dsn: "${DB_DEFAULT_DSN}"  # sensitive values go in .env
       max_open_conns: 100
 `), 0o644); err != nil {
 		fmt.Println(err)
 		return
 	}
 	envFile := filepath.Join(dir, ".env")
-	if err := os.WriteFile(envFile, []byte("DB_PUBLIC_DSN=root:secret@tcp(127.0.0.1:3306)/shop\n"), 0o644); err != nil {
+	if err := os.WriteFile(envFile, []byte("DB_DEFAULT_DSN=root:secret@tcp(127.0.0.1:3306)/shop\n"), 0o644); err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	src, err := config.Load(file, config.WithEnvFile(envFile), config.WithLookupEnv(noProcessEnv))
+	src, err := mconfig.Load(file, mconfig.WithEnvFile(envFile), mconfig.WithLookupEnv(noProcessEnv))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -64,7 +64,7 @@ database:
 		return
 	}
 	var dsn string
-	if err := src.Decode("database.public.default.dsn", &dsn); err != nil {
+	if err := src.Decode("database.default.default.dsn", &dsn); err != nil {
 		fmt.Println(err)
 		return
 	}
@@ -72,7 +72,7 @@ database:
 	fmt.Println(src.Keys())
 	fmt.Println(httpCfg.Addr, httpCfg.ShutdownTimeout)
 	fmt.Println(dsn)
-	fmt.Println(src.Has("database.public"), src.Has("redis"))
+	fmt.Println(src.Has("database.default"), src.Has("redis"))
 	// Output:
 	// [app database http]
 	// :8080 30s
@@ -95,7 +95,7 @@ func ExampleSource_Decode_strict() {
 		fmt.Println(err)
 		return
 	}
-	src, err := config.Load(file, config.WithLookupEnv(noProcessEnv))
+	src, err := mconfig.Load(file, mconfig.WithLookupEnv(noProcessEnv))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -120,25 +120,25 @@ func ExampleExpand() {
 		return "", false
 	}
 
-	s, _ := config.Expand("tcp(${DB_HOST}:${DB_PORT:-3306})", lookup)
+	s, _ := mconfig.Expand("tcp(${DB_HOST}:${DB_PORT:-3306})", lookup)
 	fmt.Println(s)
-	s, _ = config.Expand("pa$$word$abc", lookup)
+	s, _ = mconfig.Expand("pa$$word$abc", lookup)
 	fmt.Println(s)
 
 	// 缺失的变量一次全部列出（按名字排序）
-	_, err := config.Expand("${DB_USER}:${DB_PASSWORD}@${DB_HOST}", lookup)
-	fmt.Println(errors.Is(err, config.ErrMissingEnv))
+	_, err := mconfig.Expand("${DB_USER}:${DB_PASSWORD}@${DB_HOST}", lookup)
+	fmt.Println(errors.Is(err, mconfig.ErrMissingEnv))
 	fmt.Println(err)
 	// Output:
 	// tcp(db.local:3306)
 	// pa$word$abc
 	// true
-	// config: missing environment variables: DB_PASSWORD, DB_USER
+	// mconfig: missing environment variables: DB_PASSWORD, DB_USER
 }
 
 // Validate 依次校验多个配置，所有错误一次返回。
 func ExampleValidate() {
-	err := config.Validate(
+	err := mconfig.Validate(
 		portConfig{Port: 0},
 		portConfig{Port: 70000},
 		portConfig{Port: 8080},
@@ -149,7 +149,7 @@ func ExampleValidate() {
 	// port: 70000 out of range
 }
 
-// portConfig 是示例用的配置结构体，实现 config.Validator。
+// portConfig 是示例用的配置结构体，实现 mconfig.Validator。
 type portConfig struct {
 	Port int `mapstructure:"port"`
 }

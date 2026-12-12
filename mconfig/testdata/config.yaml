@@ -3,10 +3,10 @@ app:
   name: myshop
   secret: "${APP_SECRET}"
 database:
-  public:
+  default:
     default:
       driver: mysql
-      dsn: "${DB_PUBLIC_DSN}"
+      dsn: "${DB_DEFAULT_DSN}"
       max_open_conns: 100
       conn_max_lifetime: 3600
     replica:

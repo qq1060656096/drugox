@@ -1,4 +1,4 @@
-package config
+package mconfig
 
 import (
 	"testing"
@@ -20,6 +20,7 @@ func TestExpand(t *testing.T) {
 		"HOST":   "db",
 		"EMPTY":  "",
 		"DOLLAR": "$X ${HOST}",
+		"DB_1":   "shop",
 	})
 	tests := []struct {
 		name  string
@@ -39,6 +40,7 @@ func TestExpand(t *testing.T) {
 		{name: "escaped reference", input: "$${HOST}", want: "${HOST}"},
 		{name: "lone dollar", input: "pa$word", want: "pa$word"},
 		{name: "trailing dollar", input: "abc$", want: "abc$"},
+		{name: "name with digits", input: "${DB_1}", want: "shop"},
 		{name: "invalid name", input: "${1A}", want: "${1A}"},
 		{name: "empty braces", input: "${}", want: "${}"},
 		{name: "unterminated", input: "${HOST", want: "${HOST"},
@@ -62,8 +64,8 @@ func TestExpandMissing(t *testing.T) {
 		input   string
 		wantErr string
 	}{
-		{name: "one", input: "${A}", wantErr: "config: missing environment variables: A"},
-		{name: "all reported sorted and unique", input: "${B}${SET}${A}${B}", wantErr: "config: missing environment variables: A, B"},
+		{name: "one", input: "${A}", wantErr: "mconfig: missing environment variables: A"},
+		{name: "all reported sorted and unique", input: "${B}${SET}${A}${B}", wantErr: "mconfig: missing environment variables: A, B"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

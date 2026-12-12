@@ -1,6 +1,7 @@
-package config
+package mconfig
 
 import (
+	"bufio"
 	"strings"
 	"testing"
 
@@ -31,6 +32,7 @@ func TestParseEnv(t *testing.T) {
 		{name: "single quoted raw", input: `A='x #y \n "z"'`, want: map[string]string{"A": `x #y \n "z"`}},
 		{name: "single quoted empty", input: "A=''", want: map[string]string{"A": ""}},
 		{name: "double quoted escapes", input: `A="a\nb\t\"c\" \\d \x"`, want: map[string]string{"A": "a\nb\t\"c\" \\d \\x"}},
+		{name: "double quoted carriage return", input: `A="a\rb"`, want: map[string]string{"A": "a\rb"}},
 		{name: "double quoted hash kept", input: `A="x #y: z"`, want: map[string]string{"A": "x #y: z"}},
 		{name: "comment after quoted", input: `A="x" # c` + "\nB='y'#c", want: map[string]string{"A": "x", "B": "y"}},
 		{name: "spaces before quote", input: `A=  "x"`, want: map[string]string{"A": "x"}},
@@ -50,13 +52,14 @@ func TestParseEnvError(t *testing.T) {
 		input   string
 		wantErr string
 	}{
-		{name: "missing equals", input: "A=1\nBAD\n", wantErr: `config: parse env: line 2: missing "="`},
-		{name: "invalid key", input: "A=1\n\n1A=2", wantErr: `config: parse env: line 3: invalid key "1A"`},
-		{name: "empty key", input: "=1", wantErr: `config: parse env: line 1: invalid key ""`},
-		{name: "key with space", input: "# c\nA B=1", wantErr: `config: parse env: line 2: invalid key "A B"`},
-		{name: "unterminated single quote", input: "A='x", wantErr: "config: parse env: line 1: unterminated single-quoted value"},
-		{name: "unterminated double quote", input: `A="x\"`, wantErr: "config: parse env: line 1: unterminated double-quoted value"},
-		{name: "garbage after quote", input: "A=1\nB=\"x\" y", wantErr: `config: parse env: line 2: unexpected "y" after quoted value`},
+		{name: "missing equals", input: "A=1\nBAD\n", wantErr: `mconfig: parse env: line 2: missing "="`},
+		{name: "invalid key", input: "A=1\n\n1A=2", wantErr: `mconfig: parse env: line 3: invalid key "1A"`},
+		{name: "empty key", input: "=1", wantErr: `mconfig: parse env: line 1: invalid key ""`},
+		{name: "key with space", input: "# c\nA B=1", wantErr: `mconfig: parse env: line 2: invalid key "A B"`},
+		{name: "unterminated single quote", input: "A='x", wantErr: "mconfig: parse env: line 1: unterminated single-quoted value"},
+		{name: "unterminated double quote", input: `A="x\"`, wantErr: "mconfig: parse env: line 1: unterminated double-quoted value"},
+		{name: "garbage after quote", input: "A=1\nB=\"x\" y", wantErr: `mconfig: parse env: line 2: unexpected "y" after quoted value`},
+		{name: "line too long", input: "A=" + strings.Repeat("x", bufio.MaxScanTokenSize), wantErr: "mconfig: parse env: bufio.Scanner: token too long"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

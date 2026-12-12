@@ -1,4 +1,4 @@
-package config
+package mconfig
 
 import (
 	"bytes"
@@ -15,9 +15,9 @@ import (
 
 var (
 	// ErrNotFound 表示配置文件不存在。
-	ErrNotFound = errors.New("config: file not found")
+	ErrNotFound = errors.New("mconfig: file not found")
 	// ErrMissingEnv 表示配置引用的环境变量没有设置，也没有写默认值。
-	ErrMissingEnv = errors.New("config: missing environment variables")
+	ErrMissingEnv = errors.New("mconfig: missing environment variables")
 )
 
 // Option 是 Load 的可选参数。
@@ -78,12 +78,12 @@ func Load(file string, opts ...Option) (*Source, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, file)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("config: %w", err)
+		return nil, fmt.Errorf("mconfig: %w", err)
 	}
 	raw := viper.New()
 	raw.SetConfigType("yaml")
 	if err := raw.ReadConfig(bytes.NewReader(data)); err != nil {
-		return nil, fmt.Errorf("config: parse %s: %w", file, err)
+		return nil, fmt.Errorf("mconfig: parse %s: %w", file, err)
 	}
 
 	// 先解析 YAML 再展开字符串，环境变量的值里有 #、": " 也不会破坏 YAML 结构
@@ -95,9 +95,8 @@ func Load(file string, opts ...Option) (*Source, error) {
 	}
 
 	v := viper.New()
-	if err := v.MergeConfigMap(settings); err != nil {
-		return nil, fmt.Errorf("config: merge %s: %w", file, err)
-	}
+	// viper（v1.21）的 MergeConfigMap 总是返回 nil，签名里的 error 用不上
+	_ = v.MergeConfigMap(settings)
 	return &Source{v: v}, nil
 }
 
@@ -111,13 +110,13 @@ func readEnvFile(path string) (map[string]string, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("config: %w", err)
+		return nil, fmt.Errorf("mconfig: %w", err)
 	}
 	defer f.Close()
 
 	env, err := parseEnv(f)
 	if err != nil {
-		return nil, fmt.Errorf("config: parse env file %s: %w", path, err)
+		return nil, fmt.Errorf("mconfig: parse env file %s: %w", path, err)
 	}
 	return env, nil
 }
@@ -134,17 +133,17 @@ func (s *Source) Decode(key string, out any) error {
 	}
 	if key == "" {
 		if err := s.v.Unmarshal(out, strict); err != nil {
-			return fmt.Errorf("config: decode: %w", err)
+			return fmt.Errorf("mconfig: decode: %w", err)
 		}
 		return nil
 	}
 	if err := s.v.UnmarshalKey(key, out, strict); err != nil {
-		return fmt.Errorf("config: decode %s: %w", key, err)
+		return fmt.Errorf("mconfig: decode %s: %w", key, err)
 	}
 	return nil
 }
 
-// Has 报告 key 是否在配置里，嵌套的 key 用 . 分隔，如 "database.public"。
+// Has 报告 key 是否在配置里，嵌套的 key 用 . 分隔，如 "database.default"。
 func (s *Source) Has(key string) bool {
 	return s.v.IsSet(key)
 }

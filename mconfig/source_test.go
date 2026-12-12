@@ -1,4 +1,4 @@
-package config
+package mconfig
 
 import (
 	"testing"
@@ -31,11 +31,11 @@ func TestLoad(t *testing.T) {
 				v := s.Viper()
 				assert.Equal(t, "from-env-file", v.GetString("app.secret"))
 				// 值里的 # 和 ": " 不破坏结构，同一段里的其他 key 还在
-				assert.Equal(t, "root:p#ss: word@tcp(127.0.0.1:3306)/shop", v.GetString("database.public.default.dsn"))
-				assert.Equal(t, 100, v.GetInt("database.public.default.max_open_conns"))
-				assert.Equal(t, "mysql", v.GetString("database.public.default.driver"))
+				assert.Equal(t, "root:p#ss: word@tcp(127.0.0.1:3306)/shop", v.GetString("database.default.default.dsn"))
+				assert.Equal(t, 100, v.GetInt("database.default.default.max_open_conns"))
+				assert.Equal(t, "mysql", v.GetString("database.default.default.driver"))
 				// 默认值
-				assert.Equal(t, "root@tcp(127.0.0.1:3306)/shop", v.GetString("database.public.replica.dsn"))
+				assert.Equal(t, "root@tcp(127.0.0.1:3306)/shop", v.GetString("database.default.replica.dsn"))
 				// 字符串切片里的变量也展开
 				assert.Equal(t, []string{"api.local", "example.com"}, v.GetStringSlice("http.hosts"))
 				// $$ 变成 $，其他 $ 原样保留
@@ -52,7 +52,7 @@ func TestLoad(t *testing.T) {
 			check: func(t *testing.T, s *Source) {
 				v := s.Viper()
 				assert.Equal(t, "from-process", v.GetString("app.secret"))
-				assert.Equal(t, "replica#1: dsn", v.GetString("database.public.replica.dsn"))
+				assert.Equal(t, "replica#1: dsn", v.GetString("database.default.replica.dsn"))
 				assert.Equal(t, "api.local", v.GetStringSlice("http.hosts")[0])
 			},
 		},
@@ -60,12 +60,12 @@ func TestLoad(t *testing.T) {
 			name: "process env only",
 			file: testConfig,
 			opts: []Option{WithEnvFile("testdata/not-exist.env"), WithLookupEnv(mapLookup(map[string]string{
-				"APP_SECRET":    "s",
-				"DB_PUBLIC_DSN": "dsn",
-				"HTTP_HOST":     "h",
+				"APP_SECRET":     "s",
+				"DB_DEFAULT_DSN": "dsn",
+				"HTTP_HOST":      "h",
 			}))},
 			check: func(t *testing.T, s *Source) {
-				assert.Equal(t, "dsn", s.Viper().GetString("database.public.default.dsn"))
+				assert.Equal(t, "dsn", s.Viper().GetString("database.default.default.dsn"))
 			},
 		},
 		{
@@ -75,7 +75,7 @@ func TestLoad(t *testing.T) {
 			check: func(t *testing.T, s *Source) {
 				assert.Equal(t, []string{"app", "database", "http"}, s.Keys())
 				assert.True(t, s.Has("database"))
-				assert.True(t, s.Has("database.public.default"))
+				assert.True(t, s.Has("database.default.default"))
 				assert.True(t, s.Has("HTTP.Shutdown_Timeout"))
 				assert.False(t, s.Has("cache"))
 				assert.False(t, s.Has("database.private"))
@@ -93,7 +93,7 @@ func TestLoad(t *testing.T) {
 
 func TestLoadDefaultLookupEnv(t *testing.T) {
 	t.Setenv("APP_SECRET", "from-os")
-	t.Setenv("DB_PUBLIC_DSN", "dsn")
+	t.Setenv("DB_DEFAULT_DSN", "dsn")
 	t.Setenv("HTTP_HOST", "h")
 
 	s, err := Load(testConfig, WithEnvFile(testEnv))
@@ -113,33 +113,51 @@ func TestLoadError(t *testing.T) {
 			name:    "config file not found",
 			file:    "testdata/not-exist.yaml",
 			wantIs:  ErrNotFound,
-			wantErr: "config: file not found: testdata/not-exist.yaml",
+			wantErr: "mconfig: file not found: testdata/not-exist.yaml",
 		},
 		{
 			name:    "missing env reported at once",
 			file:    "testdata/missing.yaml",
 			opts:    []Option{WithLookupEnv(noEnv)},
 			wantIs:  ErrMissingEnv,
-			wantErr: "config: missing environment variables: MISSING_A, MISSING_B, MISSING_C",
+			wantErr: "mconfig: missing environment variables: MISSING_A, MISSING_B, MISSING_C",
 		},
 		{
 			name:    "missing env without env file",
 			file:    testConfig,
 			opts:    []Option{WithLookupEnv(noEnv)},
 			wantIs:  ErrMissingEnv,
-			wantErr: "config: missing environment variables: APP_SECRET, DB_PUBLIC_DSN, HTTP_HOST",
+			wantErr: "mconfig: missing environment variables: APP_SECRET, DB_DEFAULT_DSN, HTTP_HOST",
 		},
 		{
 			name:    "bad env file",
 			file:    testConfig,
 			opts:    []Option{WithEnvFile("testdata/bad.env")},
-			wantErr: `config: parse env file testdata/bad.env: line 2: missing "="`,
+			wantErr: `mconfig: parse env file testdata/bad.env: line 2: missing "="`,
 		},
 		{
 			name:    "invalid yaml",
 			file:    "testdata/invalid.yaml",
 			opts:    []Option{WithLookupEnv(noEnv)},
-			wantErr: "config: parse testdata/invalid.yaml: ",
+			wantErr: "mconfig: parse testdata/invalid.yaml: ",
+		},
+		{
+			name:    "config file is a directory",
+			file:    "testdata",
+			opts:    []Option{WithLookupEnv(noEnv)},
+			wantErr: "mconfig: read testdata: ",
+		},
+		{
+			name:    "env file cannot be opened",
+			file:    testConfig,
+			opts:    []Option{WithEnvFile("testdata/bad.env/.env")},
+			wantErr: "mconfig: open testdata/bad.env/.env: ",
+		},
+		{
+			name:    "env file is a directory",
+			file:    testConfig,
+			opts:    []Option{WithEnvFile("testdata")},
+			wantErr: "mconfig: parse env file testdata: read testdata: ",
 		},
 	}
 	for _, tt := range tests {
@@ -188,7 +206,7 @@ func TestDecode(t *testing.T) {
 	require.NoError(t, err)
 
 	wantDatabase := map[string]map[string]dbConn{
-		"public": {
+		"default": {
 			"default": {Driver: "mysql", DSN: "root:p#ss: word@tcp(127.0.0.1:3306)/shop", MaxOpenConns: 100, ConnMaxLifetime: 3600},
 			// max_open_conns 是展开后的字符串 "10"，也能解成 int
 			"replica": {Driver: "mysql", DSN: "root@tcp(127.0.0.1:3306)/shop", MaxOpenConns: 10, ConnMaxLifetime: 60},
@@ -210,7 +228,7 @@ func TestDecode(t *testing.T) {
 		},
 		{
 			name: "single struct with int",
-			key:  "database.public.default",
+			key:  "database.default.default",
 			out:  &dbConn{},
 			want: &dbConn{Driver: "mysql", DSN: "root:p#ss: word@tcp(127.0.0.1:3306)/shop", MaxOpenConns: 100, ConnMaxLifetime: 3600},
 		},
@@ -273,14 +291,14 @@ func TestDecodeError(t *testing.T) {
 			src:     typo,
 			key:     "database",
 			out:     &map[string]map[string]dbConn{},
-			wantErr: []string{"config: decode database: ", "max_open_con"},
+			wantErr: []string{"mconfig: decode database: ", "max_open_con"},
 		},
 		{
 			name:    "unknown top level key",
 			src:     full,
 			key:     "",
 			out:     &struct{ App appConfig }{},
-			wantErr: []string{"config: decode: ", "database", "http"},
+			wantErr: []string{"mconfig: decode: ", "database", "http"},
 		},
 		{
 			name: "invalid duration",
@@ -290,7 +308,7 @@ func TestDecodeError(t *testing.T) {
 				Name   time.Duration
 				Secret string
 			}{},
-			wantErr: []string{"config: decode app: ", "invalid duration"},
+			wantErr: []string{"mconfig: decode app: ", "invalid duration"},
 		},
 	}
 	for _, tt := range tests {

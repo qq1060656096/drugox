@@ -1,4 +1,4 @@
-package config
+package mconfig
 
 import (
 	"bufio"
@@ -23,7 +23,7 @@ import (
 func ParseEnv(r io.Reader) (map[string]string, error) {
 	env, err := parseEnv(r)
 	if err != nil {
-		return nil, fmt.Errorf("config: parse env: %w", err)
+		return nil, fmt.Errorf("mconfig: parse env: %w", err)
 	}
 	return env, nil
 }
