@@ -1,0 +1,125 @@
+package cli
+
+import (
+	"bytes"
+	"embed"
+	"runtime/debug"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// useTranslationFiles 在测试期间把内嵌的翻译文件换成 files，结束时恢复。
+// 改的是包级变量，用它的测试不能并行。
+func useTranslationFiles(t *testing.T, files embed.FS) {
+	t.Helper()
+	saved := translationFiles
+	translationFiles = files
+	t.Cleanup(func() { translationFiles = saved })
+}
+
+func TestRun(t *testing.T) {
+	path := isolateUserConfig(t)
+	version := Version()
+	require.NotEmpty(t, version)
+
+	t.Run("version", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		code := Run([]string{"--lang", "en", "version"}, &out, &errOut)
+		require.Equal(t, 0, code, errOut.String())
+		assert.True(t, strings.HasPrefix(out.String(), "drugox "+version+" ("), "prints the version of this build: %s", out.String())
+		assert.Empty(t, errOut.String())
+	})
+
+	t.Run("process environment", func(t *testing.T) {
+		// Run 读的是进程的环境变量和 userConfigPath 指向的用户配置文件
+		require.NoError(t, writeUserConfig(path, userConfig{Lang: "zh-CN"}))
+		t.Setenv(langEnvVar, "en")
+		var out, errOut bytes.Buffer
+		code := Run([]string{"lang"}, &out, &errOut)
+		require.Equal(t, 0, code, errOut.String())
+		assert.Contains(t, out.String(), "Language: en (the DRUGOX_LANG environment variable)")
+		assert.Contains(t, out.String(), "Saved default: zh-CN (in "+path+")")
+	})
+}
+
+func TestVersionBuildInfo(t *testing.T) {
+	tests := []struct {
+		name string
+		info *debug.BuildInfo // readBuildInfo 的返回值
+		ok   bool
+		want string
+	}{
+		{name: "release", info: &debug.BuildInfo{Main: debug.Module{Version: "v0.1.0"}}, ok: true, want: "v0.1.0"},
+		{name: "no main version", info: &debug.BuildInfo{}, ok: true, want: "(devel)"},
+		{name: "no build info", want: "(devel)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saved := readBuildInfo
+			t.Cleanup(func() { readBuildInfo = saved })
+			readBuildInfo = func() (*debug.BuildInfo, bool) { return tt.info, tt.ok }
+			assert.Equal(t, tt.want, Version())
+		})
+	}
+}
+
+func TestExecuteNoArgs(t *testing.T) {
+	out, errOut, code := execCLI(t, testLangEnv(t, nil))
+	require.Equal(t, 0, code)
+	assert.Empty(t, errOut)
+	assert.Contains(t, out, "drugox is the command line of the drugox scaffold", "the root command prints its help")
+	assert.Contains(t, out, "Available Commands:")
+}
+
+func TestExecuteUnknownSubcommand(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+		suggest string // 建议的相近命令，为空时不应有建议
+	}{
+		{name: "command without subcommands", args: []string{"version", "extra"}, wantErr: `Error: unknown command "extra" for "drugox version"`},
+		{name: "suggests a subcommand", args: []string{"lang", "sett"}, wantErr: `Error: unknown command "sett" for "drugox lang"`, suggest: "set"},
+		{name: "suggests module for make", args: []string{"make", "module", "x"}, wantErr: `Error: unknown command "make" for "drugox"`, suggest: "module"},
+		{name: "unknown module subcommand", args: []string{"module", "neww"}, wantErr: `Error: unknown command "neww" for "drugox module"`, suggest: "new"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, errOut, code := execCLI(t, testLangEnv(t, nil), tt.args...)
+			assert.Equal(t, 1, code)
+			assert.Empty(t, out, "the command does not run")
+			assert.Contains(t, errOut, tt.wantErr)
+			if tt.suggest != "" {
+				assert.Contains(t, errOut, "Did you mean this?\n\t"+tt.suggest+"\n")
+			} else {
+				assert.NotContains(t, errOut, "Did you mean this?")
+			}
+		})
+	}
+}
+
+func TestExecuteTranslationsFail(t *testing.T) {
+	// 空的 embed.FS 里没有 translations 目录，加载翻译失败
+	useTranslationFiles(t, embed.FS{})
+
+	out, errOut, code := execCLI(t, testLangEnv(t, nil), "version")
+	assert.Equal(t, 1, code)
+	assert.Empty(t, out, "the command does not run")
+	assert.True(t, strings.HasPrefix(errOut, "Error: load translations: mlang: load: "), "the error is printed untranslated: %s", errOut)
+	assert.Contains(t, errOut, "file does not exist")
+}
+
+func TestExecuteBadSavedLanguage(t *testing.T) {
+	env := testLangEnv(t, nil)
+	saveLang(t, env, "fr")
+	path, err := env.configPath()
+	require.NoError(t, err)
+
+	out, errOut, code := execCLI(t, env, "version")
+	assert.Equal(t, 0, code, "the command still runs")
+	assert.Contains(t, out, "drugox v0.1.0")
+	assert.Contains(t, errOut, "Warning: ignoring the saved default language fr in "+path+": unsupported language; run drugox lang set to change it")
+}

@@ -1,0 +1,315 @@
+["  drugox new myshop\n  drugox new myapp --profile lite --mod-path github.com/acme/myapp\n  drugox new ./demo -m example.com/demo --replace ~/src/drugox   # use a local drugox"]
+other = "  drugox new myshop\n  drugox new myapp --profile lite --mod-path github.com/acme/myapp\n  drugox new ./demo -m example.com/demo --replace ~/src/drugox   # 使用本地的 drugox"
+
+["--profile {{.Flag}} does not match profile {{.Profile}} recorded in {{.File}}; the template of another profile may not build in this project"]
+other = "--profile {{.Flag}} 和 {{.File}} 记录的 profile {{.Profile}} 不一致；别的 profile 的样板在本项目里可能编译不过"
+
+["<dir>"]
+other = "<目录>"
+
+["<lang>"]
+other = "<语言>"
+
+["<module> <name>"]
+other = "<模块> <名字>"
+
+["<name>"]
+other = "<名字>"
+
+["Additional Commands:"]
+other = "其他命令："
+
+["Additional help topics:"]
+other = "其他帮助主题："
+
+["Aliases:"]
+other = "别名："
+
+["Available Commands:"]
+other = "可用命令："
+
+["Create migration files in the project's migrations directory"]
+other = "在项目的迁移目录里生成迁移文件"
+
+["Created migration files:"]
+other = "生成的迁移文件："
+
+["Did you mean this?"]
+other = "你是不是要找："
+
+["Error: {{.Err}}"]
+other = "错误：{{.Err}}"
+
+["Examples:"]
+other = "示例："
+
+["Flags:"]
+other = "参数："
+
+["Generate a new module from the profile's template module"]
+other = "按 profile 的样板模块生成新模块"
+
+["Generate a new project from a profile"]
+other = "用 profile 生成新项目"
+
+["Generate a new project in <dir> from an embedded profile (project template): copy the\nprofile's files, replace import paths with --mod-path, replace the app name and library name with\n--name, render go.mod, then run go mod tidy.\nIt fails if <dir> already exists and is not empty, and never overwrites any file.\n\nAvailable profiles:"]
+other = "用内嵌的 profile（项目模板）在<目录>里生成新项目：复制 profile 的文件，\n把导入路径换成 --mod-path，把应用名、库名换成 --name，渲染 go.mod，然后执行 go mod tidy。\n<目录>已存在且不为空时报错，不覆盖任何文件。\n\n可用的 profile："
+
+["Generated module {{.Dir}} from template {{.Template}} of profile {{.Profile}}:"]
+other = "已按 {{.Profile}} profile 的样板 {{.Template}} 生成模块 {{.Dir}}："
+
+["Generated project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "已用 {{.Profile}} profile 生成项目 {{.Name}}：{{.Dir}}（module {{.Module}}，drugox {{.Version}}）"
+
+["Global Flags:"]
+other = "全局参数："
+
+["Help about any command"]
+other = "查看任意命令的帮助"
+
+["Help provides help for any command in the application.\nSimply type {{.Command}} help [path to command] for full details."]
+other = "help 显示应用里任意命令的帮助。\n输入 {{.Command}} help [命令路径] 查看完整说明。"
+
+["Language: {{.Lang}} ({{.From}})"]
+other = "语言：{{.Lang}}（{{.From}}）"
+
+["Manage the database migrations of the current project"]
+other = "管理当前项目的数据库迁移"
+
+["Manage the modules of the current project"]
+other = "管理当前项目的模块"
+
+["Next steps:"]
+other = "下一步："
+
+["No default language is saved"]
+other = "没有保存默认语言"
+
+["Note: {{.Var}}={{.Value}} is set and takes precedence"]
+other = "注意：已设置 {{.Var}}={{.Value}}，它优先于保存的默认语言"
+
+["Print the drugox version"]
+other = "打印 drugox 的版本"
+
+["Remove the saved default language and follow the system language"]
+other = "删除保存的默认语言，改为跟随系统语言"
+
+["Removed the saved default language; drugox follows the system language again"]
+other = "已删除保存的默认语言，drugox 重新跟随系统语言"
+
+["Run it in the project root (the directory with go.mod). It copies the template module of the\nproject's profile (module_template in profile.yaml, e.g. internal/module/hello for lite) to <--dir>/<name>,\nreplaces every name form of the template (Hello → OrderItem, hellos → order_items, hello → order_item)\nand replaces import paths with the module path of this project.\n\nThe template's migrations are the files in migrations/<group>/ of the profile whose module is the\ntemplate. Each is copied to migrations/<group>/ of the project with the new names, numbered after the\nlast migration of the group and dated today (UTC).\n\nThe name may only use lowercase letters, digits and underscores, e.g. order_item. It does not modify\ncmd/app/main.go; register the module manually as the output suggests.\n\nThe profile is the one recorded in .drugox.yaml in the project root, which drugox new writes. Projects\nwithout .drugox.yaml need --profile; otherwise --profile must match the recorded profile."]
+other = "在项目根目录（有 go.mod 的目录）执行：复制本项目所用 profile 的样板模块（profile.yaml 的 module_template，\n如 lite 的 internal/module/hello）到 <--dir>/<名字>，\n把样板名的各个词形换成新名字（Hello → OrderItem、hellos → order_items、hello → order_item），\n导入路径换成本项目的 module 路径。\n\n样板的迁移是 profile 的 migrations/<分组>/ 里文件名中的模块是样板的那些文件。每个迁移按新名字改名后复制到\n项目的 migrations/<分组>/，序号接在这个分组最后一个迁移后面，日期是今天（UTC）。\n\n名字只能用小写字母、数字和下划线，如 order_item。不会修改 cmd/app/main.go，按提示手动注册模块。\n\nprofile 用项目根目录下 .drugox.yaml 记录的那个（drugox new 写入）。没有 .drugox.yaml 的项目要传 --profile；\n有的话 --profile 必须和记录的一致。"
+
+["Run it in the project root (the directory with go.mod). It creates empty migration files in\nmigrations/<--group>/, named <number>_<date>_<name>.<module>.<driver>.sql: the number is the largest\nnumber in the group plus 1, the date is today (UTC), and the module only labels the file.\n\nWithout --driver it creates one file for every database, with _ as the driver. With --driver it creates\none file per driver sharing the number; add _ to also create a file for the other databases.\n\nWrite the SQL in the files, then run make migrate (or go run ./cmd/app migrate up). Do not change\nmigrations that have been applied; to undo a change, create a new migration."]
+other = "在项目根目录（有 go.mod 的目录）执行：在 migrations/<--group>/ 下生成空的迁移文件，\n文件名是 <序号>_<日期>_<名字>.<模块>.<驱动>.sql：序号是这个分组里最大的序号加 1，日期是今天（UTC），\n模块只是给文件做标记。\n\n不传 --driver 时生成一个所有数据库通用的文件，驱动写 _。传了 --driver 时每个驱动生成一个文件，共用同一个序号；\n再加上 _ 可以同时给其他数据库生成一个通用文件。\n\n在文件里写好 SQL，再执行 make migrate（或 go run ./cmd/app migrate up）。已经执行过的迁移不要改，\n要撤销改动就再生成一个新的迁移。"
+
+["Running go mod tidy (dependencies are downloaded the first time)..."]
+other = "执行 go mod tidy（第一次会下载依赖）……"
+
+["Save <lang> as the default language of drugox in the user config file, used instead of the\nsystem language. The --lang flag and the {{.Var}} environment variable still take precedence.\n\nSupported languages: {{.Supported}}"]
+other = "把 <语言> 保存为 drugox 的默认语言（写在用户配置文件里），代替系统语言。\n--lang 参数和 {{.Var}} 环境变量仍然优先。\n\n支持的语言：{{.Supported}}"
+
+["Save the default language of drugox"]
+other = "保存 drugox 的默认语言"
+
+["Saved default: none"]
+other = "保存的默认语言：无"
+
+["Saved default: {{.Lang}} (in {{.Path}})"]
+other = "保存的默认语言：{{.Lang}}（在 {{.Path}}）"
+
+["Saved the default language {{.Lang}} in {{.Path}}"]
+other = "已把默认语言 {{.Lang}} 保存到 {{.Path}}"
+
+["Show or set the language of drugox"]
+other = "查看或设置 drugox 的语言"
+
+["Show the language of drugox and where it comes from.\n\nThe language is the first one set of:\n  1. the --lang flag, for one command\n  2. the {{.Var}} environment variable\n  3. the default language saved with drugox lang set\n  4. the system language: LC_ALL, LC_MESSAGES or LANG, then the OS language settings on macOS and Windows\n  5. English\n\nSupported languages: {{.Supported}}"]
+other = "查看 drugox 当前使用的语言和它的来源。\n\n语言取下面第一个设置了的：\n  1. --lang 参数，只对一条命令生效\n  2. {{.Var}} 环境变量\n  3. 用 drugox lang set 保存的默认语言\n  4. 系统语言：LC_ALL、LC_MESSAGES 或 LANG，macOS 和 Windows 上再看系统的语言设置\n  5. 英语\n\n支持的语言：{{.Supported}}"
+
+["Skipped go mod tidy; run it manually in {{.Dir}} later"]
+other = "已跳过 go mod tidy，之后在 {{.Dir}} 里手动执行"
+
+["Supported: {{.Supported}}"]
+other = "支持的语言：{{.Supported}}"
+
+["Usage:"]
+other = "用法："
+
+["Use \"{{.Command}} [command] --help\" for more information about a command."]
+other = "执行 \"{{.Command}} [command] --help\" 查看命令的详细说明。"
+
+["Warning: {{.Msg}}"]
+other = "警告：{{.Msg}}"
+
+["add {{.File}} to embed the migrations (//go:embed */*.sql) and pass its FS as Migrations in app.Options in cmd/app/main.go"]
+other = "添加 {{.File}} 把迁移嵌入程序（//go:embed */*.sql），并在 cmd/app/main.go 里把它的 FS 传给 app.Options 的 Migrations"
+
+["cannot find the user config directory: {{.Err}}"]
+other = "找不到用户配置目录：{{.Err}}"
+
+["comments and translation files that describe the template {{.Template}} are not replaced automatically; edit them for the new module"]
+other = "注释和翻译文件里描述样板 {{.Template}} 的文字没有自动替换，按新模块修改"
+
+["create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"]
+other = "每个驱动生成一个文件，如 mysql；可以重复传，也可以用逗号分隔（默认生成一个所有数据库通用的文件）"
+
+["database group of the migration, a group in the database configuration"]
+other = "迁移所属的数据库分组，即 database 配置里的分组"
+
+["do not run go mod tidy after generation"]
+other = "生成后不执行 go mod tidy"
+
+["drugox is a development build and has no release version; set --drugox-version or --replace"]
+other = "drugox 是开发构建，没有发布版本；请设置 --drugox-version 或 --replace"
+
+["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project from an embedded profile (project template)\n  drugox module new <name>      generate a new module from the profile's template module in a project\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox version                print the version"]
+other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             用内嵌的 profile（项目模板）生成新项目\n  drugox module new <名字>      在项目里按 profile 的样板模块生成新模块\n  drugox migrate new <模块> <名字>\n                                在项目的迁移目录里生成迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox version                打印版本"
+
+["drugox scaffold: generate projects and modules"]
+other = "drugox 脚手架：生成项目和模块"
+
+["drugox version to depend on in go.mod (default: the version of this command)"]
+other = "go.mod 里依赖的 drugox 版本（默认是本命令的版本）"
+
+["duplicate --driver \"{{.Driver}}\""]
+other = "--driver \"{{.Driver}}\" 重复了"
+
+["go command not found; install Go and run go mod tidy in {{.Dir}}"]
+other = "没有找到 go 命令，安装 Go 后在 {{.Dir}} 里执行 go mod tidy"
+
+["go mod tidy failed: {{.Err}}"]
+other = "go mod tidy 失败：{{.Err}}"
+
+["go.mod not found in the current directory; run this command in the project root"]
+other = "当前目录下没有 go.mod，请在项目根目录执行这条命令"
+
+["help for {{.Command}}"]
+other = "{{.Command}} 的帮助"
+
+["ignoring the saved default language {{.Value}} in {{.Path}}: unsupported language; run drugox lang set to change it"]
+other = "忽略 {{.Path}} 里保存的默认语言 {{.Value}}：不支持这种语言，用 drugox lang set 修改"
+
+["ignoring the saved default language: {{.Err}}"]
+other = "忽略保存的默认语言：{{.Err}}"
+
+["ignoring {{.Var}}={{.Value}}: unsupported language; supported: {{.Supported}}"]
+other = "忽略 {{.Var}}={{.Value}}：不支持这种语言，支持的语言：{{.Supported}}"
+
+["in cmd/app/main.go, import {{.Import}} and add {{.Name}}.Module() to Modules in app.Options"]
+other = "在 cmd/app/main.go 里导入 {{.Import}}，并在 app.Options 的 Modules 里加上 {{.Name}}.Module()"
+
+["invalid --dir \"{{.Dir}}\": want a relative path inside the project"]
+other = "--dir \"{{.Dir}}\" 无效：要用项目内的相对路径"
+
+["invalid --driver \"{{.Driver}}\": use lowercase letters and digits like mysql, or _ for every database"]
+other = "--driver \"{{.Driver}}\" 不合法：只能用小写字母和数字，如 mysql，或者用 _ 表示所有数据库"
+
+["invalid --drugox-version \"{{.Value}}\": want a module version like v0.1.0"]
+other = "--drugox-version \"{{.Value}}\" 无效：要用 v0.1.0 这样的 module 版本"
+
+["invalid --group \"{{.Group}}\": use lowercase letters, digits and underscores, like default"]
+other = "--group \"{{.Group}}\" 不合法：只能用小写字母、数字和下划线，如 default"
+
+["invalid --lang \"{{.Value}}\": unsupported language; supported: {{.Supported}}"]
+other = "--lang \"{{.Value}}\" 无效：不支持这种语言，支持的语言：{{.Supported}}"
+
+["invalid --replace \"{{.Dir}}\": no go.mod in it"]
+other = "--replace \"{{.Dir}}\" 无效：目录里没有 go.mod"
+
+["invalid migration name \"{{.Name}}\": use lowercase letters, digits and underscores, like add_articles_slug"]
+other = "迁移名 \"{{.Name}}\" 不合法：只能用小写字母、数字和下划线，如 add_articles_slug"
+
+["invalid module \"{{.Module}}\": use lowercase letters, digits and underscores, starting with a letter, at most 64 characters"]
+other = "模块名 \"{{.Module}}\" 不合法：只能用小写字母、数字和下划线，以字母开头，最长 64 个字符"
+
+["invalid module path \"{{.Path}}\"; set it with --mod-path, like example.com/myapp"]
+other = "module 路径 \"{{.Path}}\" 无效，用 --mod-path 设置，如 example.com/myapp"
+
+["invalid name \"{{.Name}}\": it is a Go keyword"]
+other = "名字 \"{{.Name}}\" 无效：它是 Go 关键字"
+
+["invalid name \"{{.Name}}\": use lowercase letters, digits and single underscores, starting with a letter, like order_item"]
+other = "名字 \"{{.Name}}\" 无效：只能用小写字母、数字和单个下划线，以字母开头，如 order_item"
+
+["invalid project name \"{{.Name}}\": use lowercase letters, digits, '-' and '_'; set it with --name"]
+other = "项目名 \"{{.Name}}\" 无效：只能用小写字母、数字、'-' 和 '_'，用 --name 设置"
+
+["language of the output, such as en or zh-CN (default: the system language)"]
+other = "输出的语言，如 en、zh-CN（默认是系统语言）"
+
+["module directory already exists: {{.Dir}}"]
+other = "模块目录已存在：{{.Dir}}"
+
+["module path not found in go.mod"]
+other = "go.mod 里没有找到 module 路径"
+
+["module path of the new project (default: <dir>)"]
+other = "新项目的 module 路径（默认等于<目录>）"
+
+["no language is set or detected"]
+other = "没有设置语言，也没有识别出系统语言"
+
+["parent directory of the module, relative to the project root"]
+other = "模块的上级目录，相对项目根目录"
+
+["path of a local drugox repository; adds a replace to go.mod (for developing drugox and end-to-end tests)"]
+other = "本地 drugox 仓库的路径，在 go.mod 里加 replace（开发 drugox、端到端测试用）"
+
+["plural of the name, used in table names and routes (generated by English rules by default, e.g. category → categories)"]
+other = "名字的复数，用在表名、路由里（默认按英文规则生成，如 category → categories）"
+
+["profile that holds the template module (default: the profile recorded in .drugox.yaml)"]
+other = "样板模块所在的 profile（默认用 .drugox.yaml 记录的 profile）"
+
+["profile to use"]
+other = "使用的 profile"
+
+["project generated in {{.Dir}}, but {{.Err}}; fix it and run go mod tidy there"]
+other = "项目已生成在 {{.Dir}}，但 {{.Err}}；修复后在该目录执行 go mod tidy"
+
+["project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"]
+other = "项目名：应用名、可执行文件名、镜像名，连字符换成下划线后是库名（默认是<目录>的最后一段）"
+
+["run make migrate (or go run ./cmd/app migrate up) to apply the migrations"]
+other = "执行 make migrate（或 go run ./cmd/app migrate up）执行迁移"
+
+["run make migrate (or go run ./cmd/app migrate up) to apply the new module's database migrations"]
+other = "执行 make migrate（或 go run ./cmd/app migrate up），运行新模块的数据库迁移"
+
+["target directory is not empty: {{.Dir}}"]
+other = "目标目录不为空：{{.Dir}}"
+
+["the --lang flag"]
+other = "--lang 参数"
+
+["the saved default language"]
+other = "保存的默认语言"
+
+["the system language"]
+other = "系统语言"
+
+["the {{.Var}} environment variable"]
+other = "{{.Var}} 环境变量"
+
+["unknown command \"{{.Name}}\" for \"{{.Command}}\""]
+other = "\"{{.Command}}\" 的未知命令 \"{{.Name}}\""
+
+["unknown profile \"{{.Name}}\", available: {{.Available}}"]
+other = "未知的 profile \"{{.Name}}\"，可用的有：{{.Available}}"
+
+["unsupported language \"{{.Value}}\"; supported: {{.Supported}}"]
+other = "不支持语言 \"{{.Value}}\"，支持的语言：{{.Supported}}"
+
+["write the SQL in the files, ending every statement with a semicolon"]
+other = "在文件里写 SQL，每条语句以分号结尾"
+
+["{{.Command}} takes {{.Count}} arguments, got {{.Got}}"]
+one = "{{.Command}} 需要 {{.Count}} 个参数，实际 {{.Got}} 个"
+other = "{{.Command}} 需要 {{.Count}} 个参数，实际 {{.Got}} 个"
+
+["{{.File}} has no profile"]
+other = "{{.File}} 里没有 profile"
+
+["{{.File}} not found in the project root, so the profile of this project is unknown; pass --profile with the profile the project was generated from"]
+other = "项目根目录下没有 {{.File}}，不知道本项目的 profile；用 --profile 传入生成项目时用的 profile"
