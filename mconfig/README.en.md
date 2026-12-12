@@ -1,11 +1,11 @@
-# config
+# mconfig
 
 [简体中文](README.md) | English
 
-The `config` package reads YAML configuration files and `.env`, expands `${VAR}` in the configuration, decodes it section by section into each component's own configuration struct, and aggregates validation errors.
+The `mconfig` package reads YAML configuration files and `.env`, expands `${VAR}` in the configuration, decodes it section by section into each component's own configuration struct, and aggregates validation errors.
 
 ```go
-import "github.com/qq1060656096/drugox/config"
+import "github.com/qq1060656096/drugox/mconfig"
 ```
 
 This package knows nothing about any component: component packages such as log, database and cache only define their own `Config` structs, and the app package uses `Source.Decode` to decode the matching section of the configuration file into them.
@@ -29,17 +29,17 @@ http:
   addr: "${HTTP_ADDR:-:8080}"   # uses the default value when HTTP_ADDR is not set
   shutdown_timeout: 30s
 database:
-  public:
+  default:
     default:
       driver: mysql
-      dsn: "${DB_PUBLIC_DSN}"   # sensitive values go in .env
+      dsn: "${DB_DEFAULT_DSN}"  # sensitive values go in .env
       max_open_conns: 100
 ```
 
 `.env` (not committed; the repository's `.gitignore` already ignores it):
 
 ```dotenv
-DB_PUBLIC_DSN=root:secret@tcp(127.0.0.1:3306)/shop
+DB_DEFAULT_DSN=root:secret@tcp(127.0.0.1:3306)/shop
 ```
 
 Code:
@@ -64,7 +64,7 @@ func (c *DBConfig) Validate() error {
 }
 
 func loadConfig() error {
-	src, err := config.Load("config.yaml", config.WithEnvFile(".env"))
+	src, err := mconfig.Load("config.yaml", mconfig.WithEnvFile(".env"))
 	if err != nil {
 		return err
 	}
@@ -76,11 +76,11 @@ func loadConfig() error {
 	}
 
 	var db DBConfig
-	if err := src.Decode("database.public.default", &db); err != nil {
+	if err := src.Decode("database.default.default", &db); err != nil {
 		return err
 	}
 
-	return config.Validate(&db)
+	return mconfig.Validate(&db)
 }
 ```
 
@@ -106,7 +106,7 @@ String values in the configuration file (including strings in lists) can referen
 When the configuration references a variable that is not set and has no default value, `Load` returns an error wrapping `ErrMissingEnv`, with variable names deduplicated and sorted alphabetically:
 
 ```text
-config: missing environment variables: DB_PASSWORD, DB_USER
+mconfig: missing environment variables: DB_PASSWORD, DB_USER
 ```
 
 ### Precedence
@@ -136,7 +136,7 @@ KEY="supports \n \r \t \" \\ escapes"
 
 - Each value must be on a single line; when a variable appears more than once, the later one wins.
 - After a closing quote only whitespace and a `#` comment are allowed.
-- Format errors are returned with the file name and line number, such as `config: parse env file .env: line 2: missing "="`.
+- Format errors are returned with the file name and line number, such as `mconfig: parse env file .env: line 2: missing "="`.
 
 ## Key conventions
 
@@ -149,7 +149,7 @@ type Config struct {
 }
 ```
 
-Nested keys are separated by `.`, such as `database.public.default`.
+Nested keys are separated by `.`, such as `database.default.default`.
 
 ## Decoding
 
@@ -158,7 +158,7 @@ Nested keys are separated by `.`, such as `database.public.default`.
 ```go
 src.Decode("http", &httpCfg)                              // one section
 src.Decode("database", &map[string]map[string]DBConfig{}) // nested map
-src.Decode("database.public.default.dsn", &dsn)           // a single value
+src.Decode("database.default.default.dsn", &dsn)           // a single value
 src.Decode("", &fileCfg)                                  // the whole file
 ```
 
@@ -197,7 +197,7 @@ files := []struct {
 	{"config/cache.yaml", &cacheCfg},
 }
 for _, f := range files {
-	src, err := config.Load(f.path, config.WithEnvFile(".env"))
+	src, err := mconfig.Load(f.path, mconfig.WithEnvFile(".env"))
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.path, err)
 	}
@@ -206,7 +206,7 @@ for _, f := range files {
 		return fmt.Errorf("%s: %w", f.path, err)
 	}
 }
-return config.Validate(&appCfg, &dbCfg, &cacheCfg)
+return mconfig.Validate(&appCfg, &dbCfg, &cacheCfg)
 ```
 
 All files share the same `.env`. The errors from `ErrMissingEnv` and `Decode` don't contain the file name, so with several files add it yourself as above; after wrapping with `%w`, `errors.Is` still works.
@@ -247,11 +247,11 @@ Relying on "`Decode` doesn't touch fields not written in the configuration", dec
 
 ```go
 // loadLayers loads configuration files in order: the first is the base configuration and must exist; the rest are override files and are skipped if absent.
-func loadLayers(files ...string) ([]*config.Source, error) {
-	var srcs []*config.Source
+func loadLayers(files ...string) ([]*mconfig.Source, error) {
+	var srcs []*mconfig.Source
 	for i, file := range files {
-		src, err := config.Load(file, config.WithEnvFile(".env"))
-		if i > 0 && errors.Is(err, config.ErrNotFound) {
+		src, err := mconfig.Load(file, mconfig.WithEnvFile(".env"))
+		if i > 0 && errors.Is(err, mconfig.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -263,7 +263,7 @@ func loadLayers(files ...string) ([]*config.Source, error) {
 }
 
 // decodeLayers decodes the section at key from each layer in turn, with later layers overriding earlier ones.
-func decodeLayers(srcs []*config.Source, key string, out any) error {
+func decodeLayers(srcs []*mconfig.Source, key string, out any) error {
 	for _, src := range srcs {
 		if err := src.Decode(key, out); err != nil {
 			return err
@@ -315,7 +315,7 @@ type Validator interface {
 	Validate() error
 }
 
-err := config.Validate(&httpCfg, &dbCfg, &cacheCfg)
+err := mconfig.Validate(&httpCfg, &dbCfg, &cacheCfg)
 ```
 
 A `Validator` whose value is `nil` (including a nil pointer) is skipped, so you can pass optional components straight in when they aren't enabled.
@@ -330,18 +330,18 @@ A `Validator` whose value is `nil` (including a nil pointer) is skipped, so you 
 Both are returned wrapped; check them with `errors.Is`:
 
 ```go
-src, err := config.Load(file, config.WithEnvFile(".env"))
+src, err := mconfig.Load(file, mconfig.WithEnvFile(".env"))
 switch {
-case errors.Is(err, config.ErrNotFound):
+case errors.Is(err, mconfig.ErrNotFound):
 	// the configuration file doesn't exist
-case errors.Is(err, config.ErrMissingEnv):
+case errors.Is(err, mconfig.ErrMissingEnv):
 	// missing environment variables; err lists the variable names
 case err != nil:
 	// YAML syntax error, .env format error, and so on
 }
 ```
 
-Errors returned by `Load`, `Decode`, `Expand` and `ParseEnv` all start with `config:`; `Validate` merges the errors returned by each `Validator` as they are, without a prefix.
+Errors returned by `Load`, `Decode`, `Expand` and `ParseEnv` all start with `mconfig:`; `Validate` merges the errors returned by each `Validator` as they are, without a prefix.
 
 ## API overview
 
@@ -361,7 +361,7 @@ Errors returned by `Load`, `Decode`, `Expand` and `ParseEnv` all start with `con
 Full documentation:
 
 ```bash
-go doc -all github.com/qq1060656096/drugox/config
+go doc -all github.com/qq1060656096/drugox/mconfig
 ```
 
 ## Tests

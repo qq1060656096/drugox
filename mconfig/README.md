@@ -1,11 +1,11 @@
-# config
+# mconfig
 
 简体中文 | [English](README.en.md)
 
-`config` 包读取 YAML 配置文件和 `.env`，展开配置里的 `${VAR}`，按段解码成各组件自己的配置结构体，并汇总校验错误。
+`mconfig` 包读取 YAML 配置文件和 `.env`，展开配置里的 `${VAR}`，按段解码成各组件自己的配置结构体，并汇总校验错误。
 
 ```go
-import "github.com/qq1060656096/drugox/config"
+import "github.com/qq1060656096/drugox/mconfig"
 ```
 
 本包不知道任何组件的存在：log、database、cache 等组件包只定义自己的 `Config` 结构体，由 app 包用 `Source.Decode` 把配置文件里对应的段解码进去。
@@ -29,17 +29,17 @@ http:
   addr: "${HTTP_ADDR:-:8080}"   # 没设置 HTTP_ADDR 时用默认值
   shutdown_timeout: 30s
 database:
-  public:
+  default:
     default:
       driver: mysql
-      dsn: "${DB_PUBLIC_DSN}"   # 敏感值放在 .env 里
+      dsn: "${DB_DEFAULT_DSN}"  # 敏感值放在 .env 里
       max_open_conns: 100
 ```
 
 `.env`（不提交，仓库的 `.gitignore` 已经忽略了它）：
 
 ```dotenv
-DB_PUBLIC_DSN=root:secret@tcp(127.0.0.1:3306)/shop
+DB_DEFAULT_DSN=root:secret@tcp(127.0.0.1:3306)/shop
 ```
 
 代码：
@@ -64,7 +64,7 @@ func (c *DBConfig) Validate() error {
 }
 
 func loadConfig() error {
-	src, err := config.Load("config.yaml", config.WithEnvFile(".env"))
+	src, err := mconfig.Load("config.yaml", mconfig.WithEnvFile(".env"))
 	if err != nil {
 		return err
 	}
@@ -76,11 +76,11 @@ func loadConfig() error {
 	}
 
 	var db DBConfig
-	if err := src.Decode("database.public.default", &db); err != nil {
+	if err := src.Decode("database.default.default", &db); err != nil {
 		return err
 	}
 
-	return config.Validate(&db)
+	return mconfig.Validate(&db)
 }
 ```
 
@@ -106,7 +106,7 @@ func loadConfig() error {
 引用了没设置、又没写默认值的变量时，`Load` 返回包装了 `ErrMissingEnv` 的错误，变量名去重后按字母排序：
 
 ```text
-config: missing environment variables: DB_PASSWORD, DB_USER
+mconfig: missing environment variables: DB_PASSWORD, DB_USER
 ```
 
 ### 取值优先级
@@ -136,7 +136,7 @@ KEY="支持 \n \r \t \" \\ 转义"
 
 - 每个值只能写在一行里；同名变量以后出现的为准。
 - 引号结束后只允许空白和 `#` 注释。
-- 格式错误时返回的错误带文件名和行号，如 `config: parse env file .env: line 2: missing "="`。
+- 格式错误时返回的错误带文件名和行号，如 `mconfig: parse env file .env: line 2: missing "="`。
 
 ## key 约定
 
@@ -149,7 +149,7 @@ type Config struct {
 }
 ```
 
-嵌套的 key 用 `.` 分隔，如 `database.public.default`。
+嵌套的 key 用 `.` 分隔，如 `database.default.default`。
 
 ## 解码
 
@@ -158,7 +158,7 @@ type Config struct {
 ```go
 src.Decode("http", &httpCfg)                              // 一个段
 src.Decode("database", &map[string]map[string]DBConfig{}) // 嵌套 map
-src.Decode("database.public.default.dsn", &dsn)           // 单个值
+src.Decode("database.default.default.dsn", &dsn)           // 单个值
 src.Decode("", &fileCfg)                                  // 整个文件
 ```
 
@@ -197,7 +197,7 @@ files := []struct {
 	{"config/cache.yaml", &cacheCfg},
 }
 for _, f := range files {
-	src, err := config.Load(f.path, config.WithEnvFile(".env"))
+	src, err := mconfig.Load(f.path, mconfig.WithEnvFile(".env"))
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.path, err)
 	}
@@ -206,7 +206,7 @@ for _, f := range files {
 		return fmt.Errorf("%s: %w", f.path, err)
 	}
 }
-return config.Validate(&appCfg, &dbCfg, &cacheCfg)
+return mconfig.Validate(&appCfg, &dbCfg, &cacheCfg)
 ```
 
 所有文件共用同一个 `.env`。`ErrMissingEnv` 和 `Decode` 返回的错误里没有文件名，多文件时建议像上面这样自己加上；用 `%w` 包装后 `errors.Is` 仍然可用。
@@ -247,11 +247,11 @@ http:
 
 ```go
 // loadLayers 按顺序加载配置文件：第一个是基础配置，必须存在；后面的是覆盖文件，不存在时跳过。
-func loadLayers(files ...string) ([]*config.Source, error) {
-	var srcs []*config.Source
+func loadLayers(files ...string) ([]*mconfig.Source, error) {
+	var srcs []*mconfig.Source
 	for i, file := range files {
-		src, err := config.Load(file, config.WithEnvFile(".env"))
-		if i > 0 && errors.Is(err, config.ErrNotFound) {
+		src, err := mconfig.Load(file, mconfig.WithEnvFile(".env"))
+		if i > 0 && errors.Is(err, mconfig.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -263,7 +263,7 @@ func loadLayers(files ...string) ([]*config.Source, error) {
 }
 
 // decodeLayers 依次从每一层解码 key 对应的段，后面的层覆盖前面的。
-func decodeLayers(srcs []*config.Source, key string, out any) error {
+func decodeLayers(srcs []*mconfig.Source, key string, out any) error {
 	for _, src := range srcs {
 		if err := src.Decode(key, out); err != nil {
 			return err
@@ -315,7 +315,7 @@ type Validator interface {
 	Validate() error
 }
 
-err := config.Validate(&httpCfg, &dbCfg, &cacheCfg)
+err := mconfig.Validate(&httpCfg, &dbCfg, &cacheCfg)
 ```
 
 值为 `nil` 的 `Validator`（包括 nil 指针）会被跳过，可选组件没启用时直接传进来即可。
@@ -330,18 +330,18 @@ err := config.Validate(&httpCfg, &dbCfg, &cacheCfg)
 两者都是被包装后返回的，用 `errors.Is` 判断：
 
 ```go
-src, err := config.Load(file, config.WithEnvFile(".env"))
+src, err := mconfig.Load(file, mconfig.WithEnvFile(".env"))
 switch {
-case errors.Is(err, config.ErrNotFound):
+case errors.Is(err, mconfig.ErrNotFound):
 	// 配置文件不存在
-case errors.Is(err, config.ErrMissingEnv):
+case errors.Is(err, mconfig.ErrMissingEnv):
 	// 缺少环境变量，err 里列出了变量名
 case err != nil:
 	// YAML 语法错误、.env 格式错误等
 }
 ```
 
-`Load`、`Decode`、`Expand`、`ParseEnv` 返回的错误都以 `config:` 开头；`Validate` 原样合并各 `Validator` 返回的错误，不加前缀。
+`Load`、`Decode`、`Expand`、`ParseEnv` 返回的错误都以 `mconfig:` 开头；`Validate` 原样合并各 `Validator` 返回的错误，不加前缀。
 
 ## API 一览
 
@@ -361,7 +361,7 @@ case err != nil:
 完整文档：
 
 ```bash
-go doc -all github.com/qq1060656096/drugox/config
+go doc -all github.com/qq1060656096/drugox/mconfig
 ```
 
 ## 测试
