@@ -145,7 +145,7 @@ go run ./cmd/app queue dead-letter skip webhook_process --partition 2 --limit 1 
   - 其他错误原样返回，响应 500，错误详情只写日志，不返回给客户端。
 - 处理器依赖的外部对象用接口表示，接口定义在使用方，如 webhook 的 `publisher`（`*mqueue.Topic` 实现了它），测试里换成假的。
 - 多个模块共用的项目级代码（如第三方服务的客户端）放在 `internal/infra/<用途>/`，子包按用途命名，如 `internal/infra/sms`；不要建 common、util、platform 这类看名字不知道放什么的包。drugox 已经提供的直接用，不要再包一层，如发送消息直接用 `a.Queue.MustTopic(...)`。没有共用代码时不建 `internal/infra`。
-- 界面文本（响应里给人看的文字）用 `mlang.T(ctx, "...")` 写英文原文，原文必须是字符串字面量；占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
+- 界面文本（响应里给人看的文字）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，按数量区分单复数时用 `mlang.FormatPlural`。英文原文（含单数和复数形式）和 `mlang.TC` 的语境参数必须是字符串字面量。占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
 - 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会自动带上 request_id，在消费者里会带上消息的位置。
 - 代码注释用中文；导出的标识符都要有以名字开头的注释；错误信息字符串用英文、小写开头、不带句号。
 - 测试表驱动，断言用 testify；处理器用 `httptest` 测，处理函数直接调用，参考 `internal/module/hello/handler_test.go`、`internal/module/webhook/` 的测试和 `cmd/app/main_test.go`。要用真实队列的测试像 `cmd/app/main_test.go` 一样换到临时目录，在那里建库。
