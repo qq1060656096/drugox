@@ -492,39 +492,25 @@ func testStartLatest(t *testing.T, f *fixture) {
 	}
 }
 
-// testGracefulStop 验证停止时等正在处理的消息处理完：处理函数的 ctx 不被取消，处理完的消息已提交，重新运行后不再收到。
+// testGracefulStop 验证有积压时停止消费：只完成并提交手上这一条，同组下次从下一条继续。
 func testGracefulStop(t *testing.T, f *fixture) {
-	orders := f.name("orders")
+	orders, group := f.name("orders"), f.name("c")
 	cfg := f.config(map[string]int{"orders": 1}, map[string]mqueue.ConsumerConfig{"c": {DeadLetterTopic: ptr("")}})
-	started := make(chan struct{})
-	var startOnce sync.Once
-	var ctxErr error
-	var col, after collector
-	slow := col.handler(func(ctx context.Context, msg mqueue.Message) error {
-		startOnce.Do(func() { close(started) })
-		time.Sleep(300 * time.Millisecond)
-		ctxErr = ctx.Err()
+	ctx, stop := context.WithTimeout(t.Context(), f.timeout)
+	defer stop()
+	var col collector
+	handler := col.handler(func(hctx context.Context, _ mqueue.Message) error {
+		stop() // 在处理第一条时同步取消 Run，不靠 Sleep 猜测停机时机
+		assert.NoError(t, hctx.Err(), "the in-flight handler can finish after cancellation")
 		return nil
 	})
-	m1 := f.manager(cfg, mqueue.Consumer{Name: f.name("c"), Topics: []string{orders}, Handler: slow})
-	f.createTopics(m1)
-	topic := m1.MustTopic(orders)
-	publish(t, t.Context(), topic, mqueue.Message{Value: []byte("slow")})
-	stop := f.run(m1)
-	select {
-	case <-started:
-	case <-time.After(f.timeout):
-		t.Fatal("handler not called")
-	}
-	require.NoError(t, stop(), "stop while handling")
-	assert.NoError(t, ctxErr, "handler ctx is not canceled on stop")
-
-	publish(t, t.Context(), topic, mqueue.Message{Value: []byte("next")})
-	m2 := f.manager(cfg, mqueue.Consumer{Name: f.name("c"), Topics: []string{orders}, Handler: after.handler(nil)})
-	f.run(m2)
-	after.waitN(t, 1, f.timeout)
-	time.Sleep(200 * time.Millisecond)
-	assert.Equal(t, []string{"next"}, after.values(), "the message being handled on stop is committed")
+	m := f.manager(cfg, mqueue.Consumer{Name: group, Topics: []string{orders}, Handler: handler})
+	f.createTopics(m)
+	publish(t, t.Context(), m.MustTopic(orders), mqueue.Message{Value: []byte("first")}, mqueue.Message{Value: []byte("next")})
+	require.NoError(t, m.Run(ctx))
+	require.Equal(t, []string{"first"}, col.values(), "stop must not start a buffered message")
+	next := f.readFirst(m, orders, group)
+	assert.Equal(t, "next", string(next.Value), "the same group resumes after the in-flight message")
 }
 
 // testRetryThenDeadLetter 验证原地重试、转到重试 topic 后按延迟再处理、最后转进死信，以及各阶段的消息字段和死信的 header。

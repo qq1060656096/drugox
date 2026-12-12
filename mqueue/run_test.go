@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -110,6 +111,12 @@ func (c *fakeClaim) Commit(context.Context, string) error { return nil }
 // 在 orders 上处理一次，dlq 为 true 时失败的消息进 dlq，否则丢弃。返回 Manager、它的连接和消费者 send_email 的 worker。
 func fakeManager(t *testing.T, h Handler, dlq bool) (*Manager, *fakeConn, *worker) {
 	t.Helper()
+	return fakeManagerWithInterval(t, h, dlq, 0)
+}
+
+// fakeManagerWithInterval 和 fakeManager 相同，但可以指定提交间隔。
+func fakeManagerWithInterval(t *testing.T, h Handler, dlq bool, interval time.Duration) (*Manager, *fakeConn, *worker) {
+	t.Helper()
 	keep := time.Duration(0)
 	dead := ""
 	if dlq {
@@ -124,7 +131,7 @@ func fakeManager(t *testing.T, h Handler, dlq bool) (*Manager, *fakeConn, *worke
 			"dlq":    {Connection: "default", Partitions: 1, Retention: &keep},
 		},
 		Consumers: map[string]ConsumerConfig{
-			DefaultConsumer: {Start: &start, SessionTimeout: &timeout, HandleTimeout: &timeout, Attempts: &one, Backoff: &zero, CommitInterval: &zero},
+			DefaultConsumer: {Start: &start, SessionTimeout: &timeout, HandleTimeout: &timeout, Attempts: &one, Backoff: &zero, CommitInterval: &interval},
 			"send_email":    {DeadLetterTopic: &dead},
 		},
 	}
@@ -246,7 +253,10 @@ func TestClaimStopsWithoutCommitWhenCanceled(t *testing.T) {
 	conn.fails = -1
 	ctx, cancel := context.WithCancel(t.Context())
 	var committed []string
-	c := &commitClaim{fakeClaim: fakeClaim{records: []Record{record()}}, commit: func(p string) { committed = append(committed, p) }}
+	c := &commitClaim{fakeClaim: fakeClaim{records: []Record{record()}}, commit: func(p string) error {
+		committed = append(committed, p)
+		return nil
+	}}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		cancel()
@@ -255,13 +265,79 @@ func TestClaimStopsWithoutCommitWhenCanceled(t *testing.T) {
 	assert.Empty(t, committed, "a message stuck in forwarding is not committed")
 }
 
-// commitClaim 是记下提交位置的 fakeClaim。
+// TestRunRetriesPendingCommit 验证没有新消息时仍会重试失败的提交，且连续失败不会忙等。
+func TestRunRetriesPendingCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		interval time.Duration
+		minDelay time.Duration
+	}{
+		{"immediate", 0, time.Second},
+		{"periodic", 5 * time.Second, 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, conn, _ := fakeManagerWithInterval(t, func(context.Context, Message) error { return nil }, false, tc.interval)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				rec := record()
+				var attempts []time.Time
+				c := &commitClaim{fakeClaim: fakeClaim{records: []Record{rec}}, commit: func(position string) error {
+					assert.Equal(t, rec.Position, position, "retry the pending position")
+					attempts = append(attempts, time.Now())
+					if len(attempts) < 3 {
+						return errors.New("commit unavailable")
+					}
+					assert.NoError(t, ctx.Err(), "retry succeeds before shutdown, not as a final commit")
+					cancel()
+					return nil
+				}}
+				conn.consume = func(ctx context.Context, _ ConsumeOptions, fn ClaimFunc) error { return fn(ctx, c) }
+				require.NoError(t, m.Run(ctx))
+				require.Len(t, attempts, 3, "retry while idle and do not recommit a successful position on stop")
+				for i := 1; i < len(attempts); i++ {
+					assert.GreaterOrEqual(t, attempts[i].Sub(attempts[i-1]), tc.minDelay, "wait between failed commits")
+				}
+			})
+		})
+	}
+}
+
+// TestRunFlushesLatestPositionDuringCommitBackoff 验证重试等待期间继续消费，停机时立即提交最新位置。
+func TestRunFlushesLatestPositionDuringCommitBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		m, conn, _ := fakeManager(t, func(_ context.Context, msg Message) error {
+			if msg.Position == "9" {
+				stop()
+			}
+			return nil
+		}, false)
+		recs := []Record{record(), record(), record()}
+		recs[1].Position, recs[2].Position = "8", "9"
+		var positions []string
+		c := &commitClaim{fakeClaim: fakeClaim{records: recs}, commit: func(p string) error {
+			positions = append(positions, p)
+			if len(positions) == 1 {
+				return errors.New("commit unavailable")
+			}
+			return nil
+		}}
+		conn.consume = func(ctx context.Context, _ ConsumeOptions, fn ClaimFunc) error { return fn(ctx, c) }
+		start := time.Now()
+		require.NoError(t, m.Run(ctx))
+		assert.Equal(t, []string{"7", "9"}, positions, "skip intermediate commits, flush the latest on stop")
+		assert.Zero(t, time.Since(start), "do not wait for the retry timer during shutdown")
+	})
+}
+
+// commitClaim 用回调记录提交位置或模拟提交失败。
 type commitClaim struct {
 	fakeClaim
-	commit func(position string)
+	commit func(position string) error
 }
 
 func (c *commitClaim) Commit(_ context.Context, position string) error {
-	c.commit(position)
-	return nil
+	return c.commit(position)
 }

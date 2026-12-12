@@ -97,7 +97,7 @@ type Claim interface {
 	Topic() string
 	// Partition 返回分区号。
 	Partition() int
-	// Next 按位置顺序返回下一条记录。没有新记录时阻塞，直到有新记录或 ctx 结束（返回 ctx.Err()）。
+	// Next 按位置顺序返回下一条记录。没有新记录时阻塞；ctx 已结束时返回 ctx.Err()，不取出已缓冲的记录。
 	// 调用方不调用 Next 时（如等待重试的延迟），驱动不应无限缓存这个分区的记录。
 	Next(ctx context.Context) (Record, error)
 	// Commit 提交到 position（含）为止，表示这条记录和它之前的记录都处理完了，

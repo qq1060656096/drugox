@@ -235,9 +235,9 @@ queue dead-letter skip order_send_email --partition 2 --limit 1
 
 ## Commits and stopping
 
-Messages within a partition are processed one at a time, and processed positions are committed by `commit_interval`: with 0, each message is committed immediately; otherwise positions are committed when the interval is up, even if no new messages arrive.
+Messages within a partition are processed one at a time, and processed positions are committed by `commit_interval`: with 0, each message is committed immediately; otherwise positions are committed when the interval is up, even if no new messages arrive. If a commit fails, the position stays pending and is retried after `commit_interval` (at least 1 second), even when idle. Processing can continue during that wait; the next commit covers the latest processed position. On stop, the consumer makes one final attempt immediately if a position is pending.
 
-Once `Run`'s ctx is done, no new messages are read. The ctx the handler receives is not canceled with it and carries only the `handle_timeout` deadline, so `Run` returns only after the message being processed is finished and committed. If a message is waiting for an in-place retry interval or a retry topic delay, it is not committed and will be processed again next time.
+Once `Run`'s ctx is done, no new messages are read. The handler's ctx is not canceled with it and carries only the `handle_timeout` deadline. `Run` waits for the in-flight handler and the final commit attempt before returning. If that commit fails, uncommitted messages may be processed again. If a message is waiting for an in-place retry interval or a retry topic delay, it is not committed and will be processed again next time.
 
 If one consumer fails (for example, reading from the backend fails), `Run` stops all consumers and returns the error.
 

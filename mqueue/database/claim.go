@@ -52,13 +52,13 @@ func (cl *claim) Partition() int { return cl.tp.Part }
 // 读库出错时记日志，过一个心跳间隔再试，不把临时的错误（如 SQLite 忙）当成消费失败。
 func (cl *claim) Next(ctx context.Context) (mqueue.Record, error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return mqueue.Record{}, err
+		}
 		if len(cl.buf) > 0 {
 			r := cl.buf[0]
 			cl.buf = cl.buf[1:]
 			return r, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return mqueue.Record{}, err
 		}
 		wait := cl.m.c.watch.wait() // 先取通道再读库，读完之后的写入一定能唤醒
 		recs, err := cl.fetch(ctx)

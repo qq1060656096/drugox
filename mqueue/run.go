@@ -16,6 +16,8 @@ import (
 const (
 	// commitTimeout 是停止处理一个分区时最后一次提交的超时时间。
 	commitTimeout = 10 * time.Second
+	// minCommitRetryInterval 是提交失败后的最短重试间隔，也用于逐条提交的消费者。
+	minCommitRetryInterval = time.Second
 	// maxBackoff 是原地重试、重试写入的最长间隔。
 	maxBackoff = time.Hour
 	// forwardBackoff 是转到重试 topic、死信 topic 失败后第一次重新写入前等待的时间，之后每次翻倍，最多 maxForwardBackoff。
@@ -114,19 +116,20 @@ func (w *worker) claim(ctx context.Context, c Claim) error {
 	}
 	interval := w.e.s.commitInterval
 	var pending string // 处理完但还没提交的位置
-	lastCommit := time.Now()
+	nextCommit := time.Now().Add(interval)
 	commit := func(ctx context.Context) {
 		if pending == "" {
 			return
 		}
 		if err := c.Commit(ctx, pending); err != nil {
+			nextCommit = time.Now().Add(max(interval, minCommitRetryInterval))
 			if ctx.Err() == nil { // ctx 结束导致的失败不用记，返回前的最后一次提交会再提交
 				w.logger.LogAttrs(ctx, slog.LevelWarn, "commit failed", slog.String("position", pending), mlog.Err(err))
 			}
 			return
 		}
 		pending = ""
-		lastCommit = time.Now()
+		nextCommit = time.Now().Add(interval)
 	}
 	defer func() { // 分区被收回或停止消费时 ctx 已经结束，换一个不会被取消的 ctx 做最后一次提交
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
@@ -136,9 +139,9 @@ func (w *worker) claim(ctx context.Context, c Claim) error {
 
 	for {
 		nextCtx, cancel := ctx, context.CancelFunc(func() {})
-		timed := pending != "" && interval > 0 // 有没提交的位置时最多等到该提交的时候
+		timed := pending != "" // 没有新消息时也要按时提交，包括失败后的重试
 		if timed {
-			nextCtx, cancel = context.WithDeadline(ctx, lastCommit.Add(interval))
+			nextCtx, cancel = context.WithDeadline(ctx, nextCommit)
 		}
 		rec, err := c.Next(nextCtx)
 		cancel()
@@ -156,7 +159,7 @@ func (w *worker) claim(ctx context.Context, c Claim) error {
 			return nil // ctx 结束，这条记录没处理完，不提交，下次重新处理
 		}
 		pending = rec.Position
-		if interval == 0 || time.Since(lastCommit) >= interval {
+		if !time.Now().Before(nextCommit) {
 			commit(ctx)
 		}
 	}
