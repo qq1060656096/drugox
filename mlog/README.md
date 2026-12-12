@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`mlog` 包基于标准库 `log/slog` 记录日志，照 Drupal 的 logger channel 设计：按通道（channel）取 logger，一条日志同时写到多个输出（控制台、文件……），每个输出单独设置级别和格式；放进 ctx 的请求字段（`request_id`、`x-tenant-id` 等）自动加到每条日志上。
+`mlog` 包基于标准库 `log/slog` 记录日志：按通道（channel）取 logger，一条日志同时写到多个输出（控制台、文件……），每个输出单独设置级别和格式；放进 ctx 的请求字段（`request_id`、`x-tenant-id` 等）自动加到每条日志上。
 
 ```go
 import "github.com/qq1060656096/drugox/mlog"
@@ -152,7 +152,7 @@ mlog: invalid format: outputs[1].format "xml"
 | `error` | `slog.LevelError` | `ERROR` |
 
 - 配置里不区分大小写，可以带偏移，如 `info+2`、`error-1`；日志里同 slog 的写法，如 `INFO+2`、`ERROR+4`。
-- 不提供 Drupal（RFC 5424）的 `notice`、`critical`、`alert`、`emergency`，配置里写了会报 `ErrInvalidLevel`。
+- 不提供 RFC 5424 的 `notice`、`critical`、`alert`、`emergency`，配置里写了会报 `ErrInvalidLevel`。
 - 全局 `level` 只是没写 `level` 的输出的默认值，输出的级别可以比它低：全局 `info`、某个输出写 `debug` 时，debug 日志会写到这个输出。
 
 ## 通道
@@ -163,7 +163,7 @@ orderLog.Info("order created", "id", 42) // ... channel=order id=42
 ```
 
 - `Channel` 返回 `*slog.Logger`，同名通道每次返回同一个实例。
-- 和 Drupal 一样，通道不单独配置输出：每个输出都会收到所有通道的日志，用 `channel` 字段区分。
+- 通道不单独配置输出：每个输出都会收到所有通道的日志，用 `channel` 字段区分。
 - `l.Slog()` 返回不带 `channel` 字段的根 logger；`l.Handler()` 返回根 handler，可以交给接受 `slog.Handler` 的第三方库。
 
 ## 请求字段
@@ -187,7 +187,7 @@ orderLog.Info("order paid", "id", 42) // 没传 ctx：字段丢失，不会报�
 - 请求结束后还要继续跑的 goroutine 用 `context.WithoutCancel(ctx)`，保留字段又不随请求取消，不要换成 `context.Background()`。
 - `AttrsFromContext(ctx)` 返回 ctx 里的字段（副本）。
 
-和 Drupal 每条日志自带 uid、ip、request_uri、referer 对应，在 HTTP 中间件里把请求字段放进 ctx；鉴权识别出用户后同样加上 `user_id`：
+在 HTTP 中间件里把请求字段（请求 ID、客户端 IP、路径等）放进 ctx；鉴权识别出用户后同样加上 `user_id`：
 
 ```go
 func RequestAttrs(next http.Handler) http.Handler {
@@ -212,7 +212,7 @@ mtenant.Middleware(resolvers, mtenant.OnResolved(func(ctx context.Context, id st
 
 ## 记录错误和 panic
 
-`Err` 和 `Recovered` 返回记录错误、panic 用的字段，对应 Drupal 的 `Error::logException()`。
+`Err` 和 `Recovered` 返回记录错误、panic 用的字段。
 
 ```go
 orderLog.ErrorContext(ctx, "load order failed", mlog.Err(err))
@@ -333,28 +333,14 @@ func init() {
 | `info` | 6 | `LOG_INFO` |
 | `debug` | 7 | `LOG_DEBUG` |
 
-介于两个级别之间的值按较低的那个算，如 `info+2` 是 6。完整的 syslog 驱动见 [example_syslog_test.go](example_syslog_test.go) 里的 `Example_syslogDriver`：每条日志按自己的级别写进 syslog，同 Drupal 的 syslog 模块。
+介于两个级别之间的值按较低的那个算，如 `info+2` 是 6。完整的 syslog 驱动见 [example_syslog_test.go](example_syslog_test.go) 里的 `Example_syslogDriver`：每条日志按自己的级别写进 syslog。
 
-## 和 Drupal 的对应关系
-
-| Drupal | mlog |
-| --- | --- |
-| `\Drupal::logger('mymodule')` | `Logger.Channel("mymodule")` |
-| `LoggerChannelFactory::addLogger()` 的 `$priority` | 输出的 `priority` |
-| dblog、syslog 等 logger 服务 | 驱动（内置 console、file，用 `Register` 扩展） |
-| `Error::logException()` | `Err(err)`、`Recovered(v)` |
-| `LoggerChannel::MAX_CALL_DEPTH` | 同样最多嵌套 5 层，超过返回 `ErrCallDepth` |
-| 日志自带的 uid、ip、request_uri、referer | HTTP 中间件用 `WithAttrs` 放进 ctx 的请求字段，见[请求字段](#请求字段) |
-| 消息里的占位符（`@name`、`%name`） | 结构化字段：`logger.Info("order created", "id", 42)` |
-
-和 Drupal 一样，每个输出都会收到所有通道的日志；输出按 `priority` 从大到小执行，相同时按配置顺序。
-
-下面这些不做：
+## 不做的事
 
 | 不做 | 原因和替代办法 |
 | --- | --- |
-| `RfcLogLevel` 的 notice、critical、alert、emergency | 只用 slog 的 4 个级别，见[级别](#级别)；写 syslog 时用 `Severity` 换算 |
-| dblog（日志写进数据库） | 没有内置；需要时用 `Register` 写驱动，见[编写驱动](#编写驱动) |
+| RFC 5424 的 notice、critical、alert、emergency | 只用 slog 的 4 个级别，见[级别](#级别)；写 syslog 时用 `Severity` 换算 |
+| 日志写进数据库 | 没有内置；需要时用 `Register` 写驱动，见[编写驱动](#编写驱动) |
 
 ## 错误处理
 

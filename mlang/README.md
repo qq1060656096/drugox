@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`mlang` 包照 Drupal 的 `t()` 翻译界面文本：代码里直接写英文原文，原文就是消息 ID，没有翻译时原样输出；支持带语境的翻译和复数；按配置的顺序协商请求的语言；翻译文件可以来自多个地方，后加载的覆盖先加载的。底层是 [go-i18n](https://github.com/nicksnyder/go-i18n)。
+`mlang` 包翻译界面文本：代码里直接写英文原文，原文就是消息 ID，没有翻译时原样输出；支持带语境的翻译和复数；按配置的顺序协商请求的语言；翻译文件可以来自多个地方，后加载的覆盖先加载的。底层是 [go-i18n](https://github.com/nicksnyder/go-i18n)。
 
 ```go
 import "github.com/qq1060656096/drugox/mlang"
@@ -10,11 +10,11 @@ import "github.com/qq1060656096/drugox/mlang"
 
 业务代码只用三个函数，都从 ctx 取翻译器和当前语言：
 
-| 函数 | 用途 | Drupal |
-| --- | --- | --- |
-| `T(ctx, text, data...)` | 翻译一段文本 | `t()` |
-| `TC(ctx, msgctx, text, data...)` | 带语境翻译，区分同一原文的不同意思 | `t()` 的 `context` 选项 |
-| `FormatPlural(ctx, n, one, other, data...)` | 按数量选单数或复数 | `formatPlural()` |
+| 函数 | 用途 |
+| --- | --- |
+| `T(ctx, text, data...)` | 翻译一段文本 |
+| `TC(ctx, msgctx, text, data...)` | 带语境翻译，区分同一原文的不同意思 |
+| `FormatPlural(ctx, n, one, other, data...)` | 按数量选单数或复数 |
 
 子包 `mlang/extract` 扫描源码，把要翻译的文本合并进翻译文件，见[提取翻译文本](#提取翻译文本)。
 
@@ -177,7 +177,7 @@ mlang.T(ctx, "Hello, {{.Name}}!", map[string]any{"Name": user.Name})
 
 占位符用 Go 模板语法（`text/template`），数据用 `map[string]any` 传入，传多个时只用第一个。
 
-- 输出不做 HTML 转义（Drupal 的 `@name` 会转义）：`T(ctx, "Hi {{.Name}}", map[string]any{"Name": "<script>"})` 得到 `Hi <script>`。写进 HTML 时交给 `html/template` 转义。
+- 输出不做 HTML 转义：`T(ctx, "Hi {{.Name}}", map[string]any{"Name": "<script>"})` 得到 `Hi <script>`。写进 HTML 时交给 `html/template` 转义。
 - 翻译出错不返回错误：翻译的模板渲染失败（如写错了语法）时改用原文渲染，原文也渲染失败时原样返回原文。
 
 ### 带语境
@@ -333,7 +333,7 @@ subject := mlang.T(ctx, "Your order has shipped")
 import "github.com/qq1060656096/drugox/mlang/extract"
 ```
 
-`mlang/extract` 从 Go 源码里提取 `T`、`TC`、`FormatPlural` 调用的原文，合并写进各模块的翻译文件：已有的翻译保留，新文本写空值占位，翻译人员填上即可。对应 Drupal 的 potx 模块。
+`mlang/extract` 从 Go 源码里提取 `T`、`TC`、`FormatPlural` 调用的原文，合并写进各模块的翻译文件：已有的翻译保留，新文本写空值占位，翻译人员填上即可。
 
 本包只是库，命令行由项目自己写，比如 `cmd/extract/main.go`：
 
@@ -466,27 +466,14 @@ other = ""
 
 翻译文件格式不对时返回错误，如 `extract: parse zh-CN.toml: message "Save" is not a table`。
 
-## 和 Drupal 的对应关系
-
-| Drupal | mlang |
-| --- | --- |
-| `t('Hello @name', ['@name' => $n])` | `T(ctx, "Hello, {{.Name}}!", map[string]any{"Name": n})` |
-| `t('Open', [], ['context' => 'verb'])` | `TC(ctx, "verb", "Open")` |
-| `formatPlural($n, '1 item', '@count items')` | `FormatPlural(ctx, n, "{{.Count}} item", "{{.Count}} items")` |
-| `t()` 的 `langcode` 选项 | `WithLanguage(ctx, "zh-CN")` |
-| `TranslationManager::addTranslator()` | 多次调用 `Translator.Load`，后加载的覆盖先加载的 |
-| 语言协商插件（URL、session、browser……） | 配置 `negotiation`：`query`、`cookie`、`header`、`accept_language` |
-| potx 模块提取字符串，生成 .pot / .po | `extract.Scan` 提取，`extract.WriteFile` 写 `<语言>.toml` |
-| locale 模块导入、合并已有翻译 | `extract.WriteFile` 保留已有翻译，只追加新文本 |
-
-下面这些不做：
+## 不做的事
 
 | 不做 | 原因和替代办法 |
 | --- | --- |
-| 内容（数据）多语言（content_translation） | 本包只翻译界面文本；数据的多语言由业务表自己设计 |
+| 内容（数据）多语言 | 本包只翻译界面文本；数据的多语言由业务表自己设计 |
 | 翻译存数据库、后台界面里改翻译 | 翻译放在代码仓库的 TOML 文件里，跟代码一起评审、发布 |
 | .po / .pot 文件 | 用 TOML，go-i18n 原生支持 |
-| 占位符自动转义（`@name`） | 用 `text/template`，不转义；写进 HTML 时交给 `html/template` |
+| 占位符自动转义 | 用 `text/template`，不转义；写进 HTML 时交给 `html/template` |
 
 ## 出错时
 

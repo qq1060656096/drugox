@@ -120,8 +120,6 @@ Variables in `.env` are only used to expand `${VAR}` and are **not written into 
 
 So any value that should change per environment (including sensitive values such as passwords) must be written as `${VAR}` or `${VAR:-default value}` in `config.yaml`; a value not written as `${VAR}` is the same in every environment and can only be changed by editing `config.yaml`.
 
-> Relationship to Drupal: the committed `config.yaml` corresponds to `settings.php`; the uncommitted `.env` plays the role of `settings.local.php`, but with a smaller scope: `settings.local.php` can override any setting, while `.env` can only supply values for those written as `${VAR}` in `config.yaml`.
-
 ### .env format
 
 ```dotenv

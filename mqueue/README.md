@@ -2,19 +2,19 @@
 
 简体中文 | [English](README.en.md)
 
-`mqueue` 包是按 Kafka 语义设计的消息队列，对应 Drupal 的 Queue API：业务代码往 topic 发送消息，消费者在后台一条条处理。同一套代码可以跑在不同的后端上，后端由驱动实现，每个后端只用它自己的原生机制，能力以 Kafka 为上限。
+`mqueue` 包是按 Kafka 语义设计的消息队列：业务代码往 topic 发送消息，消费者在后台一条条处理。同一套代码可以跑在不同的后端上，后端由驱动实现，每个后端只用它自己的原生机制，能力以 Kafka 为上限。
 
 ```go
 import "github.com/qq1060656096/drugox/mqueue"
 ```
 
-| 名称 | 用途 | Drupal |
-| --- | --- | --- |
-| `Manager` | 按配置创建连接，取 topic，运行消费者 | `QueueFactory` |
-| `Topic` | 发送消息 | `QueueInterface::createItem()` |
-| `Consumer` | 一个消费者：名字、订阅的 topic、处理函数 | `@QueueWorker` 插件 |
-| `Handler` | 处理一条消息 | `QueueWorkerInterface::processItem()` |
-| `Permanent(err)` | 标记重试也不会成功的错误，直接进死信 | 无 |
+| 名称 | 用途 |
+| --- | --- |
+| `Manager` | 按配置创建连接，取 topic，运行消费者 |
+| `Topic` | 发送消息 |
+| `Consumer` | 一个消费者：名字、订阅的 topic、处理函数 |
+| `Handler` | 处理一条消息 |
+| `Permanent(err)` | 标记重试也不会成功的错误，直接进死信 |
 
 ## 进度
 
@@ -435,25 +435,6 @@ PLAIN 把密码原样发给 broker，要和 `tls` 一起用。
 - 重新分配：poll 到的消息交给各分区后才允许 rebalance；分区被收回时先停止处理、等正在处理的消息处理完并提交，才把分区交出去，所以 `handle_timeout` 要小于 rebalance 超时（60 秒）。
 - 读取：一个分区读出来还没处理的消息攒到 100 条时暂停拉取这个分区，降到 50 条时恢复，在等重试延迟的分区不会把消息都读进内存。
 - 死信：查看死信不加入消费组，用一个只读那个分区的临时客户端；跳过、重新处理时用管理接口移动游标，消费组里有成员在运行时 broker 会拒绝。
-
-## 和 Drupal 的对应关系
-
-| Drupal | mqueue |
-| --- | --- |
-| `\Drupal::queue('name')` | `Manager.Topic("name")` |
-| `QueueInterface::createItem($data)`，返回 item ID | `Topic.Publish`、`Topic.PublishJSON`，返回分区和位置（`PublishResult`） |
-| `@QueueWorker` 插件 | `Consumer` |
-| `QueueWorkerInterface::processItem($data)` | `Handler` |
-| `claimItem`、`deleteItem`、`releaseItem` | 自动完成：处理成功后提交位置 |
-| `RequeueException` | 处理函数返回错误，原地重试 |
-| `DelayedRequeueException` | 重试 topic（`retry` 里的 `delay`） |
-| `SuspendQueueException` | 不做，下游不可用时返回错误，靠重试和死信 |
-| cron 里处理队列（`@QueueWorker` 的 `cron`） | 常驻进程运行 `Run`（`queue consumer run` 命令） |
-| `drush queue:run` | `queue consumer run` |
-| `drush queue:list` | `queue topic list`、`queue consumer lag` |
-| `DatabaseQueue`（`queue` 表） | `database` 驱动 |
-
-Drupal 的一个队列只有一个 worker，消息处理完就删除；这里一个 topic 可以有多个消费者，各收一份，消息按 `retention` 保留。
 
 ## 不做的事
 

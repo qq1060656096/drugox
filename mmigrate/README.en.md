@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-The `mmigrate` package runs plain SQL migrations per group. It corresponds to Drupal's `hook_update_N` (not Drupal's Migrate module): a project keeps its migrations in one migrations directory with one numbered sequence per group, and they run forward only, by number, with no rollback.
+The `mmigrate` package runs plain SQL migrations per group: a project keeps its migrations in one migrations directory with one numbered sequence per group, and they run forward only, by number, with no rollback.
 
 ```go
 import "github.com/qq1060656096/drugox/mmigrate"
@@ -24,7 +24,7 @@ In a drugox application you do not call this package directly: the project provi
 
 - **One numbered sequence per group**: migration files live in the project's `migrations/<group>/`; the migrations of all modules line up in one sequence in the order they were written, so changes across modules run in order. File names carry the module name as a label.
 - **Plain SQL, one file per database**: write a `.<driver>.sql` for each database you support, and a generic `._.sql` when the SQL is the same on every database.
-- **Forward only**: there is no rollback; to undo a change, add a new migration, as in Drupal.
+- **Forward only**: there is no rollback; to undo a change, add a new migration.
 - **Check first, then run**: every operation checks all selected migrations first (file names, numbers, driver names, directives); if anything is wrong, no database is touched.
 - **One codebase for single-database and multi-tenant setups**: migrations run on every target of a group; groups missing from the configuration are skipped with a warning.
 - **Stops on the first error, with full details**: the error names the database, target, number, file and statement; after you fix it and run again, it continues from the migration that failed.
@@ -193,7 +193,7 @@ The order of dates is not checked. **When two branches each add a migration with
 
 ## Forward only
 
-As in Drupal, there is no rollback: do not change, delete or renumber migrations that have already run (especially in production); to undo a change, add a new migration. Deleting an old file leaves a gap in the numbers and the operation fails; changing the content or name of an applied migration goes unnoticed, and it does not run again.
+There is no rollback: do not change, delete or renumber migrations that have already run (especially in production); to undo a change, add a new migration. Deleting an old file leaves a gap in the numbers and the operation fails; changing the content or name of an applied migration goes unnoticed, and it does not run again.
 
 ## History table
 
@@ -267,21 +267,6 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 ## Groups missing from the configuration
 
 If the migrations directory has a `business/` directory but the configuration has no `business` group, the directory is skipped with a warning (`mmigrate skipped: group not configured`). This is not an error, and the migrations do not run in another group (such as `default`) instead.
-
-## Mapping to Drupal
-
-| Drupal | mmigrate |
-| --- | --- |
-| `hook_update_N()` (in each module's `.install`) | The project's `migrations/<group>/<number>_<date>_<name>.<module>.<driver>.sql`; the module in the file name is only a label |
-| Numbering of `N` (each module counts on its own) | Migration numbers (one sequence per group, shared by all modules, starting at 000001) |
-| `hook_update_dependencies()` (order across modules) | Not needed: a group has a single sequence and runs in number order |
-| `system.schema` in `key_value` (the N each module has reached) | The history table `mmigrate_history` in each database, recording the number the database has reached |
-| `update.php`, `drush updb` | `Migrator.Up` |
-| `drush updatedb-status` | `Migrator.Status` |
-| After a failed update, fix it and run again; it continues from the failed one | Same |
-| No rollback; undoing a change means writing a new update | Same: no rollback; add a new migration to undo a change |
-
-Drupal's Migrate module (ETL described in YAML that imports data from other systems) is not what this package corresponds to.
 
 ## Errors
 

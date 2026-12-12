@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`mcache` 包照 Drupal 的 cache bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，key 自动加前缀，bin 可以设为按租户隔离。
+`mcache` 包按 bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，key 自动加前缀，bin 可以设为按租户隔离。
 
 ```go
 import "github.com/qq1060656096/drugox/mcache"
@@ -403,30 +403,15 @@ func init() {
 - `Factory` 返回的错误不需要带包名和 bin 名，`New` 会统一加上，如 `mcache: open bin default: addr is required`。
 - 名字重复或 `Factory` 为 nil 时 `Register` 会 panic，同 `database/sql.Register`。`Drivers()` 返回已注册的驱动名。
 
-## 和 Drupal 的对应关系
-
-| Drupal | drugox |
-| --- | --- |
-| cache bin（`cache.default`、`cache.render`） | `cache.bins.<名字>`，`Manager.Bin(name)` |
-| `CacheBackendInterface` | `Cache` |
-| `get()` | `Cache.Get`，没有时返回 `ErrMiss` |
-| `getMultiple()` | `Cache.GetMulti`，没命中的 key 不在结果里 |
-| `set()` | `Cache.Set`，ttl 为 0 时用 bin 的默认值 |
-| `setMultiple()` | `Cache.SetMulti`（每项单独过期时间）、`Cache.SetMultiTTL`（整批一个） |
-| `delete()`、`deleteMultiple()` | `Cache.Delete(ctx, keys...)` |
-| `deleteAll()` | `Cache.DeleteAll` |
-| `NullBackend` | null 驱动 |
-| `settings.php` 里给 bin 指定后端 | 配置里给 bin 写 `driver` |
-
-下面这些不做：
+## 不做的事
 
 | 不做 | 原因和替代办法 |
 | --- | --- |
-| cache tags | 要额外保存每个 tag 的失效计数，每次读都要多查一次，主要服务于 Drupal 的实体和渲染缓存。要成批失效时，把这批 key 放进单独的 bin 用 `DeleteAll`，或者设较短的 ttl |
-| `invalidate()` 和 `get()` 的 `$allow_invalid` | 要给每个值加一层元数据，存储格式会变；它主要用来防击穿，`Remember` 已经合并了并发请求 |
-| 多级缓存（`ChainedFastBackend`、`BackendChain`） | memory bin 在多实例之间不一致，见 [memory](#memory) |
-| `garbageCollection()`、`removeBin()` | Redis 有原生过期；memory 驱动读到过期就删，还有 LRU 淘汰 |
-| cache contexts、`VariationCache` | 服务于渲染缓存；按租户隔离用 `scope: tenant` |
+| 按标签（tag）批量失效 | 要额外保存每个 tag 的失效计数，每次读都要多查一次。要成批失效时，把这批 key 放进单独的 bin 用 `DeleteAll`，或者设较短的 ttl |
+| 标记失效后仍可读到旧值 | 要给每个值加一层元数据，存储格式会变；它主要用来防击穿，`Remember` 已经合并了并发请求 |
+| 多级缓存（进程内缓存在前、共享缓存在后） | memory bin 在多实例之间不一致，见 [memory](#memory) |
+| 定期清理过期项、删除整个 bin 的存储 | Redis 有原生过期；memory 驱动读到过期就删，还有 LRU 淘汰 |
+| 按请求上下文（语言、用户等）自动区分缓存 | key 由调用方拼；按租户隔离用 `scope: tenant` |
 
 ## 错误处理
 

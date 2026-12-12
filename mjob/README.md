@@ -2,23 +2,23 @@
 
 简体中文 | [English](README.en.md)
 
-`mjob` 包定义跑完就结束的任务（job），对应 Drupal 的 `hook_cron`：清理过期文件、每天汇总一次数据、把数据库里待处理的记录放进队列，这类工作写成任务，由系统定时任务（crontab、K8s CronJob）或手工执行。本包只负责执行一次任务并记录日志，不做调度。
+`mjob` 包定义跑完就结束的任务（job）：清理过期文件、每天汇总一次数据、把数据库里待处理的记录放进队列，这类工作写成任务，由系统定时任务（crontab、K8s CronJob）或手工执行。本包只负责执行一次任务并记录日志，不做调度。
 
 ```go
 import "github.com/qq1060656096/drugox/mjob"
 ```
 
-| 名称 | 用途 | Drupal |
-| --- | --- | --- |
-| `Job` | 一个任务：名字、说明、`Run` | 模块的 `hook_cron()` |
-| `Run(ctx, logger, job)` | 执行一次任务，记开始、结束日志 | `Cron::run()` 调用一个模块的 `hook_cron` |
+| 名称 | 用途 |
+| --- | --- |
+| `Job` | 一个任务：名字、说明、`Run` |
+| `Run(ctx, logger, job)` | 执行一次任务，记开始、结束日志 |
 
 用 `app` 包启动的项目不直接调用 `Run`：模块在 `Module.Jobs` 里返回任务，应用命令行的 `job list` 列出任务，`job run <模块名>:<任务名>` 执行，见 [app](../app/README.md#job-list-和-job-run)。
 
 ## 特点
 
 - **调度交给系统**：执行时间写在 crontab 或 K8s CronJob 里，应用不用常驻一个调度器，也不用多个实例抢着执行。
-- **每个任务单独执行**：一个任务一条定时规则，失败只影响它自己；不像 Drupal 每次 cron 把所有模块的 `hook_cron` 跑一遍。
+- **每个任务单独执行**：一个任务一条定时规则，失败只影响它自己，不会一次把所有模块的任务都跑一遍。
 - **日志统一**：开始、结束、失败各一条日志，带耗时；任务里按 ctx 记的日志都带 `job=<任务名>`。
 - **失败看得见**：任务返回错误或 panic 时，`Run` 返回错误，`job run` 以非零退出码退出，定时任务那边可以报警。
 
@@ -93,19 +93,6 @@ err := mjob.Run(ctx, logger, job) // logger 为 nil 时用 slog.Default()
 | 参数 | 任务不接收参数，要参数的写成模块的命令（`Module.Commands`） |
 
 一次要处理很多条数据时，可以让任务只负责把数据放进队列，由队列的消费者一条条处理。
-
-## 和 Drupal 的对应关系
-
-| Drupal | mjob |
-| --- | --- |
-| `hook_cron()` | `Job.Run` |
-| 实现 `hook_cron` 的模块 | `app.Module` 的 `Jobs` |
-| crontab 调用 `/cron/<key>`、`drush cron` | 系统定时任务调用 `job run <模块名>:<任务名>` |
-| `Cron::run()` 的 `cron` 锁 | 不做，由 `Run` 自己加锁 |
-| `system.cron_last` | 不做，看 `job finished` 日志 |
-| automated_cron（请求结束后顺带执行） | 不做 |
-
-Drupal 每次 cron 调用所有模块的 `hook_cron`，任务要自己判断这次该不该执行（比如对比上次执行的时间）；这里每个任务单独执行，执行时间写在系统定时任务里。
 
 ## 错误处理
 

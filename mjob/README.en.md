@@ -2,23 +2,23 @@
 
 [简体中文](README.md) | English
 
-The `mjob` package defines run-to-completion tasks (jobs), the counterpart of Drupal's `hook_cron`: cleaning up expired files, summarizing data once a day, putting pending database records into a queue. Such work is written as a job and run by the system scheduler (crontab, a Kubernetes CronJob) or by hand. This package only runs a job once and logs it; it does no scheduling.
+The `mjob` package defines run-to-completion tasks (jobs): cleaning up expired files, summarizing data once a day, putting pending database records into a queue. Such work is written as a job and run by the system scheduler (crontab, a Kubernetes CronJob) or by hand. This package only runs a job once and logs it; it does no scheduling.
 
 ```go
 import "github.com/qq1060656096/drugox/mjob"
 ```
 
-| Name | Purpose | Drupal |
-| --- | --- | --- |
-| `Job` | A job: name, description, `Run` | A module's `hook_cron()` |
-| `Run(ctx, logger, job)` | Runs a job once and logs its start and end | `Cron::run()` invoking one module's `hook_cron` |
+| Name | Purpose |
+| --- | --- |
+| `Job` | A job: name, description, `Run` |
+| `Run(ctx, logger, job)` | Runs a job once and logs its start and end |
 
 Projects started with the `app` package do not call `Run` directly: modules return their jobs from `Module.Jobs`, `job list` on the application's command line lists them, and `job run <module>:<job>` runs one. See [app](../app/README.en.md#job-list-and-job-run).
 
 ## Features
 
 - **Scheduling is left to the system**: the run time lives in crontab or a Kubernetes CronJob, so the application needs no resident scheduler and instances do not compete to run a job.
-- **Each job runs on its own**: one job, one schedule, and a failure only affects that job; unlike Drupal, where each cron run calls every module's `hook_cron`.
+- **Each job runs on its own**: one job, one schedule, and a failure only affects that job; a run never calls every module's jobs at once.
 - **Uniform logs**: one log record each for start, end and failure, with the duration; every record the job logs through its ctx carries `job=<job name>`.
 - **Failures are visible**: when the job returns an error or panics, `Run` returns an error and `job run` exits with a non-zero code, so the scheduler can alert.
 
@@ -93,19 +93,6 @@ The ctx the job receives carries `job=<job name>` through `mlog.WithAttrs`, so r
 | Arguments | Jobs take no arguments; work that needs them is a module command (`Module.Commands`) |
 
 When a run has a lot of data to process, the job can just put the data into a queue and let the queue's consumers process it item by item.
-
-## Mapping to Drupal
-
-| Drupal | mjob |
-| --- | --- |
-| `hook_cron()` | `Job.Run` |
-| A module implementing `hook_cron` | `Jobs` of `app.Module` |
-| crontab calling `/cron/<key>`, `drush cron` | The system scheduler calling `job run <module>:<job>` |
-| The `cron` lock of `Cron::run()` | Not done; `Run` locks itself |
-| `system.cron_last` | Not done; see the `job finished` log |
-| automated_cron (runs after a request ends) | Not done |
-
-Each Drupal cron run calls every module's `hook_cron`, and a task has to decide by itself whether it is due (for example by comparing the last run time); here each job runs on its own, and its run time lives in the system scheduler.
 
 ## Errors
 

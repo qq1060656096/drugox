@@ -8,12 +8,12 @@ The `mredis` package manages multiple [go-redis](https://github.com/redis/go-red
 import "github.com/qq1060656096/drugox/mredis"
 ```
 
-| Name | Purpose | Drupal (redis module) |
-| --- | --- | --- |
-| `New(cfg)` | Validates the config and creates a client for each name | `ClientFactory` |
-| `Client(name)`, `MustClient(name)` | Get a client by name | `ClientFactory::getClient()` |
-| `Ping(ctx)` | Checks at startup that all clients can connect | — |
-| `Close()` | Closes all clients | — |
+| Name | Purpose |
+| --- | --- |
+| `New(cfg)` | Validates the config and creates a client for each name |
+| `Client(name)`, `MustClient(name)` | Get a client by name |
+| `Ping(ctx)` | Checks at startup that all clients can connect |
+| `Close()` | Closes all clients |
 
 This package only manages clients and provides no locks, queues, rate limiting or the like; once you have a client, use go-redis's API directly.
 
@@ -269,25 +269,11 @@ go-redis supports the following, but the configuration has no matching option ye
 | Retry counts, `pool_timeout`, read/write splitting (`ReadOnly`, `RouteByLatency`) and other options | go-redis defaults are used |
 | Turning off timeouts (`-1`) | Negative values are errors |
 
-## Relationship to Drupal
-
-Drupal's redis module has a single connection, while mredis manages multiple clients by name:
-
-| Drupal (redis module) | mredis |
-| --- | --- |
-| `$settings['redis.connection']` | `redis.<client name>` |
-| `$settings['redis.connection']['host']`, `['port']` | `addrs: ["host:port"]` |
-| `$settings['redis.connection']['password']` | `password` |
-| `$settings['redis.connection']['base']` | `db` |
-| `$settings['redis.connection']['interface']` (PhpRedis, Predis) | No choice needed; go-redis is always used |
-| `ClientFactory::getClient()` | `Manager.Client(name)` |
-| The redis module's cache backend (`cache.backend.redis`) | The mcache package's redis driver, choosing the client with `connection` |
-
-What is not done:
+## Not provided
 
 | Not done | Reason and alternative |
 | --- | --- |
-| The redis module's lock, queue and flood backends | This package only manages clients; when needed, take a client and implement them yourself with go-redis |
+| Locks, queues and rate limiting on Redis | This package only manages clients; when needed, take a client and implement them yourself with go-redis |
 | Wrapping Redis commands | Use go-redis's API directly, with no extra layer |
 
 ## Error handling

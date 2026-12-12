@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-The `mlang` package translates UI text the way Drupal's `t()` does: write the English source text directly in code, and the source text is the message ID, so untranslated text is output as is. It supports translation with message context and plurals, negotiates the requested language in a configured order, and loads translation files from multiple places, where later loads override earlier ones. It is built on [go-i18n](https://github.com/nicksnyder/go-i18n).
+The `mlang` package translates UI text: write the English source text directly in code, and the source text is the message ID, so untranslated text is output as is. It supports translation with message context and plurals, negotiates the requested language in a configured order, and loads translation files from multiple places, where later loads override earlier ones. It is built on [go-i18n](https://github.com/nicksnyder/go-i18n).
 
 ```go
 import "github.com/qq1060656096/drugox/mlang"
@@ -10,11 +10,11 @@ import "github.com/qq1060656096/drugox/mlang"
 
 Business code uses only three functions, all of which take the translator and current language from ctx:
 
-| Function | Purpose | Drupal |
-| --- | --- | --- |
-| `T(ctx, text, data...)` | Translate a piece of text | `t()` |
-| `TC(ctx, msgctx, text, data...)` | Translate with message context, to tell apart different meanings of the same source text | the `context` option of `t()` |
-| `FormatPlural(ctx, n, one, other, data...)` | Pick singular or plural by count | `formatPlural()` |
+| Function | Purpose |
+| --- | --- |
+| `T(ctx, text, data...)` | Translate a piece of text |
+| `TC(ctx, msgctx, text, data...)` | Translate with message context, to tell apart different meanings of the same source text |
+| `FormatPlural(ctx, n, one, other, data...)` | Pick singular or plural by count |
 
 The `mlang/extract` subpackage scans source code and merges the text to translate into translation files; see [Extract translation text](#extract-translation-text).
 
@@ -177,7 +177,7 @@ mlang.T(ctx, "Hello, {{.Name}}!", map[string]any{"Name": user.Name})
 
 Placeholders use Go template syntax (`text/template`). Pass data as a `map[string]any`; if you pass several, only the first is used.
 
-- Output is not HTML-escaped (Drupal's `@name` escapes): `T(ctx, "Hi {{.Name}}", map[string]any{"Name": "<script>"})` gives `Hi <script>`. When writing into HTML, leave the escaping to `html/template`.
+- Output is not HTML-escaped: `T(ctx, "Hi {{.Name}}", map[string]any{"Name": "<script>"})` gives `Hi <script>`. When writing into HTML, leave the escaping to `html/template`.
 - Translation does not return errors: if rendering the translated template fails (for example a syntax mistake), the source text is rendered instead; if that fails too, the source text is returned as is.
 
 ### With message context
@@ -333,7 +333,7 @@ If you only want to know the request's language and don't need the middleware, u
 import "github.com/qq1060656096/drugox/mlang/extract"
 ```
 
-`mlang/extract` extracts the source text of `T`, `TC` and `FormatPlural` calls from Go source code and merges it into each module's translation file: existing translations are kept, and new text gets an empty placeholder for translators to fill in. It corresponds to Drupal's potx module.
+`mlang/extract` extracts the source text of `T`, `TC` and `FormatPlural` calls from Go source code and merges it into each module's translation file: existing translations are kept, and new text gets an empty placeholder for translators to fill in.
 
 This package is only a library; the project writes its own command line, for example `cmd/extract/main.go`:
 
@@ -466,27 +466,14 @@ other = ""
 
 A malformed translation file returns an error, such as `extract: parse zh-CN.toml: message "Save" is not a table`.
 
-## Relationship to Drupal
-
-| Drupal | mlang |
-| --- | --- |
-| `t('Hello @name', ['@name' => $n])` | `T(ctx, "Hello, {{.Name}}!", map[string]any{"Name": n})` |
-| `t('Open', [], ['context' => 'verb'])` | `TC(ctx, "verb", "Open")` |
-| `formatPlural($n, '1 item', '@count items')` | `FormatPlural(ctx, n, "{{.Count}} item", "{{.Count}} items")` |
-| the `langcode` option of `t()` | `WithLanguage(ctx, "zh-CN")` |
-| `TranslationManager::addTranslator()` | Call `Translator.Load` multiple times; later loads override earlier ones |
-| Language negotiation plugins (URL, session, browser, ...) | The `negotiation` setting: `query`, `cookie`, `header`, `accept_language` |
-| The potx module extracts strings and generates .pot / .po | `extract.Scan` extracts, `extract.WriteFile` writes `<language>.toml` |
-| The locale module imports and merges existing translations | `extract.WriteFile` keeps existing translations and only appends new text |
-
-What is not done:
+## Not provided
 
 | Not done | Reason and alternative |
 | --- | --- |
-| Content (data) localization (content_translation) | This package only translates UI text; localization of data is designed by the business tables themselves |
+| Content (data) localization | This package only translates UI text; localization of data is designed by the business tables themselves |
 | Storing translations in a database, editing translations in an admin UI | Translations live in TOML files in the code repository, reviewed and released together with the code |
 | .po / .pot files | Use TOML, which go-i18n supports natively |
-| Automatic placeholder escaping (`@name`) | Uses `text/template`, which does not escape; when writing into HTML, leave it to `html/template` |
+| Automatic placeholder escaping | Uses `text/template`, which does not escape; when writing into HTML, leave it to `html/template` |
 
 ## When things go wrong
 

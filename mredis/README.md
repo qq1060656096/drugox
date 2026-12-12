@@ -8,12 +8,12 @@
 import "github.com/qq1060656096/drugox/mredis"
 ```
 
-| 名称 | 用途 | Drupal（redis 模块） |
-| --- | --- | --- |
-| `New(cfg)` | 校验配置，为每个名字创建客户端 | `ClientFactory` |
-| `Client(name)`、`MustClient(name)` | 按名字取客户端 | `ClientFactory::getClient()` |
-| `Ping(ctx)` | 启动时检查所有客户端连得上 | — |
-| `Close()` | 关闭所有客户端 | — |
+| 名称 | 用途 |
+| --- | --- |
+| `New(cfg)` | 校验配置，为每个名字创建客户端 |
+| `Client(name)`、`MustClient(name)` | 按名字取客户端 |
+| `Ping(ctx)` | 启动时检查所有客户端连得上 |
+| `Close()` | 关闭所有客户端 |
 
 本包只管理客户端，不提供锁、队列、限流等功能；拿到客户端后直接用 go-redis 的 API。
 
@@ -269,25 +269,11 @@ redis.SetLogger(redisLogger{logger.Channel("redis")})
 | 重试次数、`pool_timeout`、读写分离（`ReadOnly`、`RouteByLatency`）等其他选项 | 用 go-redis 的默认值 |
 | 关闭超时（`-1`） | 负数报错 |
 
-## 和 Drupal 的对应关系
-
-Drupal 的 redis 模块只有一个连接，mredis 按名字管理多个客户端：
-
-| Drupal（redis 模块） | mredis |
-| --- | --- |
-| `$settings['redis.connection']` | `redis.<客户端名>` |
-| `$settings['redis.connection']['host']`、`['port']` | `addrs: ["host:port"]` |
-| `$settings['redis.connection']['password']` | `password` |
-| `$settings['redis.connection']['base']` | `db` |
-| `$settings['redis.connection']['interface']`（PhpRedis、Predis） | 不需要选，固定用 go-redis |
-| `ClientFactory::getClient()` | `Manager.Client(name)` |
-| redis 模块的缓存后端（`cache.backend.redis`） | mcache 包的 redis 驱动，用 `connection` 选客户端 |
-
-下面这些不做：
+## 不做的事
 
 | 不做 | 原因和替代办法 |
 | --- | --- |
-| redis 模块的锁、队列、flood 后端 | 本包只管理客户端；需要时拿客户端用 go-redis 自己实现 |
+| 基于 Redis 的锁、队列、限流 | 本包只管理客户端；需要时拿客户端用 go-redis 自己实现 |
 | 封装 Redis 命令 | 直接用 go-redis 的 API，不再包一层 |
 
 ## 错误处理

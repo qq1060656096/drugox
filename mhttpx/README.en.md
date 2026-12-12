@@ -10,13 +10,13 @@ import "github.com/qq1060656096/drugox/mhttpx"
 
 These are the names business code uses most:
 
-| Name | Purpose | Drupal |
-| --- | --- | --- |
-| `Handle(h)` | Wraps a handler that returns `error`; writes a Problem response on error | `ExceptionJsonSubscriber` |
-| `NotFound(detail)`, `Conflict(detail)`, etc. | Errors with a status code | `NotFoundHttpException`, etc. |
-| `Decode[T](r)`, `Bind(r, &v)` | Decode a JSON request body, then validate it with mvalid | REST deserialization + entity constraint validation |
-| `ReadJSON(r, &v)` | Only decode a JSON request body, leaving validation to the application layer | REST deserialization |
-| `WriteJSON(w, status, v)` | Write a JSON response | `JsonResponse` |
+| Name | Purpose |
+| --- | --- |
+| `Handle(h)` | Wraps a handler that returns `error`; writes a Problem response on error |
+| `NotFound(detail)`, `Conflict(detail)`, etc. | Errors with a status code |
+| `Decode[T](r)`, `Bind(r, &v)` | Decode a JSON request body, then validate it with mvalid |
+| `ReadJSON(r, &v)` | Only decode a JSON request body, leaving validation to the application layer |
+| `WriteJSON(w, status, v)` | Write a JSON response |
 
 Middleware and handlers use the standard library shapes (`func(http.Handler) http.Handler`, `http.Handler`), so routers such as `http.ServeMux` and chi work directly; this package does not depend on chi.
 
@@ -472,32 +472,13 @@ r.Use(mhttpx.Authenticate(auth))
 r.Use(mtenant.Middleware(resolvers))
 ```
 
-## Mapping to Drupal
-
-| Drupal | mhttpx |
-| --- | --- |
-| `throw new NotFoundHttpException()` | `return mhttpx.NotFound(detail)`, with the handler wrapped by `Handle` |
-| `ExceptionJsonSubscriber` turns exceptions into JSON responses | `WriteError` writes an RFC 9457 Problem |
-| `ExceptionLoggingSubscriber` logs exceptions | `WriteError` logs 5xx with slog (`mlog.Err`) |
-| `JsonResponse` | `WriteJSON` |
-| REST deserialization + entity constraint validation, 422 on failure | `Bind`, `Decode` (validating with mvalid); 422 + field error list on failure |
-| Constraint plugin | `mvalid.Validator().RegisterValidation` |
-| `http_middleware` services, sorted by priority | `func(http.Handler) http.Handler`, in registration order |
-| `_drupal_exception_handler` fallback | `Recoverer` (`mlog.Recovered`) |
-| `hook_requirements('runtime')` | `Health` |
-| `AuthenticationProviderInterface` | `Authenticator` |
-| `AccountInterface`, the `current_user` service | `Account`, `AccountFromContext` |
-| Route requirement `_user_is_logged_in: 'TRUE'` | `RequireAuth` |
-
-Drupal core has no request ID or access log; here there are `RequestID` and `AccessLog`.
-
-The following are not implemented:
+## Not provided
 
 | Not implemented | Reason and alternative |
 | --- | --- |
-| Permission and role authorization (`_permission`, `_role`) | The business decides from `Account.Claims` or its own permission module, and returns `Forbidden` to reject |
+| Permission and role authorization | The business decides from `Account.Claims` or its own permission module, and returns `Forbidden` to reject |
 | User module, login, JWT parsing | Only the `Authenticator` interface is defined; the business implements token issuing and verification |
-| Response caching (Page Cache, Dynamic Page Cache) | Use the `mcache` package in business code when needed |
+| Response caching | Use the `mcache` package in business code when needed |
 | CSRF validation for cookie login | Only Bearer tokens are considered; add your own CSRF middleware if you log in with cookies |
 
 ## Error handling

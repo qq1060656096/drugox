@@ -10,11 +10,11 @@ import "github.com/qq1060656096/drugox/mvalid"
 
 业务代码最常用的是这几个：
 
-| 名称 | 用途 | Drupal |
-| --- | --- | --- |
-| `Validate(ctx, v)` | 按 `validate` 标签校验结构体 | `$entity->validate()` |
-| `*Error`、`FieldError` | 校验失败，`Fields` 是每个没通过的字段 | `ConstraintViolationList` |
-| `Validator()` | 共用的校验器，用来注册自定义规则 | Constraint 插件 |
+| 名称 | 用途 |
+| --- | --- |
+| `Validate(ctx, v)` | 按 `validate` 标签校验结构体 |
+| `*Error`、`FieldError` | 校验失败，`Fields` 是每个没通过的字段 |
+| `Validator()` | 共用的校验器，用来注册自定义规则 |
 
 用 `app` 包启动的项目不用自己加载翻译：`app` 在 mhttpx 之后、模块之前加载 mvalid 自带的翻译。`mhttpx.Bind`、`mhttpx.Decode` 解码请求体后也是用它校验。
 
@@ -149,17 +149,6 @@ other = "请填写 {{.Field}}"
 ```
 
 其他语言由项目自己翻译，原文见 `translations/zh-CN.toml`。
-
-## 和 Drupal 的对应关系
-
-| Drupal | mvalid |
-| --- | --- |
-| 字段约束（Constraint）、`$entity->validate()` | `validate` 标签、`Validate` |
-| `ConstraintViolationList` | `*Error` 的 `Fields` |
-| `ConstraintViolation` 的属性路径和提示语 | `FieldError` 的 `Field`、`Message` |
-| Constraint 插件 | `Validator().RegisterValidation` |
-
-Drupal 的约束挂在实体字段上，保存实体前校验；这里的规则写在入口共用的输入结构体上，由应用层在调用业务逻辑前校验。
 
 ## 错误处理
 

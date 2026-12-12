@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-The `mcache` package manages caches the way Drupal's cache bins do: each bin is configured separately with its own driver, default expiry and isolation scope, keys get a prefix automatically, and a bin can be isolated per tenant.
+The `mcache` package manages caches in bins: each bin is configured separately with its own driver, default expiry and isolation scope, keys get a prefix automatically, and a bin can be isolated per tenant.
 
 ```go
 import "github.com/qq1060656096/drugox/mcache"
@@ -403,30 +403,15 @@ func init() {
 - Errors returned by a `Factory` don't need to include the package name or bin name; `New` adds them uniformly, such as `mcache: open bin default: addr is required`.
 - `Register` panics on a duplicate name or a nil `Factory`, like `database/sql.Register`. `Drivers()` returns the registered driver names.
 
-## Relationship to Drupal
-
-| Drupal | drugox |
-| --- | --- |
-| cache bin (`cache.default`, `cache.render`) | `cache.bins.<name>`, `Manager.Bin(name)` |
-| `CacheBackendInterface` | `Cache` |
-| `get()` | `Cache.Get`, returns `ErrMiss` when missing |
-| `getMultiple()` | `Cache.GetMulti`; keys that missed are not in the result |
-| `set()` | `Cache.Set`; ttl 0 uses the bin's default |
-| `setMultiple()` | `Cache.SetMulti` (separate expiry per item), `Cache.SetMultiTTL` (one for the whole batch) |
-| `delete()`, `deleteMultiple()` | `Cache.Delete(ctx, keys...)` |
-| `deleteAll()` | `Cache.DeleteAll` |
-| `NullBackend` | the null driver |
-| Assigning a backend to a bin in `settings.php` | Writing `driver` for the bin in the config |
-
-What is not done:
+## Not provided
 
 | Not done | Reason and alternative |
 | --- | --- |
-| cache tags | They need an extra invalidation counter stored per tag and one more lookup on every read, and mainly serve Drupal's entity and render caches. To invalidate a group of keys together, put them in a separate bin and use `DeleteAll`, or set a shorter ttl |
-| `invalidate()` and the `$allow_invalid` of `get()` | They need a layer of metadata on every value, which changes the storage format; they are mainly used to prevent stampedes, and `Remember` already merges concurrent requests |
-| Multi-level caches (`ChainedFastBackend`, `BackendChain`) | A memory bin is inconsistent across instances; see [memory](#memory) |
-| `garbageCollection()`, `removeBin()` | Redis has native expiry; the memory driver deletes expired entries on read and also has LRU eviction |
-| cache contexts, `VariationCache` | They serve the render cache; use `scope: tenant` for per-tenant isolation |
+| Invalidation by tag | It needs an extra invalidation counter stored per tag and one more lookup on every read. To invalidate a group of keys together, put them in a separate bin and use `DeleteAll`, or set a shorter ttl |
+| Reading a stale value after it is marked invalid | It needs a layer of metadata on every value, which changes the storage format; it is mainly used to prevent stampedes, and `Remember` already merges concurrent requests |
+| Multi-level caches (an in-process cache in front of a shared one) | A memory bin is inconsistent across instances; see [memory](#memory) |
+| Periodic cleanup of expired entries, deleting a whole bin's storage | Redis has native expiry; the memory driver deletes expired entries on read and also has LRU eviction |
+| Varying entries automatically by request context (language, user and so on) | The caller builds the key; use `scope: tenant` for per-tenant isolation |
 
 ## Error handling
 

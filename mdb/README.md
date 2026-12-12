@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`mdb` 包基于 [gorm](https://gorm.io) 按"分组 → 连接"管理数据库连接池，照 Drupal 的 `$databases['key']['target']` 设计：每个连接一个连接池；同一个数据库实例上的多个租户库可以共用一个连接池，用 `Use` 在回调期间切到某个租户库。
+`mdb` 包基于 [gorm](https://gorm.io) 按"分组 → 连接"管理数据库连接池：每个连接一个连接池；同一个数据库实例上的多个租户库可以共用一个连接池，用 `Use` 在回调期间切到某个租户库。
 
 ```go
 import "github.com/qq1060656096/drugox/mdb"
@@ -496,21 +496,11 @@ func init() {
 - 名字重复或驱动为 nil 时 `Register` 会 panic，同 `database/sql.Register`。`Drivers()` 返回已注册的驱动名。
 - 驱动的集成测试可以直接用 `internal/mdbtest` 里的共用套件，见[测试](#测试)。
 
-## 和 Drupal 的对应关系
-
-| Drupal | mdb |
-| --- | --- |
-| `$databases['key']['target']` | `database.<分组名>.<连接名>` |
-| `Database::getConnection()` | `Manager.Default()`，即 default 分组的 default 连接 |
-| `Database::getConnection($target, $key)` | `Manager.Conn(group, name)` |
-| `Database::setActiveConnection($key)` | `Manager.Use(ctx, group, database, fn)`，只在回调期间生效 |
-| `Database::addConnectionInfo()` | `Manager.AddDatabase(group, conn, database)` |
-
-下面这些不做：
+## 不做的事
 
 | 不做 | 原因和替代办法 |
 | --- | --- |
-| 读写分离（Drupal 的 `replica` target） | 暂不支持；以后在连接下面加 `replicas`（从库列表），分组和连接这两层不变 |
+| 读写分离（从库） | 暂不支持；以后在连接下面加 `replicas`（从库列表），分组和连接这两层不变 |
 | 找不到分组时回落到 `default` 或别的分组 | 回落会把业务库的读写悄悄打到别的库上；找不到时直接报错 |
 | 建库、检查库是否存在 | `AddDatabase` 只登记库名；建库由开通租户的流程负责 |
 | 租户 ID 到库名的映射 | 由应用决定，见[多租户](#多租户) |

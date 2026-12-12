@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-The `mlog` package logs with the standard library's `log/slog` and follows Drupal's logger channel design: you get a logger per channel, one log record is written to several outputs (console, file, ...) at once, and each output has its own level and format. Request fields (`request_id`, `x-tenant-id` and so on) put into ctx are added to every log record automatically.
+The `mlog` package logs with the standard library's `log/slog`: you get a logger per channel, one log record is written to several outputs (console, file, ...) at once, and each output has its own level and format. Request fields (`request_id`, `x-tenant-id` and so on) put into ctx are added to every log record automatically.
 
 ```go
 import "github.com/qq1060656096/drugox/mlog"
@@ -152,7 +152,7 @@ Only the 4 slog levels are used:
 | `error` | `slog.LevelError` | `ERROR` |
 
 - In configuration, case doesn't matter and an offset is allowed, such as `info+2` or `error-1`; in logs it is written as slog does, such as `INFO+2` or `ERROR+4`.
-- Drupal's (RFC 5424) `notice`, `critical`, `alert` and `emergency` are not provided; writing them in the configuration gives `ErrInvalidLevel`.
+- RFC 5424's `notice`, `critical`, `alert` and `emergency` are not provided; writing them in the configuration gives `ErrInvalidLevel`.
 - The global `level` is only the default for outputs that don't set `level`, and an output's level can be lower: with global `info` and an output set to `debug`, debug logs are written to that output.
 
 ## Channels
@@ -163,7 +163,7 @@ orderLog.Info("order created", "id", 42) // ... channel=order id=42
 ```
 
 - `Channel` returns a `*slog.Logger`, and the same channel name always returns the same instance.
-- As in Drupal, channels don't configure their own outputs: every output receives the logs of all channels, distinguished by the `channel` field.
+- Channels don't configure their own outputs: every output receives the logs of all channels, distinguished by the `channel` field.
 - `l.Slog()` returns the root logger without a `channel` field; `l.Handler()` returns the root handler, which can be handed to third-party libraries that accept a `slog.Handler`.
 
 ## Request fields
@@ -187,7 +187,7 @@ orderLog.Info("order paid", "id", 42) // ctx not passed: the fields are lost, wi
 - For goroutines that keep running after the request ends, use `context.WithoutCancel(ctx)`, which keeps the fields without being canceled with the request; don't swap it for `context.Background()`.
 - `AttrsFromContext(ctx)` returns the fields in ctx (a copy).
 
-Corresponding to Drupal attaching uid, ip, request_uri and referer to every log record, put the request fields into ctx in HTTP middleware; once authentication identifies the user, add `user_id` the same way:
+Put the request fields (request ID, client IP, path and so on) into ctx in HTTP middleware; once authentication identifies the user, add `user_id` the same way:
 
 ```go
 func RequestAttrs(next http.Handler) http.Handler {
@@ -212,7 +212,7 @@ mtenant.Middleware(resolvers, mtenant.OnResolved(func(ctx context.Context, id st
 
 ## Logging errors and panics
 
-`Err` and `Recovered` return fields for logging errors and panics, corresponding to Drupal's `Error::logException()`.
+`Err` and `Recovered` return fields for logging errors and panics.
 
 ```go
 orderLog.ErrorContext(ctx, "load order failed", mlog.Err(err))
@@ -333,28 +333,14 @@ When the target writes differently by level (such as syslog), you can't just giv
 | `info` | 6 | `LOG_INFO` |
 | `debug` | 7 | `LOG_DEBUG` |
 
-A value between two levels counts as the lower one, so `info+2` is 6. For a complete syslog driver, see `Example_syslogDriver` in [example_syslog_test.go](example_syslog_test.go): each record is written to syslog at its own level, like Drupal's syslog module.
+A value between two levels counts as the lower one, so `info+2` is 6. For a complete syslog driver, see `Example_syslogDriver` in [example_syslog_test.go](example_syslog_test.go): each record is written to syslog at its own level.
 
-## Relationship to Drupal
-
-| Drupal | mlog |
-| --- | --- |
-| `\Drupal::logger('mymodule')` | `Logger.Channel("mymodule")` |
-| The `$priority` of `LoggerChannelFactory::addLogger()` | The output's `priority` |
-| Logger services such as dblog and syslog | Drivers (console and file built in, extended with `Register`) |
-| `Error::logException()` | `Err(err)`, `Recovered(v)` |
-| `LoggerChannel::MAX_CALL_DEPTH` | Likewise at most 5 levels of nesting; beyond that `ErrCallDepth` is returned |
-| uid, ip, request_uri and referer attached to every log record | Request fields put into ctx by HTTP middleware with `WithAttrs`; see [Request fields](#request-fields) |
-| Placeholders in messages (`@name`, `%name`) | Structured fields: `logger.Info("order created", "id", 42)` |
-
-As in Drupal, every output receives the logs of all channels; outputs run in descending `priority`, and ties follow the configuration order.
-
-What is not done:
+## Not provided
 
 | Not done | Reason and alternative |
 | --- | --- |
-| notice, critical, alert and emergency of `RfcLogLevel` | Only the 4 slog levels are used; see [Levels](#levels). When writing to syslog, convert with `Severity` |
-| dblog (writing logs to a database) | Not built in; write a driver with `Register` when needed, see [Writing a driver](#writing-a-driver) |
+| RFC 5424's notice, critical, alert and emergency | Only the 4 slog levels are used; see [Levels](#levels). When writing to syslog, convert with `Severity` |
+| Writing logs to a database | Not built in; write a driver with `Register` when needed, see [Writing a driver](#writing-a-driver) |
 
 ## Error handling
 

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-The `mdb` package manages database connection pools on top of [gorm](https://gorm.io), organized as "group → connection", modeled on Drupal's `$databases['key']['target']`. Each connection has its own connection pool. Multiple tenant databases on the same database instance can share one pool, and `Use` switches to a tenant database for the duration of a callback.
+The `mdb` package manages database connection pools on top of [gorm](https://gorm.io), organized as "group → connection". Each connection has its own connection pool. Multiple tenant databases on the same database instance can share one pool, and `Use` switches to a tenant database for the duration of a callback.
 
 ```go
 import "github.com/qq1060656096/drugox/mdb"
@@ -496,21 +496,11 @@ func init() {
 - `Register` panics on a duplicate name or a nil driver, like `database/sql.Register`. `Drivers()` returns the registered driver names.
 - A driver's integration tests can use the shared suite in `internal/mdbtest`; see [Testing](#testing).
 
-## Mapping to Drupal
-
-| Drupal | mdb |
-| --- | --- |
-| `$databases['key']['target']` | `database.<group>.<connection>` |
-| `Database::getConnection()` | `Manager.Default()`, the default connection of the default group |
-| `Database::getConnection($target, $key)` | `Manager.Conn(group, name)` |
-| `Database::setActiveConnection($key)` | `Manager.Use(ctx, group, database, fn)`, in effect only during the callback |
-| `Database::addConnectionInfo()` | `Manager.AddDatabase(group, conn, database)` |
-
-The following are not implemented:
+## Not provided
 
 | Not implemented | Reason and alternative |
 | --- | --- |
-| Read/write splitting (Drupal's `replica` target) | Not supported yet; later a `replicas` list (replica list) will be added under a connection, and the group and connection levels will not change |
+| Read/write splitting (replicas) | Not supported yet; later a `replicas` list (replica list) will be added under a connection, and the group and connection levels will not change |
 | Falling back to `default` or another group when a group is not found | A fallback would silently send business reads and writes to another database; a missing group is an error |
 | Creating databases, checking whether a database exists | `AddDatabase` only registers the name; creating the database is the job of the tenant provisioning flow |
 | Mapping tenant IDs to database names | Up to the application, see [Multi-tenancy](#multi-tenancy) |

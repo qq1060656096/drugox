@@ -10,11 +10,11 @@ import "github.com/qq1060656096/drugox/mvalid"
 
 These are the names business code uses most:
 
-| Name | Purpose | Drupal |
-| --- | --- | --- |
-| `Validate(ctx, v)` | Validate a struct by its `validate` tags | `$entity->validate()` |
-| `*Error`, `FieldError` | Failed validation; `Fields` lists each failing field | `ConstraintViolationList` |
-| `Validator()` | The shared validator, for registering custom rules | Constraint plugins |
+| Name | Purpose |
+| --- | --- |
+| `Validate(ctx, v)` | Validate a struct by its `validate` tags |
+| `*Error`, `FieldError` | Failed validation; `Fields` lists each failing field |
+| `Validator()` | The shared validator, for registering custom rules |
 
 Projects started with the `app` package do not load the translations themselves: `app` loads mvalid's built-in translations after mhttpx and before the modules. `mhttpx.Bind` and `mhttpx.Decode` also use it to validate after decoding the request body.
 
@@ -149,17 +149,6 @@ other = "请填写 {{.Field}}"
 ```
 
 Other languages are translated by the project itself; see `translations/zh-CN.toml` for the source text.
-
-## Mapping to Drupal
-
-| Drupal | mvalid |
-| --- | --- |
-| Field constraints, `$entity->validate()` | `validate` tags, `Validate` |
-| `ConstraintViolationList` | `Fields` of `*Error` |
-| The property path and message of a `ConstraintViolation` | `Field` and `Message` of `FieldError` |
-| Constraint plugins | `Validator().RegisterValidation` |
-
-Drupal attaches constraints to entity fields and validates before saving the entity; here the rules live on the input structs shared by the entry points, and the application layer validates them before calling the business logic.
 
 ## Error handling
 

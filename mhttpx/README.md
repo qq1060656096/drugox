@@ -10,13 +10,13 @@ import "github.com/qq1060656096/drugox/mhttpx"
 
 业务代码最常用的是这几个：
 
-| 名称 | 用途 | Drupal |
-| --- | --- | --- |
-| `Handle(h)` | 包装返回 `error` 的处理器，出错时写 Problem 响应 | `ExceptionJsonSubscriber` |
-| `NotFound(detail)`、`Conflict(detail)` 等 | 带状态码的错误 | `NotFoundHttpException` 等 |
-| `Decode[T](r)`、`Bind(r, &v)` | 解码 JSON 请求体，再用 mvalid 校验 | REST 反序列化 + 实体约束校验 |
-| `ReadJSON(r, &v)` | 只解码 JSON 请求体，校验交给应用层 | REST 反序列化 |
-| `WriteJSON(w, status, v)` | 写 JSON 响应 | `JsonResponse` |
+| 名称 | 用途 |
+| --- | --- |
+| `Handle(h)` | 包装返回 `error` 的处理器，出错时写 Problem 响应 |
+| `NotFound(detail)`、`Conflict(detail)` 等 | 带状态码的错误 |
+| `Decode[T](r)`、`Bind(r, &v)` | 解码 JSON 请求体，再用 mvalid 校验 |
+| `ReadJSON(r, &v)` | 只解码 JSON 请求体，校验交给应用层 |
+| `WriteJSON(w, status, v)` | 写 JSON 响应 |
 
 中间件和处理器都是标准库形态（`func(http.Handler) http.Handler`、`http.Handler`），`http.ServeMux`、chi 等路由都能直接用，本包不依赖 chi。
 
@@ -472,32 +472,13 @@ r.Use(mhttpx.Authenticate(auth))
 r.Use(mtenant.Middleware(resolvers))
 ```
 
-## 和 Drupal 的对应关系
-
-| Drupal | mhttpx |
-| --- | --- |
-| `throw new NotFoundHttpException()` | `return mhttpx.NotFound(detail)`，处理器用 `Handle` 包装 |
-| `ExceptionJsonSubscriber` 把异常转成 JSON 响应 | `WriteError` 写成 RFC 9457 Problem |
-| `ExceptionLoggingSubscriber` 记录异常 | `WriteError` 用 slog 记录 5xx（`mlog.Err`） |
-| `JsonResponse` | `WriteJSON` |
-| REST 反序列化 + 实体约束校验，失败 422 | `Bind`、`Decode`（校验用 mvalid），失败 422 + 字段错误列表 |
-| Constraint 插件 | `mvalid.Validator().RegisterValidation` |
-| `http_middleware` 服务，按 priority 排序 | `func(http.Handler) http.Handler`，按注册顺序 |
-| `_drupal_exception_handler` 兜底 | `Recoverer`（`mlog.Recovered`） |
-| `hook_requirements('runtime')` | `Health` |
-| `AuthenticationProviderInterface` | `Authenticator` |
-| `AccountInterface`、`current_user` 服务 | `Account`、`AccountFromContext` |
-| 路由要求 `_user_is_logged_in: 'TRUE'` | `RequireAuth` |
-
-Drupal 核心没有请求 ID 和访问日志，这里有 `RequestID`、`AccessLog`。
-
-下面这些不做：
+## 不做的事
 
 | 不做 | 原因和替代办法 |
 | --- | --- |
-| 权限和角色授权（`_permission`、`_role`） | 由业务按 `Account.Claims` 或自己的权限模块判断，拒绝时返回 `Forbidden` |
+| 权限和角色授权 | 由业务按 `Account.Claims` 或自己的权限模块判断，拒绝时返回 `Forbidden` |
 | 用户模块、登录、JWT 解析 | 只定义 `Authenticator` 接口，令牌的签发和校验由业务实现 |
-| 响应缓存（Page Cache、Dynamic Page Cache） | 需要时在业务里用 `mcache` 包 |
+| 响应缓存 | 需要时在业务里用 `mcache` 包 |
 | cookie 登录的 CSRF 校验 | 只考虑 Bearer 令牌；用 cookie 登录时自己加 CSRF 中间件 |
 
 ## 错误处理

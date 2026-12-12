@@ -120,8 +120,6 @@ mconfig: missing environment variables: DB_PASSWORD, DB_USER
 
 因此，要按环境改的值（包括密码等敏感值）都要在 `config.yaml` 里写成 `${VAR}` 或 `${VAR:-默认值}`；没写成 `${VAR}` 的值在所有环境都一样，要改只能改 `config.yaml`。
 
-> 和 Drupal 的对应关系：提交的 `config.yaml` 对应 `settings.php`；不提交的 `.env` 起 `settings.local.php` 的作用，但范围更小——`settings.local.php` 可以覆盖任意设置，`.env` 只能给 `config.yaml` 里写成 `${VAR}` 的值提供取值。
-
 ### .env 格式
 
 ```dotenv

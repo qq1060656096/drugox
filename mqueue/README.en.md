@@ -2,19 +2,19 @@
 
 [简体中文](README.md) | English
 
-The `mqueue` package is a message queue designed around Kafka semantics, the counterpart of Drupal's Queue API: business code publishes messages to a topic, and consumers process them one by one in the background. The same code runs on different backends. Each backend is implemented by a driver that uses only that backend's native mechanisms, and no backend goes beyond what Kafka offers.
+The `mqueue` package is a message queue designed around Kafka semantics: business code publishes messages to a topic, and consumers process them one by one in the background. The same code runs on different backends. Each backend is implemented by a driver that uses only that backend's native mechanisms, and no backend goes beyond what Kafka offers.
 
 ```go
 import "github.com/qq1060656096/drugox/mqueue"
 ```
 
-| Name | Purpose | Drupal |
-| --- | --- | --- |
-| `Manager` | Creates connections from the config, hands out topics, runs consumers | `QueueFactory` |
-| `Topic` | Publishes messages | `QueueInterface::createItem()` |
-| `Consumer` | A consumer: name, subscribed topics, handler | A `@QueueWorker` plugin |
-| `Handler` | Processes one message | `QueueWorkerInterface::processItem()` |
-| `Permanent(err)` | Marks an error that retrying cannot fix; the message goes straight to the dead letter topic | None |
+| Name | Purpose |
+| --- | --- |
+| `Manager` | Creates connections from the config, hands out topics, runs consumers |
+| `Topic` | Publishes messages |
+| `Consumer` | A consumer: name, subscribed topics, handler |
+| `Handler` | Processes one message |
+| `Permanent(err)` | Marks an error that retrying cannot fix; the message goes straight to the dead letter topic |
 
 ## Status
 
@@ -435,25 +435,6 @@ PLAIN sends the password to the broker as is, so use it together with `tls`.
 - Rebalancing: rebalances are allowed only after polled messages have been handed to their partitions. When a partition is revoked, processing stops, the message being handled finishes and is committed, and only then is the partition handed over, so `handle_timeout` must be shorter than the rebalance timeout (60 seconds).
 - Reading: when 100 messages read from a partition are waiting to be processed, fetching that partition pauses, and it resumes at 50, so a partition waiting out a retry delay does not pull all its messages into memory.
 - Dead letters: inspecting dead letters does not join a consumer group and uses a temporary client that reads only that partition; skipping and replaying move the cursor through the admin API, which the broker refuses while the group has running members.
-
-## Mapping to Drupal
-
-| Drupal | mqueue |
-| --- | --- |
-| `\Drupal::queue('name')` | `Manager.Topic("name")` |
-| `QueueInterface::createItem($data)`, returning the item ID | `Topic.Publish`, `Topic.PublishJSON`, returning the partition and position (`PublishResult`) |
-| A `@QueueWorker` plugin | `Consumer` |
-| `QueueWorkerInterface::processItem($data)` | `Handler` |
-| `claimItem`, `deleteItem`, `releaseItem` | Automatic: the position is committed after successful processing |
-| `RequeueException` | The handler returns an error and is retried in place |
-| `DelayedRequeueException` | Retry topics (`delay` in `retry`) |
-| `SuspendQueueException` | Not provided; return an error when a downstream is unavailable and rely on retries and the dead letter topic |
-| Processing queues on cron (`cron` on `@QueueWorker`) | A long-running process runs `Run` (the `queue consumer run` command) |
-| `drush queue:run` | `queue consumer run` |
-| `drush queue:list` | `queue topic list`, `queue consumer lag` |
-| `DatabaseQueue` (the `queue` table) | The `database` driver |
-
-In Drupal a queue has a single worker and an item is deleted once processed; here a topic can have several consumers, each getting its own copy, and messages are kept according to `retention`.
 
 ## Not provided
 
