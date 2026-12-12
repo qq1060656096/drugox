@@ -13,7 +13,7 @@ import (
 // 超过时这条日志不再交给输出，只写到标准输出。
 var ErrCallDepth = errors.New("mlog: max call depth exceeded")
 
-// maxCallDepth 是处理一条日志时最多嵌套记录日志的层数，同 Drupal 的 LoggerChannel::MAX_CALL_DEPTH。
+// maxCallDepth 是处理一条日志时最多嵌套记录日志的层数。
 const maxCallDepth = 5
 
 // depthKey 是 ctx 里保存当前嵌套层数的 key。

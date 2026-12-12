@@ -45,7 +45,6 @@ type OutputConfig struct {
 	// AddSource 为 true 时在日志里记下调用日志方法的源文件和行号（source 字段）。
 	AddSource bool `mapstructure:"add_source"`
 	// Priority 决定一条日志交给各输出的先后：数字大的先执行，默认 0，相同时按配置顺序。
-	// 对应 Drupal LoggerChannelFactory::addLogger() 的 $priority。
 	Priority int `mapstructure:"priority"`
 	// Options 收集其余的 key，是驱动自己的参数。
 	Options map[string]any `mapstructure:",remain"`

@@ -73,7 +73,7 @@ func newSyslogHandler(conn syslogConn, format string, opts *slog.HandlerOptions)
 	return &syslogHandler{Handler: h, w: w}
 }
 
-// 编写第三方驱动：syslog，每条日志按自己的级别写进 syslog（同 Drupal 的 syslog 模块）。
+// 编写第三方驱动：syslog，每条日志按自己的级别写进 syslog。
 // 不能把 *syslog.Writer 直接当 io.Writer 交给 slog，那样所有日志都是 syslog.New 时指定的级别。
 // 驱动包在 init() 里注册，应用空导入后，配置里写 driver: syslog、tag: myapp。
 func Example_syslogDriver() {

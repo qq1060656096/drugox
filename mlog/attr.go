@@ -8,7 +8,7 @@ import (
 	"runtime/debug"
 )
 
-// Err 返回记录错误用的字段 error，对应 Drupal 的 Error::logException()。
+// Err 返回记录错误用的字段 error。
 // 值是一个组：msg 是 err.Error()，type 是错误的类型，便于按类型检索和告警；
 // fmt.Errorf 用 %w 包装的错误只是加了上下文，type 会跳过这几层，取被包装错误的类型，如 *fs.PathError。
 // err 为 nil 时返回空 Attr，slog 内置的 handler 会忽略它。
@@ -27,8 +27,7 @@ func Err(err error) slog.Attr {
 
 // Recovered 返回记录 panic 用的字段 panic，v 是 recover() 的返回值。
 // 值是一个组：value 是 v 的字符串形式，type 是 v 的类型，stack 是当前 goroutine 的调用栈。
-// 要在 recover 所在的 defer 函数里调用，这时调用栈里还有 panic 发生的位置
-// （对应 Drupal 记录异常时的 backtrace）。
+// 要在 recover 所在的 defer 函数里调用，这时调用栈里还有 panic 发生的位置。
 //
 //	defer func() {
 //		if v := recover(); v != nil {

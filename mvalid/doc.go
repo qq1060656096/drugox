@@ -15,15 +15,7 @@
 //		return err // *mvalid.Error：Fields 是每个没通过的字段，提示语已用 ctx 里的语言翻译
 //	}
 //
-// # 和 Drupal 的对应关系
-//
-//	Drupal                                    mvalid
-//	字段约束（Constraint）、$entity->validate()  validate 标签、Validate
-//	ConstraintViolationList                   *Error 的 Fields
-//	ConstraintViolation 的属性路径和提示语    FieldError 的 Field、Message
-//	Constraint 插件                           Validator().RegisterValidation
-//
-// Drupal 的约束挂在实体字段上，保存实体前校验；这里的规则写在入口的输入结构体上，
+// 规则写在入口的输入结构体上，
 // 由应用层（模块的 service）在调用业务逻辑前校验，所以各个入口的输入都经过同样的规则。
 //
 // # 自定义规则

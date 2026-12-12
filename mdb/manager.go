@@ -150,7 +150,7 @@ func openConn(g, name string, cc ConnConfig, o *options) (*conn, error) {
 	return c, nil
 }
 
-// Conn 返回分组 group 里名为 name 的连接池。对应 Drupal 的 Database::getConnection($target, $key)。
+// Conn 返回分组 group 里名为 name 的连接池。
 //
 // 配了 db_names 的连接也可以取连接池，但池里的连接可能还停在上一次 Use 的库上，
 // 只适合执行和库无关的语句，见包文档。

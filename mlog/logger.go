@@ -60,7 +60,7 @@ func newLogger(cfg Config, fallback io.Writer) (*Logger, error) {
 		}
 		outputs = append(outputs, output{h: &outputHandler{Handler: h, name: name}, priority: o.Priority})
 	}
-	// 同 Drupal LoggerChannel::sortLoggers()：priority 大的先执行；稳定排序，相同时保持配置顺序
+	// priority 大的先执行；稳定排序，相同时保持配置顺序
 	slices.SortStableFunc(outputs, func(a, b output) int { return cmp.Compare(b.priority, a.priority) })
 	handlers := make([]slog.Handler, len(outputs))
 	for i, o := range outputs {
@@ -74,7 +74,6 @@ func newLogger(cfg Config, fallback io.Writer) (*Logger, error) {
 }
 
 // Channel 返回带 channel=name 属性的 logger，同名通道复用同一个实例。
-// 对应 Drupal 的 \Drupal::logger('name')。
 func (l *Logger) Channel(name string) *slog.Logger {
 	if v, ok := l.channels.Load(name); ok {
 		return v.(*slog.Logger)

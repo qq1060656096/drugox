@@ -22,14 +22,6 @@
 // addrs 有多个地址时是集群客户端（*redis.ClusterClient），否则是单机客户端（*redis.Client）。
 // 数值和时间为 0 时使用 go-redis 的默认值，不能为负。
 //
-// # 和 Drupal 的对应关系
-//
-// Drupal 的 redis 模块只有一个连接，mredis 按名字管理多个客户端：
-//
-//	Drupal（redis 模块）                  mredis
-//	$settings['redis.connection']         redis.<客户端名>
-//	ClientFactory::getClient()            Manager.Client(name)
-//
 // # 用法
 //
 //	m, err := mredis.New(cfg)

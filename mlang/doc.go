@@ -1,17 +1,8 @@
-// Package mlang 照 Drupal 的做法翻译界面文本：代码里直接写原文，原文就是消息 ID，
+// Package mlang 翻译界面文本：代码里直接写原文，原文就是消息 ID，
 // 没有翻译时原样输出；支持带语境的翻译和复数；按配置顺序协商请求的语言；
 // 翻译文件可以来自多个地方，后加载的覆盖先加载的。底层是 go-i18n。
 //
 // 本包只翻译界面文本，不做内容（数据）多语言，翻译也不存数据库。
-//
-// # 和 Drupal 的对应关系
-//
-//	Drupal                                         drugox
-//	t('Hello @name', ['@name' => $n])              T(ctx, "Hello, {{.Name}}!", map[string]any{"Name": n})
-//	t('Open', [], ['context' => 'verb'])           TC(ctx, "verb", "Open")
-//	formatPlural($n, '1 item', '@count items')     FormatPlural(ctx, n, "1 item", "{{.Count}} items")
-//	TranslationManager::addTranslator()            多次调用 Translator.Load，后加载的覆盖先加载的
-//	语言协商插件（URL、session、browser……）        配置 negotiation：query、cookie、header、accept_language
 //
 // 占位符用 Go 模板语法（text/template），数据用 map[string]any 传入。
 //

@@ -7,11 +7,6 @@
 //
 // 中间件是标准库形态 func(http.Handler) http.Handler，chi 等路由可以直接使用。
 //
-// # 和 Drupal 的对应关系
-//
-// Drupal 多站点在 sites/sites.php 里按域名把请求映射到站点目录，对应这里的 Subdomain 和 Host；
-// 识别方式按顺序尝试、第一个命中的生效，参考 Drupal 语言协商插件（LanguageNegotiation）。
-//
 // # 识别方式
 //
 //	Header(name)         请求头，如 X-Tenant-ID: acme

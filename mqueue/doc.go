@@ -1,4 +1,4 @@
-// Package mqueue 是按 Kafka 语义设计的消息队列，对应 Drupal 的 Queue API：业务代码往 topic 发送消息，
+// Package mqueue 是按 Kafka 语义设计的消息队列：业务代码往 topic 发送消息，
 // 消费者在后台一条条处理。同一套代码可以跑在不同的后端上，后端由驱动实现，以空导入启用，
 // 每个后端只用它自己的原生机制，能力以 Kafka 为上限。
 //
@@ -106,23 +106,6 @@
 // 处理完按 commit_interval 调用 Claim.Commit；查看、处理死信时用 Conn.Read、Conn.CommitOffset 不加入消费组地读和提交。
 // 分区计算、重试、死信、header 都由 mqueue 完成，驱动只负责读写和消费组。
 // 驱动用 internal/mqueuetest 的一致性测试验证。
-//
-// # 和 Drupal 的对应关系
-//
-//	Drupal                                       mqueue
-//	\Drupal::queue('name')                       Manager.Topic("name")
-//	QueueInterface::createItem($data) 返回的 ID  Topic.Publish、Topic.PublishJSON 返回的分区和位置
-//	@QueueWorker 插件                             Consumer
-//	QueueWorkerInterface::processItem($data)     Handler
-//	claimItem、deleteItem、releaseItem            自动完成：处理成功后提交位置
-//	RequeueException                             Handler 返回错误，原地重试
-//	DelayedRequeueException                      重试 topic（retry 里的 delay）
-//	SuspendQueueException                        不做，下游不可用时返回错误，靠重试和死信
-//	cron 里处理队列（@QueueWorker 的 cron）        常驻进程运行 Run（queue consumer run 命令）
-//	drush queue:run                              queue consumer run
-//	drush queue:list                             queue topic list、queue consumer lag
-//	DatabaseQueue（queue 表）                     database 驱动
-//	一个队列只有一个 worker，处理完删除            一个 topic 可以有多个消费者，各收一份，消息按 retention 保留
 //
 // # 不做
 //

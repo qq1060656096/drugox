@@ -30,7 +30,7 @@ func inUse(ctx context.Context) bool {
 
 // Use 从分组 group 里找到注册了库 database 的连接，借出一个固定连接，
 // 先执行驱动生成的切库语句（MySQL 是 USE `库名`），再在这个连接上调用 fn，结束后归还连接。
-// 对应 Drupal 的 Database::setActiveConnection()，但只在回调期间生效。
+// 切库只在回调期间生效。
 //
 // database 必须在分组的白名单里（配置的 db_names 和 AddDatabase 注册的库），否则返回 ErrDatabaseNotFound。
 // 切库失败时不调用 fn，返回包装后的驱动错误；fn 返回的错误原样返回。
@@ -71,7 +71,7 @@ func (m *Manager) Use(ctx context.Context, group, database string, fn func(tx *g
 }
 
 // AddDatabase 在运行时把库 database 注册到分组 group 的连接 conn 上，之后就可以 Use 到这个库。
-// 对应 Drupal 的 Database::addConnectionInfo()。只登记库名，不检查库是否存在，也不建库。
+// 只登记库名，不检查库是否存在，也不建库。
 //
 // 连接必须存在；库名规则同配置里的 db_names；同一分组内库名已注册（不管在哪个连接上）时返回 ErrDuplicateDatabase；
 // 连接的驱动不支持切库时返回 ErrUseNotSupported。

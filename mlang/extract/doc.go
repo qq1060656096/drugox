@@ -2,14 +2,6 @@
 // 扫描 mlang 的 T、TC、FormatPlural 调用，取出原文，已有的翻译保留，新文本写空值占位，
 // 翻译人员填上即可。本包只是库，命令行由项目自己写，见下面"按模块写文件"的例子。
 //
-// # 和 Drupal 的对应关系
-//
-//	Drupal（potx 模块）                            drugox
-//	从 t()、formatPlural() 里提取字符串            Scan 提取 T、TC、FormatPlural 里的原文
-//	t() 的 context 选项                            TC 的语境，消息 ID 是 语境 + "\x04" + 原文
-//	按模块生成 .pot / .po 文件                     GroupByDir 按模块分组，WriteFile 写 <语言>.toml
-//	locale 模块导入、合并已有翻译                  WriteFile 保留已有翻译，只追加新文本
-//
 // # 支持的调用形态
 //
 // 按方法名和参数位置识别，不做类型检查。只要是选择器调用（包级函数 mlang.T 或方法 tr.T），

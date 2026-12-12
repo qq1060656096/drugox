@@ -2,18 +2,7 @@
 // 一份日志同时输出到多个地方（控制台、文件……），每个输出可以单独设置级别和格式，
 // 放进 ctx 的请求字段（request_id、x-tenant-id 等）会自动加到每条日志上。
 //
-// # 和 Drupal 的对应关系
-//
-//	Drupal                                   mlog
-//	\Drupal::logger('mymodule')              Logger.Channel("mymodule")
-//	LoggerChannelFactory::addLogger()        配置里 outputs 列表的一项，$priority 对应 priority
-//	dblog、syslog 等 logger 服务             驱动（console、file，可用 Register 扩展）
-//	Error::logException()                    Err(err)、Recovered(v)
-//	LoggerChannel::MAX_CALL_DEPTH            同样最多嵌套 5 层，超过返回 ErrCallDepth
-//	RfcLogLevel（8 个级别）                   只用 slog 的 4 个级别；Severity 换算成 RFC 5424
-//	日志自带的 uid、ip、request_uri、referer   HTTP 中间件用 WithAttrs 放进 ctx 的请求字段（见下文）
-//
-// 和 Drupal 一样，每个输出都会收到所有通道的日志；通道名作为 channel 属性写进日志。
+// 每个输出都会收到所有通道的日志；通道名作为 channel 属性写进日志。
 // 输出按 priority 从大到小执行，相同时按配置顺序。
 //
 // # 配置
@@ -39,7 +28,7 @@
 //
 // # 级别
 //
-// 只用 slog 的 4 个级别 debug、info、warn、error，不提供 Drupal（RFC 5424）的 notice、critical、
+// 只用 slog 的 4 个级别 debug、info、warn、error，不提供 RFC 5424 的 notice、critical、
 // alert、emergency。配置里不区分大小写，warn 也可以写成 warning，还可以带偏移，如 info+2、error-1；
 // 代码里用 slog.LevelInfo 等，日志里的级别名同 slog，如 INFO、ERROR+4。
 //
@@ -65,7 +54,7 @@
 // 请求结束后还要继续跑的 goroutine 用 context.WithoutCancel(ctx)，保留字段又不会随请求取消，
 // 不要换成 context.Background()。
 //
-// 和 Drupal 每条日志自带 uid、ip、request_uri、referer 对应，在 HTTP 中间件里把请求字段放进 ctx，
+// 在 HTTP 中间件里把请求字段（请求 ID、客户端 IP、路径等）放进 ctx，
 // 之后用这个 ctx 记录的日志都会带上；鉴权识别出用户后同样加上 user_id：
 //
 //	func RequestAttrs(next http.Handler) http.Handler {
@@ -87,7 +76,7 @@
 //
 // # 记录错误和 panic
 //
-// Err 和 Recovered 返回记录错误、panic 用的字段，对应 Drupal 的 Error::logException()：
+// Err 和 Recovered 返回记录错误、panic 用的字段：
 //
 //	logger.ErrorContext(ctx, "load order failed", mlog.Err(err))
 //	// ... error.msg="load: open a.txt: no such file or directory" error.type=*fs.PathError
@@ -136,7 +125,7 @@
 //
 // 目标按级别区分写入方式时（如 syslog），不能只给 slog 一个 io.Writer，要在 handler 里按
 // r.Level 选择写入方式，Severity 把级别换成 RFC 5424 的严重程度。完整的 syslog 驱动见
-// Example (SyslogDriver)：每条日志按自己的级别写进 syslog，同 Drupal 的 syslog 模块。
+// Example (SyslogDriver)：每条日志按自己的级别写进 syslog。
 //
 // 名字重复或 Factory 为 nil 时 Register 会 panic，同 database/sql.Register。
 // Factory 返回的错误不需要带包名和输出位置，New 会统一加上。

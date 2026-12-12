@@ -43,9 +43,7 @@
 // .env 里的变量只用于展开 ${VAR}，不会写进进程环境变量。
 // 本包不会把 DRUGOX_* 之类的环境变量自动映射到配置 key，只支持显式的 ${VAR}。
 //
-// 和 Drupal 的对应关系：提交的 config.yaml 对应 settings.php；不提交的 .env 起
-// settings.local.php 的作用，但范围更小：settings.local.php 可以覆盖任意设置，
-// .env 只能给 config.yaml 里写成 ${VAR} 的值提供取值。所以要按环境改的值
+// .env 不能覆盖任意设置，只能给 config.yaml 里写成 ${VAR} 的值提供取值。所以要按环境改的值
 // （包括密码等敏感值）都在 config.yaml 里写成 ${VAR} 或 ${VAR:-默认值}；
 // 没写成 ${VAR} 的值在所有环境都一样，要改只能改 config.yaml。
 //

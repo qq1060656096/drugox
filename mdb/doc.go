@@ -39,15 +39,6 @@
 //
 // 读写分离暂不支持，以后会在连接下面加 replicas（从库列表），分组和连接这两层不变。
 //
-// # 和 Drupal 的对应关系
-//
-//	Drupal                                     mdb
-//	$databases['key']['target']                database.<分组名>.<连接名>
-//	Database::getConnection()                  Manager.Default()，即 default 分组的 default 连接
-//	Database::getConnection($target, $key)     Manager.Conn(group, name)
-//	Database::setActiveConnection($key)        Manager.Use(ctx, group, database, fn)，只在回调期间生效
-//	Database::addConnectionInfo()              Manager.AddDatabase(group, conn, database)
-//
 // # 单库用法
 //
 //	m, err := mdb.New(cfg, mdb.WithLogger(logger.Channel("database"))) // logger 是 *mlog.Logger

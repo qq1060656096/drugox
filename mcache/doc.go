@@ -1,4 +1,4 @@
-// Package mcache 照 Drupal 的 cache bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，
+// Package mcache 按 bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，
 // key 自动加前缀，bin 可以设为按租户隔离。
 //
 // 驱动照 database/sql 的方式注册：驱动包在 init() 里调用 Register，本包不导入任何驱动，
@@ -36,29 +36,15 @@
 //
 // prefix 为空时 key 里不带 <prefix>: 这一段。多个应用共用一个 Redis 时，每个应用要配置不同的 prefix。
 //
-// # 和 Drupal 的对应关系
+// # 不做
 //
-//	Drupal                                   drugox
-//	cache bin（cache.default、cache.render） cache.bins.<名字>，Manager.Bin(name)
-//	CacheBackendInterface                    Cache
-//	get()                                    Cache.Get，没有时返回 ErrMiss
-//	getMultiple()                            Cache.GetMulti，没命中的 key 不在结果里
-//	set()                                    Cache.Set，ttl 为 0 时用 bin 的默认值
-//	setMultiple()                            Cache.SetMulti（每项单独过期时间）、Cache.SetMultiTTL（整批一个）
-//	delete()、deleteMultiple()               Cache.Delete(ctx, keys...)
-//	deleteAll()                              Cache.DeleteAll
-//	NullBackend                              null 驱动
-//	settings.php 里给 bin 指定后端            配置里给 bin 写 driver
-//
-// 下面这些不做：
-//
-//   - cache tags：要额外保存每个 tag 的失效计数，每次读都要多查一次，主要服务于 Drupal 的实体和渲染缓存。
+//   - 按标签（tag）批量失效：要额外保存每个 tag 的失效计数，每次读都要多查一次。
 //     要成批失效时，把这批 key 放进单独的 bin 用 DeleteAll，或者设较短的 ttl。
-//   - invalidate() 和 get() 的 $allow_invalid：要给每个值加一层元数据，存储格式会变；
+//   - 标记失效后仍可读到旧值：要给每个值加一层元数据，存储格式会变；
 //     它主要用来防击穿，Remember 已经合并了并发请求。
-//   - 多级缓存（ChainedFastBackend、BackendChain）：memory bin 在多实例之间不一致，见 memory 驱动的文档。
-//   - garbageCollection()、removeBin()：Redis 有原生过期，memory 驱动读到过期就删，还有 LRU 淘汰。
-//   - cache contexts、VariationCache：服务于渲染缓存；按租户隔离用 scope: tenant。
+//   - 多级缓存（进程内缓存在前、共享缓存在后）：memory bin 在多实例之间不一致，见 memory 驱动的文档。
+//   - 定期清理过期项、删除整个 bin 的存储：Redis 有原生过期，memory 驱动读到过期就删，还有 LRU 淘汰。
+//   - 按请求上下文（语言、用户等）自动区分缓存：key 由调用方拼；按租户隔离用 scope: tenant。
 //
 // # 用法
 //

@@ -17,7 +17,7 @@ var ErrInvalidJob = errors.New("mjob: invalid job")
 // nameRe 是合法的任务名：小写字母开头，只包含小写字母、数字、下划线。
 var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// Job 是一个跑完就结束的任务，由系统定时任务（crontab、K8s CronJob）或手工执行，对应 Drupal 的 hook_cron。
+// Job 是一个跑完就结束的任务，由系统定时任务（crontab、K8s CronJob）或手工执行。
 // 本包不负责调度、加锁、重试和超时：什么时候执行由系统定时任务决定，同一个任务不能同时执行几份时由 Run 自己加锁，
 // 要限制执行时间时由 Run 自己给 ctx 设截止时间。
 type Job struct {

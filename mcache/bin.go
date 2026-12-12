@@ -24,7 +24,7 @@ const (
 	ScopeTenant = "tenant"
 )
 
-// Cache 是一个缓存 bin，对应 Drupal 的 CacheBackendInterface，可以并发使用。
+// Cache 是一个缓存 bin，可以并发使用。
 // key 会自动加上前缀；按租户隔离的 bin 还会带上 ctx 里的租户 ID，ctx 里没有租户 ID 时返回 ErrNoTenant。
 type Cache interface {
 	// Get 返回 key 的值，不存在或已过期时返回 ErrMiss。

@@ -1,4 +1,4 @@
-// Package null 是 mcache 包的空驱动，在 init() 里以 null 为名注册，对应 Drupal 的 NullBackend：
+// Package null 是 mcache 包的空驱动，在 init() 里以 null 为名注册：
 // 什么都不存，读永远没命中。
 //
 // 开发或排查问题时想关掉某个 bin，只改配置，不改代码：

@@ -12,7 +12,7 @@ import (
 // ErrUnauthenticated 表示请求带了凭证，但凭证无效（错误、过期、被吊销等）。
 var ErrUnauthenticated = errors.New("mhttpx: unauthenticated")
 
-// Account 是鉴权识别出的身份，可以是用户，也可以是调用接口的服务（对应 Drupal 的 AccountInterface）。
+// Account 是鉴权识别出的身份，可以是用户，也可以是调用接口的服务。
 // 它只表示"这次请求是谁"，不是业务里的用户实体。
 type Account struct {
 	// ID 是身份标识，如用户 ID。
