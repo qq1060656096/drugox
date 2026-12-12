@@ -44,9 +44,9 @@
 //	rdb := m.MustClient("default") // 启动装配阶段取一次，之后复用
 //	err = rdb.Set(ctx, "k", "v", time.Minute).Err()
 //
-// cache 包的 redis 驱动通过 cache.Env.Redis 按名字取客户端，直接传入 Manager.Client：
+// mcache 包的 redis 驱动通过 mcache.Env.Redis 按名字取客户端，直接传入 Manager.Client：
 //
-//	cm, err := cache.New(cacheCfg, cache.Env{Redis: m.Client})
+//	cm, err := mcache.New(cacheCfg, mcache.Env{Redis: m.Client})
 //
 // 没有配置的客户端名，Client 返回 ErrClientNotFound。
 package mredis

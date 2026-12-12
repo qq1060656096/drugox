@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/qq1060656096/drugox/cache"
-	_ "github.com/qq1060656096/drugox/cache/redis" // 注册 cache 的 redis 驱动；应用需要空导入它
+	"github.com/qq1060656096/drugox/mcache"
+	_ "github.com/qq1060656096/drugox/mcache/redis" // 注册 mcache 的 redis 驱动；应用需要空导入它
 	"github.com/qq1060656096/drugox/mredis"
 )
 
@@ -34,8 +34,8 @@ func ExampleNew() {
 	fmt.Println(err)
 }
 
-// cache 的 redis 驱动通过 cache.Env.Redis 按名字取客户端，直接传入 Manager.Client。
-// 关闭时先关 cache 再关 mredis。需要能连上 Redis，所以本示例只编译、不运行。
+// mcache 的 redis 驱动通过 mcache.Env.Redis 按名字取客户端，直接传入 Manager.Client。
+// 关闭时先关 mcache 再关 mredis。需要能连上 Redis，所以本示例只编译、不运行。
 func ExampleManager_Client_cache() {
 	m, err := mredis.New(mredis.Config{"default": {Addrs: []string{"127.0.0.1:6379"}}})
 	if err != nil {
@@ -44,12 +44,12 @@ func ExampleManager_Client_cache() {
 	}
 	defer m.Close()
 
-	cm, err := cache.New(cache.Config{
+	cm, err := mcache.New(mcache.Config{
 		Prefix: "myshop",
-		Bins: map[string]cache.BinConfig{
+		Bins: map[string]mcache.BinConfig{
 			"default": {Driver: "redis", TTL: time.Hour, Options: map[string]any{"connection": "default"}},
 		},
-	}, cache.Env{Redis: m.Client})
+	}, mcache.Env{Redis: m.Client})
 	if err != nil {
 		fmt.Println(err)
 		return

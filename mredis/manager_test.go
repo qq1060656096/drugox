@@ -74,3 +74,26 @@ func TestManagerClose(t *testing.T) {
 		assert.ErrorIs(t, m.MustClient(name).Ping(ctx).Err(), redis.ErrClosed, name)
 	}
 }
+
+// TestManagerCloseError 验证关闭客户端出错时按名字倒序合并所有错误，之后的调用返回第一次的结果。
+func TestManagerCloseError(t *testing.T) {
+	m, err := mredis.New(mredis.Config{
+		"a": {Addrs: []string{deadAddr}},
+		"b": {Addrs: []string{deadAddr}},
+		"c": {Addrs: []string{deadAddr}},
+	})
+	require.NoError(t, err)
+	// 先关闭 a 和 c，Manager 再关闭它们时 go-redis 返回 ErrClosed，b 正常关闭
+	for _, name := range []string{"a", "c"} {
+		require.NoError(t, m.MustClient(name).Close())
+	}
+
+	err = m.Close()
+	require.ErrorIs(t, err, redis.ErrClosed)
+	assert.EqualError(t, err, "mredis: close c: redis: client is closed\nmredis: close a: redis: client is closed")
+	assert.Same(t, err, m.Close(), "later calls return the result of the first call")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	assert.ErrorIs(t, m.MustClient("b").Ping(ctx).Err(), redis.ErrClosed, "the other clients are still closed")
+}

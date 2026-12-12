@@ -40,7 +40,7 @@ func New(cfg Config) (*Manager, error) {
 }
 
 // Client 返回名为 name 的客户端，没有配置时返回 ErrClientNotFound。
-// 签名和 cache.Env.Redis 一致，可以直接传给 cache.New。
+// 签名和 mcache.Env.Redis 一致，可以直接传给 mcache.New。
 func (m *Manager) Client(name string) (redis.UniversalClient, error) {
 	c, ok := m.clients[name]
 	if !ok {
