@@ -1,0 +1,122 @@
+# 应用配置（提交到仓库）。
+# 字符串值里可以引用环境变量：${VAR} 取变量 VAR，没设置时启动报错；${VAR:-默认值} 在变量没设置或为空时用默认值。
+# 变量取自进程环境变量和 .env 文件，进程环境变量优先。密码等敏感值不要写在这里，写成 ${VAR} 后放进 .env。
+# 顶层段只能是 drugox 的核心段（app、http、log、lang 等）和已注册的模块名，拼错会启动失败。
+# 各段的全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/app
+
+# 应用
+app:
+  name: drugox-plus         # 应用名
+  env: "${APP_ENV:-dev}"        # 运行环境：dev / test / prod
+
+# HTTP 服务；读写超时、优雅关闭等待时间等没写的项都用默认值
+http:
+  addr: "${HTTP_ADDR:-:8080}"   # 监听地址
+
+# 日志
+log:
+  level: info                   # 全局级别：debug / info / warn / error
+  outputs:                      # 输出列表，每个输出都会收到所有日志
+    - driver: console           # 输出到控制台
+      format: text              # 格式：text / json
+      stream: stdout            # 输出流：stdout / stderr
+    - driver: file              # 输出到文件，超过大小后自动切分
+      format: json
+      path: runtime/logs/app.log  # 相对当前目录（项目根目录），目录不存在时自动创建
+
+# 多语言
+lang:
+  source_language: en           # 代码里原文的语言
+  default_language: zh-CN       # 协商不出语言时使用的语言
+  languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
+  # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
+
+# 数据库：分组 → 连接，每个连接一个连接池。
+# 本项目是单库，只有 default 分组的 default 连接，代码里用 a.DB.MustDefault() 取；队列的 mysql 连接也存在这个库里。
+database:
+  default:
+    default:
+      driver: mysql
+      dsn: "${DB_DEFAULT_DSN}"  # 带库名，值在 .env 里
+      max_idle_conns: 10        # 最大空闲连接数
+      max_open_conns: 50        # 最大打开连接数
+      conn_max_lifetime: 3600   # 连接最大生命周期（秒）
+      conn_max_idle_time: 600   # 连接最大空闲时间（秒）
+  # 多租户示例，默认不开启，开启方法见 AGENTS.md。
+  # business 分组的每个连接是一个 MySQL 实例：dsn 不带库名，db_names 是这个实例上的租户库，
+  # 业务里用 a.DB.Use(ctx, "business", 库名, fn) 切到租户库。
+  # business:
+  #   cluster_1:
+  #     driver: mysql
+  #     dsn: "${DB_CLUSTER1_DSN}" # 不带库名
+  #     max_idle_conns: 50
+  #     max_open_conns: 50      # 这个实例上所有租户库共用的上限
+  #     conn_max_lifetime: 3600
+  #     db_names: [tenant_1, tenant_2]
+
+# 多租户示例，默认不开启，开启方法见 AGENTS.md。识别请求的租户 ID 放进 ctx，只作用于模块的路由。
+# tenant:
+#   resolvers: [header]         # 按顺序尝试：header / subdomain / query / path
+#   required: true              # 识别不出租户时响应 400
+#   header: x-tenant-id
+
+# Redis：客户端名 → 客户端配置
+redis:
+  default:
+    addrs: ["${REDIS_ADDR}"]    # 一个地址是单机，多个地址是集群
+    password: "${REDIS_PASSWORD:-}"
+
+# 缓存：每个 bin 单独配置驱动和默认过期时间，代码里用 a.Cache.MustBin("<bin>") 取
+cache:
+  prefix: "${CACHE_PREFIX:-drugox-plus}"  # key 前缀，默认是应用名；多个应用或环境共用一个 Redis 时要不同
+  bins:
+    default:                    # 共享缓存，所有实例可见
+      driver: redis
+      ttl: 1h                   # 默认过期时间，Set 时 ttl 传 0 就用它
+      connection: default       # 用哪个 redis 客户端
+    local:                      # 进程内缓存，每个实例各一份，重启后清空
+      driver: memory
+      max_entries: 10000        # 最多保存的条数，0 表示不限
+
+# 消息队列，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue
+# 两个连接各有一个示例：webhook 模块走 kafka（量大的外部接入），mail 模块走 mysql（量小，不想为它依赖 Kafka）。
+# 每个 topic 写明在哪个连接上；一个消费者订阅的 topic、它的重试 topic、死信 topic 要在同一个连接上。
+queue:
+  connections:
+    kafka:
+      driver: kafka             # cmd/app/main.go 空导入了 mqueue/kafka
+      brokers: "${KAFKA_BROKERS}"  # broker 地址，多个用逗号分隔，值在 .env 里
+      client_id: drugox-plus    # 发给 broker 的客户端 ID，出现在 broker 的日志和监控里
+      # 为 true 时 queue topic create 按下面的分区数建 Kafka 的 topic（副本数、保留时间用 broker 的默认值），
+      # 只给开发和测试用；生产环境的 topic 由运维建，不设 KAFKA_CREATE_TOPICS
+      create_topics: "${KAFKA_CREATE_TOPICS:-false}"
+    mysql:
+      driver: database          # 存在数据库里
+      group: default            # database 段的分组：和业务表同一个库，表由 migrations/default/ 里模块是 mqueue 的迁移建
+  # 所有 topic 都在这里声明（消费者的重试 topic、死信 topic 也是）。
+  # partitions 是分区数，同一个 key 的消息在同一个分区里按顺序处理；retention 是保留时间：
+  # mysql 上过期的消息按分区从前往后删，kafka 上不用这一项，由建 topic 时的 retention.ms 决定
+  topics:
+    webhook_received:          {connection: kafka, partitions: 3, retention: 168h}  # webhook 模块收到的请求
+    webhook_process_retry_10s: {connection: kafka, partitions: 3, retention: 24h}   # webhook_process 的重试：10 秒后再处理一次
+    webhook_process_dlq:       {connection: kafka, partitions: 3, retention: 720h}  # webhook_process 的死信：留 30 天排查
+    mail_send:                 {connection: mysql, partitions: 3, retention: 168h}  # mail 模块待发送的邮件
+    mail_deliver_retry_1m:     {connection: mysql, partitions: 3, retention: 24h}   # mail_deliver 的重试：1 分钟后再发一次
+    mail_deliver_dlq:          {connection: mysql, partitions: 3, retention: 720h}  # mail_deliver 的死信
+  # 消费者：名字和代码里的 mqueue.Consumer.Name 一一对应，多一个少一个都启动失败。名字也是消费组 ID，上线后不要改
+  consumers:
+    default:                    # 所有消费者的默认配置，6 项都要写
+      start: earliest           # 新消费组从还保留着的最早一条开始读
+      session_timeout: 45s      # 进程挂掉多久后它的分区交给别的进程；Kafka 要在 broker 允许的范围内（默认 6 秒到 30 分钟）
+      handle_timeout: 30s       # 处理一条消息的超时；Kafka 要小于 rebalance 超时（60 秒）
+      attempts: 3               # 原地处理几次
+      backoff: 1s               # 原地重试的间隔，每次翻倍
+      commit_interval: 1s       # 多久提交一次处理到的位置
+    webhook_process:
+      retry:                    # 原地处理都失败后转到重试 topic，按档位依次处理
+        - {delay: 10s, topic: webhook_process_retry_10s}
+      dead_letter_topic: webhook_process_dlq  # 最后还失败、或者处理函数返回 mqueue.Permanent 时进死信
+    mail_deliver:
+      retry:
+        - {delay: 1m, topic: mail_deliver_retry_1m}
+      dead_letter_topic: mail_deliver_dlq
