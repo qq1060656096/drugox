@@ -11,8 +11,8 @@ import (
 
 func TestWithAttrs(t *testing.T) {
 	rid := slog.String("request_id", "r1")
-	tid := slog.String("tenant_id", "t1")
-	tid2 := slog.String("tenant_id", "t2")
+	tid := slog.String("x-tenant-id", "t1")
+	tid2 := slog.String("x-tenant-id", "t2")
 
 	tests := []struct {
 		name string
@@ -73,7 +73,7 @@ func TestWithAttrsDoesNotAffectParent(t *testing.T) {
 
 func TestContextAttrsInLogs(t *testing.T) {
 	ctx := WithAttrs(context.Background(), slog.String("request_id", "r1"))
-	ctx = WithAttrs(ctx, slog.String("tenant_id", "t1"))
+	ctx = WithAttrs(ctx, slog.String("x-tenant-id", "t1"))
 
 	tests := []struct {
 		name string
@@ -83,24 +83,24 @@ func TestContextAttrsInLogs(t *testing.T) {
 		{
 			name: "root logger",
 			log:  func(l *Logger) { l.Slog().InfoContext(ctx, "m", "k", "v") },
-			want: map[string]any{"request_id": "r1", "tenant_id": "t1", "k": "v"},
+			want: map[string]any{"request_id": "r1", "x-tenant-id": "t1", "k": "v"},
 		},
 		{
 			name: "channel",
 			log:  func(l *Logger) { l.Channel("order").InfoContext(ctx, "m") },
-			want: map[string]any{"channel": "order", "request_id": "r1", "tenant_id": "t1"},
+			want: map[string]any{"channel": "order", "request_id": "r1", "x-tenant-id": "t1"},
 		},
 		{
 			name: "with attrs",
 			log:  func(l *Logger) { l.Channel("order").With("user", "u1").InfoContext(ctx, "m") },
-			want: map[string]any{"channel": "order", "user": "u1", "request_id": "r1", "tenant_id": "t1"},
+			want: map[string]any{"channel": "order", "user": "u1", "request_id": "r1", "x-tenant-id": "t1"},
 		},
 		{
 			name: "with group",
 			log:  func(l *Logger) { l.Channel("order").WithGroup("g").InfoContext(ctx, "m", "k", "v") },
 			want: map[string]any{
 				"channel": "order",
-				"g":       map[string]any{"k": "v", "request_id": "r1", "tenant_id": "t1"},
+				"g":       map[string]any{"k": "v", "request_id": "r1", "x-tenant-id": "t1"},
 			},
 		},
 		{

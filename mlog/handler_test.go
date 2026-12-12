@@ -187,6 +187,36 @@ func TestCallDepthWithoutContext(t *testing.T) {
 	}
 }
 
+// deep 先递归 n 层再调用 fn，用来把调用栈加深。
+func deep(n int, fn func()) {
+	if n == 0 {
+		fn()
+		return
+	}
+	deep(n-1, fn)
+}
+
+// TestCallDepthDeepStack 验证嵌套的 Handle 之间隔着很多层调用、超过 handleDepth 一次取的 64 帧时，
+// 不带 ctx 的嵌套日志仍然能数清层数。
+func TestCallDepthDeepStack(t *testing.T) {
+	var fallback bytes.Buffer
+	var l *Logger
+	calls := 0
+	l = newTestLogger(t, &fallback, funcConfig(0, func(context.Context, slog.Record) error {
+		calls++
+		deep(100, func() {
+			l.Channel("inner").Info("nested") //nolint:sloglint // 故意不传 ctx，测试数调用栈
+		})
+		return nil
+	}))
+
+	l.Slog().Info("outer")
+
+	assert.Equal(t, maxCallDepth, calls)
+	assert.Contains(t, fallback.String(), `log_error="mlog: max call depth exceeded"`)
+	assert.Zero(t, active.Load(), "active is back to 0")
+}
+
 func TestCallDepthConcurrent(t *testing.T) {
 	// 多个 goroutine 同时记录日志时 active > 0，会去数调用栈，但不能把并发误判成嵌套
 	var fallback bytes.Buffer

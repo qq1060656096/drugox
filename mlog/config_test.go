@@ -91,7 +91,7 @@ func TestConfigValidate(t *testing.T) {
 }
 
 func TestConfigDecode(t *testing.T) {
-	// 模拟 config 包从 YAML 解出来的 map：驱动参数都进 Options
+	// 模拟 mconfig 包从 YAML 解出来的 map：驱动参数都进 Options
 	raw := map[string]any{
 		"level": "info",
 		"outputs": []any{
@@ -117,4 +117,14 @@ func TestConfigDecode(t *testing.T) {
 	}
 	assert.Equal(t, want, cfg)
 	assert.NoError(t, cfg.Validate())
+}
+
+// TestDecodeOptionsNotPointer 验证 decodeOptions 的目标不是指针时返回 mapstructure 的错误，不会 panic。
+func TestDecodeOptionsNotPointer(t *testing.T) {
+	var out struct {
+		Path string `mapstructure:"path"`
+	}
+	err := decodeOptions(map[string]any{"path": "app.log"}, out)
+	assert.EqualError(t, err, "result must be a pointer")
+	assert.Empty(t, out.Path)
 }

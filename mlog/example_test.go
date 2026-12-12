@@ -68,12 +68,12 @@ func Example() {
 
 	// 请求相关的字段放进 ctx，多次调用是追加；记录时要用 *Context 方法传 ctx
 	ctx := mlog.WithAttrs(context.Background(), slog.String("request_id", "req-1"))
-	ctx = mlog.WithAttrs(ctx, slog.String("tenant_id", "acme"))
+	ctx = mlog.WithAttrs(ctx, slog.String("x-tenant-id", "acme"))
 	orderLog.InfoContext(ctx, "order paid", "id", 42)
 
 	fmt.Println(l.Channel("order") == orderLog)
 	// Output:
 	// level=INFO msg="order created" channel=order id=42
-	// level=INFO msg="order paid" channel=order id=42 request_id=req-1 tenant_id=acme
+	// level=INFO msg="order paid" channel=order id=42 request_id=req-1 x-tenant-id=acme
 	// true
 }

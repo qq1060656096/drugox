@@ -1,6 +1,6 @@
 // Package mlog 基于标准库 log/slog 提供日志：按通道（channel）取 logger，
 // 一份日志同时输出到多个地方（控制台、文件……），每个输出可以单独设置级别和格式，
-// 放进 ctx 的请求字段（request_id、tenant_id 等）会自动加到每条日志上。
+// 放进 ctx 的请求字段（request_id、x-tenant-id 等）会自动加到每条日志上。
 //
 // # 和 Drupal 的对应关系
 //
@@ -79,10 +79,10 @@
 //		})
 //	}
 //
-// tenant 包识别出租户后，用 tenant.OnResolved 加上 tenant_id：
+// mtenant 包识别出租户后，用 mtenant.OnResolved 加上 x-tenant-id：
 //
-//	tenant.Middleware(resolvers, tenant.OnResolved(func(ctx context.Context, id string) context.Context {
-//		return mlog.WithAttrs(ctx, slog.String("tenant_id", id))
+//	mtenant.Middleware(resolvers, mtenant.OnResolved(func(ctx context.Context, id string) context.Context {
+//		return mlog.WithAttrs(ctx, slog.String(mtenant.Key, id))
 //	}))
 //
 // # 记录错误和 panic

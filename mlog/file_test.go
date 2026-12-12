@@ -14,6 +14,9 @@ import (
 
 func TestFileWriter(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.log")
+	// blocker 是普通文件，放在它下面的日志目录建不出来
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o644))
 
 	tests := []struct {
 		name    string
@@ -41,6 +44,7 @@ func TestFileWriter(t *testing.T) {
 		{name: "missing path", wantMsg: "path is required"},
 		{name: "unknown option", options: map[string]any{"path": path, "max_szie": 1}, wantMsg: "max_szie"},
 		{name: "invalid value", options: map[string]any{"path": path, "max_size": "big"}, wantMsg: "decode options"},
+		{name: "log directory cannot be created", options: map[string]any{"path": filepath.Join(blocker, "logs", "app.log")}, wantMsg: "not a directory"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -77,6 +81,13 @@ func TestFileFactoryFormat(t *testing.T) {
 			assert.NoError(t, closer.Close())
 		})
 	}
+}
+
+func TestFileFactoryError(t *testing.T) {
+	h, closer, err := fileFactory(OutputConfig{Driver: "file"}, &slog.HandlerOptions{})
+	require.EqualError(t, err, "path is required")
+	assert.Nil(t, h)
+	assert.Nil(t, closer)
 }
 
 func TestFileOutput(t *testing.T) {
