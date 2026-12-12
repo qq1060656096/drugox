@@ -1,0 +1,8 @@
+# 源语言的翻译文件：只写需要修改措辞的原文。
+
+["Log in"]
+other = "Sign in"
+
+["{{.Count}} files"]
+one = "One file"
+other = "{{.Count}} files in total"

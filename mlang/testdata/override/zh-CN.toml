@@ -1,0 +1,12 @@
+# 后加载：覆盖 ../zh-CN.toml 里的同 ID 消息
+
+["Save"]
+other = "存储"
+
+# 空值不覆盖先加载的翻译
+["Cancel"]
+other = ""
+
+# 先加载的是空值，这里补上翻译
+["Delete"]
+other = "删除"

@@ -1,0 +1,38 @@
+["Hello, {{.Name}}!"]
+other = "你好，{{.Name}}！"
+
+["Save"]
+other = "保存"
+
+["Cancel"]
+other = "取消"
+
+# 空字符串：还没翻译，回落到原文
+["Delete"]
+other = ""
+
+# 带语境的翻译：语境 + \u0004 + 原文
+["verb\u0004Open"]
+other = "打开"
+
+["adjective\u0004Open"]
+other = "开放的"
+
+# 中文只有 other，one 留空
+["{{.Count}} items"]
+one = ""
+other = "{{.Count}} 件商品"
+
+# 原文里有 "."、空格、"{{" 的 key 也能原样加载
+["Version 2.0 is out. Update now."]
+other = "2.0 版已发布，请立即更新。"
+
+["  padded  text  "]
+other = "前后有空格"
+
+["Total: {{.Amount}} {{.Currency}}"]
+other = "合计：{{.Amount}} {{.Currency}}"
+
+# 翻译的模板写错了：回落到原文
+["Welcome, {{.Name}}"]
+other = "欢迎，{{.Name"
