@@ -73,10 +73,8 @@ func ParseFile(name string) (f File, ok bool) {
 	if _, err := time.Parse(dateLayout, m[2]); err != nil {
 		return File{}, false
 	}
-	v, err := strconv.Atoi(m[1])
-	if err != nil {
-		return File{}, false
-	}
+	// 正则已限制为六位十进制数字，在所有平台都能用 int 表示。
+	v, _ := strconv.Atoi(m[1])
 	return File{Version: v, Date: m[2], Name: m[3], Module: m[4], Driver: m[5]}, true
 }
 

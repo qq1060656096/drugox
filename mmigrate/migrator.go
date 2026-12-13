@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 
+	"gorm.io/gorm"
+
 	"github.com/qq1060656096/drugox/mdb"
 )
 
@@ -44,9 +46,18 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
+// targetCatalog 提供规划和执行迁移所需的目标库操作。
+type targetCatalog interface {
+	Groups() []string
+	Conns(string) ([]string, error)
+	Conn(string, string) (*gorm.DB, error)
+	Targets(string) ([]mdb.Target, error)
+	Use(context.Context, string, string, func(*gorm.DB) error) error
+}
+
 // Migrator 按分组在 database 配置的目标库上执行迁移。不加锁，同一个库不要同时 Up。
 type Migrator struct {
-	db     *mdb.Manager
+	db     targetCatalog
 	fsys   fs.FS
 	logger *slog.Logger
 }
