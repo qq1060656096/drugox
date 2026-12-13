@@ -228,8 +228,13 @@ func (c *conn) CreateTopics(ctx context.Context, specs []mqueue.TopicSpec) error
 		}
 		names = append(names, s.Name)
 	}
+	return waitForLeaders(ctx, func() (bool, error) { return c.topicsReady(ctx, names) })
+}
+
+// waitForLeaders 等待元数据收敛；上下文取消时不再进行下一次查询。
+func waitForLeaders(ctx context.Context, readyFn func() (bool, error)) error {
 	for {
-		ready, err := c.topicsReady(ctx, names)
+		ready, err := readyFn()
 		if err != nil || ready {
 			return err
 		}
@@ -344,9 +349,14 @@ func (c *conn) Read(ctx context.Context, topic string, partition int, from strin
 		return nil, err
 	}
 	defer cl.Close()
+	return readRange(ctx, start, hi.Offset, limit, cl.PollRecords)
+}
+
+// readRange 从拉取结果收集可见记录，到达查询时的末尾或数量上限时返回。
+func readRange(ctx context.Context, start, end int64, limit int, poll func(context.Context, int) kgo.Fetches) ([]mqueue.Record, error) {
 	var out []mqueue.Record
-	for next := start; next < hi.Offset && len(out) < limit; {
-		fs := cl.PollRecords(ctx, limit-len(out))
+	for next := start; next < end && len(out) < limit; {
+		fs := poll(ctx, limit-len(out))
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -357,7 +367,7 @@ func (c *conn) Read(ctx context.Context, topic string, partition int, from strin
 		}
 		fs.EachRecord(func(r *kgo.Record) {
 			next = max(next, r.Offset+1)
-			if r.Offset < hi.Offset && !r.Attrs.IsControl() && len(out) < limit {
+			if r.Offset < end && !r.Attrs.IsControl() && len(out) < limit {
 				out = append(out, toRecord(r))
 			}
 		})
