@@ -62,7 +62,7 @@ var sqliteDockerfileVariants = []SharedFileVariant{
 type Profile struct {
 	// Name 是 profile 名，必须和目录名相同。
 	Name string `mapstructure:"name"`
-	// Description 是一句话说明，在 drugox new --help 里列出。
+	// Description 是一句话说明，在 drugox profile 和 drugox new --help 里列出。
 	Description string `mapstructure:"description"`
 	// ModuleTemplate 是 drugox module new 复制的样板模块目录，相对 profile 根目录，如 internal/module/hello。
 	ModuleTemplate string `mapstructure:"module_template"`

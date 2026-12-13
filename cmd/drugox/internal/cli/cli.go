@@ -1,4 +1,4 @@
-// Package cli 实现 drugox 命令行：new、module new、lang、version。
+// Package cli 实现 drugox 命令行：profile、new、module new、migrate new、lang、version。
 //
 // 命令只负责解析参数和打印提示，生成逻辑写成可单独测试的函数：
 // generate.go 复制、渲染、写文件，rename.go 名字的词形和替换规则。
@@ -101,6 +101,7 @@ func newRootCommand(ctx context.Context, version string, sel langSelection, env 
 		Use:   "drugox",
 		Short: mlang.T(ctx, "drugox scaffold: generate projects and modules"),
 		Long: mlang.T(ctx, `drugox is the command line of the drugox scaffold:
+  drugox profile [list]         list available project profiles
   drugox new <dir>              generate a new project from an embedded profile (project template)
   drugox module new <name>      generate a new module from the profile's template module in a project
   drugox migrate new <module> <name>
@@ -120,7 +121,15 @@ func newRootCommand(ctx context.Context, version string, sel langSelection, env 
 		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true},
 	}
 	root.PersistentFlags().String("lang", "", mlang.T(ctx, "language of the output, such as en or zh-CN (default: the system language)"))
-	root.AddCommand(newCommand(ctx, version), moduleCommand(ctx), migrateCommand(ctx), langCommand(ctx, sel, env), versionCommand(ctx, version))
+	listing, listErr := profileListing(ctx)
+	root.AddCommand(
+		profileCommand(ctx, listing, listErr),
+		newCommand(ctx, version, listing),
+		moduleCommand(ctx),
+		migrateCommand(ctx),
+		langCommand(ctx, sel, env),
+		versionCommand(ctx, version),
+	)
 	localizeHelp(ctx, root)
 	return root
 }

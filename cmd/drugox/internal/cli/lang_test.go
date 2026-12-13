@@ -248,6 +248,12 @@ func TestExecuteLanguage(t *testing.T) {
 		assert.Contains(t, out, "--no-tidy")
 		assert.Contains(t, out, "hello", "the profile list is still shown")
 	})
+	t.Run("profile list", func(t *testing.T) {
+		out, errOut, code := execCLI(t, testLangEnv(t, nil), "profile", "--lang", "zh-CN")
+		require.Equal(t, 0, code, errOut)
+		assert.Contains(t, out, "可用的 profile：")
+		assert.Contains(t, out, "lite")
+	})
 	t.Run("translated error", func(t *testing.T) {
 		_, errOut, code := execCLI(t, testLangEnv(t, nil), "--lang", "zh-CN", "new", filepath.Join(t.TempDir(), "My App"), "--no-tidy")
 		assert.Equal(t, 1, code)

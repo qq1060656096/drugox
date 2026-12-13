@@ -177,20 +177,36 @@ func TestNew(t *testing.T) {
 	}
 }
 
-func TestNewHelpProfiles(t *testing.T) {
+// TestProfileListing 检查 profile 和 new --help 显示同一份列表，但读取失败时只有 profile 命令报错退出。
+func TestProfileListing(t *testing.T) {
 	t.Run("lists the profiles", func(t *testing.T) {
 		useProfiles(t,
 			fakeProfile{Profile: profiles.Profile{Name: "alpha", Description: "First profile"}},
 			fakeProfile{Profile: profiles.Profile{Name: "beta", Description: "Second profile"}},
 		)
+		listing, err := run(t, "v0.1.0", "profile", "list")
+		require.NoError(t, err)
+		assert.Equal(t, "Available profiles:\n  alpha      First profile\n  beta       Second profile\n", listing)
+
+		defaultListing, err := run(t, "v0.1.0", "profile")
+		require.NoError(t, err)
+		assert.Equal(t, listing, defaultListing, "profile defaults to list")
+
 		out, err := run(t, "v0.1.0", "new", "--help")
 		require.NoError(t, err)
-		assert.Contains(t, out, "Available profiles:\n  alpha      First profile\n  beta       Second profile\n")
+		assert.Contains(t, out, listing)
 	})
 	t.Run("list fails", func(t *testing.T) {
 		saved := listProfiles
 		t.Cleanup(func() { listProfiles = saved })
 		listProfiles = func() ([]profiles.Profile, error) { return nil, errors.New("profiles: broken profile.yaml") }
+
+		for _, args := range [][]string{{"profile"}, {"profile", "list"}} {
+			stdout, stderr, code := execCLI(t, testLangEnv(t, nil), args...)
+			assert.Equal(t, 1, code)
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, "Error: profiles: broken profile.yaml")
+		}
 
 		out, err := run(t, "v0.1.0", "new", "--help")
 		require.NoError(t, err, "the help is still printed")

@@ -22,7 +22,13 @@ drugox version
 
 ## Create a project
 
-From the directory where you want to create your project, run:
+List the names and descriptions of the profiles embedded in your CLI version. You can also run `drugox profile` without `list` for the same result:
+
+```bash
+drugox profile list
+```
+
+From the directory where you want to create your project, select a profile with `--profile`:
 
 ```bash
 drugox new myshop --profile standard --mod-path example.com/myshop
@@ -30,7 +36,7 @@ drugox new myshop --profile standard --mod-path example.com/myshop
 
 This creates the project in `myshop/`. The target must be absent or empty. `--mod-path` sets the new project's Go module path. By default, the project depends on the drugox version that Go resolved when you installed the CLI; no `--replace` is needed. Use `--drugox-version` to specify a different dependency version.
 
-The default profile is `lite`, which includes the SQLite-backed `article` module. For an HTTP example without a database, use `--profile hello`. Run `drugox new --help` to list all profiles. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md). Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
+The default profile is `lite`, which includes the SQLite-backed `article` module. For an HTTP example without a database, use `--profile hello`. Run `drugox new --help` for creation options. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md). Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 

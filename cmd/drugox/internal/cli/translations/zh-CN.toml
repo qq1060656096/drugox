@@ -28,6 +28,9 @@ other = "别名："
 ["Available Commands:"]
 other = "可用命令："
 
+["Available profiles:"]
+other = "可用的 profile："
+
 ["Create migration files in the project's migrations directory"]
 other = "在项目的迁移目录里生成迁移文件"
 
@@ -52,8 +55,8 @@ other = "按 profile 的样板模块生成新模块"
 ["Generate a new project from a profile"]
 other = "用 profile 生成新项目"
 
-["Generate a new project in <dir> from an embedded profile (project template): copy the\nprofile's files, replace import paths with --mod-path, replace the app name and library name with\n--name, render go.mod, then run go mod tidy.\nIt fails if <dir> already exists and is not empty, and never overwrites any file.\n\nAvailable profiles:"]
-other = "用内嵌的 profile（项目模板）在<目录>里生成新项目：复制 profile 的文件，\n把导入路径换成 --mod-path，把应用名、库名换成 --name，渲染 go.mod，然后执行 go mod tidy。\n<目录>已存在且不为空时报错，不覆盖任何文件。\n\n可用的 profile："
+["Generate a new project in <dir> from an embedded profile (project template): copy the\nprofile's files, replace import paths with --mod-path, replace the app name and library name with\n--name, render go.mod, then run go mod tidy.\nIt fails if <dir> already exists and is not empty, and never overwrites any file."]
+other = "用内嵌的 profile（项目模板）在<目录>里生成新项目：复制 profile 的文件，\n把导入路径换成 --mod-path，把应用名、库名换成 --name，渲染 go.mod，然后执行 go mod tidy。\n<目录>已存在且不为空时报错，不覆盖任何文件。"
 
 ["Generated module {{.Dir}} from template {{.Template}} of profile {{.Profile}}:"]
 other = "已按 {{.Profile}} profile 的样板 {{.Template}} 生成模块 {{.Dir}}："
@@ -72,6 +75,12 @@ other = "help 显示应用里任意命令的帮助。\n输入 {{.Command}} help 
 
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
+
+["List available project profiles"]
+other = "列出可用的 profile（项目模板）"
+
+["List the profiles available for drugox new. Running drugox profile without a subcommand is equivalent to drugox profile list."]
+other = "列出 drugox new 可用的项目模板。直接运行 drugox profile 等同于运行 drugox profile list。"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
@@ -163,8 +172,8 @@ other = "生成后不执行 go mod tidy"
 ["drugox is a development build and has no release version; set --drugox-version or --replace"]
 other = "drugox 是开发构建，没有发布版本；请设置 --drugox-version 或 --replace"
 
-["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project from an embedded profile (project template)\n  drugox module new <name>      generate a new module from the profile's template module in a project\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox version                print the version"]
-other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             用内嵌的 profile（项目模板）生成新项目\n  drugox module new <名字>      在项目里按 profile 的样板模块生成新模块\n  drugox migrate new <模块> <名字>\n                                在项目的迁移目录里生成迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox version                打印版本"
+["drugox is the command line of the drugox scaffold:\n  drugox profile [list]         list available project profiles\n  drugox new <dir>              generate a new project from an embedded profile (project template)\n  drugox module new <name>      generate a new module from the profile's template module in a project\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox version                print the version"]
+other = "drugox 是 drugox 脚手架的命令行：\n  drugox profile [list]         列出可用的 profile（项目模板）\n  drugox new <目录>             用内嵌的 profile（项目模板）生成新项目\n  drugox module new <名字>      在项目里按 profile 的样板模块生成新模块\n  drugox migrate new <模块> <名字>\n                                在项目的迁移目录里生成迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox version                打印版本"
 
 ["drugox scaffold: generate projects and modules"]
 other = "drugox 脚手架：生成项目和模块"

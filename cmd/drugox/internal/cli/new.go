@@ -46,8 +46,8 @@ type newOptions struct {
 	NoTidy        bool   // 生成后不执行 go mod tidy
 }
 
-// newCommand 返回 new 命令，version 是 drugox 自己的版本。
-func newCommand(ctx context.Context, version string) *cobra.Command {
+// newCommand 返回 new 命令，version 是 drugox 自己的版本，listing 是帮助里显示的 profile 列表。
+func newCommand(ctx context.Context, version, listing string) *cobra.Command {
 	var opts newOptions
 	cmd := &cobra.Command{
 		Use:   "new " + mlang.T(ctx, "<dir>"),
@@ -55,9 +55,7 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 		Long: mlang.T(ctx, `Generate a new project in <dir> from an embedded profile (project template): copy the
 profile's files, replace import paths with --mod-path, replace the app name and library name with
 --name, render go.mod, then run go mod tidy.
-It fails if <dir> already exists and is not empty, and never overwrites any file.
-
-Available profiles:`) + "\n" + profileHelp(),
+It fails if <dir> already exists and is not empty, and never overwrites any file.`) + "\n\n" + listing,
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myapp --profile hello --mod-path github.com/acme/myapp
   drugox new ./demo -m example.com/demo --replace ~/src/drugox   # use a local drugox`),
@@ -75,19 +73,6 @@ Available profiles:`) + "\n" + profileHelp(),
 	f.StringVar(&opts.Replace, "replace", "", mlang.T(ctx, "path of a local drugox repository; adds a replace to go.mod (for developing drugox and end-to-end tests)"))
 	f.BoolVar(&opts.NoTidy, "no-tidy", false, mlang.T(ctx, "do not run go mod tidy after generation"))
 	return cmd
-}
-
-// profileHelp 返回可用 profile 的列表，每行“名字  说明”，用在 new 命令的帮助里。
-func profileHelp() string {
-	list, err := listProfiles()
-	if err != nil {
-		return "  " + err.Error() + "\n"
-	}
-	var b strings.Builder
-	for _, p := range list {
-		fmt.Fprintf(&b, "  %-10s %s\n", p.Name, p.Description)
-	}
-	return b.String()
 }
 
 // runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印 profile 的 notes。
