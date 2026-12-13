@@ -9,7 +9,7 @@ Search a local Markdown or plain-text collection. Ollama computes embeddings; Po
 If you have not generated a project yet, install the CLI with Go 1.27 or later, make sure Go's binary installation directory is on your `PATH`, then generate `mykb/`:
 
 ```bash
-go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+go install github.com/qq1060656096/drugox/cmd/drugox@latest
 drugox new mykb --profile rag --mod-path example.com/mykb
 cd mykb
 ```

@@ -6,10 +6,10 @@ drugox is a framework and scaffolding tool for modular Go backend services. Star
 
 ## Quick start: run an HTTP service
 
-Use Go 1.27 or later ([go.mod](go.mod) specifies toolchain `go1.27.5`). Install the CLI for the `0.3.x` branch directly from the public Go module. No checkout or GitHub credentials are needed:
+Use Go 1.27 or later ([go.mod](go.mod) specifies toolchain `go1.27.5`). Install the latest CLI directly from the public Go module. No checkout or GitHub credentials are needed:
 
 ```bash
-go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
 Make sure Go's binary installation directory is on your `PATH`, then run this from the directory where you want to create your project:

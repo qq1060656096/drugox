@@ -9,7 +9,7 @@
 如果还没有生成项目，用 Go 1.27 或更高版本安装脚手架，确保 Go 的二进制安装目录在 `PATH` 中，然后生成 `mykb/`：
 
 ```bash
-go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+go install github.com/qq1060656096/drugox/cmd/drugox@latest
 drugox new mykb --profile rag --mod-path example.com/mykb
 cd mykb
 ```

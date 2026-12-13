@@ -6,10 +6,10 @@ drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。可
 
 ## 快速开始：运行第一个 HTTP 服务
 
-需要 Go 1.27 或更高版本（[go.mod](go.mod) 指定工具链 `go1.27.5`）。可直接从公开的 Go 模块安装 `0.3.x` 分支的脚手架，不用克隆仓库或配置 GitHub 凭据：
+需要 Go 1.27 或更高版本（[go.mod](go.mod) 指定工具链 `go1.27.5`）。可直接从公开的 Go 模块安装最新版脚手架，不用克隆仓库或配置 GitHub 凭据：
 
 ```bash
-go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
 确保 Go 的二进制安装目录在 `PATH` 中，然后在想要存放项目的目录运行：

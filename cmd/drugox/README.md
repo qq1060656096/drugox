@@ -6,13 +6,15 @@
 
 ## 安装
 
-使用 Go 1.27 或更高版本，从公开模块安装本指南对应的 `0.3.x` 分支。无需 GitHub 凭据，也不必为 drugox 设置 `GOPRIVATE`。
+使用 Go 1.27 或更高版本，从公开模块安装最新版 CLI。无需 GitHub 凭据，也不必为 drugox 设置 `GOPRIVATE`。
 
 ```bash
-go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
-确保 `GOBIN`（未设置时通常是 `$(go env GOPATH)/bin`）在 `PATH` 中，再查看安装的版本。Go 会把分支名解析为具体的模块版本；提交没有版本标签时，显示的是伪版本，而不是 `0.3.x`。
+`@latest` 优先选择最新的正式版本；如果只有预发布版本，则选择最新的预发布版本。如果没有可用的版本标签，Go 会使用默认分支最新提交的伪版本。若要安装 `0.3.x` 分支，将 `@latest` 换成 `@0.3.x`。
+
+确保 `GOBIN`（未设置时通常是 `$(go env GOPATH)/bin`）在 `PATH` 中，再查看安装的版本：
 
 ```bash
 drugox version

@@ -6,13 +6,15 @@
 
 ## Install
 
-With Go 1.27 or later, install the `0.3.x` branch covered by this guide from the public module. You do not need GitHub credentials or a `GOPRIVATE` entry for drugox.
+With Go 1.27 or later, install the latest CLI from the public module. You do not need GitHub credentials or a `GOPRIVATE` entry for drugox.
 
 ```bash
-go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
-Make sure `GOBIN` (usually `$(go env GOPATH)/bin` if unset) is on your `PATH`, then check the installed version. Go resolves the branch name to a specific module version. For an untagged commit, you will see a pseudo-version rather than `0.3.x`.
+`@latest` prefers the latest release, or the latest pre-release if there are no releases. If there are no suitable version tags, Go uses a pseudo-version for the latest commit on the default branch. To install the `0.3.x` branch instead, replace `@latest` with `@0.3.x`.
+
+Make sure `GOBIN` (usually `$(go env GOPATH)/bin` if unset) is on your `PATH`, then check the installed version:
 
 ```bash
 drugox version
