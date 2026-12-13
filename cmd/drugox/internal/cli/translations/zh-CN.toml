@@ -67,6 +67,9 @@ other = "已用 {{.Profile}} profile 生成项目 {{.Name}}：{{.Dir}}（module 
 ["Global Flags:"]
 other = "全局参数："
 
+["HTTP, configuration, logging and multi-language support only; no MySQL or Redis needed"]
+other = "仅提供 HTTP、配置、日志和多语言支持，无需 MySQL 或 Redis"
+
 ["Help about any command"]
 other = "查看任意命令的帮助"
 
@@ -76,11 +79,17 @@ other = "help 显示应用里任意命令的帮助。\n输入 {{.Command}} help 
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
+["Lightweight project with a message queue stored in SQLite and an example webhook consumer; no MySQL or Redis needed, cgo required"]
+other = "用 SQLite 存储消息队列，包含 webhook 消费者示例；无需 MySQL 或 Redis，编译需要 cgo"
+
 ["List available project profiles"]
 other = "列出可用的 profile（项目模板）"
 
 ["List the profiles available for drugox new. Running drugox profile without a subcommand is equivalent to drugox profile list."]
 other = "列出 drugox new 可用的项目模板。直接运行 drugox profile 等同于运行 drugox profile list。"
+
+["Local document search and grounded answers with PostgreSQL, pgvector and Ollama"]
+other = "使用 PostgreSQL、pgvector 和 Ollama 检索本地文档，回答问题时引用原文"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
@@ -96,6 +105,9 @@ other = "没有保存默认语言"
 
 ["Note: {{.Var}}={{.Value}} is set and takes precedence"]
 other = "注意：已设置 {{.Var}}={{.Value}}，它优先于保存的默认语言"
+
+["Plus with multi-tenancy, a database per tenant, a tenant-scoped cache and the tenant carried through the queue"]
+other = "在 plus 基础上支持多租户：每个租户有独立数据库，缓存按租户隔离，队列消息携带租户 ID"
 
 ["Print the drugox version"]
 other = "打印 drugox 的版本"
@@ -136,8 +148,17 @@ other = "查看或设置 drugox 的语言"
 ["Show the language of drugox and where it comes from.\n\nThe language is the first one set of:\n  1. the --lang flag, for one command\n  2. the {{.Var}} environment variable\n  3. the default language saved with drugox lang set\n  4. the system language: LC_ALL, LC_MESSAGES or LANG, then the OS language settings on macOS and Windows\n  5. English\n\nSupported languages: {{.Supported}}"]
 other = "查看 drugox 当前使用的语言和它的来源。\n\n语言取下面第一个设置了的：\n  1. --lang 参数，只对一条命令生效\n  2. {{.Var}} 环境变量\n  3. 用 drugox lang set 保存的默认语言\n  4. 系统语言：LC_ALL、LC_MESSAGES 或 LANG，macOS 和 Windows 上再看系统的语言设置\n  5. 英语\n\n支持的语言：{{.Supported}}"
 
+["Single-database project with MySQL, Redis, cache and an example CRUD module"]
+other = "使用单个 MySQL 业务库和 Redis 缓存，包含增删改查示例模块"
+
+["Single-host article CRUD with SQLite; no cache or external services"]
+other = "使用 SQLite 实现单机文章增删改查，无需缓存或外部服务"
+
 ["Skipped go mod tidy; run it manually in {{.Dir}} later"]
 other = "已跳过 go mod tidy，之后在 {{.Dir}} 里手动执行"
+
+["Standard plus a message queue, with an example consumer on Kafka and one on MySQL"]
+other = "在 standard 基础上增加消息队列，包含 Kafka 和 MySQL 两种消费者示例"
 
 ["Supported: {{.Supported}}"]
 other = "支持的语言：{{.Supported}}"

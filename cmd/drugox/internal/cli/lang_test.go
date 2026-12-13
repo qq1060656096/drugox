@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mlang/extract"
+	"github.com/qq1060656096/drugox/profiles"
 )
 
 // testLangEnv 返回一个 langEnv：环境变量是 vars，系统语言是 osLangs，用户配置文件放在临时目录里。
@@ -248,11 +249,23 @@ func TestExecuteLanguage(t *testing.T) {
 		assert.Contains(t, out, "--no-tidy")
 		assert.Contains(t, out, "hello", "the profile list is still shown")
 	})
-	t.Run("profile list", func(t *testing.T) {
-		out, errOut, code := execCLI(t, testLangEnv(t, nil), "profile", "--lang", "zh-CN")
+	t.Run("profile descriptions", func(t *testing.T) {
+		list, err := profiles.List()
+		require.NoError(t, err)
+		env := testLangEnv(t, nil)
+		zh, errOut, code := execCLI(t, env, "profile", "--lang", "zh-CN")
 		require.Equal(t, 0, code, errOut)
-		assert.Contains(t, out, "可用的 profile：")
-		assert.Contains(t, out, "lite")
+		assert.Contains(t, zh, "可用的 profile：")
+		assert.Contains(t, zh, "文章增删改查")
+		en, errOut, code := execCLI(t, env, "profile", "list", "--lang", "en")
+		require.Equal(t, 0, code, errOut)
+		for _, p := range list {
+			assert.Contains(t, en, p.Description, p.Name)
+			assert.NotContains(t, zh, p.Description, p.Name)
+		}
+		help, errOut, code := execCLI(t, env, "new", "--help", "--lang", "zh-CN")
+		require.Equal(t, 0, code, errOut)
+		assert.Contains(t, help, zh)
 	})
 	t.Run("translated error", func(t *testing.T) {
 		_, errOut, code := execCLI(t, testLangEnv(t, nil), "--lang", "zh-CN", "new", filepath.Join(t.TempDir(), "My App"), "--no-tidy")

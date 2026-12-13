@@ -57,7 +57,8 @@
 //
 //  1. 新建目录 profiles/<名字>/，照 hello、lite、queue、standard、plus、saas 或 rag 写代码，遵守上面的约定；公共文件从已有 profile 复制。
 //  2. 写 profile.yaml：name（等于目录名）、description、module_template、notes。
-//  3. 运行 go test ./profiles/ ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...。
+//  3. 运行 go generate ./cmd/drugox/internal/cli，在 cmd/drugox/internal/cli/translations/zh-CN.toml 填写说明的中文译文。
+//  4. 运行 go test ./profiles/ ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...。
 //
 // 不需要改 drugox 命令和本包的代码：FS 用 //go:embed all:* 嵌入本目录的所有内容，新目录自动嵌入；
 // List 自动发现含 profile.yaml 的子目录，端到端测试会覆盖每个 profile。

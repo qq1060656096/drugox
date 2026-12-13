@@ -27,8 +27,9 @@ var supportedLanguages = []string{sourceLanguage, "zh-CN"}
 const langEnvVar = "DRUGOX_LANG"
 
 // translationFiles 是命令行的翻译文件，每种语言一个 translations/<语言>.toml。
-// go generate 往里面加新文本、删掉不再使用的文本，见 internal/langupdate。
+// 先把 profile.yaml 的说明生成带字面量的 mlang.T 调用，再统一提取翻译。
 //
+//go:generate go run ./internal/profilegen
 //go:generate go run ./internal/langupdate
 //go:embed translations
 var translationFiles embed.FS

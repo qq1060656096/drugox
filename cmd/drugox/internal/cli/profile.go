@@ -46,7 +46,7 @@ func profileListing(ctx context.Context) (string, error) {
 		return b.String(), err
 	}
 	for _, p := range list {
-		fmt.Fprintf(&b, "  %-10s %s\n", p.Name, p.Description)
+		fmt.Fprintf(&b, "  %-10s %s\n", p.Name, profileDescription(ctx, p.Description))
 	}
 	return b.String(), nil
 }
