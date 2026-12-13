@@ -14,7 +14,9 @@ make migrate
 make run
 ```
 
-`make migrate` 创建 `runtime/` 并执行尚未应用的迁移；重复运行不会清空数据。`make run` 默认监听 `:8080`。在另一个终端用命令行新建文章，再用 HTTP 读取（把 `1` 换成实际返回的 ID）：
+新项目自带 `runtime/` 目录。`serve` 会打开或创建 SQLite 文件，但不会自动建表。首次使用文章功能前请执行 `make migrate`；如果目录缺失，这条命令会先创建目录，再执行尚未应用的迁移。重复运行不会清空数据。
+
+`make run` 默认监听 `:8080`。在另一个终端用命令行新建文章，再用 HTTP 读取（把 `1` 换成实际返回的 ID）：
 
 ```bash
 go run ./cmd/app article create --title Hello

@@ -14,7 +14,9 @@ make migrate
 make run
 ```
 
-`make migrate` creates `runtime/` and applies pending migrations; running it again does not erase data. `make run` listens on `:8080` by default. In another terminal, create an article with the CLI, then read it over HTTP (replace `1` with the returned ID):
+New projects include the `runtime/` directory. `serve` opens or creates the SQLite file but does not create tables. Run `make migrate` before using the article features. It creates the directory if missing, then applies pending migrations. Running it again does not erase data.
+
+`make run` listens on `:8080` by default. In another terminal, create an article with the CLI, then read it over HTTP (replace `1` with the returned ID):
 
 ```bash
 go run ./cmd/app article create --title Hello

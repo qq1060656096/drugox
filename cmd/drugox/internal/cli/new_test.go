@@ -409,6 +409,8 @@ func TestNewDefaultModule(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "lite", info.Profile, "new projects default to the lite profile")
 	assert.FileExists(t, "apps/myshop/internal/module/article/module.go")
+	assert.DirExists(t, "apps/myshop/runtime", "SQLite needs its parent directory before the first serve")
+	assert.NoFileExists(t, "apps/myshop/runtime/app.db", "new must not ship a database")
 
 	gomod, err := os.ReadFile("apps/myshop/go.mod")
 	require.NoError(t, err)

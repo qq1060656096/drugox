@@ -37,7 +37,11 @@ type SharedFileVariant struct {
 // 每处 Variant 在文件里恰好出现一次，全部换回 Shared 后，文件和其他 profile 的逐字节相同（测试会检查）；
 // 修改公共文件时这些 profile 也要同步修改。
 var SharedFileVariants = map[string]map[string][]SharedFileVariant{
-	"lite":  {"Dockerfile": sqliteDockerfileVariants},
+	"lite": {
+		"Dockerfile": sqliteDockerfileVariants,
+		// 保留 SQLite 所需的父目录，但不提交数据库和日志。
+		".gitignore": {{Shared: "runtime/\n", Variant: "runtime/*\n!runtime/.gitkeep\n"}},
+	},
 	"queue": {"Dockerfile": sqliteDockerfileVariants},
 }
 

@@ -22,7 +22,7 @@ import (
 // TestE2E 对每个 profile（以后新增的自动覆盖）：用编译出的 drugox 生成项目（replace 到本仓库，需要网络下载依赖），
 // 在生成的项目里 build、vet、test；再用 module new 生成模块、注册进 main.go，用 migrate new 加一个迁移，
 // 重新 build、vet、test；有迁移的模板会在测试中检查迁移文件。
-// hello、lite、queue 不需要外部服务，额外启动 serve 检查 /healthz；lite 先迁移并验证新模块能写入、读回，
+// hello、lite、queue 不需要外部服务，额外启动 serve 检查 /healthz；lite 还检查新项目直接启动、迁移后新模块能写入和读回，
 // queue 先像 make migrate 一样建队列的表和 topic。
 // standard、plus、saas 要 MySQL、Redis（plus、saas 还要 Kafka），只 build、vet、test，不启动。
 //
@@ -41,6 +41,13 @@ func TestE2E(t *testing.T) {
 			t.Parallel()
 			dir := filepath.Join(t.TempDir(), "demo")
 			run(t, "", drugox, "new", dir, "--profile", p.Name, "--mod-path", "example.com/demo", "--replace", root)
+			if p.Name == "lite" {
+				// 不先执行 make migrate，也不替新项目创建 runtime/，直接启动服务。
+				t.Run("fresh serve", func(t *testing.T) {
+					serve(t, dir)
+					require.FileExists(t, filepath.Join(dir, "runtime", "app.db"))
+				})
+			}
 			check(t, dir)
 
 			run(t, dir, drugox, "module", "new", "order_item") // 不传 --profile，用 .drugox.yaml 记录的 profile
@@ -56,6 +63,7 @@ func TestE2E(t *testing.T) {
 				serve(t, dir, []string{"migrate", "up"}, []string{"order_item", "create", "--title", "First"}, []string{"order_item", "get", "1"})
 			case "queue":
 				// 只执行 queue 分组：上面 migrate new 加在 default 分组的迁移，配置里没有对应的库
+				require.NoError(t, os.MkdirAll(filepath.Join(dir, "runtime"), 0o755))
 				serve(t, dir, []string{"migrate", "up", "--group", "queue"}, []string{"queue", "topic", "create"})
 			}
 		})
@@ -88,13 +96,12 @@ func register(t *testing.T, dir string, p profiles.Profile, name string) {
 	require.NoError(t, os.WriteFile(file, []byte(src), 0o644))
 }
 
-// serve 编译项目 dir 的应用，建好 runtime/ 目录，依次执行 setup 里的子命令，再在随机端口上启动 serve，
+// serve 编译项目 dir 的应用，依次执行 setup 里的子命令，再在随机端口上启动 serve，
 // 等 /healthz 返回 200。测试结束时发 SIGINT 关闭，10 秒内没退出就 kill。
 func serve(t *testing.T, dir string, setup ...[]string) {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "app")
 	run(t, dir, "go", "build", "-o", bin, "./cmd/app")
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "runtime"), 0o755))
 	for _, args := range setup {
 		run(t, dir, bin, args...)
 	}
@@ -118,11 +125,17 @@ func serve(t *testing.T, dir string, setup ...[]string) {
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 10 * time.Second
 	require.NoError(t, cmd.Start())
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	// 启动失败时，健康检查和清理逻辑都需要等到进程退出。
+	exited := make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(exited)
+	}()
 	t.Cleanup(func() {
 		cancel() // 发 SIGINT，见 cmd.Cancel
-		t.Logf("serve stopped: %v", <-exited)
+		<-exited
+		t.Logf("serve stopped: %v", exitErr)
 	})
 
 	output := func() string {
@@ -133,8 +146,8 @@ func serve(t *testing.T, dir string, setup ...[]string) {
 	deadline := time.After(time.Minute)
 	for {
 		select {
-		case err := <-exited:
-			t.Fatalf("serve exited early: %v\n%s", err, output())
+		case <-exited:
+			t.Fatalf("serve exited early: %v\n%s", exitErr, output())
 		case <-deadline:
 			t.Fatalf("GET /healthz did not return 200 within 1m\n%s", output())
 		case <-time.After(200 * time.Millisecond):
