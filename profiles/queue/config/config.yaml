@@ -20,6 +20,10 @@ log:
     - driver: console           # 输出到控制台
       format: text              # 格式：text / json
       stream: stdout            # 输出流：stdout / stderr
+    # 可选：取消下面三行的注释，同时写入文件。多进程运行时，每个进程要用不同的路径。
+    # - driver: file            # 按大小自动切分
+    #   format: json
+    #   path: runtime/logs/app.log  # 目录不存在时自动创建
 
 # 多语言
 lang:

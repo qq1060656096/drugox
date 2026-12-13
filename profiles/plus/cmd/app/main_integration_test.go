@@ -86,7 +86,7 @@ func startApp(t *testing.T) *testApp {
 	require.NoError(t, err)
 	envFile, err := filepath.Abs("../../.env.example")
 	require.NoError(t, err)
-	// 文件日志写在当前目录的 runtime/logs/ 下，测试时换到临时目录，不在源码目录里留下文件
+	// 测试时换到临时目录，避免启用文件日志后在源码目录里留下文件
 	t.Chdir(t.TempDir())
 
 	// 和 docker compose 的 migrate 服务一样执行 migrate up 建表、queue topic create 建 topic。

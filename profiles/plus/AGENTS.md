@@ -94,7 +94,7 @@ internal/module/mail/               MySQL 队列的示例：POST /mails 写进 t
   data/mail.go                      biz.MailQueue 的实现（PublishJSON，key 是收件人）；biz.Mailer 的示例实现（只记日志）
   module_test.go                    检查 data 写进队列的消息 entry 能原样读回来
 translations/                       可选：项目级翻译，放模块外的文本，可以覆盖 drugox 和模块的翻译
-runtime/logs/app.log                文件日志（不提交）
+runtime/logs/app.log                可选文件日志（默认关闭，不提交）
 ```
 
 内置的 HTTP 地址：`/healthz`（进程活着就返回 200）、`/readyz`（检查 MySQL 和 Redis，失败返回 503；不检查 Kafka），不要对公网开放。
@@ -258,7 +258,7 @@ go run ./cmd/app queue dead-letter skip webhook_process --partition 2 --limit 1 
 - 多个模块共用的项目级代码（如第三方服务的客户端、租户 ID 到库名的映射）放在 `internal/infra/<用途>/`，子包按用途命名，如 `internal/infra/sms`、`internal/infra/tenantdb`；不要建 common、util、platform 这类看名字不知道放什么的包。drugox 已经提供的直接用，不要再包一层，如取库用 `a.DB.MustDefault()`、取缓存用 `a.Cache.MustBin("default")`。没有共用代码时不建 `internal/infra`。
 - 模块的错误用 biz 包里的包级变量 `var ErrXxx = errors.New("<模块名>: ...")`，调用方用 `errors.Is` 判断；包装错误用 `%w`。
 - 界面文本（响应里给人看的文字）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，按数量区分单复数时用 `mlang.FormatPlural`。英文原文（含单数和复数形式）和 `mlang.TC` 的语境参数必须是字符串字面量。占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
-- 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会自动带上 request_id。日志同时输出到控制台和 `runtime/logs/app.log`（JSON）。
+- 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会自动带上 request_id。默认只输出到控制台。在 `config/config.yaml` 的 `log.outputs` 中取消 `file` 配置块的注释，可同时写入 `runtime/logs/app.log`（JSON）。`serve` 和消费者进程要使用不同的日志文件。
 - 代码注释用中文；导出的标识符都要有以名字开头的注释；错误信息字符串用英文、小写开头、不带句号。
 - 提交前 `make check`，改了数据库相关代码再跑 `make test-integration`。
 
