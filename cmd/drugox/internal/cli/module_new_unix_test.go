@@ -27,9 +27,9 @@ func TestModuleNewCopyFails(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
-	dir := newProject(t, "lite")
+	dir := newProject(t, "hello")
 	target := filepath.Join(dir, "internal", "module", "order_item")
-	opts := moduleNewOptions{Name: "order_item", Profile: "lite", Dir: "internal/module"}
+	opts := moduleNewOptions{Name: "order_item", Profile: "hello", Dir: "internal/module"}
 
 	// umask 去掉写权限：本命令建出的模块目录不可写，写第一个文件时失败
 	var err error

@@ -59,7 +59,7 @@ It fails if <dir> already exists and is not empty, and never overwrites any file
 
 Available profiles:`) + "\n" + profileHelp(),
 		Example: mlang.T(ctx, `  drugox new myshop
-  drugox new myapp --profile lite --mod-path github.com/acme/myapp
+  drugox new myapp --profile hello --mod-path github.com/acme/myapp
   drugox new ./demo -m example.com/demo --replace ~/src/drugox   # use a local drugox`),
 		Args: exactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -68,7 +68,7 @@ Available profiles:`) + "\n" + profileHelp(),
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.Profile, "profile", "lite", mlang.T(ctx, "profile to use"))
+	f.StringVar(&opts.Profile, "profile", "hello", mlang.T(ctx, "profile to use"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
 	f.StringVar(&opts.Name, "name", "", mlang.T(ctx, "project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"))
 	f.StringVar(&opts.DrugoxVersion, "drugox-version", "", mlang.T(ctx, "drugox version to depend on in go.mod (default: the version of this command)"))

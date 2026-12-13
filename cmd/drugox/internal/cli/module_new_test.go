@@ -17,9 +17,9 @@ import (
 )
 
 func TestModuleNew(t *testing.T) {
-	dir := newProject(t, "lite")
+	dir := newProject(t, "hello")
 	var out bytes.Buffer
-	require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "order_item", Profile: "lite", Dir: "internal/module"}, time.Now()))
+	require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "order_item", Profile: "hello", Dir: "internal/module"}, time.Now()))
 
 	module := filepath.Join(dir, "internal/module/order_item")
 	assert.ElementsMatch(t, []string{
@@ -29,7 +29,7 @@ func TestModuleNew(t *testing.T) {
 	for _, name := range listFiles(t, module) {
 		data, err := os.ReadFile(filepath.Join(module, name))
 		require.NoError(t, err)
-		for _, s := range []string{"hello", "Hello", "drugox/profiles/", "drugox_lite", "drugox-lite"} {
+		for _, s := range []string{"hello", "Hello", "drugox/profiles/", "drugox_hello", "drugox-hello"} {
 			assert.NotContains(t, string(data), s, name)
 		}
 	}
@@ -47,7 +47,7 @@ func TestModuleNew(t *testing.T) {
 	assert.Contains(t, read("translations/zh-CN.toml"), "[\"Hi, {{.Name}}!\"]\nother = \"你好，{{.Name}}！\"")
 	assert.NoDirExists(t, filepath.Join(dir, "migrations"), "hello has no migrations")
 
-	assert.Contains(t, out.String(), "Generated module internal/module/order_item from template internal/module/hello of profile lite")
+	assert.Contains(t, out.String(), "Generated module internal/module/order_item from template internal/module/hello of profile hello")
 	assert.Contains(t, out.String(), `import "example.com/demo/internal/module/order_item"`)
 	assert.Contains(t, out.String(), "order_item.Module()")
 	assert.NotContains(t, out.String(), "migrate up", "no migrations to run")
@@ -160,10 +160,10 @@ func TestModuleNewTemplateReadError(t *testing.T) {
 }
 
 func TestModuleNewCommand(t *testing.T) {
-	dir := newProject(t, "lite")
+	dir := newProject(t, "hello")
 	t.Chdir(dir)
 
-	// 不传 --profile 时用 .drugox.yaml 记录的 lite
+	// 不传 --profile 时用 .drugox.yaml 记录的 hello
 	out, err := run(t, "v0.1.0", "module", "new", "category", "--dir", "internal/biz")
 	require.NoError(t, err)
 	assert.Contains(t, out, "internal/biz/category/handler.go")
@@ -179,7 +179,7 @@ func TestModuleNewCommand(t *testing.T) {
 	assert.Equal(t, handler, again)
 
 	// --plural 指定不规则复数
-	_, err = run(t, "v0.1.0", "module", "new", "person", "--plural", "people", "--profile", "lite")
+	_, err = run(t, "v0.1.0", "module", "new", "person", "--plural", "people", "--profile", "hello")
 	require.NoError(t, err)
 	data, err := os.ReadFile("internal/module/person/module.go")
 	require.NoError(t, err)
@@ -188,7 +188,7 @@ func TestModuleNewCommand(t *testing.T) {
 }
 
 func TestModuleNewErrors(t *testing.T) {
-	dir := newProject(t, "lite")
+	dir := newProject(t, "hello")
 	noModule := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(noModule, "go.mod"), []byte("go 1.27.0\n"), 0o644))
 	bare := t.TempDir() // 有 go.mod、没有 .drugox.yaml 的项目
@@ -229,12 +229,12 @@ func TestModuleNewUnusablePaths(t *testing.T) {
 		assert.NotContains(t, err.Error(), "go.mod not found", "an unreadable go.mod is not reported as missing")
 	})
 	t.Run("--dir is a file", func(t *testing.T) {
-		dir := newProject(t, "lite")
+		dir := newProject(t, "hello")
 		readme := filepath.Join(dir, "README.md")
 		before, err := os.ReadFile(readme)
 		require.NoError(t, err)
 
-		err = runModuleNew(t.Context(), &bytes.Buffer{}, dir, moduleNewOptions{Name: "x", Profile: "lite", Dir: "README.md"}, time.Now())
+		err = runModuleNew(t.Context(), &bytes.Buffer{}, dir, moduleNewOptions{Name: "x", Profile: "hello", Dir: "README.md"}, time.Now())
 		var pe *fs.PathError
 		require.ErrorAs(t, err, &pe)
 		assert.True(t, strings.HasPrefix(pe.Path, readme), "the error is about the path under README.md: %s", pe.Path)
@@ -273,19 +273,19 @@ func TestModuleNewProfile(t *testing.T) {
 	})
 
 	t.Run("mismatch", func(t *testing.T) {
-		dir := newProject(t, "lite")
+		dir := newProject(t, "hello")
 		var out bytes.Buffer
 		err := runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Profile: "standard", Dir: "internal/module"}, time.Now())
-		require.EqualError(t, err, "--profile standard does not match profile lite recorded in .drugox.yaml; "+
+		require.EqualError(t, err, "--profile standard does not match profile hello recorded in .drugox.yaml; "+
 			"the template of another profile may not build in this project")
 		assert.Empty(t, out.String())
 		assert.NoDirExists(t, filepath.Join(dir, "internal/module/post"), "nothing is generated")
 	})
 
 	t.Run("command", func(t *testing.T) {
-		t.Chdir(newProject(t, "lite"))
+		t.Chdir(newProject(t, "hello"))
 		_, err := run(t, "v0.1.0", "module", "new", "post", "--profile", "standard")
-		require.ErrorContains(t, err, "--profile standard does not match profile lite")
+		require.ErrorContains(t, err, "--profile standard does not match profile hello")
 		assert.NoDirExists(t, filepath.Join("internal", "module", "post"))
 	})
 }

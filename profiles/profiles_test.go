@@ -64,7 +64,7 @@ func TestList(t *testing.T) {
 	for _, p := range list {
 		names = append(names, p.Name)
 	}
-	assert.Subset(t, names, []string{"lite", "queue", "standard", "plus", "saas", "rag"})
+	assert.Subset(t, names, []string{"hello", "queue", "standard", "plus", "saas", "rag"})
 	assert.True(t, slices.IsSorted(names), "sorted by name: %v", names)
 
 	for _, p := range list {
@@ -177,7 +177,7 @@ func TestQueueSchema(t *testing.T) {
 }
 
 func TestGetNotFound(t *testing.T) {
-	for _, name := range []string{"", ".", "..", "nope", "lite/cmd", "../profiles", "embed.go"} {
+	for _, name := range []string{"", ".", "..", "nope", "hello/cmd", "../profiles", "embed.go"} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := Get(name)
 			require.ErrorIs(t, err, ErrNotFound)
@@ -272,22 +272,22 @@ func TestParse(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	files := os.DirFS("lite")
+	files := os.DirFS("hello")
 	tests := []struct {
 		name    string
 		profile Profile
 		wantErr string
 	}{
-		{name: "ok", profile: Profile{Name: "lite", ModuleTemplate: "internal/module/hello"}},
+		{name: "ok", profile: Profile{Name: "hello", ModuleTemplate: "internal/module/hello"}},
 		{name: "name mismatch", profile: Profile{Name: "other", ModuleTemplate: "internal/module/hello"}, wantErr: "does not match"},
-		{name: "empty template", profile: Profile{Name: "lite"}, wantErr: "invalid module_template"},
-		{name: "dot template", profile: Profile{Name: "lite", ModuleTemplate: "."}, wantErr: "invalid module_template"},
-		{name: "missing template", profile: Profile{Name: "lite", ModuleTemplate: "internal/module/nope"}, wantErr: "is not a directory"},
-		{name: "file template", profile: Profile{Name: "lite", ModuleTemplate: "go.mod.tmpl"}, wantErr: "is not a directory"},
+		{name: "empty template", profile: Profile{Name: "hello"}, wantErr: "invalid module_template"},
+		{name: "dot template", profile: Profile{Name: "hello", ModuleTemplate: "."}, wantErr: "invalid module_template"},
+		{name: "missing template", profile: Profile{Name: "hello", ModuleTemplate: "internal/module/nope"}, wantErr: "is not a directory"},
+		{name: "file template", profile: Profile{Name: "hello", ModuleTemplate: "go.mod.tmpl"}, wantErr: "is not a directory"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.profile.validate("lite", files)
+			err := tt.profile.validate("hello", files)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

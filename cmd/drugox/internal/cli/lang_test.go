@@ -246,7 +246,7 @@ func TestExecuteLanguage(t *testing.T) {
 		require.Equal(t, 0, code)
 		assert.Contains(t, out, "new <目录>")
 		assert.Contains(t, out, "--no-tidy")
-		assert.Contains(t, out, "lite", "the profile list is still shown")
+		assert.Contains(t, out, "hello", "the profile list is still shown")
 	})
 	t.Run("translated error", func(t *testing.T) {
 		_, errOut, code := execCLI(t, testLangEnv(t, nil), "--lang", "zh-CN", "new", filepath.Join(t.TempDir(), "My App"), "--no-tidy")

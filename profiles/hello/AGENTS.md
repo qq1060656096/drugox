@@ -1,6 +1,6 @@
-# drugox-lite 开发规范
+# drugox-hello 开发规范
 
-本项目由 [drugox](https://github.com/qq1060656096/drugox) 的 lite profile 生成：只有 HTTP、配置、日志和多语言，不依赖 MySQL 和 Redis。应用内核、中间件、错误格式、翻译等都由 drugox 提供，项目里只写业务模块。
+本项目由 [drugox](https://github.com/qq1060656096/drugox) 的 hello profile 生成：只有 HTTP、配置、日志和多语言，不依赖 MySQL 和 Redis。应用内核、中间件、错误格式、翻译等都由 drugox 提供，项目里只写业务模块。
 
 ## 常用命令
 
@@ -15,7 +15,7 @@ make docker-build      # 构建生产镜像
 make help              # 列出所有 make 目标
 ```
 
-应用自带的命令行（`go run ./cmd/app <命令>`，编译后是 `bin/drugox-lite <命令>`）：
+应用自带的命令行（`go run ./cmd/app <命令>`，编译后是 `bin/drugox-hello <命令>`）：
 
 ```bash
 serve           # 启动 HTTP 服务，收到 SIGINT、SIGTERM 后优雅关闭
@@ -52,7 +52,7 @@ translations/               可选：项目级翻译，放模块外的文本，�
 
 ## 新增模块
 
-1. 生成模块：`drugox module new <名字>`（按 `.drugox.yaml` 记录的 lite profile，以 `internal/module/hello` 为样板），或者照 `internal/module/hello` 手写。名字只用小写字母、数字、下划线，例如 `order_item`。
+1. 生成模块：`drugox module new <名字>`（按 `.drugox.yaml` 记录的 hello profile，以 `internal/module/hello` 为样板），或者照 `internal/module/hello` 手写。名字只用小写字母、数字、下划线，例如 `order_item`。
 2. 在 `cmd/app/main.go` 的 `options()` 里，`Modules` 加上 `<名字>.Module()`，模块按注册顺序启动。模块用到别的模块时，在 `Requires` 里写上被依赖的模块名，并把被依赖的模块注册在前面，否则启动时报错。
 3. 模块需要配置时，在 `config/config.yaml` 加一个和模块同名的顶层段，在模块的 `Boot` 里用 `a.Config.Decode("<名字>", &cfg)` 解码。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
 4. 写测试，`make check` 通过后再提交。

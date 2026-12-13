@@ -271,7 +271,7 @@ func TestNewModulePath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir()) // 目录用相对路径，默认的 module 路径才是 my-shop
-			args := append([]string{"new", "my-shop", "--profile", "lite", "--no-tidy"}, tt.args...)
+			args := append([]string{"new", "my-shop", "--profile", "hello", "--no-tidy"}, tt.args...)
 			_, err := run(t, "v0.1.0", args...)
 			require.NoError(t, err)
 
@@ -294,7 +294,7 @@ func TestNewName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "my-shop")
-			args := append([]string{"new", dir, "--profile", "lite", "--mod-path", "example.com/shop", "--no-tidy"}, tt.args...)
+			args := append([]string{"new", dir, "--profile", "hello", "--mod-path", "example.com/shop", "--no-tidy"}, tt.args...)
 			_, err := run(t, "v0.1.0", args...)
 			require.NoError(t, err)
 
@@ -326,7 +326,7 @@ func TestNewReplace(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
-			args := append([]string{"new", dir, "--profile", "lite", "--mod-path", "example.com/demo", "--replace", drugox, "--no-tidy"}, tt.args...)
+			args := append([]string{"new", dir, "--profile", "hello", "--mod-path", "example.com/demo", "--replace", drugox, "--no-tidy"}, tt.args...)
 			_, err := run(t, tt.version, args...)
 			require.NoError(t, err)
 
@@ -350,7 +350,7 @@ func TestNewErrors(t *testing.T) {
 	}{
 		{name: "devel without replace", version: "(devel)", args: []string{"--mod-path", "example.com/demo"}, target: errDevelVersion},
 		{name: "invalid drugox version", version: "(devel)", args: []string{"--mod-path", "example.com/demo", "--drugox-version", "0.1.0"}, wantErr: "invalid --drugox-version"},
-		{name: "unknown profile", version: "v0.1.0", args: []string{"--profile", "nope"}, wantErr: `unknown profile "nope", available: lite`},
+		{name: "unknown profile", version: "v0.1.0", args: []string{"--profile", "nope"}, wantErr: `unknown profile "nope", available: hello`},
 		{name: "invalid name", version: "v0.1.0", args: []string{"--mod-path", "example.com/demo", "--name", "My App"}, wantErr: "invalid project name"},
 		{name: "module from absolute directory", version: "v0.1.0", wantErr: "set it with --mod-path"},
 		{name: "invalid module", version: "v0.1.0", args: []string{"--mod-path", "example.com//demo"}, wantErr: "invalid module path"},
@@ -385,9 +385,13 @@ func TestNewNotEmpty(t *testing.T) {
 
 func TestNewDefaultModule(t *testing.T) {
 	t.Chdir(t.TempDir())
-	out, err := run(t, "v0.1.0", "new", "./apps/myshop", "--profile", "lite", "--no-tidy")
+	out, err := run(t, "v0.1.0", "new", "./apps/myshop", "--no-tidy")
 	require.NoError(t, err)
 	assert.Contains(t, out, "cd ./apps/myshop\n")
+	info, ok, err := readProjectInfo(t.Context(), "apps/myshop")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "hello", info.Profile, "new projects default to the hello profile")
 
 	gomod, err := os.ReadFile("apps/myshop/go.mod")
 	require.NoError(t, err)
@@ -399,7 +403,7 @@ func TestNewDefaultModule(t *testing.T) {
 
 func TestNewEmptyDir(t *testing.T) {
 	dir := t.TempDir() // 已存在的空目录可以用
-	_, err := run(t, "v0.1.0", "new", dir, "--profile", "lite", "--mod-path", "example.com/demo", "--name", "demo", "--no-tidy")
+	_, err := run(t, "v0.1.0", "new", dir, "--profile", "hello", "--mod-path", "example.com/demo", "--name", "demo", "--no-tidy")
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(dir, "go.mod"))
 }

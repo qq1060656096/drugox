@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-drugox is a framework and scaffolding tool for modular Go backend services. Start with `lite` for an HTTP service that needs no database, or choose a profile with caching, message queues, or a separate database per tenant. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
+drugox is a framework and scaffolding tool for modular Go backend services. Start with `hello` for an HTTP service that needs no database, or choose a profile with caching, message queues, or a separate database per tenant. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
 
 ## Quick start: run an HTTP service
 
@@ -15,7 +15,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 Make sure Go's binary installation directory is on your `PATH`, then run this from the directory where you want to create your project:
 
 ```bash
-drugox new myshop --profile lite --mod-path example.com/myshop
+drugox new myshop --profile hello --mod-path example.com/myshop
 ```
 
 The CLI creates `myshop/`, records its own drugox version in the new project's `go.mod`, and runs `go mod tidy`. The target directory must be empty or not yet exist.
@@ -36,11 +36,11 @@ Expect `{"message":"Hi, Gopher!"}`. Change the language in the request header to
 
 ## Choose a project profile
 
-All six profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `lite`.
+All six profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `hello`.
 
 | Profile | Choose it when | What you get |
 | --- | --- | --- |
-| [lite](profiles/lite/README.en.md) | You only need HTTP endpoints | A `hello` example with no external services |
+| [hello](profiles/hello/README.en.md) | You only need HTTP endpoints | A `hello` example with no external services |
 | [queue](profiles/queue/README.en.md) | You receive webhooks and process them asynchronously on one machine | Messages are stored in a SQLite file. No MySQL, Redis, or Kafka; building requires cgo and a C compiler |
 | [standard](profiles/standard/README.en.md) | You need a CRUD service with caching | An `article` example, one MySQL application database, and Redis; no message queue |
 | [plus](profiles/plus/README.en.md) | You need both CRUD and background consumers | `standard` plus two queue examples: `webhook` uses Kafka and `mail` uses MySQL |

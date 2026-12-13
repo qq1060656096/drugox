@@ -30,7 +30,7 @@ drugox new myshop --profile standard --mod-path example.com/myshop
 
 这会在 `myshop/` 中生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径。新项目默认依赖安装 CLI 时解析出的 drugox 版本，不需要 `--replace`。要指定不同的依赖版本，可用 `--drugox-version`。
 
-默认模板是 `lite`。可用模板及说明见 `drugox new --help`；本地文档检索和带引用的问答示例见 [rag 模板指南](../../profiles/rag/README.md)。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
+默认模板是 `hello`。可用模板及说明见 `drugox new --help`；本地文档检索和带引用的问答示例见 [rag 模板指南](../../profiles/rag/README.md)。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
 
 如果要测试对 **drugox 源码**的修改，可改在 drugox 仓库根目录运行以下命令。此时生成项目的 `go.mod` 会引用当前本地目录，而不是下载公开版本：
 
@@ -47,6 +47,8 @@ drugox module new order_item
 ```
 
 `module new` 从 `.drugox.yaml` 读取模板名，默认写入 `internal/module/order_item/`。如果旧项目没有 `.drugox.yaml`，用 `--profile` 指定原项目的模板。生成器不会修改 `cmd/app/main.go`；请按输出提示注册新模块。
+
+`lite` 模板已改名为 `hello`。如果旧项目的 `.drugox.yaml` 中仍是 `profile: lite`，请先改为 `profile: hello`，再运行 `drugox module new`。不需要重新生成项目。
 
 ```bash
 drugox migrate new order_item add_status

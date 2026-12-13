@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有哪些服务、示例模块，以及以后运行 `drugox module new` 时复制哪个模块。未指定 `--profile` 时使用 `lite`。
+Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有哪些服务、示例模块，以及以后运行 `drugox module new` 时复制哪个模块。未指定 `--profile` 时使用 `hello`。
 
 ## 选哪个模板？
 
@@ -10,7 +10,7 @@ Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有�
 
 | 模板 | 适用场景 | 数据与队列 | 新模块样板 |
 | --- | --- | --- | --- |
-| [`lite`](lite/README.md) | 只需要 HTTP 服务 | 不依赖数据库、Redis 或消息队列 | `hello` |
+| [`hello`](hello/README.md) | 只需要 HTTP 服务 | 不依赖数据库、Redis 或消息队列 | `hello` |
 | [`queue`](queue/README.md) | 单机处理后台消息，例如接收 webhook 后异步处理 | 队列存在 SQLite 文件中；需要 cgo 和 C 编译器，不需要 MySQL 或 Redis | `hello` |
 | [`standard`](standard/README.md) | 带缓存的增删改查服务 | 单个 MySQL 业务库和 Redis，**不带消息队列** | `article` |
 | [`plus`](plus/README.md) | 业务数据和后台消费都需要 | 在 `standard` 上增加两种队列：`webhook` 走 Kafka，`mail` 走 MySQL | `article` |
@@ -35,7 +35,7 @@ cp .env.example .env
 docker compose up
 ```
 
-如果选了 `lite`，复制 `.env` 后运行 `make run` 即可。`queue` 需要先运行 `make migrate`，再运行 `make run`，并在另一个终端运行 `make consumer`；HTTP 服务本身不会消费消息。`plus` 和 `saas` 与 `standard` 一样用 Compose 启动，Compose 会一并启动消费者。
+如果选了 `hello`，复制 `.env` 后运行 `make run` 即可。`queue` 需要先运行 `make migrate`，再运行 `make run`，并在另一个终端运行 `make consumer`；HTTP 服务本身不会消费消息。`plus` 和 `saas` 与 `standard` 一样用 Compose 启动，Compose 会一并启动消费者。
 
 ## 创建项目后再加模块
 

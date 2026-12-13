@@ -55,7 +55,7 @@ func TestNewGenerateFails(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
-	opts := newOptions{Profile: "lite", ModulePath: "example.com/demo", NoTidy: true}
+	opts := newOptions{Profile: "hello", ModulePath: "example.com/demo", NoTidy: true}
 
 	t.Run("created directory is removed", func(t *testing.T) {
 		// umask 去掉写权限：本命令建出的目录不可写，写第一个文件时失败

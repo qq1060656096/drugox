@@ -1,4 +1,4 @@
-# drugox-lite
+# drugox-hello
 
 简体中文 | [English](README.en.md)
 
@@ -40,14 +40,14 @@ make check   # 提交前检查：格式 + vet + lint + 单元测试
 
 ```bash
 make build
-./bin/drugox-lite serve
+./bin/drugox-hello serve
 ```
 
 构建生产镜像并运行（镜像里只有可执行文件、`config/` 和项目级 `translations/`，以非 root 用户运行）：
 
 ```bash
 make docker-build
-docker run --rm -p 8080:8080 -e APP_ENV=prod drugox-lite
+docker run --rm -p 8080:8080 -e APP_ENV=prod drugox-hello
 ```
 
 镜像里没有 `.env`，配置里引用的环境变量用 `docker run -e` 或编排工具传入。

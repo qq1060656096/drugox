@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。可以先用 `lite` 模板运行一个不依赖数据库的 HTTP 服务，也可以选择带缓存、消息队列或独立租户库的模板。业务代码放在模块里，由项目入口显式注册；应用内核负责加载配置、启动模块和在退出时释放资源。
+drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。可以先用 `hello` 模板运行一个不依赖数据库的 HTTP 服务，也可以选择带缓存、消息队列或独立租户库的模板。业务代码放在模块里，由项目入口显式注册；应用内核负责加载配置、启动模块和在退出时释放资源。
 
 ## 快速开始：运行第一个 HTTP 服务
 
@@ -15,7 +15,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 确保 Go 的二进制安装目录在 `PATH` 中，然后在想要存放项目的目录运行：
 
 ```bash
-drugox new myshop --profile lite --mod-path example.com/myshop
+drugox new myshop --profile hello --mod-path example.com/myshop
 ```
 
 脚手架会创建 `myshop/`，将自身对应的 drugox 版本写入新项目的 `go.mod`，并运行 `go mod tidy`。目标目录必须不存在或为空。
@@ -36,11 +36,11 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 
 ## 选择项目模板
 
-六种模板都带 HTTP、配置、日志和多语言支持。创建项目时用 `--profile` 选择；省略时使用 `lite`。
+六种模板都带 HTTP、配置、日志和多语言支持。创建项目时用 `--profile` 选择；省略时使用 `hello`。
 
 | 模板 | 什么时候选 | 模板带什么 |
 | --- | --- | --- |
-| [lite](profiles/lite/README.md) | 只需要 HTTP 接口 | `hello` 示例，不依赖外部服务 |
+| [hello](profiles/hello/README.md) | 只需要 HTTP 接口 | `hello` 示例，不依赖外部服务 |
 | [queue](profiles/queue/README.md) | 在一台机器上接收并异步处理 webhook | 消息保存在 SQLite 文件中；无需 MySQL、Redis 或 Kafka，编译需要 cgo 和 C 编译器 |
 | [standard](profiles/standard/README.md) | 需要带缓存的增删改查服务 | `article` 示例、一个 MySQL 业务库和 Redis；不带消息队列 |
 | [plus](profiles/plus/README.md) | 既要增删改查，也要后台消费消息 | 在 `standard` 上增加两个队列示例：`webhook` 走 Kafka，`mail` 走 MySQL |

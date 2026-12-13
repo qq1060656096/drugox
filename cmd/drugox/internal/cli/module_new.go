@@ -38,7 +38,7 @@ func moduleNewCommand(ctx context.Context) *cobra.Command {
 		Use:   "new " + mlang.T(ctx, "<name>"),
 		Short: mlang.T(ctx, "Generate a new module from the profile's template module"),
 		Long: mlang.T(ctx, `Run it in the project root (the directory with go.mod). It copies the template module of the
-project's profile (module_template in profile.yaml, e.g. internal/module/hello for lite) to <--dir>/<name>,
+project's profile (module_template in profile.yaml, e.g. internal/module/hello for hello) to <--dir>/<name>,
 replaces every name form of the template (Hello → OrderItem, hellos → order_items, hello → order_item)
 and replaces import paths with the module path of this project.
 

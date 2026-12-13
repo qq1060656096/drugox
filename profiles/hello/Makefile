@@ -1,7 +1,7 @@
 .PHONY: help run build test lint fmt fmt-check vet check tidy lang docker-build
 
 # 应用名：编译出的可执行文件名和 Docker 镜像名
-APP_NAME := drugox-lite
+APP_NAME := drugox-hello
 
 # 开发工具固定版本，装到项目的 ./bin，不依赖全局环境
 BIN := $(CURDIR)/bin

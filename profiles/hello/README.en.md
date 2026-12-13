@@ -1,4 +1,4 @@
-# drugox-lite
+# drugox-hello
 
 [简体中文](README.md) | English
 
@@ -40,14 +40,14 @@ Build an executable and run it from the project root (config files are looked up
 
 ```bash
 make build
-./bin/drugox-lite serve
+./bin/drugox-hello serve
 ```
 
 Build and run the production image (it contains only the executable, `config/`, and the project-level `translations/`, and runs as a non-root user):
 
 ```bash
 make docker-build
-docker run --rm -p 8080:8080 -e APP_ENV=prod drugox-lite
+docker run --rm -p 8080:8080 -e APP_ENV=prod drugox-hello
 ```
 
 The image has no `.env`. Pass the environment variables referenced in the config with `docker run -e` or your orchestrator.

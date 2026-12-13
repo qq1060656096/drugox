@@ -6,7 +6,7 @@
 
 # 应用
 app:
-  name: drugox-lite             # 应用名
+  name: drugox-hello             # 应用名
   env: "${APP_ENV:-dev}"        # 运行环境：dev / test / prod
 
 # HTTP 服务；读写超时、优雅关闭等待时间等没写的项都用默认值

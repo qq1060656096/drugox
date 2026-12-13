@@ -30,7 +30,7 @@ drugox new myshop --profile standard --mod-path example.com/myshop
 
 This creates the project in `myshop/`. The target must be absent or empty. `--mod-path` sets the new project's Go module path. By default, the project depends on the drugox version that Go resolved when you installed the CLI; no `--replace` is needed. Use `--drugox-version` to specify a different dependency version.
 
-The default profile is `lite`. Run `drugox new --help` to list all profiles. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md). Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
+The default profile is `hello`. Run `drugox new --help` to list all profiles. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md). Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 
@@ -47,6 +47,8 @@ drugox module new order_item
 ```
 
 `module new` reads the profile name from `.drugox.yaml` and writes to `internal/module/order_item/` by default. For older projects without `.drugox.yaml`, pass the original profile with `--profile`. The generator does not modify `cmd/app/main.go`; follow its output to register the new module.
+
+The `lite` profile is now called `hello`. If an existing project's `.drugox.yaml` still says `profile: lite`, change it to `profile: hello` before running `drugox module new`. You do not need to regenerate the project.
 
 ```bash
 drugox migrate new order_item add_status

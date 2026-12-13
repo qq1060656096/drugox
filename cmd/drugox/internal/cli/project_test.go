@@ -34,10 +34,10 @@ func TestReadProjectInfo(t *testing.T) {
 	})
 
 	t.Run("unknown fields are ignored", func(t *testing.T) {
-		info, ok, err := readProjectInfo(t.Context(), writeProjectFile(t, "profile: lite\ndrugox_version: v9.9.9\n"))
+		info, ok, err := readProjectInfo(t.Context(), writeProjectFile(t, "profile: hello\ndrugox_version: v9.9.9\n"))
 		require.NoError(t, err)
 		assert.True(t, ok)
-		assert.Equal(t, "lite", info.Profile)
+		assert.Equal(t, "hello", info.Profile)
 	})
 
 	t.Run("unreadable", func(t *testing.T) {
@@ -76,10 +76,10 @@ func TestModuleProfile(t *testing.T) {
 	}{
 		{name: "recorded", root: recorded, want: "standard"},
 		{name: "flag matches", root: recorded, flag: "standard", want: "standard"},
-		{name: "flag does not match", root: recorded, flag: "lite", wantErr: "--profile lite does not match profile standard recorded in .drugox.yaml"},
-		{name: "no file, flag", root: t.TempDir(), flag: "lite", want: "lite"},
+		{name: "flag does not match", root: recorded, flag: "hello", wantErr: "--profile hello does not match profile standard recorded in .drugox.yaml"},
+		{name: "no file, flag", root: t.TempDir(), flag: "hello", want: "hello"},
 		{name: "no file, no flag", root: t.TempDir(), wantErr: ".drugox.yaml not found in the project root"},
-		{name: "invalid file", root: writeProjectFile(t, "profile: [\n"), flag: "lite", wantErr: ".drugox.yaml: "},
+		{name: "invalid file", root: writeProjectFile(t, "profile: [\n"), flag: "hello", wantErr: ".drugox.yaml: "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -119,12 +119,12 @@ func TestProjectPairs(t *testing.T) {
 			want: `"example.com/my-shop/internal/module/article"`,
 		},
 		{in: `"github.com/qq1060656096/drugox/app"`, want: `"github.com/qq1060656096/drugox/app"`},
-		{in: `"github.com/qq1060656096/drugox/profiles/lite/x"`, want: `"github.com/qq1060656096/drugox/profiles/lite/x"`},
+		{in: `"github.com/qq1060656096/drugox/profiles/hello/x"`, want: `"github.com/qq1060656096/drugox/profiles/hello/x"`},
 		{in: "APP_NAME := drugox-standard", want: "APP_NAME := my-shop"},
 		{in: `prefix: "${CACHE_PREFIX:-drugox-standard}"`, want: `prefix: "${CACHE_PREFIX:-my-shop}"`},
 		{in: "tcp(mysql:3306)/drugox_standard?parseTime=true", want: "tcp(mysql:3306)/my_shop?parseTime=true"},
 		{in: `"drugox_standard_test_" + x`, want: `"my_shop_test_" + x`},
-		{in: "# drugox-lite", want: "# drugox-lite"},
+		{in: "# drugox-hello", want: "# drugox-hello"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

@@ -47,8 +47,8 @@ func TestMigrateNew(t *testing.T) {
 }
 
 func TestMigrateNewEmbedHint(t *testing.T) {
-	// lite 没有 migrations/embed.go，提示加上并传给 app.Options
-	dir := newProject(t, "lite")
+	// hello 没有 migrations/embed.go，提示加上并传给 app.Options
+	dir := newProject(t, "hello")
 	var out bytes.Buffer
 	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "hello", Name: "create_greetings", Group: "default"}, time.Now()))
 	assert.Contains(t, out.String(), "  - add migrations/embed.go to embed the migrations (//go:embed */*.sql) and pass its FS as Migrations in app.Options in cmd/app/main.go\n")
@@ -71,7 +71,7 @@ func TestMigrateNewCommand(t *testing.T) {
 }
 
 func TestMigrateNewErrors(t *testing.T) {
-	dir := newProject(t, "lite")
+	dir := newProject(t, "hello")
 	valid := migrateNewOptions{Module: "hello", Name: "create_greetings", Group: "default"}
 	with := func(f func(*migrateNewOptions)) migrateNewOptions {
 		o := valid

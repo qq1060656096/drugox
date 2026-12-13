@@ -31,9 +31,9 @@
 //
 // 按所需服务和使用场景选择，一共六个 profile：
 //
-//   - lite：只用到 app、mhttpx、mlang，不需要 MySQL 和 Redis。
+//   - hello：只用到 app、mhttpx、mlang，不需要 MySQL 和 Redis。
 //
-//   - queue：lite 加上消息队列，消息存在 SQLite 文件里（mqueue 的 database 驱动），不需要 MySQL 和 Redis，
+//   - queue：hello 加上消息队列，消息存在 SQLite 文件里（mqueue 的 database 驱动），不需要 MySQL 和 Redis，
 //     只能单机部署；SQLite 驱动要 cgo，Dockerfile 见 SharedFileVariants。样板模块仍是不用队列的 hello，
 //     队列的示例是另一个模块 webhook：消费者和 topic 要在配置里一一声明，放进样板的话生成的模块会让应用启动失败。
 //
@@ -53,7 +53,7 @@
 //
 // # 新增 profile
 //
-//  1. 新建目录 profiles/<名字>/，照 lite、queue、standard、plus、saas 或 rag 写代码，遵守上面的约定；公共文件从已有 profile 复制。
+//  1. 新建目录 profiles/<名字>/，照 hello、queue、standard、plus、saas 或 rag 写代码，遵守上面的约定；公共文件从已有 profile 复制。
 //  2. 写 profile.yaml：name（等于目录名）、description、module_template、notes。
 //  3. 运行 go test ./profiles/ ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...。
 //

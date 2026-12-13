@@ -25,7 +25,7 @@ import "github.com/qq1060656096/drugox/mqueue"
 | `database` 驱动：SQLite、MySQL、PostgreSQL、SQL Server、Oracle | 已完成 |
 | `kafka` 驱动（Kafka 3.x 及以上） | 已完成 |
 | 接入 `app`：`App.Queue`、`Module.Consumers`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run` 命令 | 已完成 |
-| 项目模板 `queue`：lite 加队列，消息存在 SQLite 里，带示例消费者 `webhook_process` | 已完成 |
+| 项目模板 `queue`：hello 加队列，消息存在 SQLite 里，带示例消费者 `webhook_process` | 已完成 |
 | 项目模板 `plus`：standard 加队列，配 Kafka 和 MySQL 两个连接，示例消费者 `webhook_process` 走 Kafka、`mail_deliver` 走 MySQL | 已完成 |
 | 项目模板 `saas`：plus 加多租户，消息带着发送时的租户，消费者在这个租户的库上处理 | 已完成 |
 | 死信命令：`queue dead-letter list`、`show`、`replay`、`skip` | 已完成 |
