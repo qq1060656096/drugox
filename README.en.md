@@ -30,7 +30,7 @@ Expect `{"message":"Hi, Gopher!"}`. Change the language in the request header to
 
 ## Choose a project profile
 
-All five profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `lite`.
+All six profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `lite`.
 
 | Profile | Choose it when | What you get |
 | --- | --- | --- |
@@ -39,6 +39,7 @@ All five profiles include HTTP, configuration, logging, and translation support.
 | [standard](profiles/standard/README.en.md) | You need a CRUD service with caching | An `article` example, one MySQL application database, and Redis; no message queue |
 | [plus](profiles/plus/README.en.md) | You need both CRUD and background consumers | `standard` plus two queue examples: `webhook` uses Kafka and `mail` uses MySQL |
 | [saas](profiles/saas/README.en.md) | Each tenant needs a separate application database | `plus` with separate platform and tenant databases, tenant-scoped caching, and tenant IDs carried in queue messages |
+| [rag](profiles/rag/README.en.md) | You want to search local Markdown or plain-text files and get answers that cite the source passages | Ollama generates embeddings and answers locally; PostgreSQL with pgvector stores and retrieves passages. No Redis or message queue |
 
 In profiles with queues, the HTTP server and the consumer run as separate processes: `serve` does not consume messages. Follow the profile links for startup instructions.
 

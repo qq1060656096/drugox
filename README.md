@@ -30,7 +30,7 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 
 ## 选择项目模板
 
-五种模板都带 HTTP、配置、日志和多语言支持。创建项目时用 `--profile` 选择；省略时使用 `lite`。
+六种模板都带 HTTP、配置、日志和多语言支持。创建项目时用 `--profile` 选择；省略时使用 `lite`。
 
 | 模板 | 什么时候选 | 模板带什么 |
 | --- | --- | --- |
@@ -39,6 +39,7 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 | [standard](profiles/standard/README.md) | 需要带缓存的增删改查服务 | `article` 示例、一个 MySQL 业务库和 Redis；不带消息队列 |
 | [plus](profiles/plus/README.md) | 既要增删改查，也要后台消费消息 | 在 `standard` 上增加两个队列示例：`webhook` 走 Kafka，`mail` 走 MySQL |
 | [saas](profiles/saas/README.md) | 每个租户需要独立业务库 | 在 `plus` 上区分平台库和租户库；缓存按租户隔离，队列消息携带租户 ID |
+| [rag](profiles/rag/README.md) | 检索本地 Markdown 或纯文本文档，回答问题时引用原文片段 | 本地 Ollama 生成向量和回答，PostgreSQL + pgvector 存储并检索片段；无需 Redis 或消息队列 |
 
 带队列的模板把 HTTP 服务和消费者分成两个进程：`serve` 不会消费消息。各模板的启动步骤见表中链接。
 
