@@ -36,26 +36,25 @@ type SharedFileVariant struct {
 // SharedFileVariants 是公共文件在个别 profile 里的改动：profile 名 → 公共文件 → 改动列表。
 // 每处 Variant 在文件里恰好出现一次，全部换回 Shared 后，文件和其他 profile 的逐字节相同（测试会检查）；
 // 修改公共文件时这些 profile 也要同步修改。
-//
-// queue 的消息存在 SQLite 里，驱动要 cgo：Dockerfile 开 cgo 编译，最终镜像换成带 glibc 的 distroless/base，
-// build 阶段固定成和它相同的 Debian 版本。
 var SharedFileVariants = map[string]map[string][]SharedFileVariant{
-	"queue": {
-		"Dockerfile": {
-			{
-				Shared: "# build：编译静态链接的可执行文件\n" +
-					"FROM golang:1.27 AS build\n",
-				Variant: "# build：开 cgo 编译（队列的 SQLite 驱动要 cgo），动态链接 glibc。\n" +
-					"# 固定用 Debian 13（trixie）的镜像，和最终镜像的 Debian 版本一致，否则运行时可能报 GLIBC_x.xx not found\n" +
-					"FROM golang:1.27-trixie AS build\n",
-			},
-			{Shared: "RUN CGO_ENABLED=0 go build", Variant: "RUN CGO_ENABLED=1 go build"},
-			{
-				Shared: "FROM gcr.io/distroless/static-debian12:nonroot\n",
-				Variant: "# 用带 glibc 的 distroless/base，Debian 版本和 build 阶段一致\n" +
-					"FROM gcr.io/distroless/base-debian13:nonroot\n",
-			},
-		},
+	"lite":  {"Dockerfile": sqliteDockerfileVariants},
+	"queue": {"Dockerfile": sqliteDockerfileVariants},
+}
+
+// sqliteDockerfileVariants 为 SQLite 驱动开启 cgo，并让编译和运行镜像使用同一版本的 glibc。
+var sqliteDockerfileVariants = []SharedFileVariant{
+	{
+		Shared: "# build：编译静态链接的可执行文件\n" +
+			"FROM golang:1.27 AS build\n",
+		Variant: "# build：开 cgo 编译（SQLite 驱动要 cgo），动态链接 glibc。\n" +
+			"# 固定用 Debian 13（trixie）的镜像，和最终镜像的 Debian 版本一致，否则运行时可能报 GLIBC_x.xx not found\n" +
+			"FROM golang:1.27-trixie AS build\n",
+	},
+	{Shared: "RUN CGO_ENABLED=0 go build", Variant: "RUN CGO_ENABLED=1 go build"},
+	{
+		Shared: "FROM gcr.io/distroless/static-debian12:nonroot\n",
+		Variant: "# 用带 glibc 的 distroless/base，Debian 版本和 build 阶段一致\n" +
+			"FROM gcr.io/distroless/base-debian13:nonroot\n",
 	},
 }
 

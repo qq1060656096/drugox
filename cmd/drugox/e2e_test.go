@@ -21,8 +21,9 @@ import (
 
 // TestE2E 对每个 profile（以后新增的自动覆盖）：用编译出的 drugox 生成项目（replace 到本仓库，需要网络下载依赖），
 // 在生成的项目里 build、vet、test；再用 module new 生成模块、注册进 main.go，用 migrate new 加一个迁移，
-// 重新 build、vet、test（standard、plus、saas、queue 的 migrations 包的测试会检查迁移文件）。
-// hello、queue 不需要 MySQL、Redis，额外启动 serve 检查 /healthz；queue 先像 make migrate 一样建队列的表和 topic。
+// 重新 build、vet、test；有迁移的模板会在测试中检查迁移文件。
+// hello、lite、queue 不需要外部服务，额外启动 serve 检查 /healthz；lite 先迁移并验证新模块能写入、读回，
+// queue 先像 make migrate 一样建队列的表和 topic。
 // standard、plus、saas 要 MySQL、Redis（plus、saas 还要 Kafka），只 build、vet、test，不启动。
 //
 //	go test -tags e2e -count=1 -timeout 15m ./cmd/drugox/...
@@ -50,6 +51,9 @@ func TestE2E(t *testing.T) {
 			switch p.Name {
 			case "hello":
 				serve(t, dir)
+			case "lite":
+				// 用生成的新模块写入并读回：覆盖实际迁移、改名后的命令和没有缓存的启动配置。
+				serve(t, dir, []string{"migrate", "up"}, []string{"order_item", "create", "--title", "First"}, []string{"order_item", "get", "1"})
 			case "queue":
 				// 只执行 queue 分组：上面 migrate new 加在 default 分组的迁移，配置里没有对应的库
 				serve(t, dir, []string{"migrate", "up", "--group", "queue"}, []string{"queue", "topic", "create"})

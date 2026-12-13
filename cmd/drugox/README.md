@@ -48,7 +48,7 @@ drugox module new order_item
 
 `module new` 从 `.drugox.yaml` 读取模板名，默认写入 `internal/module/order_item/`。如果旧项目没有 `.drugox.yaml`，用 `--profile` 指定原项目的模板。生成器不会修改 `cmd/app/main.go`；请按输出提示注册新模块。
 
-`lite` 模板已改名为 `hello`。如果旧项目的 `.drugox.yaml` 中仍是 `profile: lite`，请先改为 `profile: hello`，再运行 `drugox module new`。不需要重新生成项目。
+旧版无数据库的 `lite` 模板现在叫 `hello`。如果项目是用那个旧模板生成的，请把 `.drugox.yaml` 中的 `profile: lite` 改为 `profile: hello`，再运行 `drugox module new`。新版 [`lite`](../../profiles/lite/README.md) 以 SQLite 的 `internal/module/article` 为样板；用新版生成的项目应保留 `profile: lite`。
 
 ```bash
 drugox migrate new order_item add_status

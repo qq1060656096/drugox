@@ -1,0 +1,37 @@
+# 应用配置（提交到仓库）。
+# 字符串值里可以引用环境变量：${VAR} 取变量 VAR，没设置时启动报错；${VAR:-默认值} 在变量没设置或为空时用默认值。
+# 变量取自进程环境变量和 .env 文件，进程环境变量优先。密码等敏感值不要写在这里，写成 ${VAR} 后放进 .env。
+# 顶层段只能是 drugox 的核心段（app、http、log、lang 等）和已注册的模块名，拼错会启动失败。
+# 各段的全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/app
+
+# 应用
+app:
+  name: drugox-lite              # 应用名
+  env: "${APP_ENV:-dev}"        # 运行环境：dev / test / prod
+
+# HTTP 服务；读写超时、优雅关闭等待时间等没写的项都用默认值
+http:
+  addr: "${HTTP_ADDR:-:8080}"   # 监听地址
+
+# 日志
+log:
+  level: info                   # 全局级别：debug / info / warn / error
+  outputs:                      # 输出列表，每个输出都会收到所有日志
+    - driver: console           # 输出到控制台
+      format: text              # 格式：text / json
+      stream: stdout            # 输出流：stdout / stderr
+
+# 多语言
+lang:
+  source_language: en           # 代码里原文的语言
+  default_language: zh-CN       # 协商不出语言时使用的语言
+  languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
+  # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
+
+# 文章直接存入本地 SQLite 文件；make migrate 先建 runtime/ 目录，再执行迁移。
+database:
+  default:
+    default:
+      driver: sqlite
+      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000"
+      max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入

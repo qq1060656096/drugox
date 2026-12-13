@@ -5,7 +5,7 @@ WORKDIR /src
 EXPOSE 8080
 CMD ["air", "-c", ".air.toml"]
 
-# build：开 cgo 编译（队列的 SQLite 驱动要 cgo），动态链接 glibc。
+# build：开 cgo 编译（SQLite 驱动要 cgo），动态链接 glibc。
 # 固定用 Debian 13（trixie）的镜像，和最终镜像的 Debian 版本一致，否则运行时可能报 GLIBC_x.xx not found
 FROM golang:1.27-trixie AS build
 WORKDIR /src

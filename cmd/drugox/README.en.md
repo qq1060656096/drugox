@@ -48,7 +48,7 @@ drugox module new order_item
 
 `module new` reads the profile name from `.drugox.yaml` and writes to `internal/module/order_item/` by default. For older projects without `.drugox.yaml`, pass the original profile with `--profile`. The generator does not modify `cmd/app/main.go`; follow its output to register the new module.
 
-The `lite` profile is now called `hello`. If an existing project's `.drugox.yaml` still says `profile: lite`, change it to `profile: hello` before running `drugox module new`. You do not need to regenerate the project.
+The old database-free `lite` profile is now called `hello`. For projects generated with that old profile, change `profile: lite` to `profile: hello` in `.drugox.yaml` before running `drugox module new`. The new [`lite`](../../profiles/lite/README.en.md) uses the SQLite-backed `internal/module/article` template; keep `profile: lite` in projects generated with it.
 
 ```bash
 drugox migrate new order_item add_status

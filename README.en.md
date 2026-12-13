@@ -36,11 +36,12 @@ Expect `{"message":"Hi, Gopher!"}`. Change the language in the request header to
 
 ## Choose a project profile
 
-All six profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `hello`.
+All seven profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `hello`.
 
 | Profile | Choose it when | What you get |
 | --- | --- | --- |
 | [hello](profiles/hello/README.en.md) | You only need HTTP endpoints | A `hello` example with no external services |
+| [lite](profiles/lite/README.en.md) | You need persistent CRUD on one machine without a cache | The `article` HTTP API and CLI read and write a SQLite file directly; building requires cgo and a C compiler |
 | [queue](profiles/queue/README.en.md) | You receive webhooks and process them asynchronously on one machine | Messages are stored in a SQLite file. No MySQL, Redis, or Kafka; building requires cgo and a C compiler |
 | [standard](profiles/standard/README.en.md) | You need a CRUD service with caching | An `article` example, one MySQL application database, and Redis; no message queue |
 | [plus](profiles/plus/README.en.md) | You need both CRUD and background consumers | `standard` plus two queue examples: `webhook` uses Kafka and `mail` uses MySQL |

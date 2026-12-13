@@ -29,9 +29,11 @@
 //     cmd/app/main.go 把它传给 app.Options 的 Migrations；Makefile 要有 migrate 目标执行 migrate up：
 //     drugox module new 生成带迁移的模块后提示执行 make migrate。
 //
-// 按所需服务和使用场景选择，一共六个 profile：
+// 按所需服务和使用场景选择，一共七个 profile：
 //
 //   - hello：只用到 app、mhttpx、mlang，不需要 MySQL 和 Redis。
+//
+//   - lite：单机 SQLite 文件，article 提供和 standard 相同的 HTTP 与命令行入口，不使用缓存或消息队列。
 //
 //   - queue：hello 加上消息队列，消息存在 SQLite 文件里（mqueue 的 database 驱动），不需要 MySQL 和 Redis，
 //     只能单机部署；SQLite 驱动要 cgo，Dockerfile 见 SharedFileVariants。样板模块仍是不用队列的 hello，
@@ -53,7 +55,7 @@
 //
 // # 新增 profile
 //
-//  1. 新建目录 profiles/<名字>/，照 hello、queue、standard、plus、saas 或 rag 写代码，遵守上面的约定；公共文件从已有 profile 复制。
+//  1. 新建目录 profiles/<名字>/，照 hello、lite、queue、standard、plus、saas 或 rag 写代码，遵守上面的约定；公共文件从已有 profile 复制。
 //  2. 写 profile.yaml：name（等于目录名）、description、module_template、notes。
 //  3. 运行 go test ./profiles/ ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...。
 //

@@ -6,11 +6,12 @@ A profile is the template `drugox new` uses to create a project. It determines w
 
 ## Choose a profile
 
-All six profiles provide HTTP, configuration, logging, and localization. Choose based on whether you need persistent business data, a message queue, or tenant isolation. A queue alone does not require MySQL or Redis.
+All seven profiles provide HTTP, configuration, logging, and localization. Choose based on whether you need persistent business data, a message queue, or tenant isolation. A queue alone does not require MySQL or Redis.
 
 | Profile | When to use it | Storage and queues | Template for new modules |
 | --- | --- | --- | --- |
 | [`hello`](hello/README.en.md) | An HTTP service with no backing store | No database, Redis, or message queue required | `hello` |
+| [`lite`](lite/README.en.md) | Single-host article CRUD | A SQLite file, no cache or queue; building requires cgo and a C compiler | `article` |
 | [`queue`](queue/README.en.md) | Background work on a single host, such as processing an incoming webhook asynchronously | A queue stored in a SQLite file; requires cgo and a C compiler, but no MySQL or Redis | `hello` |
 | [`standard`](standard/README.en.md) | A CRUD service with caching | One MySQL application database and Redis; **no message queue** | `article` |
 | [`plus`](plus/README.en.md) | Persistent business data and background consumers | Adds two queues to `standard`: `webhook` uses Kafka and `mail` uses MySQL | `article` |
@@ -35,7 +36,7 @@ cp .env.example .env
 docker compose up
 ```
 
-For `hello`, run `make run` after copying `.env.example` to `.env`. For `queue`, run `make migrate` before `make run`, then run `make consumer` in another terminal; the HTTP service does not consume messages. Like `standard`, `plus` and `saas` start with Compose, which also starts their consumers.
+For `hello`, run `make run` after copying `.env.example` to `.env`. For `lite`, run `make migrate` to create the article table before `make run`. For `queue`, run `make migrate` before `make run`, then run `make consumer` in another terminal; the HTTP service does not consume messages. Like `standard`, `plus` and `saas` start with Compose, which also starts their consumers.
 
 ## Add a module to an existing project
 
