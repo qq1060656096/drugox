@@ -1,6 +1,6 @@
 name: queue
-description: Lite plus a SQLite message queue and an example webhook consumer
-module_template: internal/module/article
+description: Batch book imports with a SQLite queue, ISBN deduplication and dead letters
+module_template: lite:internal/module/article
 notes: |
   cd {{.Dir}}
   cp .env.example .env

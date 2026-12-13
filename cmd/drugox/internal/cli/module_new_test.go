@@ -246,17 +246,49 @@ func TestModuleNewUnusablePaths(t *testing.T) {
 }
 
 func TestModuleNewProfile(t *testing.T) {
-	t.Run("queue generates article with only a business migration", func(t *testing.T) {
+	t.Run("queue uses lite without copying article or queue settings", func(t *testing.T) {
 		dir := newProject(t, "queue")
+		read := func(name string) string {
+			t.Helper()
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			require.NoError(t, err)
+			return string(data)
+		}
+		main := read("cmd/app/main.go")
+		assert.Contains(t, main, "book.Module()")
+		assert.NotContains(t, main, "article")
+		config := read("config/config.yaml")
+		queue := mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql"))
+		require.Len(t, queue, 1)
+
+		// 指定非默认目录，确保替换的不只是模块名，还包括样板子包的整个导入前缀。
 		var out bytes.Buffer
-		before := mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql"))
-		require.NotEmpty(t, before)
 		now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
-		require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Dir: "internal/module"}, now))
-		assert.Contains(t, out.String(), "from template internal/module/article of profile queue")
-		assert.FileExists(t, filepath.Join(dir, "internal/module/post/entry/http.go"))
-		assert.FileExists(t, filepath.Join(dir, "migrations/default/000002_20261220_create_posts.post.sqlite.sql"))
-		assert.Equal(t, before, mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql")))
+		opts := moduleNewOptions{Name: "order_item", Dir: "internal/biz", Profile: "lite"}
+		err := runModuleNew(t.Context(), &out, dir, opts, now)
+		require.ErrorContains(t, err, "--profile lite does not match profile queue")
+		assert.Empty(t, out.String())
+		opts.Profile = "queue"
+		require.NoError(t, runModuleNew(t.Context(), &out, dir, opts, now))
+		assert.Contains(t, out.String(), "from template lite:internal/module/article of profile queue")
+		assert.Contains(t, read(projectFile), "profile: queue")
+		assert.Equal(t, main, read("cmd/app/main.go"))
+		assert.Equal(t, config, read("config/config.yaml"))
+		assert.NoDirExists(t, filepath.Join(dir, "internal/module/article"))
+
+		const module = "internal/biz/order_item/"
+		assert.Contains(t, read(module+"module.go"), `"example.com/demo/internal/biz/order_item/entry"`)
+		assert.Contains(t, read(module+"data/order_item_test.go"), `"example.com/demo/migrations"`)
+		for _, name := range listFiles(t, filepath.Join(dir, module)) {
+			data := read(module + name)
+			for _, s := range []string{"drugox/profiles/", "article", "Article", "mqueue", "Consumers:"} {
+				assert.NotContains(t, data, s, name)
+			}
+		}
+		const migration = "000002_20261220_create_order_items.order_item.sqlite.sql"
+		assert.Equal(t, []string{"000001_20261213_create_books.book.sqlite.sql", migration}, listFiles(t, filepath.Join(dir, "migrations/default")))
+		assert.Contains(t, read("migrations/default/"+migration), "CREATE TABLE order_items (")
+		assert.Equal(t, queue, mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql")))
 	})
 	t.Run("rag generates hello without knowledge migrations", func(t *testing.T) {
 		dir := newProject(t, "rag")

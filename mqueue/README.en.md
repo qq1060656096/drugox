@@ -25,7 +25,7 @@ import "github.com/qq1060656096/drugox/mqueue"
 | `database` driver: SQLite, MySQL, PostgreSQL, SQL Server, Oracle | Done |
 | `kafka` driver (Kafka 3.x and later) | Done |
 | `app` integration: `App.Queue`, `Module.Consumers`, the `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer lag` and `queue consumer run` commands | Done |
-| `queue` project template: lite plus a queue, with separate SQLite files for articles and messages and an example `webhook_process` consumer | Done |
+| `queue` project template: `book` publishes batches to `book_import`; `book_importer` deduplicates by ISBN and saves books in a separate SQLite file from the queue | Done |
 | `plus` project template: standard plus a queue with a Kafka and a MySQL connection, with the example consumers `webhook_process` on Kafka and `mail_deliver` on MySQL | Done |
 | `saas` project template: plus with multi-tenancy; messages carry the tenant they were sent for, and consumers work on that tenant's database | Done |
 | Dead letter commands: `queue dead-letter list`, `show`, `replay`, `skip` | Done |

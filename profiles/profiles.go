@@ -64,7 +64,8 @@ type Profile struct {
 	Name string `mapstructure:"name"`
 	// Description 是一句话说明，在 drugox profile 和 drugox new --help 里列出。
 	Description string `mapstructure:"description"`
-	// ModuleTemplate 是 drugox module new 复制的样板模块目录，相对 profile 根目录，如 internal/module/hello。
+	// ModuleTemplate 是 drugox module new 复制的样板模块目录。相对本 profile 根目录，
+	// 也可以用「profile:相对路径」引用其他 profile 的目录，如 lite:internal/module/article。
 	ModuleTemplate string `mapstructure:"module_template"`
 	// Notes 是 drugox new 成功后打印的下一步提示，是 text/template 模板，{{.Dir}} 是新项目的目录。
 	Notes string `mapstructure:"notes"`
@@ -73,6 +74,15 @@ type Profile struct {
 // ImportPath 返回 profile 的 Go 导入路径前缀 github.com/qq1060656096/drugox/profiles/<名字>，
 // 生成项目时替换成新项目的 module 路径。
 func (p Profile) ImportPath() string { return importPathPrefix + p.Name }
+
+// TemplateSource 返回样板所在的 profile 名和相对它的目录。未指定来源时用本 profile。
+// Get 和 List 已校验这个目录存在；引用的是目录，不跟随来源的 module_template。
+func (p Profile) TemplateSource() (name, dir string) {
+	if name, dir, ok := strings.Cut(p.ModuleTemplate, ":"); ok {
+		return name, dir
+	}
+	return p.Name, p.ModuleTemplate
+}
 
 // List 列出所有 profile：FS 根目录下每个含 profile.yaml 的子目录，按名字排序。
 // 某个 profile.yaml 不符合约定时返回错误。
@@ -105,9 +115,26 @@ func list(fsys fs.FS) ([]Profile, error) {
 // 没有这个 profile 时返回 ErrNotFound；profile.yaml 不符合约定时返回其他错误。
 func Get(name string) (Profile, fs.FS, error) { return get(FS, name) }
 
-// get 同 Get，profile 从 fsys 里找。
+// get 同 Get，profile 从 fsys 里找。即使样板在别处，返回的仍是项目自己的文件。
 func get(fsys fs.FS, name string) (Profile, fs.FS, error) {
-	if !fs.ValidPath(name) || strings.Contains(name, "/") {
+	p, files, err := readProfile(fsys, name)
+	if err != nil {
+		return Profile{}, nil, err
+	}
+	if err := p.validateTemplate(fsys, files); err != nil {
+		return Profile{}, nil, fmt.Errorf("profiles: %s/%s: %w", name, InfoFile, err)
+	}
+	return p, files, nil
+}
+
+// validProfileName 限定在根目录下的单个子目录，不允许路径分隔符和样板引用的分隔符。
+func validProfileName(name string) bool {
+	return fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, `/\:`)
+}
+
+// readProfile 只读描述文件并核对目录名，不解析样板，避免 profile 互相引用时递归。
+func readProfile(fsys fs.FS, name string) (Profile, fs.FS, error) {
+	if !validProfileName(name) {
 		return Profile{}, nil, fmt.Errorf("%w: %q", ErrNotFound, name)
 	}
 	sub, err := fs.Sub(fsys, name)
@@ -125,8 +152,8 @@ func get(fsys fs.FS, name string) (Profile, fs.FS, error) {
 	if err != nil {
 		return Profile{}, nil, fmt.Errorf("profiles: parse %s/%s: %w", name, InfoFile, err)
 	}
-	if err := p.validate(name, sub); err != nil {
-		return Profile{}, nil, fmt.Errorf("profiles: %s/%s: %w", name, InfoFile, err)
+	if p.Name != name {
+		return Profile{}, nil, fmt.Errorf("profiles: %s/%s: name %q does not match directory %q", name, InfoFile, p.Name, name)
 	}
 	return p, sub, nil
 }
@@ -145,15 +172,24 @@ func parse(data []byte) (Profile, error) {
 	return p, nil
 }
 
-// validate 检查 profile.yaml 的内容：name 等于目录名 dir，module_template 是 profile 里的目录。
-func (p Profile) validate(dir string, files fs.FS) error {
-	if p.Name != dir {
-		return fmt.Errorf("name %q does not match directory %q", p.Name, dir)
-	}
-	if !fs.ValidPath(p.ModuleTemplate) || p.ModuleTemplate == "." {
+// validateTemplate 检查样板是指定 profile 内的相对目录，不能用绝对路径或跨目录引用。
+func (p Profile) validateTemplate(fsys, files fs.FS) error {
+	name, dir := p.TemplateSource()
+	if !validProfileName(name) || !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, `\:`) {
 		return fmt.Errorf("invalid module_template %q", p.ModuleTemplate)
 	}
-	if info, err := fs.Stat(files, p.ModuleTemplate); err != nil || !info.IsDir() {
+	if name != p.Name {
+		var err error
+		_, files, err = readProfile(fsys, name)
+		if errors.Is(err, ErrNotFound) {
+			// 不能把 ErrNotFound 传给 list，否则它会跳过声明了错误引用的 profile。
+			return fmt.Errorf("module_template %q refers to unknown profile %q", p.ModuleTemplate, name)
+		}
+		if err != nil {
+			return fmt.Errorf("module_template %q: %w", p.ModuleTemplate, err)
+		}
+	}
+	if info, err := fs.Stat(files, dir); err != nil || !info.IsDir() {
 		return fmt.Errorf("module_template %q is not a directory", p.ModuleTemplate)
 	}
 	return nil

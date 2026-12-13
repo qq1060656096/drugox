@@ -42,7 +42,7 @@ All seven profiles include HTTP, configuration, logging, and translation support
 | --- | --- | --- |
 | [hello](profiles/hello/README.en.md) | You only need HTTP endpoints | A `hello` example with no external services |
 | [lite](profiles/lite/README.en.md) | You need persistent CRUD on one machine without a cache | The `article` HTTP API and CLI read and write a SQLite file directly; building requires cgo and a C compiler |
-| [queue](profiles/queue/README.en.md) | You need CRUD and background processing on one machine | `lite` plus a `webhook` queue example. Application data and messages use separate SQLite files; no MySQL, Redis, or Kafka required |
+| [queue](profiles/queue/README.en.md) | You want to import books in batches on one machine | `book` demonstrates batch publishing, ISBN deduplication, retries, and dead letters. Books and messages use separate SQLite files; no external services required |
 | [standard](profiles/standard/README.en.md) | You need a CRUD service with caching | An `article` example, one MySQL application database, and Redis; no message queue |
 | [plus](profiles/plus/README.en.md) | You need both CRUD and background consumers | `standard` plus two queue examples: `webhook` uses Kafka and `mail` uses MySQL |
 | [saas](profiles/saas/README.en.md) | Each tenant needs a separate application database | `plus` with separate platform and tenant databases, tenant-scoped caching, and tenant IDs carried in queue messages |

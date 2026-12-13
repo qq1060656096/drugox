@@ -1,9 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,26 +35,31 @@ func testOptions(t *testing.T) app.Options {
 	return opts
 }
 
-// TestApp 用临时库验证命令行创建的文章能通过 HTTP 读回，再运行消费者检查正常消息和死信。
+// TestApp 先提交一个混合批次，确认入队不等于入库，再运行真实消费者验证去重、死信和图书读写。
 func TestApp(t *testing.T) {
 	opts := testOptions(t)
 	t.Chdir(t.TempDir())
 	require.NoError(t, os.Mkdir("runtime", 0o755))
-
-	// 按 make migrate 的顺序初始化两个库和 topic，再用命令行写入文章。
-	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create"}, {"article", "create", "--title", "First"}} {
-		cmd := app.Command(opts)
+	run := func(args ...string) string {
+		t.Helper()
+		// 每次命令都像独立进程一样组装模块，避免改写 HTTP 实例持有的服务。
+		o := opts
+		o.Modules = options().Modules
+		cmd := app.Command(o)
 		cmd.SetArgs(args)
-		cmd.SetOut(io.Discard)
+		var out bytes.Buffer
+		cmd.SetOut(&out)
 		require.NoError(t, cmd.ExecuteContext(t.Context()), strings.Join(args, " "))
+		return out.String()
 	}
+	run("migrate", "up")
+	run("queue", "topic", "create")
 	require.FileExists(t, "runtime/app.db")
 	require.FileExists(t, "runtime/queue.db")
 
 	a, err := app.New(opts)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		// t.Context() 在 Cleanup 之前已经取消，这里另建 ctx
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		assert.NoError(t, a.Shutdown(ctx))
@@ -62,65 +67,76 @@ func TestApp(t *testing.T) {
 	require.Nil(t, a.Cache)
 	require.Nil(t, a.Redis)
 	require.NoError(t, a.Boot(t.Context()))
-	srv := httptest.NewServer(a.Handler())
-	t.Cleanup(srv.Close)
-
-	tests := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-		status int
-		title  string // 不为空时检查文章标题
-	}{
-		{name: "healthz", method: http.MethodGet, path: "/healthz", status: http.StatusOK},
-		{name: "readyz", method: http.MethodGet, path: "/readyz", status: http.StatusOK},
-		{name: "article", method: http.MethodGet, path: "/articles/1", status: http.StatusOK, title: "First"},
-		{name: "webhook", method: http.MethodPost, path: "/webhooks/github", body: `{"action":"opened"}`, status: http.StatusAccepted},
-		{name: "webhook not json", method: http.MethodPost, path: "/webhooks/github", body: "a=1", status: http.StatusAccepted},
+	request := func(method, path, body string, status int) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		a.Handler().ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		return rec.Body.String()
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req, err := http.NewRequestWithContext(t.Context(), tt.method, srv.URL+tt.path, strings.NewReader(tt.body))
-			require.NoError(t, err)
-			resp, err := srv.Client().Do(req)
-			require.NoError(t, err)
-			defer func() { assert.NoError(t, resp.Body.Close()) }()
-			body, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
+	request(http.MethodGet, "/healthz", "", http.StatusOK)
+	request(http.MethodGet, "/readyz", "", http.StatusOK)
+	request(http.MethodPost, "/books/import", `{}`, http.StatusBadRequest)
+	request(http.MethodPost, "/books/import", `[]`, http.StatusUnprocessableEntity)
+	batch := `[
+		{"isbn":"978-0-13-235088-4","title":"Clean Code"},
+		{"isbn":"9780132350884","title":"Duplicate"},
+		{"isbn":"invalid","title":"Invalid Book"}
+	]`
+	got := request(http.MethodPost, "/books/import", batch, http.StatusAccepted)
+	require.JSONEq(t, `{"accepted":3}`, got)
+	assert.JSONEq(t, `{"items":[],"total":0,"page":1,"size":20}`, request(http.MethodGet, "/books", "", http.StatusOK))
+	lag, err := a.Queue.Lag(t.Context(), "book_importer")
+	require.NoError(t, err)
+	require.EqualValues(t, 3, sumLag(lag))
 
-			require.Equal(t, tt.status, resp.StatusCode, string(body))
-			if tt.title != "" {
-				var got struct {
-					Title string `json:"title"`
-				}
-				require.NoError(t, json.Unmarshal(body, &got))
-				assert.Equal(t, tt.title, got.Title)
-			}
-		})
-	}
-
-	// 和 queue consumer run 一样运行所有消费者，等积压处理完、死信里有一条后停止
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- a.Queue.Run(ctx) }()
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		lag, err := a.Queue.Lag(t.Context(), "webhook_process")
-		require.NoError(c, err)
-		pending, err := a.Queue.DeadLetterLag(t.Context(), "webhook_process")
-		require.NoError(c, err)
-		assert.Zero(c, sumLag(lag), "messages still to handle")
-		assert.EqualValues(c, 1, sumLag(pending), "dead letters")
-	}, 30*time.Second, 100*time.Millisecond)
-	cancel()
-	require.NoError(t, <-done)
-
-	dead, err := a.Queue.DeadLetters(t.Context(), "webhook_process", mqueue.DeadLetterFilter{})
+	t.Cleanup(func() {
+		cancel()
+		assert.NoError(t, <-done)
+	})
+	wait := func() {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			lag, err := a.Queue.Lag(t.Context(), "book_importer")
+			require.NoError(c, err)
+			pending, err := a.Queue.DeadLetterLag(t.Context(), "book_importer")
+			require.NoError(c, err)
+			assert.Zero(c, sumLag(lag), "messages still to handle")
+			assert.EqualValues(c, 1, sumLag(pending), "dead letters")
+		}, 15*time.Second, 100*time.Millisecond)
+	}
+	wait()
+	dead, err := a.Queue.DeadLetters(t.Context(), "book_importer", mqueue.DeadLetterFilter{})
 	require.NoError(t, err)
 	require.Len(t, dead, 1)
-	assert.Equal(t, "a=1", string(dead[0].Message.Value))
-	assert.Equal(t, "github", dead[0].Message.Key)
-	assert.Equal(t, "webhook: body is not valid json", dead[0].Error)
+	assert.Equal(t, "invalid", dead[0].Message.Key)
+	assert.Contains(t, dead[0].Error, "isbn13")
+	var list struct {
+		Items []struct {
+			ISBN  string `json:"isbn"`
+			Title string `json:"title"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(run("book", "list")), &list))
+	require.Len(t, list.Items, 1)
+	assert.Equal(t, "9780132350884", list.Items[0].ISBN)
+	assert.Equal(t, "Clean Code", list.Items[0].Title)
+	assert.JSONEq(t, run("book", "get", "1"), request(http.MethodGet, "/books/1", "", http.StatusOK))
+	request(http.MethodPut, "/books/1", `{"title":"  "}`, http.StatusUnprocessableEntity)
+	updated := request(http.MethodPut, "/books/1", `{"title":"Edited"}`, http.StatusOK)
+	require.Contains(t, updated, `"title":"Edited"`)
+
+	// CLI 再次提交同一 ISBN，不能覆盖已经修改的书名。
+	require.NoError(t, os.WriteFile("books.json", []byte(`[{"isbn":"9780132350884","title":"Original"}]`), 0o600))
+	require.JSONEq(t, `{"accepted":1}`, run("book", "import", "books.json"))
+	wait()
+	assert.JSONEq(t, updated, request(http.MethodGet, "/books/1", "", http.StatusOK))
+	request(http.MethodDelete, "/books/1", "", http.StatusNoContent)
+	request(http.MethodGet, "/books/1", "", http.StatusNotFound)
 }
 
 // sumLag 返回各分区积压的总条数。

@@ -56,7 +56,7 @@ drugox module new order_item
 
 The old database-free `lite` profile is now called `hello`. For projects generated with that old profile, change `profile: lite` to `profile: hello` in `.drugox.yaml` before running `drugox module new`. The new [`lite`](../../profiles/lite/README.en.md) uses the SQLite-backed `internal/module/article` template; keep `profile: lite` in projects generated with it.
 
-The new [`queue`](../../profiles/queue/README.en.md) profile uses the same `article` template as `lite`. If an older project has only `database.queue`, add the `database.default` application database to `config/config.yaml` before using the CRUD template. Keep the queue database. To keep generating modules without database access instead, set `profile: hello` in `.drugox.yaml`; this does not remove the existing queue.
+The new [`queue`](../../profiles/queue/README.en.md) profile ships only the `book` import example. Keep `profile: queue`: `module new` uses the `article` template from `lite` for plain SQLite CRUD without copying the consumer. If an older project has only `database.queue`, add the `database.default` application database to `config/config.yaml` before using the CRUD template. Keep the queue database. To keep generating modules without database access instead, set `profile: hello` in `.drugox.yaml`; this does not remove the existing queue.
 
 ```bash
 drugox migrate new order_item add_status

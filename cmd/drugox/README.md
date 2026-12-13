@@ -56,7 +56,7 @@ drugox module new order_item
 
 旧版无数据库的 `lite` 模板现在叫 `hello`。如果项目是用那个旧模板生成的，请把 `.drugox.yaml` 中的 `profile: lite` 改为 `profile: hello`，再运行 `drugox module new`。新版 [`lite`](../../profiles/lite/README.md) 以 SQLite 的 `internal/module/article` 为样板；用新版生成的项目应保留 `profile: lite`。
 
-新版 [`queue`](../../profiles/queue/README.md) 和 `lite` 一样用 `article` 生成新模块。如果旧项目只有 `database.queue`，要使用 CRUD 样板，先在 `config/config.yaml` 中补上 `database.default` 业务库配置，保留原有队列库。要继续生成不访问数据库的模块，可将 `.drugox.yaml` 里的 `profile` 改成 `hello`；这不会删除现有队列。
+新版 [`queue`](../../profiles/queue/README.md) 只带 `book` 图书导入示例。保留 `profile: queue`，`module new` 会从 `lite` 引用 `article` 样板，生成普通 SQLite CRUD 模块，不复制消费者。如果旧项目只有 `database.queue`，要使用 CRUD 样板，先在 `config/config.yaml` 中补上 `database.default` 业务库配置，保留原有队列库。要继续生成不访问数据库的模块，可将 `.drugox.yaml` 里的 `profile` 改成 `hello`；这不会删除现有队列。
 
 ```bash
 drugox migrate new order_item add_status

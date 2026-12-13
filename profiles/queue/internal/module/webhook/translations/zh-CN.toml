@@ -1,5 +1,0 @@
-["Webhook body is empty"]
-other = "webhook 的请求体为空"
-
-["Webhook body must not exceed {{.Limit}} bytes"]
-other = "webhook 的请求体不能超过 {{.Limit}} 字节"

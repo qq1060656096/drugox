@@ -17,6 +17,7 @@ import (
 func TestNoTransportImports(t *testing.T) {
 	forbidden := []string{
 		"net/http",
+		"github.com/qq1060656096/drugox/mqueue",
 		"github.com/go-chi/chi/v5",
 		"github.com/qq1060656096/drugox/mhttpx",
 		"github.com/spf13/cobra",

@@ -17,7 +17,10 @@
 //   - 不放 .drugox.yaml：drugox new 在新项目根目录写这个文件，记录 profile 名，drugox module new 按它选样板。
 //   - SharedFiles 列出的公共文件在各 profile 之间逐字节相同；个别 profile 必须改的地方（如 queue 的 Dockerfile
 //     开 cgo）登记在 SharedFileVariants 里，换回原文后仍然相同。
-//   - module_template 指向的样板模块只用三种词形写模块名，例如 Hello、hello、hellos，
+//   - module_template 写本 profile 的相对目录，或用「profile:相对路径」直接引用另一个 profile 的目录。
+//     引用不跟随对方的 module_template，也不把样板带进 drugox new 生成的项目。drugox module new
+//     从样板所在的 profile 读取源码和迁移，用它的导入路径前缀做替换；--profile 仍须和项目记录的名字一致。
+//   - 样板模块只用三种词形写模块名，例如 Hello、hello、hellos，
 //     drugox module new 把它们换成新模块名的对应词形。替换按字符串进行，模块名以外的地方（界面文本、
 //     翻译、处理器名）不要出现这些词形，处理器按动作命名，如 handleGet。样板只导入 drugox、第三方包、
 //     自己的子包、项目的 migrations 包，以及本 profile 骨架里明确不能删的项目级包（目前只有 saas 的
@@ -36,9 +39,9 @@
 //
 //   - lite：单机 SQLite 文件，article 提供和 standard 相同的 HTTP 与命令行入口，不使用缓存或消息队列。
 //
-//   - queue：lite 加上消息队列（mqueue 的 database 驱动），业务数据和消息分别存在 default 和 queue 分组的
-//     SQLite 文件里。样板模块仍是不用队列的 article。独立的 webhook 模块演示收发消息：消费者和 topic 要在配置里
-//     一一声明，放进样板的话生成的模块会让应用启动失败。
+//   - queue：book 模块演示通过消息队列批量导入图书、按 ISBN 去重和处理死信。业务数据和消息分别存在
+//     default 和 queue 分组的 SQLite 文件里。消费者和 topic 要在配置里一一声明，不能随新模块一起复制，
+//     因此样板用 lite:internal/module/article，项目本身只注册 book。
 //
 //   - standard：单库 MySQL + Redis，带缓存和增删改查示例模块 article，不带消息队列。表结构写在项目根目录
 //     migrations/ 的迁移文件里，由应用的 migrate up 命令执行，docker compose 的 migrate 服务在应用启动前执行它。

@@ -3,7 +3,7 @@
 # 应用名：编译出的可执行文件名和 Docker 镜像名
 APP_NAME := drugox-queue
 
-# 文章和队列都存在 SQLite 里，驱动（mattn/go-sqlite3）要 cgo，需要 C 编译器。这里明确打开：
+# 图书和队列都存在 SQLite 里，驱动（mattn/go-sqlite3）要 cgo，需要 C 编译器。这里明确打开：
 # 找不到 C 编译器时 go 会自动关掉 cgo 并照样编译成功，程序要到打开数据库时才报错；打开后编译阶段就会报错。
 export CGO_ENABLED := 1
 

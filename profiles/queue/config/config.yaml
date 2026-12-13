@@ -32,7 +32,7 @@ lang:
   languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
-# 文章和队列各用一个 SQLite 文件，分开写入，避免争用同一把写锁。
+# 图书和队列各用一个 SQLite 文件，分开写入，避免争用同一把写锁。
 # serve 和 queue consumer run 在同一台机器上共用 runtime/，不要放在 NFS 等网络文件系统上。
 database:
   default:                      # 业务库，迁移放在 migrations/default/
@@ -56,9 +56,9 @@ queue:
   # 所有 topic 都在这里声明（消费者的重试 topic、死信 topic 也是），make migrate 用 queue topic create 在库里建出来。
   # partitions 是分区数，同一个 key 的消息在同一个分区里按顺序处理；retention 是保留时间，过期的消息按分区从前往后删
   topics:
-    webhook_received:          {connection: default, partitions: 3, retention: 168h}  # webhook 模块收到的请求
-    webhook_process_retry_10s: {connection: default, partitions: 3, retention: 24h}   # webhook_process 的重试：10 秒后再处理一次
-    webhook_process_dlq:       {connection: default, partitions: 3, retention: 720h}  # webhook_process 的死信：留 30 天排查
+    book_import:             {connection: default, partitions: 3, retention: 168h}  # 每本书一条消息，以 ISBN 为 key
+    book_importer_retry_10s: {connection: default, partitions: 3, retention: 24h}   # 写入失败时延迟 10 秒再试
+    book_importer_dlq:       {connection: default, partitions: 3, retention: 720h}  # 无效数据和最终失败的消息保留 30 天
   # 消费者：名字和代码里的 mqueue.Consumer.Name 一一对应，多一个少一个都启动失败。名字也是消费组 ID，上线后不要改
   consumers:
     default:                    # 所有消费者的默认配置，6 项都要写
@@ -68,7 +68,7 @@ queue:
       attempts: 3               # 原地处理几次
       backoff: 1s               # 原地重试的间隔，每次翻倍
       commit_interval: 1s       # 多久提交一次处理到的位置
-    webhook_process:
+    book_importer:
       retry:                    # 原地处理都失败后转到重试 topic，按档位依次处理
-        - {delay: 10s, topic: webhook_process_retry_10s}
-      dead_letter_topic: webhook_process_dlq  # 最后还失败、或者处理函数返回 mqueue.Permanent 时进死信
+        - {delay: 10s, topic: book_importer_retry_10s}
+      dead_letter_topic: book_importer_dlq  # 最后还失败、或者处理函数返回 mqueue.Permanent 时进死信

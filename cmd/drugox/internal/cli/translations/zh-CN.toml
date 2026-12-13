@@ -31,6 +31,9 @@ other = "可用命令："
 ["Available profiles:"]
 other = "可用的 profile："
 
+["Batch book imports with a SQLite queue, ISBN deduplication and dead letters"]
+other = "使用 SQLite 队列批量导入图书，按 ISBN 去重并处理死信"
+
 ["Create migration files in the project's migrations directory"]
 other = "在项目的迁移目录里生成迁移文件"
 
@@ -85,9 +88,6 @@ other = "列出可用的 profile（项目模板）"
 ["List the profiles available for drugox new. Running drugox profile without a subcommand is equivalent to drugox profile list."]
 other = "列出 drugox new 可用的项目模板。直接运行 drugox profile 等同于运行 drugox profile list。"
 
-["Lite plus a SQLite message queue and an example webhook consumer"]
-other = "在 lite 基础上增加 SQLite 消息队列和 webhook 消费者示例"
-
 ["Local document search and grounded answers with PostgreSQL, pgvector and Ollama"]
 other = "使用 PostgreSQL、pgvector 和 Ollama 检索本地文档，回答问题时引用原文"
 
@@ -118,8 +118,8 @@ other = "删除保存的默认语言，改为跟随系统语言"
 ["Removed the saved default language; drugox follows the system language again"]
 other = "已删除保存的默认语言，drugox 重新跟随系统语言"
 
-["Run it in the project root (the directory with go.mod). It copies the template module of the\nproject's profile (module_template in profile.yaml, e.g. internal/module/hello for hello) to <--dir>/<name>,\nreplaces every name form of the template (Hello → OrderItem, hellos → order_items, hello → order_item)\nand replaces import paths with the module path of this project.\n\nThe template's migrations are the files in migrations/<group>/ of the profile whose module is the\ntemplate. Each is copied to migrations/<group>/ of the project with the new names, numbered after the\nlast migration of the group and dated today (UTC).\n\nThe name may only use lowercase letters, digits and underscores, e.g. order_item. It does not modify\ncmd/app/main.go; register the module manually as the output suggests.\n\nThe profile is the one recorded in .drugox.yaml in the project root, which drugox new writes. Projects\nwithout .drugox.yaml need --profile; otherwise --profile must match the recorded profile."]
-other = "在项目根目录（有 go.mod 的目录）执行：复制本项目所用 profile 的样板模块（profile.yaml 的 module_template，\n如 hello 的 internal/module/hello）到 <--dir>/<名字>，\n把样板名的各个词形换成新名字（Hello → OrderItem、hellos → order_items、hello → order_item），\n导入路径换成本项目的 module 路径。\n\n样板的迁移是 profile 的 migrations/<分组>/ 里文件名中的模块是样板的那些文件。每个迁移按新名字改名后复制到\n项目的 migrations/<分组>/，序号接在这个分组最后一个迁移后面，日期是今天（UTC）。\n\n名字只能用小写字母、数字和下划线，如 order_item。不会修改 cmd/app/main.go，按提示手动注册模块。\n\nprofile 用项目根目录下 .drugox.yaml 记录的那个（drugox new 写入）。没有 .drugox.yaml 的项目要传 --profile；\n有的话 --profile 必须和记录的一致。"
+["Run it in the project root (the directory with go.mod). It copies the template module of the\nproject's profile (module_template in profile.yaml, e.g. internal/module/hello for hello) to <--dir>/<name>,\nreplaces every name form of the template (Hello → OrderItem, hellos → order_items, hello → order_item)\nand replaces import paths with the module path of this project.\n\nThe template can come from another profile (e.g. lite:internal/module/article). Only migrations\nfor the template module are copied from that source profile's migrations/<group>/ to the same group\nin the project. They are renamed, numbered after the last migration of the group and dated today (UTC).\n\nThe name may only use lowercase letters, digits and underscores, e.g. order_item. It does not modify\ncmd/app/main.go; register the module manually as the output suggests.\n\nThe profile is the one recorded in .drugox.yaml in the project root, which drugox new writes. Projects\nwithout .drugox.yaml need --profile; otherwise --profile must match the recorded profile."]
+other = "在项目根目录（有 go.mod 的目录）执行：复制项目所用 profile 指定的样板模块（profile.yaml 的 module_template，\n如 hello 的 internal/module/hello）到 <--dir>/<名字>，\n把样板名的各个词形换成新名字（Hello → OrderItem、hellos → order_items、hello → order_item），\n导入路径换成本项目的 module 路径。\n\n样板可以来自其他 profile（例如 lite:internal/module/article）。只从源 profile 的 migrations/<分组>/ 复制属于样板模块的迁移，\n放入项目的同名分组。文件按新模块名改名，序号接在这个分组最后一个迁移后面，日期是今天（UTC）。\n\n名字只能用小写字母、数字和下划线，如 order_item。不会修改 cmd/app/main.go，按提示手动注册模块。\n\nprofile 用项目根目录下 .drugox.yaml 记录的那个（drugox new 写入）。没有 .drugox.yaml 的项目要传 --profile；\n有的话 --profile 必须和记录的一致。"
 
 ["Run it in the project root (the directory with go.mod). It creates empty migration files in\nmigrations/<--group>/, named <number>_<date>_<name>.<module>.<driver>.sql: the number is the largest\nnumber in the group plus 1, the date is today (UTC), and the module only labels the file.\n\nWithout --driver it creates one file for every database, with _ as the driver. With --driver it creates\none file per driver sharing the number; add _ to also create a file for the other databases.\n\nWrite the SQL in the files, then run make migrate (or go run ./cmd/app migrate up). Do not change\nmigrations that have been applied; to undo a change, create a new migration."]
 other = "在项目根目录（有 go.mod 的目录）执行：在 migrations/<--group>/ 下生成空的迁移文件，\n文件名是 <序号>_<日期>_<名字>.<模块>.<驱动>.sql：序号是这个分组里最大的序号加 1，日期是今天（UTC），\n模块只是给文件做标记。\n\n不传 --driver 时生成一个所有数据库通用的文件，驱动写 _。传了 --driver 时每个驱动生成一个文件，共用同一个序号；\n再加上 _ 可以同时给其他数据库生成一个通用文件。\n\n在文件里写好 SQL，再执行 make migrate（或 go run ./cmd/app migrate up）。已经执行过的迁移不要改，\n要撤销改动就再生成一个新的迁移。"
@@ -289,9 +289,6 @@ other = "本地 drugox 仓库的路径，在 go.mod 里加 replace（开发 drug
 ["plural of the name, used in table names and routes (generated by English rules by default, e.g. category → categories)"]
 other = "名字的复数，用在表名、路由里（默认按英文规则生成，如 category → categories）"
 
-["profile that holds the template module (default: the profile recorded in .drugox.yaml)"]
-other = "样板模块所在的 profile（默认用 .drugox.yaml 记录的 profile）"
-
 ["profile to use"]
 other = "使用的 profile"
 
@@ -300,6 +297,9 @@ other = "项目已生成在 {{.Dir}}，但 {{.Err}}；修复后在该目录执�
 
 ["project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"]
 other = "项目名：应用名、可执行文件名、镜像名，连字符换成下划线后是库名（默认是<目录>的最后一段）"
+
+["project profile (default: the profile recorded in .drugox.yaml)"]
+other = "项目的 profile（默认用 .drugox.yaml 记录的 profile）"
 
 ["run make migrate (or go run ./cmd/app migrate up) to apply the migrations"]
 other = "执行 make migrate（或 go run ./cmd/app migrate up）执行迁移"

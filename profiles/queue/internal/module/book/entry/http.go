@@ -10,40 +10,41 @@ import (
 
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mqueue"
 
-	"github.com/qq1060656096/drugox/profiles/queue/internal/module/article/biz"
-	"github.com/qq1060656096/drugox/profiles/queue/internal/module/article/service"
+	"github.com/qq1060656096/drugox/profiles/queue/internal/module/book/biz"
+	"github.com/qq1060656096/drugox/profiles/queue/internal/module/book/service"
 )
 
-// HTTP 是文章的 HTTP 接口，在模块的 Routes 里创建并注册路由：
+// HTTP 是图书的 HTTP 接口，在模块的 Routes 里创建并注册路由：
 //
-//	GET    /articles          分页列出文章：?page=1&size=20
-//	GET    /articles/{id}     取一篇文章
-//	POST   /articles          新建文章，响应 201
-//	PUT    /articles/{id}     整体替换文章
-//	DELETE /articles/{id}     删除文章，响应 204
+//	GET    /books          分页列出图书：?page=1&size=20
+//	GET    /books/{id}     取一本书
+//	POST   /books/import   批量提交导入，响应 202
+//	PUT    /books/{id}     更新书名
+//	DELETE /books/{id}     删除图书，响应 204
 //
 // 请求体、响应体就是 service 的输入输出类型。请求体只用 mhttpx.ReadJSON 解码，校验在 service 里做；
 // 校验失败返回的 *mvalid.Error 由 mhttpx.WriteError 写成 422，biz.ErrNotFound 转成 404。
 type HTTP struct {
-	svc *service.ArticleService
+	svc *service.BookService
 }
 
 // NewHTTP 创建调用 svc 的 HTTP 接口。
-func NewHTTP(svc *service.ArticleService) *HTTP {
+func NewHTTP(svc *service.BookService) *HTTP {
 	return &HTTP{svc: svc}
 }
 
-// Routes 在 r 上注册文章的接口。
+// Routes 在 r 上注册图书的接口。
 func (h *HTTP) Routes(r chi.Router) {
-	r.Get("/articles", mhttpx.Handle(h.list))
-	r.Post("/articles", mhttpx.Handle(h.create))
-	r.Get("/articles/{id}", mhttpx.Handle(h.get))
-	r.Put("/articles/{id}", mhttpx.Handle(h.update))
-	r.Delete("/articles/{id}", mhttpx.Handle(h.delete))
+	r.Get("/books", mhttpx.Handle(h.list))
+	r.Post("/books/import", mhttpx.Handle(h.importBooks))
+	r.Get("/books/{id}", mhttpx.Handle(h.get))
+	r.Put("/books/{id}", mhttpx.Handle(h.update))
+	r.Delete("/books/{id}", mhttpx.Handle(h.delete))
 }
 
-// list 处理 GET /articles?page=1&size=20。
+// list 处理 GET /books?page=1&size=20。
 func (h *HTTP) list(w http.ResponseWriter, r *http.Request) error {
 	var (
 		q   service.ListQuery
@@ -62,7 +63,7 @@ func (h *HTTP) list(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// get 处理 GET /articles/{id}。
+// get 处理 GET /books/{id}。
 func (h *HTTP) get(w http.ResponseWriter, r *http.Request) error {
 	id, err := parseID(r)
 	if err != nil {
@@ -75,21 +76,20 @@ func (h *HTTP) get(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// create 处理 POST /articles：成功时响应 201 和新文章，Location 头是新文章的地址。
-func (h *HTTP) create(w http.ResponseWriter, r *http.Request) error {
-	var in service.CreateInput
+// importBooks 只等待消息写入队列，不等待消费者入库。
+func (h *HTTP) importBooks(w http.ResponseWriter, r *http.Request) error {
+	var in []service.ImportInput
 	if err := mhttpx.ReadJSON(r, &in); err != nil {
-		return err // 请求体有问题响应 400
+		return err
 	}
-	out, err := h.svc.Create(r.Context(), in)
+	out, err := h.svc.Import(r.Context(), in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	w.Header().Set("Location", "/articles/"+strconv.FormatUint(out.ID, 10))
-	return mhttpx.WriteJSON(w, http.StatusCreated, out)
+	return mhttpx.WriteJSON(w, http.StatusAccepted, out)
 }
 
-// update 处理 PUT /articles/{id}：整体替换文章，响应修改后的文章。
+// update 处理 PUT /books/{id}：更新书名，响应修改后的图书。
 func (h *HTTP) update(w http.ResponseWriter, r *http.Request) error {
 	id, err := parseID(r)
 	if err != nil {
@@ -106,7 +106,7 @@ func (h *HTTP) update(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// delete 处理 DELETE /articles/{id}：成功时响应 204，没有响应体。
+// delete 处理 DELETE /books/{id}：成功时响应 204，没有响应体。
 func (h *HTTP) delete(w http.ResponseWriter, r *http.Request) error {
 	id, err := parseID(r)
 	if err != nil {
@@ -141,9 +141,12 @@ func queryInt(r *http.Request, name string) (int, error) {
 	return n, nil
 }
 
-// httpError 把 service 返回的错误转成 HTTP 错误：文章不存在响应 404，
+// httpError 把 service 返回的错误转成 HTTP 错误：图书不存在响应 404，
 // 其他错误原样返回，由 mhttpx.WriteError 处理（*mvalid.Error 响应 422，其余响应 500）。
 func httpError(ctx context.Context, err error) error {
+	if errors.Is(err, mqueue.ErrMessageTooLarge) {
+		return mhttpx.BadRequest(mlang.T(ctx, "Import message too large"))
+	}
 	if errors.Is(err, biz.ErrNotFound) {
 		return mhttpx.NotFound(mlang.T(ctx, "Record not found"))
 	}

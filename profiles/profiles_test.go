@@ -83,7 +83,8 @@ func TestList(t *testing.T) {
 			}
 			_, err = fs.Stat(files, "go.mod")
 			require.ErrorIs(t, err, fs.ErrNotExist, "profile must not have go.mod")
-			info, err := fs.Stat(files, p.ModuleTemplate)
+			source, dir := p.TemplateSource()
+			info, err := fs.Stat(FS, path.Join(source, dir))
 			require.NoError(t, err)
 			assert.True(t, info.IsDir())
 		})
@@ -194,12 +195,38 @@ func TestListFS(t *testing.T) {
 	p, files, err := get(demoFS(), "demo")
 	require.NoError(t, err)
 	assert.Equal(t, want, p)
+	source, dir := p.TemplateSource()
+	assert.Equal(t, "demo", source)
+	assert.Equal(t, "internal/module/hello", dir)
 	data, err := fs.ReadFile(files, GoModTemplate)
 	require.NoError(t, err, "the files are rooted at the profile directory")
 	assert.Equal(t, "module {{.ModulePath}}\n", string(data))
 
 	_, _, err = get(demoFS(), "docs")
 	require.ErrorIs(t, err, ErrNotFound, "a directory without profile.yaml is not a profile")
+}
+
+// TestExternalTemplate 检查两个 profile 可以互用对方的实际目录，不递归解析样板，也不混合项目文件。
+func TestExternalTemplate(t *testing.T) {
+	fsys := demoFS()
+	fsys["demo/"+InfoFile] = &fstest.MapFile{Data: []byte("name: demo\nmodule_template: shop:internal/module/book\n")}
+	fsys["shop/"+InfoFile] = &fstest.MapFile{Data: []byte("name: shop\nmodule_template: demo:internal/module/hello\n")}
+	fsys["shop/internal/module/book/module.go"] = &fstest.MapFile{Data: []byte("package book\n")}
+
+	all, err := list(fsys)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	p, files, err := get(fsys, "shop")
+	require.NoError(t, err)
+	assert.Equal(t, "shop", p.Name)
+	assert.Equal(t, "demo:internal/module/hello", p.ModuleTemplate)
+	source, dir := p.TemplateSource()
+	assert.Equal(t, "demo", source)
+	assert.Equal(t, "internal/module/hello", dir)
+	_, err = fs.Stat(files, "internal/module/book/module.go")
+	require.NoError(t, err)
+	_, err = fs.Stat(files, dir)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestListReadDirFails(t *testing.T) {
@@ -213,8 +240,16 @@ func TestListReadDirFails(t *testing.T) {
 func TestInvalidProfile(t *testing.T) {
 	invalidInfo := demoFS()
 	invalidInfo["demo/"+InfoFile] = &fstest.MapFile{Data: []byte("name: [demo\n")}
+	wrongName := demoFS()
+	wrongName["demo/"+InfoFile] = &fstest.MapFile{Data: []byte("name: other\nmodule_template: internal/module/hello\n")}
 	noTemplate := demoFS()
 	delete(noTemplate, "demo/internal/module/hello/hello.go")
+	notProfile := demoFS()
+	notProfile["demo/"+InfoFile] = &fstest.MapFile{Data: []byte("name: demo\nmodule_template: docs:examples\n")}
+	notProfile["docs/examples/example.go"] = &fstest.MapFile{}
+	badSource := demoFS()
+	badSource["demo/"+InfoFile] = notProfile["demo/"+InfoFile]
+	badSource["docs/"+InfoFile] = &fstest.MapFile{Data: []byte(demoInfo)}
 
 	tests := []struct {
 		name    string
@@ -225,7 +260,10 @@ func TestInvalidProfile(t *testing.T) {
 		{name: "sub fails", fsys: faultFS{files: demoFS(), subErr: "demo"}, wantErr: "profiles: sub demo: injected fault", fault: true},
 		{name: "profile.yaml unreadable", fsys: faultFS{files: demoFS(), openErr: "demo/" + InfoFile}, wantErr: "profiles: open profile.yaml: injected fault", fault: true},
 		{name: "profile.yaml invalid", fsys: invalidInfo, wantErr: "profiles: parse demo/profile.yaml: "},
+		{name: "name mismatch", fsys: wrongName, wantErr: `name "other" does not match directory "demo"`},
 		{name: "module template missing", fsys: noTemplate, wantErr: `profiles: demo/profile.yaml: module_template "internal/module/hello" is not a directory`},
+		{name: "source is not a profile", fsys: notProfile, wantErr: `module_template "docs:examples" refers to unknown profile "docs"`},
+		{name: "source name mismatch", fsys: badSource, wantErr: `name "demo" does not match directory "docs"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -271,23 +309,37 @@ func TestParse(t *testing.T) {
 	}
 }
 
-func TestValidate(t *testing.T) {
-	files := os.DirFS("hello")
+// TestValidateTemplate 检查本地和跨 profile 的样板引用都只能指向来源内的实际目录。
+func TestValidateTemplate(t *testing.T) {
+	files, err := fs.Sub(FS, "hello")
+	require.NoError(t, err)
 	tests := []struct {
-		name    string
-		profile Profile
-		wantErr string
+		name, template, wantErr string
 	}{
-		{name: "ok", profile: Profile{Name: "hello", ModuleTemplate: "internal/module/hello"}},
-		{name: "name mismatch", profile: Profile{Name: "other", ModuleTemplate: "internal/module/hello"}, wantErr: "does not match"},
-		{name: "empty template", profile: Profile{Name: "hello"}, wantErr: "invalid module_template"},
-		{name: "dot template", profile: Profile{Name: "hello", ModuleTemplate: "."}, wantErr: "invalid module_template"},
-		{name: "missing template", profile: Profile{Name: "hello", ModuleTemplate: "internal/module/nope"}, wantErr: "is not a directory"},
-		{name: "file template", profile: Profile{Name: "hello", ModuleTemplate: "go.mod.tmpl"}, wantErr: "is not a directory"},
+		{name: "local", template: "internal/module/hello"},
+		{name: "external", template: "lite:internal/module/article"},
+		{name: "empty template", wantErr: "invalid module_template"},
+		{name: "dot template", template: ".", wantErr: "invalid module_template"},
+		{name: "missing template", template: "internal/module/nope", wantErr: "is not a directory"},
+		{name: "file template", template: "go.mod.tmpl", wantErr: "is not a directory"},
+		{name: "empty source", template: ":internal/module/hello", wantErr: "invalid module_template"},
+		{name: "dot source", template: ".:lite/internal/module/article", wantErr: "invalid module_template"},
+		{name: "nested source", template: "lite/internal:module/article", wantErr: "invalid module_template"},
+		{name: "parent source", template: "..:internal/module/hello", wantErr: "invalid module_template"},
+		{name: "unknown source", template: "missing:internal/module/hello", wantErr: "unknown profile"},
+		{name: "extra colon", template: "lite:hello:internal/module/hello", wantErr: "invalid module_template"},
+		{name: "empty path", template: "lite:", wantErr: "invalid module_template"},
+		{name: "dot path", template: "lite:.", wantErr: "invalid module_template"},
+		{name: "absolute path", template: "lite:/internal/module/article", wantErr: "invalid module_template"},
+		{name: "parent path", template: "lite:../hello/internal/module/hello", wantErr: "invalid module_template"},
+		{name: "backslash", template: `lite:..\hello\internal\module\hello`, wantErr: "invalid module_template"},
+		{name: "missing in source", template: "lite:internal/module/hello", wantErr: "is not a directory"},
+		{name: "file in source", template: "lite:profile.yaml", wantErr: "is not a directory"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.profile.validate("hello", files)
+			p := Profile{Name: "hello", ModuleTemplate: tt.template}
+			err := p.validateTemplate(FS, files)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

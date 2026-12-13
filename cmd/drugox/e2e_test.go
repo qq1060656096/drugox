@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,7 +50,7 @@ func TestE2E(t *testing.T) {
 			check(t, dir)
 
 			run(t, dir, drugox, "module", "new", "order_item") // 不传 --profile，用 .drugox.yaml 记录的 profile
-			register(t, dir, p, "order_item")
+			register(t, dir, "order_item")
 			run(t, dir, drugox, "migrate", "new", "order_item", "add_order_items_note")
 			check(t, dir)
 
@@ -79,21 +78,20 @@ func check(t *testing.T, dir string) {
 	run(t, dir, "go", "test", "-count=1", "./...")
 }
 
-// register 把 module new 生成的模块 name 注册进 cmd/app/main.go：在样板模块的导入后面加一行导入，
-// 在 options() 的 Modules 里样板模块后面加上 <name>.Module()。
-func register(t *testing.T, dir string, p profiles.Profile, name string) {
+// register 在 cmd/app/main.go 的导入块和 options() 的 Modules 里加入新模块。
+// 样板可能来自另一个 profile，不能假设项目里注册了样板模块。
+func register(t *testing.T, dir, name string) {
 	t.Helper()
 	file := filepath.Join(dir, "cmd/app/main.go")
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
 	src := string(data)
 
-	tplImport := `"example.com/demo/` + p.ModuleTemplate + `"`
-	tplCall := path.Base(p.ModuleTemplate) + ".Module()"
-	require.Equal(t, 1, strings.Count(src, tplImport), src)
-	require.Equal(t, 1, strings.Count(src, tplCall), src)
-	src = strings.Replace(src, tplImport, tplImport+"\n\t\"example.com/demo/internal/module/"+name+"\"", 1)
-	src = strings.Replace(src, tplCall, tplCall+", "+name+".Module()", 1)
+	const imports, modules = "import (", "[]app.Module{"
+	require.Equal(t, 1, strings.Count(src, imports), src)
+	require.Equal(t, 1, strings.Count(src, modules), src)
+	src = strings.Replace(src, imports, imports+"\n\t\"example.com/demo/internal/module/"+name+"\"", 1)
+	src = strings.Replace(src, modules, modules+name+".Module(), ", 1)
 	require.NoError(t, os.WriteFile(file, []byte(src), 0o644))
 }
 

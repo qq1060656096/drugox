@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-This profile adds a SQLite message queue to the single-host article service in `lite`. The `article` HTTP API and CLI provide CRUD operations on `runtime/app.db`. A separate `webhook` module writes incoming requests to `runtime/queue.db` for another process to consume. No cache, MySQL, Redis, or Kafka required. See [AGENTS.md](AGENTS.md) for development conventions.
+`book` is the only example module. Submit batches over HTTP or the CLI. The `book_importer` consumer runs in a separate process, validates each book, and saves it once per ISBN. Books live in `runtime/app.db`; messages and consumer offsets live in `runtime/queue.db`. No MySQL, Redis, or Kafka required. See [AGENTS.md](AGENTS.md) for development conventions.
 
 ## Run locally
 
@@ -14,40 +14,64 @@ make migrate
 make run
 ```
 
-`make migrate` ensures `runtime/` exists, applies pending migrations for both the `default` and `queue` groups, then creates the configured topics. Running it again preserves existing data. `make run` starts the HTTP server with hot reload on `:8080` by default. Use `go run ./cmd/app serve` without hot reload.
+`make migrate` ensures `runtime/` exists, applies migrations for `default` and `queue`, then creates the topics. Running it again preserves existing data. `make run` starts the HTTP server with hot reload on `:8080` by default. `serve` does not consume messages. Leave the consumer stopped for now.
 
-Run the consumer in a separate terminal. `serve` does not consume messages, and article operations do not require a running consumer:
+## Watch the queue drain
 
-```bash
-make consumer          # Ctrl-C to stop; restart after changing code
-```
-
-Create an article from the CLI and read it over HTTP (replace `1` with the returned ID):
+In another terminal, submit a batch. The first book is valid, the second has the same ISBN as the first, and the third has an invalid ISBN.
 
 ```bash
-go run ./cmd/app article create --title First
-curl -sS http://localhost:8080/articles/1
+curl -i http://localhost:8080/books/import -H 'Content-Type: application/json' -d '[
+  {"isbn":"978-0-13-235088-4","title":"Clean Code"},
+  {"isbn":"9780132350884","title":"Duplicate"},
+  {"isbn":"invalid","title":"Invalid Book"}
+]'
+curl -sS http://localhost:8080/books
+go run ./cmd/app queue consumer lag
 ```
 
-Try the queue. The endpoint returns 202 once the message is stored. The consumer logs `webhook processed` for valid JSON and sends invalid JSON straight to the dead-letter topic:
+`202 {"accepted":3}` means three messages have been written to `book_import`, **not that three books have been saved**. On a fresh database the list is still empty, and the total lag for `book_importer` is 3.
+
+In a separate terminal, start the consumer (Ctrl-C to stop; restart after changing code):
 
 ```bash
-curl -X POST http://localhost:8080/webhooks/github -d '{"action":"opened"}'
-curl -X POST http://localhost:8080/webhooks/github -d 'not json'
-# Once the consumer has processed the messages, inspect dead letters and errors
-go run ./cmd/app queue dead-letter show webhook_process --limit 10
+make consumer
 ```
 
-## Add a module
-
-`drugox module new order_item` copies the `entry`, `service`, `biz`, and `data` layers from `internal/module/article` and generates a SQLite table migration in `migrations/default/`. Follow the command output to register the module in `cmd/app/main.go`, then run `make migrate`. The generator does not add topics or consumers or change `migrations/queue/`. See `internal/module/webhook` for an example that uses the queue.
-
-## Test
+Once the lag drops to zero, inspect the results:
 
 ```bash
-make test    # temporary SQLite databases; no external services required
-make check   # pre-commit checks: format + vet + lint + unit tests
+go run ./cmd/app book list
+go run ./cmd/app book get 1
+go run ./cmd/app queue dead-letter show book_importer --limit 10
 ```
+
+On the first run, you get one copy of `Clean Code` and one dead letter for the invalid ISBN. If you already have data, replace `1` with the actual ID from the list. You can submit the same JSON format from a file or stdin instead of HTTP:
+
+```bash
+printf '%s\n' '[{"isbn":"9780131103627","title":"The C Programming Language"}]' | go run ./cmd/app book import
+# Alternatively, run go run ./cmd/app book import books.json
+```
+
+## API and failure handling
+
+| HTTP endpoint | Behavior |
+| --- | --- |
+| `POST /books/import` | Submit a JSON array of 1–100 books, up to 1 MiB. Invalid format returns 400, invalid batch size returns 422, and only a successful batch publish returns 202 |
+| `GET /books?page=1&size=20` | List books by descending ID, with `items`, `total`, `page`, and `size` |
+| `GET /books/{id}` | Get a stored book, or 404 if missing |
+| `PUT /books/{id}` | Change the title with `{"title":"New title"}`. The ISBN is immutable |
+| `DELETE /books/{id}` | Delete the book and return 204. The same ISBN can be imported again |
+
+- The producer removes spaces and hyphens from each ISBN and uses it as the key. It calls synchronous `Publish` once per batch, with one message per book. A failed publish does not guarantee that nothing was written. Resubmitting a duplicate ISBN will not overwrite an existing title.
+- The consumer checks the ISBN-13 prefix and checksum. Titles must have 1–200 characters after trimming. Malformed messages and invalid fields go straight to `book_importer_dlq` without blocking other books in the batch.
+- Database failures are retried in place and then via `book_importer_retry_10s` after a delay. Persistent failures become dead letters. Correct invalid ISBNs and resubmit them; replay alone cannot fix the data.
+
+## Add modules and run tests
+
+`drugox module new order_item` uses the `article` template from the CLI's embedded `lite` profile. It generates a plain SQLite CRUD module and a table migration in `migrations/default/`, without copying `book` topics or consumers. Follow the output to register the module in `cmd/app/main.go`, then run `make migrate`. Keep `profile: queue` in `.drugox.yaml`.
+
+`make test` verifies imports, deduplication, and dead letters using temporary SQLite databases without external services. `make check` also runs formatting checks, vet, and lint.
 
 ## Deploy
 
