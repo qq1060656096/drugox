@@ -12,7 +12,7 @@ All seven profiles provide HTTP, configuration, logging, and localization. Choos
 | --- | --- | --- | --- |
 | [`hello`](hello/README.en.md) | An HTTP service with no backing store | No database, Redis, or message queue required | `hello` |
 | [`lite`](lite/README.en.md) | Single-host article CRUD | A SQLite file, no cache or queue; building requires cgo and a C compiler | `article` |
-| [`queue`](queue/README.en.md) | Background work on a single host, such as processing an incoming webhook asynchronously | A queue stored in a SQLite file; requires cgo and a C compiler, but no MySQL or Redis | `hello` |
+| [`queue`](queue/README.en.md) | Single-host article CRUD and asynchronous webhook processing | `lite` plus a SQLite queue. Application data and messages use separate database files; building requires cgo and a C compiler | `article` |
 | [`standard`](standard/README.en.md) | A CRUD service with caching | One MySQL application database and Redis; **no message queue** | `article` |
 | [`plus`](plus/README.en.md) | Persistent business data and background consumers | Adds two queues to `standard`: `webhook` uses Kafka and `mail` uses MySQL | `article` |
 | [`saas`](saas/README.en.md) | A separate application database for each tenant | Splits `plus` storage into a platform database and tenant databases; caches are tenant-scoped and queued messages carry the tenant ID | `article` |

@@ -246,6 +246,18 @@ func TestModuleNewUnusablePaths(t *testing.T) {
 }
 
 func TestModuleNewProfile(t *testing.T) {
+	t.Run("queue generates article with only a business migration", func(t *testing.T) {
+		dir := newProject(t, "queue")
+		var out bytes.Buffer
+		before := mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql"))
+		require.NotEmpty(t, before)
+		now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+		require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Dir: "internal/module"}, now))
+		assert.Contains(t, out.String(), "from template internal/module/article of profile queue")
+		assert.FileExists(t, filepath.Join(dir, "internal/module/post/entry/http.go"))
+		assert.FileExists(t, filepath.Join(dir, "migrations/default/000002_20261220_create_posts.post.sqlite.sql"))
+		assert.Equal(t, before, mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql")))
+	})
 	t.Run("rag generates hello without knowledge migrations", func(t *testing.T) {
 		dir := newProject(t, "rag")
 		var out bytes.Buffer

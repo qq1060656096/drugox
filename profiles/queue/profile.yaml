@@ -1,7 +1,7 @@
 name: queue
-description: Lightweight project with a message queue stored in SQLite and an example webhook consumer; no MySQL or Redis needed, cgo required
-module_template: internal/module/hello   # drugox module new 复制的样板模块，不用队列
-notes: |                                 # drugox new 成功后打印
+description: Lite plus a SQLite message queue and an example webhook consumer
+module_template: internal/module/article
+notes: |
   cd {{.Dir}}
   cp .env.example .env
   make migrate

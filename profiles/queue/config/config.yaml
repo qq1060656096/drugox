@@ -32,10 +32,14 @@ lang:
   languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
-# 数据库：只有队列用，消息和消费组的位置都存在一个 SQLite 文件里。
-# 库文件放在 runtime/ 下（不提交；Docker 镜像里非 root 用户可写），make migrate 先建好目录再建表。
-# SQLite 只能单机使用：serve 和 queue consumer run 两个进程要在同一台机器上，共用这个文件，不要放在 NFS 等网络文件系统上。
+# 文章和队列各用一个 SQLite 文件，分开写入，避免争用同一把写锁。
+# serve 和 queue consumer run 在同一台机器上共用 runtime/，不要放在 NFS 等网络文件系统上。
 database:
+  default:                      # 业务库，迁移放在 migrations/default/
+    default:
+      driver: sqlite
+      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000"
+      max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
   queue:                        # 分组名，queue.connections 的 group 引用它；迁移放在 migrations/queue/
     default:
       driver: sqlite

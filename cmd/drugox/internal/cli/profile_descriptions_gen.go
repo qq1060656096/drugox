@@ -16,8 +16,8 @@ func profileDescription(ctx context.Context, description string) string {
 		return mlang.T(ctx, "Single-host article CRUD with SQLite; no cache or external services")
 	case "Standard plus a message queue, with an example consumer on Kafka and one on MySQL":
 		return mlang.T(ctx, "Standard plus a message queue, with an example consumer on Kafka and one on MySQL")
-	case "Lightweight project with a message queue stored in SQLite and an example webhook consumer; no MySQL or Redis needed, cgo required":
-		return mlang.T(ctx, "Lightweight project with a message queue stored in SQLite and an example webhook consumer; no MySQL or Redis needed, cgo required")
+	case "Lite plus a SQLite message queue and an example webhook consumer":
+		return mlang.T(ctx, "Lite plus a SQLite message queue and an example webhook consumer")
 	case "Local document search and grounded answers with PostgreSQL, pgvector and Ollama":
 		return mlang.T(ctx, "Local document search and grounded answers with PostgreSQL, pgvector and Ollama")
 	case "Plus with multi-tenancy, a database per tenant, a tenant-scoped cache and the tenant carried through the queue":

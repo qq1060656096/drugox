@@ -79,14 +79,14 @@ other = "help 显示应用里任意命令的帮助。\n输入 {{.Command}} help 
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
-["Lightweight project with a message queue stored in SQLite and an example webhook consumer; no MySQL or Redis needed, cgo required"]
-other = "用 SQLite 存储消息队列，包含 webhook 消费者示例；无需 MySQL 或 Redis，编译需要 cgo"
-
 ["List available project profiles"]
 other = "列出可用的 profile（项目模板）"
 
 ["List the profiles available for drugox new. Running drugox profile without a subcommand is equivalent to drugox profile list."]
 other = "列出 drugox new 可用的项目模板。直接运行 drugox profile 等同于运行 drugox profile list。"
+
+["Lite plus a SQLite message queue and an example webhook consumer"]
+other = "在 lite 基础上增加 SQLite 消息队列和 webhook 消费者示例"
 
 ["Local document search and grounded answers with PostgreSQL, pgvector and Ollama"]
 other = "使用 PostgreSQL、pgvector 和 Ollama 检索本地文档，回答问题时引用原文"

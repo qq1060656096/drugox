@@ -42,7 +42,7 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 | --- | --- | --- |
 | [hello](profiles/hello/README.md) | 只需要 HTTP 接口 | `hello` 示例，不依赖外部服务 |
 | [lite](profiles/lite/README.md) | 在单机保存业务数据，不需要缓存 | `article` HTTP 接口和命令行直接读写 SQLite 文件；编译需要 cgo 和 C 编译器 |
-| [queue](profiles/queue/README.md) | 在一台机器上接收并异步处理 webhook | 消息保存在 SQLite 文件中；无需 MySQL、Redis 或 Kafka，编译需要 cgo 和 C 编译器 |
+| [queue](profiles/queue/README.md) | 单机增删改查和后台消息处理 | 在 `lite` 上增加 `webhook` 队列示例，业务数据和消息分别存入两个 SQLite 文件；无需 MySQL、Redis 或 Kafka |
 | [standard](profiles/standard/README.md) | 需要带缓存的增删改查服务 | `article` 示例、一个 MySQL 业务库和 Redis；不带消息队列 |
 | [plus](profiles/plus/README.md) | 既要增删改查，也要后台消费消息 | 在 `standard` 上增加两个队列示例：`webhook` 走 Kafka，`mail` 走 MySQL |
 | [saas](profiles/saas/README.md) | 每个租户需要独立业务库 | 在 `plus` 上区分平台库和租户库；缓存按租户隔离，队列消息携带租户 ID |

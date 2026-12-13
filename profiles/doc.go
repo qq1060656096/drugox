@@ -36,9 +36,9 @@
 //
 //   - lite：单机 SQLite 文件，article 提供和 standard 相同的 HTTP 与命令行入口，不使用缓存或消息队列。
 //
-//   - queue：hello 加上消息队列，消息存在 SQLite 文件里（mqueue 的 database 驱动），不需要 MySQL 和 Redis，
-//     只能单机部署；SQLite 驱动要 cgo，Dockerfile 见 SharedFileVariants。样板模块仍是不用队列的 hello，
-//     队列的示例是另一个模块 webhook：消费者和 topic 要在配置里一一声明，放进样板的话生成的模块会让应用启动失败。
+//   - queue：lite 加上消息队列（mqueue 的 database 驱动），业务数据和消息分别存在 default 和 queue 分组的
+//     SQLite 文件里。样板模块仍是不用队列的 article。独立的 webhook 模块演示收发消息：消费者和 topic 要在配置里
+//     一一声明，放进样板的话生成的模块会让应用启动失败。
 //
 //   - standard：单库 MySQL + Redis，带缓存和增删改查示例模块 article，不带消息队列。表结构写在项目根目录
 //     migrations/ 的迁移文件里，由应用的 migrate up 命令执行，docker compose 的 migrate 服务在应用启动前执行它。

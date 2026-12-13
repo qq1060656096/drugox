@@ -21,7 +21,7 @@ import (
 )
 
 // testOptions 返回和 main.go 一致的模块、迁移，用项目的配置文件和 .env.example，不受本机环境变量影响。
-// 配置里队列的库文件 runtime/queue.db 相对当前目录，调用方先换到临时目录，不在源码目录里留下文件。
+// 业务库和队列库的路径都相对当前目录，调用方在临时目录中运行，不在源码目录里留下文件。
 func testOptions(t *testing.T) app.Options {
 	t.Helper()
 	configFile, err := filepath.Abs("../../config/config.yaml")
@@ -35,20 +35,21 @@ func testOptions(t *testing.T) app.Options {
 	return opts
 }
 
-// TestApp 是冒烟测试：在临时目录里像 make migrate 一样建表、建 topic，用项目的配置启动应用（不监听端口），
-// 检查健康检查和示例接口；再运行消费者，等收到的两条 webhook 处理完：JSON 处理成功，不是 JSON 的进死信。
+// TestApp 用临时库验证命令行创建的文章能通过 HTTP 读回，再运行消费者检查正常消息和死信。
 func TestApp(t *testing.T) {
 	opts := testOptions(t)
 	t.Chdir(t.TempDir())
 	require.NoError(t, os.Mkdir("runtime", 0o755))
 
-	// 和 make migrate 一样：migrate up 建队列的表，queue topic create 建配置里声明的 topic
-	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create"}} {
+	// 按 make migrate 的顺序初始化两个库和 topic，再用命令行写入文章。
+	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create"}, {"article", "create", "--title", "First"}} {
 		cmd := app.Command(opts)
 		cmd.SetArgs(args)
 		cmd.SetOut(io.Discard)
 		require.NoError(t, cmd.ExecuteContext(t.Context()), strings.Join(args, " "))
 	}
+	require.FileExists(t, "runtime/app.db")
+	require.FileExists(t, "runtime/queue.db")
 
 	a, err := app.New(opts)
 	require.NoError(t, err)
@@ -58,21 +59,23 @@ func TestApp(t *testing.T) {
 		defer cancel()
 		assert.NoError(t, a.Shutdown(ctx))
 	})
+	require.Nil(t, a.Cache)
+	require.Nil(t, a.Redis)
 	require.NoError(t, a.Boot(t.Context()))
 	srv := httptest.NewServer(a.Handler())
 	t.Cleanup(srv.Close)
 
 	tests := []struct {
-		name    string
-		method  string
-		path    string
-		body    string
-		status  int
-		message string // 不为空时检查响应的 message
+		name   string
+		method string
+		path   string
+		body   string
+		status int
+		title  string // 不为空时检查文章标题
 	}{
 		{name: "healthz", method: http.MethodGet, path: "/healthz", status: http.StatusOK},
 		{name: "readyz", method: http.MethodGet, path: "/readyz", status: http.StatusOK},
-		{name: "hello", method: http.MethodGet, path: "/hello?name=Gopher", status: http.StatusOK, message: "你好，Gopher！"},
+		{name: "article", method: http.MethodGet, path: "/articles/1", status: http.StatusOK, title: "First"},
 		{name: "webhook", method: http.MethodPost, path: "/webhooks/github", body: `{"action":"opened"}`, status: http.StatusAccepted},
 		{name: "webhook not json", method: http.MethodPost, path: "/webhooks/github", body: "a=1", status: http.StatusAccepted},
 	}
@@ -87,12 +90,12 @@ func TestApp(t *testing.T) {
 			require.NoError(t, err)
 
 			require.Equal(t, tt.status, resp.StatusCode, string(body))
-			if tt.message != "" {
+			if tt.title != "" {
 				var got struct {
-					Message string `json:"message"`
+					Title string `json:"title"`
 				}
 				require.NoError(t, json.Unmarshal(body, &got))
-				assert.Equal(t, tt.message, got.Message)
+				assert.Equal(t, tt.title, got.Title)
 			}
 		})
 	}

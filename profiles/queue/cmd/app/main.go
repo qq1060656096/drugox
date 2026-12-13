@@ -4,9 +4,9 @@ package main
 
 import (
 	"github.com/qq1060656096/drugox/app"
-	_ "github.com/qq1060656096/drugox/mdb/sqlite" // SQLite 驱动：队列的消息存在 SQLite 文件里，编译要开 cgo
+	_ "github.com/qq1060656096/drugox/mdb/sqlite" // 注册 SQLite 驱动
 
-	"github.com/qq1060656096/drugox/profiles/queue/internal/module/hello"
+	"github.com/qq1060656096/drugox/profiles/queue/internal/module/article"
 	"github.com/qq1060656096/drugox/profiles/queue/internal/module/webhook"
 	"github.com/qq1060656096/drugox/profiles/queue/migrations"
 )
@@ -18,7 +18,7 @@ func main() { app.Main(options()) }
 // 模块按注册顺序启动；Migrations 是 migrations 目录嵌入的迁移文件，由 migrate up 执行。
 func options() app.Options {
 	return app.Options{
-		Modules:    []app.Module{hello.Module(), webhook.Module()},
+		Modules:    []app.Module{article.Module(), webhook.Module()},
 		Migrations: migrations.FS,
 	}
 }

@@ -1,7 +1,7 @@
 // Package webhook 是消息队列的示例模块：POST /webhooks/{source} 把请求体原样发送到 topic webhook_received，
 // 立即返回 202；消费者 webhook_process 在 queue consumer run 进程里处理，示例只检查是不是 JSON 并记一条日志。
 //
-// 它不是 drugox module new 的样板（样板是不用队列的 hello），要写用队列的模块时照着它手写：
+// 它不是 drugox module new 的样板（样板是不用队列的 article），要写用队列的模块时照着它手写：
 // 代码里用到的 topic 和消费者都要在 config/config.yaml 的 queue 段声明，消费者和配置一一对应，
 // 多一个少一个都启动失败；新加的 topic 用 make migrate（queue topic create）在库里建出来。
 package webhook

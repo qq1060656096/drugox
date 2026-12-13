@@ -12,7 +12,7 @@ Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有�
 | --- | --- | --- | --- |
 | [`hello`](hello/README.md) | 只需要 HTTP 服务 | 不依赖数据库、Redis 或消息队列 | `hello` |
 | [`lite`](lite/README.md) | 单机文章增删改查 | SQLite 文件，不使用缓存或队列；编译需要 cgo 和 C 编译器 | `article` |
-| [`queue`](queue/README.md) | 单机处理后台消息，例如接收 webhook 后异步处理 | 队列存在 SQLite 文件中；需要 cgo 和 C 编译器，不需要 MySQL 或 Redis | `hello` |
+| [`queue`](queue/README.md) | 单机文章增删改查和异步处理 webhook | 在 `lite` 上增加 SQLite 队列，业务库和队列库各用一个文件；需要 cgo 和 C 编译器 | `article` |
 | [`standard`](standard/README.md) | 带缓存的增删改查服务 | 单个 MySQL 业务库和 Redis，**不带消息队列** | `article` |
 | [`plus`](plus/README.md) | 业务数据和后台消费都需要 | 在 `standard` 上增加两种队列：`webhook` 走 Kafka，`mail` 走 MySQL | `article` |
 | [`saas`](saas/README.md) | 每个租户需要独立业务库 | 在 `plus` 上分出平台库和租户库；缓存按租户隔离，队列消息携带租户 ID | `article` |

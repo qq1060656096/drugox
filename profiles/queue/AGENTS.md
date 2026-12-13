@@ -1,14 +1,14 @@
 # drugox-queue 开发规范
 
-本项目由 [drugox](https://github.com/qq1060656096/drugox) 的 queue profile 生成：HTTP、配置、日志、多语言，加上存在 SQLite 文件里的消息队列，不依赖 MySQL 和 Redis。应用内核、中间件、错误格式、翻译、消息队列等都由 drugox 提供，项目里只写业务模块。
+本项目在 lite 的文章增删改查基础上增加消息队列。`internal/module/article` 是业务样板，直接读写 SQLite，不用缓存或队列。`internal/module/webhook` 独立演示收发消息。无需 MySQL、Redis 或 Kafka。
 
-队列用 SQLite，所以：编译要开 cgo、需要 C 编译器（macOS 装 Xcode 命令行工具，Linux 装 gcc，Windows 用 MinGW 或 WSL）；不能直接交叉编译，部署用 Docker 镜像或者在目标平台上编译；只能单机部署，`serve` 和 `queue consumer run` 两个进程在同一台机器上共用库文件。
+业务库 `runtime/app.db` 和队列库 `runtime/queue.db` 均用 SQLite。编译要开 cgo、需要 C 编译器；部署时在目标平台上编译或使用 Docker 镜像。`serve` 和 `queue consumer run` 两个进程在同一台机器上共用 `runtime/`，持久化整个目录，不能只复制活动的库文件而丢弃 WAL。
 
 ## 常用命令
 
 ```bash
 cp .env.example .env   # 第一次运行前：本地环境变量（.env 不提交）
-make migrate           # 建 runtime/ 目录，执行迁移建队列的表，再建配置里声明的 topic；改了迁移或 topic 后再执行
+make migrate           # 建 runtime/ 目录，执行迁移建业务表和队列表，再建配置里声明的 topic；改了迁移或 topic 后再执行
 make run               # 热重载运行 HTTP 服务（air），默认监听 :8080
 make consumer          # 另开一个终端：运行消费者，Ctrl-C 停止；不热重载，改了代码后重新执行
 make migrate-status    # 看迁移状态
@@ -51,19 +51,22 @@ version                     # 打印应用、drugox 和 Go 的版本
 
 ```
 cmd/app/main.go                 入口：options() 里注册所有模块（Modules）和迁移（Migrations），空导入 SQLite 驱动，app.Main 执行命令行
-cmd/app/main_test.go            冒烟测试：在临时目录里建表、建 topic，启动应用调用接口，再运行消费者处理完收到的消息
-config/config.yaml              配置（提交）：database 段是队列用的 SQLite，queue 段声明 topic 和消费者
+cmd/app/main_test.go            冒烟测试：在临时目录里建表、建 topic，命令行创建文章后通过 HTTP 读取，再运行消费者处理 webhook
+config/config.yaml              配置（提交）：database 段配置业务和队列两个 SQLite 库，queue 段声明 topic 和消费者
 .env.example                    环境变量示例（提交），复制成 .env 使用（不提交）
 .drugox.yaml                    drugox new 写入：记录生成项目用的 profile，drugox module new 按它选样板（提交）
 migrations/embed.go             把迁移文件嵌入程序（migrations.FS）
 migrations/embed_test.go        单元测试：迁移文件符合 mmigrate 的规则（mmigrate.Check），不用连数据库
+migrations/default/             default 分组的迁移：000001 建文章表，新增业务模块的迁移放在这里
 migrations/queue/               queue 分组的迁移：000001 建消息队列的表（模块 mqueue，驱动 sqlite）
 internal/infra/<用途>/          可选：多个模块共用的项目级基础设施，见「约定」
 internal/module/<模块>/         业务模块，一个模块一个目录
-internal/module/hello/          示例模块，也是 drugox module new 的样板：GET /hello，不用队列
-  module.go                     Module()：模块名、嵌入的翻译、路由
-  handler.go                    处理器
-  handler_test.go               处理器测试
+internal/module/article/        文章增删改查，也是 drugox module new 的样板，不用队列
+  module.go                     Module()：Boot 里取 a.DB.MustDefault() 组装服务，注册路由和命令
+  entry/                        HTTP 和命令行入口
+  service/                      共用的输入输出类型、校验和业务调用
+  biz/                          业务对象、规则和存取接口
+  data/                         用 GORM 实现存取接口，读写 SQLite
   translations/zh-CN.toml       本模块的中文翻译
 internal/module/webhook/        队列的示例模块：POST /webhooks/{source} 发送消息，消费者 webhook_process 处理
   module.go                     Module()：Boot 里取 topic，Routes 注册接口，Consumers 返回消费者
@@ -73,15 +76,16 @@ internal/module/webhook/        队列的示例模块：POST /webhooks/{source} 
   consumer_test.go              处理函数测试
   translations/zh-CN.toml       本模块的中文翻译
 translations/                   可选：项目级翻译，放模块外的文本，可以覆盖 drugox 和模块的翻译
+runtime/app.db                  业务的 SQLite 库文件（不提交），还有 -wal、-shm 两个文件
 runtime/queue.db                队列的 SQLite 库文件（不提交），还有 -wal、-shm 两个文件
 ```
 
-内置的 HTTP 地址：`/healthz`（进程活着就返回 200）、`/readyz`（检查队列的库，失败返回 503），不要对公网开放。
+内置的 HTTP 地址：`/healthz`（进程活着就返回 200）、`/readyz`（检查业务库和队列库，失败返回 503），不要对公网开放。
 
 ## 新增模块
 
-1. 生成模块：`drugox module new <名字>`（按 `.drugox.yaml` 记录的 queue profile，以 `internal/module/hello` 为样板，生成的模块不用队列），或者照 `internal/module/hello` 手写。名字只用小写字母、数字、下划线，例如 `order_item`。
-2. 在 `cmd/app/main.go` 的 `options()` 里，`Modules` 加上 `<名字>.Module()`，模块按注册顺序启动。模块用到别的模块时，在 `Requires` 里写上被依赖的模块名，并把被依赖的模块注册在前面，否则启动时报错。
+1. 运行 `drugox module new <名字>`，以 `internal/module/article` 为样板生成模块和 `migrations/default/` 下的 SQLite 迁移。保持 `entry → service → biz ← data` 的依赖方向，数据库读写要传入调用方的 context。名字只用小写字母、数字、下划线，例如 `order_item`。
+2. 在 `cmd/app/main.go` 的 `options()` 里，`Modules` 加上 `<名字>.Module()`，执行 `make migrate` 建表。模块按注册顺序启动。模块用到别的模块时，在 `Requires` 里写上被依赖的模块名，并把被依赖的模块注册在前面，否则启动时报错。
 3. 模块需要配置时，在 `config/config.yaml` 加一个和模块同名的顶层段，在模块的 `Boot` 里用 `a.Config.Decode("<名字>", &cfg)` 解码。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
 4. 要用队列时照 `internal/module/webhook` 加上发送和消费者，见「消息队列」。
 5. 写测试，`make check` 通过后再提交。
@@ -138,26 +142,26 @@ go run ./cmd/app queue dead-letter skip webhook_process --partition 2 --limit 1 
 ## 约定
 
 - 处理器写成 `func(w http.ResponseWriter, r *http.Request) error`，用 `mhttpx.Handle` 包装后注册路由，成功时用 `mhttpx.WriteJSON` 写响应。处理器要用到 Boot 里创建的东西（如 topic）时，写成返回处理器的函数，如 webhook 的 `handleReceive(topic)`。
-- 处理器按动作命名：`handleGet`、`handleList`、`handleCreate`、`handleUpdate`、`handleDelete`、`handleReceive`，请求和响应类型带同样的前缀，如 `getQuery`、`getResponse`、`receiveResponse`。名字里不带模块名，包名已经说明是哪个模块。
+- 文章模块的处理器按动作命名，如 `get`、`list`、`create`、`update`、`delete`。HTTP 和 CLI 共用 service 的输入输出与校验规则。
 - 错误用 `mhttpx` 的错误类型直接 `return`，响应是 RFC 9457 的 problem JSON：
   - `mhttpx.BadRequest`、`mhttpx.NotFound`、`mhttpx.Conflict` 等返回对应状态码，说明用 `mlang.T` 翻译；
-  - JSON 请求体用 `mhttpx.Decode[T](r)` 绑定并校验，查询参数、路径参数先填进结构体再用 `mvalid.Validate(ctx, v)` 校验，校验规则写在 `validate` 标签里，失败时响应 422 和字段错误列表；
+  - 文章模块用 `mhttpx.ReadJSON` 解析请求体，在 service 里用 `mvalid.Validate` 校验，校验失败响应 422；webhook 模块原样发送请求体，由消费者判断是否为有效 JSON；
   - 其他错误原样返回，响应 500，错误详情只写日志，不返回给客户端。
 - 处理器依赖的外部对象用接口表示，接口定义在使用方，如 webhook 的 `publisher`（`*mqueue.Topic` 实现了它），测试里换成假的。
 - 多个模块共用的项目级代码（如第三方服务的客户端）放在 `internal/infra/<用途>/`，子包按用途命名，如 `internal/infra/sms`；不要建 common、util、platform 这类看名字不知道放什么的包。drugox 已经提供的直接用，不要再包一层，如发送消息直接用 `a.Queue.MustTopic(...)`。没有共用代码时不建 `internal/infra`。
 - 界面文本（响应里给人看的文字）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，按数量区分单复数时用 `mlang.FormatPlural`。英文原文（含单数和复数形式）和 `mlang.TC` 的语境参数必须是字符串字面量。占位符写成 `{{.Name}}`，数据用 `map[string]any{"Name": name}` 传入。
 - 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会自动带上 request_id，在消费者里会带上消息的位置。
 - 代码注释用中文；导出的标识符都要有以名字开头的注释；错误信息字符串用英文、小写开头、不带句号。
-- 测试表驱动，断言用 testify；处理器用 `httptest` 测，处理函数直接调用，参考 `internal/module/hello/handler_test.go`、`internal/module/webhook/` 的测试和 `cmd/app/main_test.go`。要用真实队列的测试像 `cmd/app/main_test.go` 一样换到临时目录，在那里建库。
+- 测试表驱动，断言用 testify；处理器用 `httptest` 测，处理函数直接调用，参考 `internal/module/article/entry/http_test.go`、`internal/module/webhook/` 的测试和 `cmd/app/main_test.go`。数据库和队列测试使用临时库，不要读写开发数据。
 - 提交前 `make check`。
 
 ## 表结构
 
 迁移用 drugox 的 [mmigrate](https://pkg.go.dev/github.com/qq1060656096/drugox/mmigrate) 管理，只能往前：
 
-- 迁移文件放在 `migrations/<分组>/`，分组是 `database` 配置里的分组，本项目只有队列用的 `queue`。文件名是 `<序号>_<日期>_<名字>.<模块>.<驱动>.sql`，每个分组一条序号线。
+- 迁移文件放在 `migrations/<分组>/`，分组是 `database` 配置里的分组，本项目用 `default` 存业务数据、`queue` 存队列数据。文件名是 `<序号>_<日期>_<名字>.<模块>.<驱动>.sql`，每个分组一条序号线。
 - `migrations/queue/000001_*` 建消息队列的表，内容是 drugox 的 `mqueue/database` 包 `Schema("sqlite")` 返回的 SQL。已经执行过的迁移不要改；drugox 升级后队列的表结构有变化时，按它的说明新增一个迁移。
-- 新建迁移用 `drugox migrate new <模块> <名字> --group queue`，执行用 `make migrate`。执行过的迁移记在库里的 `mmigrate_history` 表，不会再执行。
+- 业务迁移用 `drugox migrate new <模块> <名字> --driver sqlite`，队列迁移另加 `--group queue`。用 `make migrate` 执行两个分组的迁移并创建 topic。执行过的迁移记在库里的 `mmigrate_history` 表，不会再执行。
 
 ## 更新翻译
 
