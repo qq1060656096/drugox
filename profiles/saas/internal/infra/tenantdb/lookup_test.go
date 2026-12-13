@@ -19,7 +19,7 @@ func TestUseLookupErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mgr, err := mdb.New(tc.cfg)
 			require.NoError(t, err)
-			defer mgr.Close()
+			t.Cleanup(func() { require.NoError(t, mgr.Close()) })
 			err = New(mgr).Use(ctx, func(*gorm.DB) error { t.Fatal("unexpected callback"); return nil })
 			require.ErrorIs(t, err, tc.want)
 			if tc.unknown {

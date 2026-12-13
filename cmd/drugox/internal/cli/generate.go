@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/format"
 	"io/fs"
 	"os"
 	"path"
@@ -47,6 +48,13 @@ func copyTree(dst string, src fs.FS, rename func(string) string, r *strings.Repl
 		}
 		if isText(name) {
 			data = []byte(r.Replace(string(data)))
+		}
+		// 替换模块路径后，导入顺序和代码对齐可能改变，写入前按新内容格式化。
+		if path.Ext(target) == ".go" {
+			data, err = format.Source(data)
+			if err != nil {
+				return &fs.PathError{Op: "format", Path: target, Err: err}
+			}
 		}
 		info, err := d.Info()
 		if err != nil {

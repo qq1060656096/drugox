@@ -57,7 +57,8 @@ func (s *Store) Replace(ctx context.Context, source, space string, chunks []biz.
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	// 提交后回滚会返回 sql.ErrTxDone；其他情况下保留导致回滚的原始错误。
+	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO rag_documents(source) VALUES ($1) ON CONFLICT DO NOTHING`, source); err != nil {
 		return err
 	}
@@ -90,7 +91,8 @@ ORDER BY score DESC, source, ordinal LIMIT $4`, value, space, minScore, k)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	// 遍历结束时由 rows.Err 报告错误；提前返回时仍需释放连接。
+	defer func() { _ = rows.Close() }()
 	hits := []biz.Hit{}
 	for rows.Next() {
 		var h biz.Hit

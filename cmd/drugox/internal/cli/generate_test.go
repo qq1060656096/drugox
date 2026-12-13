@@ -92,6 +92,39 @@ func TestCopyTree(t *testing.T) {
 	}
 }
 
+// TestCopyTreeFormatsGo 检查替换导入路径后按新路径排序，且不会改动非 Go 文件的格式。
+func TestCopyTreeFormatsGo(t *testing.T) {
+	const source = "package demo\n\nimport (\n\t\"github.com/acme/lib\"\n\t\"github.com/acme/template/biz\"\n)\n"
+	src := fstest.MapFS{
+		"demo.go":   {Data: []byte(source)},
+		"README.md": {Data: []byte(source)},
+	}
+	dst := t.TempDir()
+	r := strings.NewReplacer("github.com/acme/template", "example.com/demo")
+	_, err := copyTree(dst, src, func(name string) string { return name }, r)
+	require.NoError(t, err)
+	code, err := os.ReadFile(filepath.Join(dst, "demo.go"))
+	require.NoError(t, err)
+	assert.Equal(t, "package demo\n\nimport (\n\t\"example.com/demo/biz\"\n\t\"github.com/acme/lib\"\n)\n", string(code))
+	doc, err := os.ReadFile(filepath.Join(dst, "README.md"))
+	require.NoError(t, err)
+	assert.Equal(t, r.Replace(source), string(doc))
+}
+
+// TestCopyTreeInvalidGo 检查格式化失败时报告目标文件名且不写入该文件。
+func TestCopyTreeInvalidGo(t *testing.T) {
+	src := fstest.MapFS{"demo.go": {Data: []byte("package demo\nfunc {\n")}}
+	dst := t.TempDir()
+	r := strings.NewReplacer("demo", "shop")
+	written, err := copyTree(dst, src, r.Replace, r)
+	var pe *fs.PathError
+	require.ErrorAs(t, err, &pe)
+	assert.Equal(t, "format", pe.Op)
+	assert.Equal(t, "shop.go", pe.Path)
+	assert.Empty(t, written)
+	assert.NoFileExists(t, filepath.Join(dst, "shop.go"))
+}
+
 func TestCopyTreeKeepsExistingFiles(t *testing.T) {
 	dst := t.TempDir()
 	mine := filepath.Join(dst, "b.go")

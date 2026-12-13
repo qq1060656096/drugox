@@ -78,14 +78,13 @@ func TestRepositoryWithSQLite(t *testing.T) {
 	broken := NewArticleRepo(localTenant{db}, deleteFailure{cache, want})
 	require.ErrorIs(t, broken.Delete(ctx, b.ID), want)
 	// 计数仍可执行，只有随后读取文章列表的查询失败。
+	errQuery := errors.New("list unavailable")
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reject_list", func(tx *gorm.DB) {
 		if _, ok := tx.Statement.Dest.(*[]record); ok {
-			tx.AddError(wantQuery)
+			require.ErrorIs(t, tx.AddError(errQuery), errQuery)
 		}
 	}))
 	_, _, err = repo.List(ctx, 1, 10)
-	require.ErrorIs(t, err, wantQuery)
+	require.ErrorIs(t, err, errQuery)
 	require.ErrorContains(t, err, "list")
 }
-
-var wantQuery = errors.New("list unavailable")

@@ -37,7 +37,8 @@ func Command(get func() ImportFunc) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		// 输入文件只读，关闭时不覆盖导入结果。
+		defer func() { _ = f.Close() }()
 		n, err := get()(cmd.Context(), source, filepath.Ext(args[0]), f)
 		if err != nil {
 			return err

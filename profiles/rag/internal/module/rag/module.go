@@ -58,7 +58,7 @@ func Module() app.Module {
 			if err != nil {
 				return err
 			}
-			if conn.Dialector.Name() != "postgres" {
+			if conn.Name() != "postgres" {
 				return errors.New("rag: default connection must use postgres")
 			}
 			db, err := conn.DB()

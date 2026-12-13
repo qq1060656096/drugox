@@ -34,7 +34,7 @@ func New(base, embed, chat string, timeout time.Duration) (*Client, error) {
 	return &Client{strings.TrimRight(base, "/"), embed, chat, &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
-func (c *Client) post(ctx context.Context, path string, in, out any) error {
+func (c *Client) post(ctx context.Context, path string, in, out any) (err error) {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -48,7 +48,11 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	if err != nil {
 		return fmt.Errorf("rag: ollama %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if closeErr := resp.Body.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("rag: ollama %s returned HTTP %d", path, resp.StatusCode)
 	}
