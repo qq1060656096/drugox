@@ -36,7 +36,7 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 
 ## 选择项目模板
 
-七种模板都带 HTTP、配置、日志和多语言支持。创建项目时用 `--profile` 选择；省略时使用 `hello`。
+七种模板都带 HTTP、配置、日志和多语言支持。创建项目时用 `--profile` 选择；省略时使用 `lite`。
 
 | 模板 | 什么时候选 | 模板带什么 |
 | --- | --- | --- |

@@ -36,7 +36,7 @@ Expect `{"message":"Hi, Gopher!"}`. Change the language in the request header to
 
 ## Choose a project profile
 
-All seven profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `hello`.
+All seven profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `lite`.
 
 | Profile | Choose it when | What you get |
 | --- | --- | --- |

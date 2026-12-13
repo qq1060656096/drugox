@@ -391,7 +391,8 @@ func TestNewDefaultModule(t *testing.T) {
 	info, ok, err := readProjectInfo(t.Context(), "apps/myshop")
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "hello", info.Profile, "new projects default to the hello profile")
+	assert.Equal(t, "lite", info.Profile, "new projects default to the lite profile")
+	assert.FileExists(t, "apps/myshop/internal/module/article/module.go")
 
 	gomod, err := os.ReadFile("apps/myshop/go.mod")
 	require.NoError(t, err)

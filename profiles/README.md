@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有哪些服务、示例模块，以及以后运行 `drugox module new` 时复制哪个模块。未指定 `--profile` 时使用 `hello`。
+Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有哪些服务、示例模块，以及以后运行 `drugox module new` 时复制哪个模块。未指定 `--profile` 时使用 `lite`。
 
 ## 选哪个模板？
 

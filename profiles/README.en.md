@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-A profile is the template `drugox new` uses to create a project. It determines which services and example modules the project starts with, and which module `drugox module new` copies later. The default is `hello` if you omit `--profile`.
+A profile is the template `drugox new` uses to create a project. It determines which services and example modules the project starts with, and which module `drugox module new` copies later. The default is `lite` if you omit `--profile`.
 
 ## Choose a profile
 
