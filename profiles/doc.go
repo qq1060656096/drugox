@@ -11,7 +11,8 @@
 //   - 应用名写成 drugox-<名字>，库名等不能带连字符的地方写成 drugox_<名字>，生成时分别换成项目名、
 //     项目名里的连字符换成下划线。
 //   - 以上替换只作用于文本文件：.go、.yaml、.yml、.toml、.md、.sql、Makefile、Dockerfile、
-//     .env.example、.gitignore、.dockerignore（.air.toml 也是 .toml），其他文件原样复制。
+//     .env.example、.gitignore、.dockerignore（.air.toml 也是 .toml），其他文件原样复制。Go 文件替换后再格式化。
+//   - runtime/.gitkeep 保留运行目录，数据库、日志等运行时文件仍由 .gitignore 忽略。
 //   - profile.yaml（InfoFile）描述 profile，字段见 Profile，不复制到新项目。
 //   - 不放 .drugox.yaml：drugox new 在新项目根目录写这个文件，记录 profile 名，drugox module new 按它选样板。
 //   - SharedFiles 列出的公共文件在各 profile 之间逐字节相同；个别 profile 必须改的地方（如 queue 的 Dockerfile

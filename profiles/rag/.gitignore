@@ -3,7 +3,8 @@ bin/
 tmp/
 
 # 运行时生成的文件，如日志
-runtime/
+runtime/*
+!runtime/.gitkeep
 
 # 本地环境变量，只提交 .env.example
 .env

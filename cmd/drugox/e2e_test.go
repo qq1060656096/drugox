@@ -63,7 +63,6 @@ func TestE2E(t *testing.T) {
 				serve(t, dir, []string{"migrate", "up"}, []string{"order_item", "create", "--title", "First"}, []string{"order_item", "get", "1"})
 			case "queue":
 				// 只执行 queue 分组：上面 migrate new 加在 default 分组的迁移，配置里没有对应的库
-				require.NoError(t, os.MkdirAll(filepath.Join(dir, "runtime"), 0o755))
 				serve(t, dir, []string{"migrate", "up", "--group", "queue"}, []string{"queue", "topic", "create"})
 			}
 		})

@@ -25,7 +25,7 @@ var ErrNotFound = errors.New("profiles: profile not found")
 
 // SharedFiles 是各 profile 之间逐字节相同的公共文件，修改时要同步修改所有 profile（测试会检查）。
 // 个别 profile 必须改动的地方列在 SharedFileVariants 里。
-var SharedFiles = []string{".air.toml", ".gitignore", ".dockerignore", "Dockerfile", "CLAUDE.md"}
+var SharedFiles = []string{".air.toml", ".gitignore", ".dockerignore", "Dockerfile", "CLAUDE.md", "runtime/.gitkeep"}
 
 // SharedFileVariant 是公共文件在某个 profile 里的一处改动：Shared 是公共文件里的原文，Variant 是这个 profile 里的写法。
 type SharedFileVariant struct {
@@ -37,11 +37,7 @@ type SharedFileVariant struct {
 // 每处 Variant 在文件里恰好出现一次，全部换回 Shared 后，文件和其他 profile 的逐字节相同（测试会检查）；
 // 修改公共文件时这些 profile 也要同步修改。
 var SharedFileVariants = map[string]map[string][]SharedFileVariant{
-	"lite": {
-		"Dockerfile": sqliteDockerfileVariants,
-		// 保留 SQLite 所需的父目录，但不提交数据库和日志。
-		".gitignore": {{Shared: "runtime/\n", Variant: "runtime/*\n!runtime/.gitkeep\n"}},
-	},
+	"lite":  {"Dockerfile": sqliteDockerfileVariants},
 	"queue": {"Dockerfile": sqliteDockerfileVariants},
 }
 

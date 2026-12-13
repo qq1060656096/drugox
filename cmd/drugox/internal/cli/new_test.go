@@ -146,6 +146,7 @@ func TestNew(t *testing.T) {
 			assert.ElementsMatch(t, want, got)
 			assert.NotContains(t, got, profiles.InfoFile)
 			assert.Contains(t, got, ".env.example")
+			assert.Contains(t, got, "runtime/.gitkeep")
 			info, ok, err := readProjectInfo(t.Context(), dir)
 			require.NoError(t, err)
 			require.True(t, ok)
