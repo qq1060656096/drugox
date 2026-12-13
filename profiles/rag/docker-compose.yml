@@ -1,0 +1,27 @@
+# 应用运行在宿主机，默认只启动数据库。没有本机 Ollama 时可显式启用 models。
+services:
+  postgres:
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag_dev
+      POSTGRES_DB: drugox_rag
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d drugox_rag"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  ollama:
+    profiles: [models]
+    image: ollama/ollama:0.13.5
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - models:/root/.ollama
+volumes:
+  pgdata:
+  models:

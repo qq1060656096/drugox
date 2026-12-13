@@ -29,25 +29,31 @@
 //     cmd/app/main.go 把它传给 app.Options 的 Migrations；Makefile 要有 migrate 目标执行 migrate up：
 //     drugox module new 生成带迁移的模块后提示执行 make migrate。
 //
-// 按「有没有数据库、多租户」和「有没有消息队列」分档，一共五个 profile：
+// 按所需服务和使用场景选择，一共六个 profile：
 //
 //   - lite：只用到 app、mhttpx、mlang，不需要 MySQL 和 Redis。
+//
 //   - queue：lite 加上消息队列，消息存在 SQLite 文件里（mqueue 的 database 驱动），不需要 MySQL 和 Redis，
 //     只能单机部署；SQLite 驱动要 cgo，Dockerfile 见 SharedFileVariants。样板模块仍是不用队列的 hello，
 //     队列的示例是另一个模块 webhook：消费者和 topic 要在配置里一一声明，放进样板的话生成的模块会让应用启动失败。
+//
 //   - standard：单库 MySQL + Redis，带缓存和增删改查示例模块 article，不带消息队列。表结构写在项目根目录
 //     migrations/ 的迁移文件里，由应用的 migrate up 命令执行，docker compose 的 migrate 服务在应用启动前执行它。
+//
 //   - plus：standard 加上消息队列，配了两个连接：kafka（Kafka）和 mysql（database 驱动，消息存在 default 库里），
 //     各有一个示例模块：webhook 走 Kafka，mail 走 MySQL。样板模块仍是不用队列的 article，原因同 queue。
 //     docker compose 多了 kafka 和 consumer 服务，migrate 服务在迁移后执行 queue topic create。
+//
 //   - saas：plus 加上多租户，每个租户一个库。default 分组是平台库（队列的表也在这里），business 分组是租户库，
 //     按请求头 x-tenant-id 识别租户（required）。租户 ID 到库名的映射和切库在 internal/infra/tenantdb，
 //     样板 article 的数据存在租户库里（迁移在 migrations/business/），缓存用 scope: tenant 的 bin，命令行用 --tenant
 //     指定租户；队列消息自动带着租户。docker compose 的 mysql 第一次启动时建两个示例租户库。
 //
+//   - rag：本地文档检索与带出处的问答，用 PostgreSQL、pgvector 和 Ollama；新模块样板仍是 hello。
+//
 // # 新增 profile
 //
-//  1. 新建目录 profiles/<名字>/，照 lite、queue、standard、plus 或 saas 写代码，遵守上面的约定；公共文件从已有 profile 复制。
+//  1. 新建目录 profiles/<名字>/，照 lite、queue、standard、plus、saas 或 rag 写代码，遵守上面的约定；公共文件从已有 profile 复制。
 //  2. 写 profile.yaml：name（等于目录名）、description、module_template、notes。
 //  3. 运行 go test ./profiles/ ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...。
 //

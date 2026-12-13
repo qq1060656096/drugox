@@ -64,7 +64,7 @@ func TestList(t *testing.T) {
 	for _, p := range list {
 		names = append(names, p.Name)
 	}
-	assert.Subset(t, names, []string{"lite", "queue", "standard", "plus", "saas"})
+	assert.Subset(t, names, []string{"lite", "queue", "standard", "plus", "saas", "rag"})
 	assert.True(t, slices.IsSorted(names), "sorted by name: %v", names)
 
 	for _, p := range list {

@@ -6,21 +6,22 @@ Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有�
 
 ## 选哪个模板？
 
-五种模板都提供 HTTP、配置、日志和多语言支持。按业务是否需要持久化、消息队列和租户隔离来选，不必为了一个队列就引入 MySQL 和 Redis。
+六种模板都提供 HTTP、配置、日志和多语言支持。按业务是否需要持久化、消息队列和租户隔离来选，不必为了一个队列就引入 MySQL 和 Redis。
 
 | 模板 | 适用场景 | 数据与队列 | 新模块样板 |
 | --- | --- | --- | --- |
-| [`lite`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/lite/README.md) | 只需要 HTTP 服务 | 不依赖数据库、Redis 或消息队列 | `hello` |
-| [`queue`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/queue/README.md) | 单机处理后台消息，例如接收 webhook 后异步处理 | 队列存在 SQLite 文件中；需要 cgo 和 C 编译器，不需要 MySQL 或 Redis | `hello` |
-| [`standard`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/standard/README.md) | 带缓存的增删改查服务 | 单个 MySQL 业务库和 Redis，**不带消息队列** | `article` |
-| [`plus`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/plus/README.md) | 业务数据和后台消费都需要 | 在 `standard` 上增加两种队列：`webhook` 走 Kafka，`mail` 走 MySQL | `article` |
-| [`saas`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/saas/README.md) | 每个租户需要独立业务库 | 在 `plus` 上分出平台库和租户库；缓存按租户隔离，队列消息携带租户 ID | `article` |
+| [`lite`](lite/README.md) | 只需要 HTTP 服务 | 不依赖数据库、Redis 或消息队列 | `hello` |
+| [`queue`](queue/README.md) | 单机处理后台消息，例如接收 webhook 后异步处理 | 队列存在 SQLite 文件中；需要 cgo 和 C 编译器，不需要 MySQL 或 Redis | `hello` |
+| [`standard`](standard/README.md) | 带缓存的增删改查服务 | 单个 MySQL 业务库和 Redis，**不带消息队列** | `article` |
+| [`plus`](plus/README.md) | 业务数据和后台消费都需要 | 在 `standard` 上增加两种队列：`webhook` 走 Kafka，`mail` 走 MySQL | `article` |
+| [`saas`](saas/README.md) | 每个租户需要独立业务库 | 在 `plus` 上分出平台库和租户库；缓存按租户隔离，队列消息携带租户 ID | `article` |
+| [`rag`](rag/README.md) | 检索本机文档，按原文回答并给出引用 | PostgreSQL + pgvector、本地 Ollama；不带队列或 Redis | `hello` |
 
 `queue`、`plus` 和 `saas` 的队列消费者是单独的示例模块，不是新模块样板。生成新模块不会自动添加消费者。`saas` 的业务请求用 `x-tenant-id` 指定租户，项目命令行用 `--tenant`。
 
 ## 生成并运行项目
 
-当前 `0.2.x` 还没有模板源码和根目录 `go.mod`。表中的链接指向 `dev-1.0.0` 的模板指南。以下示例在该分支的完整源码根目录运行，`--replace` 让新项目使用本地 drugox：
+在 `0.3.x` 仓库根目录运行；`--replace` 让新项目使用本地 drugox：
 
 ```bash
 go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"

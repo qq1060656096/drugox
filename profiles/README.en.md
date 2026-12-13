@@ -6,21 +6,22 @@ A profile is the template `drugox new` uses to create a project. It determines w
 
 ## Choose a profile
 
-All five profiles provide HTTP, configuration, logging, and localization. Choose based on whether you need persistent business data, a message queue, or tenant isolation. A queue alone does not require MySQL or Redis.
+All six profiles provide HTTP, configuration, logging, and localization. Choose based on whether you need persistent business data, a message queue, or tenant isolation. A queue alone does not require MySQL or Redis.
 
 | Profile | When to use it | Storage and queues | Template for new modules |
 | --- | --- | --- | --- |
-| [`lite`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/lite/README.en.md) | An HTTP service with no backing store | No database, Redis, or message queue required | `hello` |
-| [`queue`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/queue/README.en.md) | Background work on a single host, such as processing an incoming webhook asynchronously | A queue stored in a SQLite file; requires cgo and a C compiler, but no MySQL or Redis | `hello` |
-| [`standard`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/standard/README.en.md) | A CRUD service with caching | One MySQL application database and Redis; **no message queue** | `article` |
-| [`plus`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/plus/README.en.md) | Persistent business data and background consumers | Adds two queues to `standard`: `webhook` uses Kafka and `mail` uses MySQL | `article` |
-| [`saas`](https://github.com/qq1060656096/drugox/blob/dev-1.0.0/profiles/saas/README.en.md) | A separate application database for each tenant | Splits `plus` storage into a platform database and tenant databases; caches are tenant-scoped and queued messages carry the tenant ID | `article` |
+| [`lite`](lite/README.en.md) | An HTTP service with no backing store | No database, Redis, or message queue required | `hello` |
+| [`queue`](queue/README.en.md) | Background work on a single host, such as processing an incoming webhook asynchronously | A queue stored in a SQLite file; requires cgo and a C compiler, but no MySQL or Redis | `hello` |
+| [`standard`](standard/README.en.md) | A CRUD service with caching | One MySQL application database and Redis; **no message queue** | `article` |
+| [`plus`](plus/README.en.md) | Persistent business data and background consumers | Adds two queues to `standard`: `webhook` uses Kafka and `mail` uses MySQL | `article` |
+| [`saas`](saas/README.en.md) | A separate application database for each tenant | Splits `plus` storage into a platform database and tenant databases; caches are tenant-scoped and queued messages carry the tenant ID | `article` |
+| [`rag`](rag/README.en.md) | Search local documents and answer with citations | PostgreSQL + pgvector, local Ollama; no queue or Redis | `hello` |
 
 The consumers in `queue`, `plus`, and `saas` are separate example modules, not templates for new modules. Generating a module does not add another consumer. In `saas`, business requests identify the tenant with `x-tenant-id`; project CLI commands use `--tenant`.
 
 ## Generate and run a project
 
-The current `0.2.x` branch does not yet contain the template sources or the root `go.mod`. The links in the table point to the template guides on `dev-1.0.0`. Run this example from the root of a complete checkout of that branch. `--replace` makes the new project use the local drugox checkout:
+Run this example from the `0.3.x` repository root. `--replace` makes the new project use the local drugox checkout:
 
 ```bash
 go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"

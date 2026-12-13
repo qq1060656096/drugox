@@ -246,6 +246,17 @@ func TestModuleNewUnusablePaths(t *testing.T) {
 }
 
 func TestModuleNewProfile(t *testing.T) {
+	t.Run("rag generates hello without knowledge migrations", func(t *testing.T) {
+		dir := newProject(t, "rag")
+		var out bytes.Buffer
+		before := mustGlob(t, filepath.Join(dir, "migrations/default/*.sql"))
+		require.NotEmpty(t, before)
+		require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Dir: "internal/module"}, time.Now()))
+		assert.Contains(t, out.String(), "from template internal/module/hello of profile rag")
+		assert.FileExists(t, filepath.Join(dir, "internal/module/post/handler.go"))
+		assert.NoDirExists(t, filepath.Join(dir, "internal/module/post/data"))
+		assert.Equal(t, before, mustGlob(t, filepath.Join(dir, "migrations/default/*.sql")))
+	})
 	t.Run("recorded profile", func(t *testing.T) {
 		// standard 生成的项目不传 --profile，用 .drugox.yaml 记录的 standard 的样板 article
 		dir := newProject(t, "standard")

@@ -1,0 +1,10 @@
+name: rag
+description: Local document search and grounded answers with PostgreSQL, pgvector and Ollama
+module_template: internal/module/hello   # drugox module new 复制的样板模块
+notes: |                                 # drugox new 成功后打印
+  cd {{.Dir}}
+  cp .env.example .env
+  make up
+  make migrate
+  # Prepare local Ollama models as described in README.md
+  make run

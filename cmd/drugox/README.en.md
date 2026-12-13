@@ -6,7 +6,7 @@
 
 ## Install
 
-Use a complete source checkout, such as `dev-1.0.0`, with `go.mod` and `profiles/` at the repository root. The current `0.1.x` branch does not yet include either, so the CLI cannot be built directly from this branch.
+Install from a `0.3.x` checkout with the root `go.mod` and `profiles/`. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md).
 
 Run the following from the root of the complete checkout, with the Go binary installation directory on your `PATH`:
 
