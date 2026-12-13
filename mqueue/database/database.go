@@ -205,6 +205,11 @@ func (c *conn) transaction(ctx context.Context, fn func(tx *gorm.DB) error) erro
 // 分区不存在时整个事务回滚，一条都不写。写入成功后填好每条记录的位置（序号），唤醒本进程里等待新消息的分区。
 // 改 next_seq 锁住了分区行，同一个分区的发送依次提交，序号小的先提交，消费者按序号读不会跳过还没提交的记录。
 func (c *conn) Publish(ctx context.Context, records []mqueue.Record) error {
+	return c.publishBatch(ctx, records, encodeHeaders)
+}
+
+// publishBatch 先编码整批 header，再开启分配序号和写入消息的事务。
+func (c *conn) publishBatch(ctx context.Context, records []mqueue.Record, encode func([]mqueue.Header) ([]byte, error)) error {
 	if len(records) == 0 {
 		return nil
 	}
@@ -222,7 +227,7 @@ func (c *conn) Publish(ctx context.Context, records []mqueue.Record) error {
 	seqs := make([]int64, len(records))
 	headers := make([][]byte, len(records))
 	for i, r := range records {
-		h, err := encodeHeaders(r.Headers)
+		h, err := encode(r.Headers)
 		if err != nil {
 			return err
 		}
@@ -296,10 +301,7 @@ func insertRecords(tx *gorm.DB, d dialect, records []mqueue.Record, seqs []int64
 		}
 		sb.WriteString("(?, ?, ?, ?, ?, ?, ?)")
 		r := records[i]
-		key := []byte(r.Key)
-		if key == nil {
-			key = []byte{} // msg_key 不能为 NULL；Oracle 把空的当成 NULL，那里的 msg_key 允许 NULL
-		}
+		key := []byte(r.Key) // Go 将空字符串转成非 nil 的空切片，不会传入 NULL
 		ts := r.Time
 		if ts.IsZero() {
 			ts = time.Now()
