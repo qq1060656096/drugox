@@ -1,0 +1,71 @@
+# drugox 0.3.x
+
+[简体中文](README.md) | English
+
+drugox is a framework and scaffolding tool for modular Go backend services. Start with `lite` for an HTTP service that needs no database, or choose a profile with caching, message queues, or a separate database per tenant. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
+
+## Quick start: run an HTTP service
+
+Use Go 1.27 or later. The [go.mod](go.mod) on this branch specifies toolchain `go1.27.5`. From the root of a `0.3.x` checkout, run:
+
+```bash
+go run ./cmd/drugox new ../myshop --profile lite --mod-path example.com/myshop --replace "$PWD"
+```
+
+The scaffolder creates a sibling directory named `myshop` and runs `go mod tidy` there. The target directory must be empty or not yet exist. With `--replace`, the new project depends on your local checkout rather than a release tag. Keep the checkout in place while running the example.
+
+```bash
+cd ../myshop
+cp .env.example .env
+go run ./cmd/app serve
+```
+
+In another terminal, call the endpoint provided by the `hello` module:
+
+```bash
+curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
+```
+
+Expect `{"message":"Hi, Gopher!"}`. Change the language in the request header to `zh-CN` and the same endpoint returns `{"message":"你好，Gopher！"}`.
+
+## Choose a project profile
+
+All five profiles include HTTP, configuration, logging, and translation support. Select one with `--profile` when creating a project. The default is `lite`.
+
+| Profile | Choose it when | What you get |
+| --- | --- | --- |
+| [lite](profiles/lite/README.en.md) | You only need HTTP endpoints | A `hello` example with no external services |
+| [queue](profiles/queue/README.en.md) | You receive webhooks and process them asynchronously on one machine | Messages are stored in a SQLite file. No MySQL, Redis, or Kafka; building requires cgo and a C compiler |
+| [standard](profiles/standard/README.en.md) | You need a CRUD service with caching | An `article` example, one MySQL application database, and Redis; no message queue |
+| [plus](profiles/plus/README.en.md) | You need both CRUD and background consumers | `standard` plus two queue examples: `webhook` uses Kafka and `mail` uses MySQL |
+| [saas](profiles/saas/README.en.md) | Each tenant needs a separate application database | `plus` with separate platform and tenant databases, tenant-scoped caching, and tenant IDs carried in queue messages |
+
+In profiles with queues, the HTTP server and the consumer run as separate processes: `serve` does not consume messages. Follow the profile links for startup instructions.
+
+## Develop a business module
+
+The [drugox CLI](cmd/drugox/README.en.md) generates code; the generated project's `cmd/app` runs the service, jobs, migrations, and consumers. To use the scaffolder from your project, run `go install ./cmd/drugox` in the **drugox checkout root** and put Go's binary installation directory on your `PATH`.
+
+From the **generated project root**, run:
+
+```bash
+drugox module new order_item
+```
+
+The scaffolder creates `internal/module/order_item/` from the profile recorded in `.drugox.yaml`. It leaves the entry point unchanged. Follow the printed instructions to register the new module in `Modules` in `cmd/app/main.go`, then run `go run ./cmd/app route list` to see its routes. For projects that use a database, `drugox migrate new` only creates SQL files. Fill them in, then apply them with `go run ./cmd/app migrate up`.
+
+## Component guides
+
+| Task | Where to start |
+| --- | --- |
+| Register modules, control startup and shutdown order, run one-off jobs | [app](app/README.en.md), [mjob](mjob/README.en.md) |
+| Write HTTP endpoints, validate input, translate responses | [mhttpx](mhttpx/README.en.md), [mvalid](mvalid/README.en.md), [mlang](mlang/README.en.md) |
+| Load configuration and environment variables, log by channel | [mconfig](mconfig/README.en.md), [mlog](mlog/README.en.md) |
+| Manage database connections and apply SQL migrations by database group | [mdb](mdb/README.en.md), [mmigrate](mmigrate/README.en.md) |
+| Connect to Redis and use in-process or Redis-backed caching | [mredis](mredis/README.en.md), [mcache](mcache/README.en.md) |
+| Publish messages, run consumers, handle retries and dead letters | [mqueue](mqueue/README.en.md) |
+| Resolve tenant IDs from requests and select a tenant database | [mtenant](mtenant/), [saas example](profiles/saas/README.en.md) |
+
+## License
+
+[Apache License 2.0](LICENSE)
