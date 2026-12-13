@@ -21,16 +21,16 @@ The consumers in `queue`, `plus`, and `saas` are separate example modules, not t
 
 ## Generate and run a project
 
-Run this example from the `0.3.x` repository root. `--replace` makes the new project use the local drugox checkout:
+Install the [drugox CLI](../cmd/drugox/README.en.md), then run this where you want to create your project:
 
 ```bash
-go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+drugox new myshop --profile standard --mod-path example.com/myshop
 ```
 
 Start the generated `standard` project (requires Docker Compose v2):
 
 ```bash
-cd ../myshop
+cd myshop
 cp .env.example .env
 docker compose up
 ```

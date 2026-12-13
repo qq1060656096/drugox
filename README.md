@@ -6,16 +6,22 @@ drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。可
 
 ## 快速开始：运行第一个 HTTP 服务
 
-需要 Go 1.27 或更高版本；本分支的 [go.mod](go.mod) 指定工具链 `go1.27.5`。在 `0.3.x` 源码根目录运行：
+需要 Go 1.27 或更高版本（[go.mod](go.mod) 指定工具链 `go1.27.5`）。可直接从公开的 Go 模块安装 `0.3.x` 分支的脚手架，不用克隆仓库或配置 GitHub 凭据：
 
 ```bash
-go run ./cmd/drugox new ../myshop --profile lite --mod-path example.com/myshop --replace "$PWD"
+go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
 ```
 
-脚手架会在相邻的 `myshop` 目录生成项目并运行 `go mod tidy`。目标目录必须不存在或为空。`--replace` 让新项目直接依赖当前检出的源码，不需要已发布的版本标签；运行示例时请保留这份源码。
+确保 Go 的二进制安装目录在 `PATH` 中，然后在想要存放项目的目录运行：
 
 ```bash
-cd ../myshop
+drugox new myshop --profile lite --mod-path example.com/myshop
+```
+
+脚手架会创建 `myshop/`，将自身对应的 drugox 版本写入新项目的 `go.mod`，并运行 `go mod tidy`。目标目录必须不存在或为空。
+
+```bash
+cd myshop
 cp .env.example .env
 go run ./cmd/app serve
 ```
@@ -45,8 +51,7 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 
 ## 开发业务模块
 
-[drugox 命令行](cmd/drugox/README.md) 负责生成代码；生成项目中的 `cmd/app` 负责运行服务、任务、迁移和消费者。要在项目中继续使用脚手架，可在 **drugox 源码根目录**运行 `go install ./cmd/drugox`，并确保 Go 的二进制安装目录在 `PATH` 中。
-
+[drugox 命令行](cmd/drugox/README.md) 负责生成代码；生成项目中的 `cmd/app` 负责运行服务、任务、迁移和消费者。
 在**生成项目的根目录**运行：
 
 ```bash

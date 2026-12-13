@@ -6,13 +6,13 @@
 
 ## 安装
 
-从含根目录 `go.mod` 和 `profiles/` 的 `0.3.x` 源码安装。要生成本地文档检索和带引用的问答项目，见 [rag 模板指南](../../profiles/rag/README.md)。
-
-在完整源码的根目录运行以下命令，并确保 Go 的二进制安装目录在 `PATH` 中：
+使用 Go 1.27 或更高版本，从公开模块安装本指南对应的 `0.3.x` 分支。无需 GitHub 凭据，也不必为 drugox 设置 `GOPRIVATE`。
 
 ```bash
-go install ./cmd/drugox
+go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
 ```
+
+确保 `GOBIN`（未设置时通常是 `$(go env GOPATH)/bin`）在 `PATH` 中，再查看安装的版本。Go 会把分支名解析为具体的模块版本；提交没有版本标签时，显示的是伪版本，而不是 `0.3.x`。
 
 ```bash
 drugox version
@@ -20,22 +20,27 @@ drugox version
 
 ## 创建项目
 
-仍在完整源码的根目录，运行：
+在想存放项目的目录运行：
 
 ```bash
-drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+drugox new myshop --profile standard --mod-path example.com/myshop
 ```
 
-这会在相邻的 `myshop` 目录生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径；`--replace` 让它依赖当前这份本地 drugox 源码。若使用没有发布版本号的开发构建，需传 `--replace`，或用 `--drugox-version` 指定依赖版本。
+这会在 `myshop/` 中生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径。新项目默认依赖安装 CLI 时解析出的 drugox 版本，不需要 `--replace`。要指定不同的依赖版本，可用 `--drugox-version`。
 
-默认模板是 `lite`。可用模板及说明见 `drugox new --help`。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
+默认模板是 `lite`。可用模板及说明见 `drugox new --help`；本地文档检索和带引用的问答示例见 [rag 模板指南](../../profiles/rag/README.md)。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
+
+如果要测试对 **drugox 源码**的修改，可改在 drugox 仓库根目录运行以下命令。此时生成项目的 `go.mod` 会引用当前本地目录，而不是下载公开版本：
+
+```bash
+go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+```
 
 ## 添加模块和迁移
 
 以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录：
 
 ```bash
-cd ../myshop
 drugox module new order_item
 ```
 

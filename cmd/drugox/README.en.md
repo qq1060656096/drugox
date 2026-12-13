@@ -6,13 +6,13 @@
 
 ## Install
 
-Install from a `0.3.x` checkout with the root `go.mod` and `profiles/`. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md).
-
-Run the following from the root of the complete checkout, with the Go binary installation directory on your `PATH`:
+With Go 1.27 or later, install the `0.3.x` branch covered by this guide from the public module. You do not need GitHub credentials or a `GOPRIVATE` entry for drugox.
 
 ```bash
-go install ./cmd/drugox
+go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
 ```
+
+Make sure `GOBIN` (usually `$(go env GOPATH)/bin` if unset) is on your `PATH`, then check the installed version. Go resolves the branch name to a specific module version. For an untagged commit, you will see a pseudo-version rather than `0.3.x`.
 
 ```bash
 drugox version
@@ -20,22 +20,27 @@ drugox version
 
 ## Create a project
 
-From the same checkout root, run:
+From the directory where you want to create your project, run:
 
 ```bash
-drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+drugox new myshop --profile standard --mod-path example.com/myshop
 ```
 
-This creates a project in the sibling directory `myshop`. The target must be absent or empty. `--mod-path` sets the new project's Go module path; `--replace` makes it depend on this local drugox checkout. For a development build without a release version, pass `--replace` or specify a dependency version with `--drugox-version`.
+This creates the project in `myshop/`. The target must be absent or empty. `--mod-path` sets the new project's Go module path. By default, the project depends on the drugox version that Go resolved when you installed the CLI; no `--replace` is needed. Use `--drugox-version` to specify a different dependency version.
 
-The default profile is `lite`. Run `drugox new --help` to list the available profiles and their descriptions. Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
+The default profile is `lite`. Run `drugox new --help` to list all profiles. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md). Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
+
+If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
+
+```bash
+go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+```
 
 ## Add a module and a migration
 
 Run the following commands from the **generated project root**, the directory containing the project's `go.mod`:
 
 ```bash
-cd ../myshop
 drugox module new order_item
 ```
 

@@ -6,16 +6,22 @@ drugox is a framework and scaffolding tool for modular Go backend services. Star
 
 ## Quick start: run an HTTP service
 
-Use Go 1.27 or later. The [go.mod](go.mod) on this branch specifies toolchain `go1.27.5`. From the root of a `0.3.x` checkout, run:
+Use Go 1.27 or later ([go.mod](go.mod) specifies toolchain `go1.27.5`). Install the CLI for the `0.3.x` branch directly from the public Go module. No checkout or GitHub credentials are needed:
 
 ```bash
-go run ./cmd/drugox new ../myshop --profile lite --mod-path example.com/myshop --replace "$PWD"
+go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
 ```
 
-The scaffolder creates a sibling directory named `myshop` and runs `go mod tidy` there. The target directory must be empty or not yet exist. With `--replace`, the new project depends on your local checkout rather than a release tag. Keep the checkout in place while running the example.
+Make sure Go's binary installation directory is on your `PATH`, then run this from the directory where you want to create your project:
 
 ```bash
-cd ../myshop
+drugox new myshop --profile lite --mod-path example.com/myshop
+```
+
+The CLI creates `myshop/`, records its own drugox version in the new project's `go.mod`, and runs `go mod tidy`. The target directory must be empty or not yet exist.
+
+```bash
+cd myshop
 cp .env.example .env
 go run ./cmd/app serve
 ```
@@ -45,8 +51,7 @@ In profiles with queues, the HTTP server and the consumer run as separate proces
 
 ## Develop a business module
 
-The [drugox CLI](cmd/drugox/README.en.md) generates code; the generated project's `cmd/app` runs the service, jobs, migrations, and consumers. To use the scaffolder from your project, run `go install ./cmd/drugox` in the **drugox checkout root** and put Go's binary installation directory on your `PATH`.
-
+The [drugox CLI](cmd/drugox/README.en.md) generates code; the generated project's `cmd/app` runs the service, jobs, migrations, and consumers.
 From the **generated project root**, run:
 
 ```bash

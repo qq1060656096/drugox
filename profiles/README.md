@@ -21,16 +21,16 @@ Profile 是 `drugox new` 创建项目时使用的模板。它决定新项目有�
 
 ## 生成并运行项目
 
-在 `0.3.x` 仓库根目录运行；`--replace` 让新项目使用本地 drugox：
+安装 [drugox 命令行](../cmd/drugox/README.md) 后，在想存放项目的目录运行：
 
 ```bash
-go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+drugox new myshop --profile standard --mod-path example.com/myshop
 ```
 
 启动生成的 `standard` 项目（需要 Docker Compose v2）：
 
 ```bash
-cd ../myshop
+cd myshop
 cp .env.example .env
 docker compose up
 ```

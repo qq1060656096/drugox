@@ -6,11 +6,12 @@ Search a local Markdown or plain-text collection. Ollama computes embeddings; Po
 
 ## Start from scratch
 
-Generate a project from the drugox repository root (skip this if already generated):
+If you have not generated a project yet, install the CLI with Go 1.27 or later, make sure Go's binary installation directory is on your `PATH`, then generate `mykb/`:
 
 ```bash
-go run ./cmd/drugox new ../mykb --profile rag --mod-path example.com/mykb --replace "$PWD"
-cd ../mykb
+go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+drugox new mykb --profile rag --mod-path example.com/mykb
+cd mykb
 ```
 
 Requires Go 1.27, Docker Compose and local Ollama. Run the application commands below **in the generated project root**. The app runs on the host. Compose exposes PostgreSQL only at `127.0.0.1:15432`; the example password is for local development only.

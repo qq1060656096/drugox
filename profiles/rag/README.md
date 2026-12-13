@@ -6,11 +6,12 @@
 
 ## 从零运行
 
-在 drugox 仓库根目录生成项目（已生成的项目跳过这一步）：
+如果还没有生成项目，用 Go 1.27 或更高版本安装脚手架，确保 Go 的二进制安装目录在 `PATH` 中，然后生成 `mykb/`：
 
 ```bash
-go run ./cmd/drugox new ../mykb --profile rag --mod-path example.com/mykb --replace "$PWD"
-cd ../mykb
+go install github.com/qq1060656096/drugox/cmd/drugox@0.3.x
+drugox new mykb --profile rag --mod-path example.com/mykb
+cd mykb
 ```
 
 需要 Go 1.27、Docker Compose 和本地 Ollama。下面的应用命令在**生成项目根目录**执行。应用运行在宿主机，Compose 的 PostgreSQL 只监听 `127.0.0.1:15432`；示例密码仅供本机开发。
