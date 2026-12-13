@@ -83,7 +83,7 @@ func Run(t *testing.T, b Backend) {
 
 // fixture 是一个用例用到的后端参数和命名前缀。
 type fixture struct {
-	t       *testing.T
+	t       testing.TB
 	b       Backend
 	opts    map[string]any
 	env     mqueue.Env
@@ -161,16 +161,22 @@ func (f *fixture) run(m *mqueue.Manager, names ...string) (stop func() error) {
 	stop = func() error {
 		once.Do(func() {
 			cancel()
-			select {
-			case err = <-done:
-			case <-time.After(f.timeout + 30*time.Second):
-				err = errors.New("run did not return after cancel")
-			}
+			err = waitForStop(done, f.timeout+30*time.Second)
 		})
 		return err
 	}
 	f.t.Cleanup(func() { assert.NoError(f.t, stop(), "stop run") })
 	return stop
+}
+
+// waitForStop 等待运行结果，超过期限仍未退出时返回诊断错误。
+func waitForStop(done <-chan error, timeout time.Duration) error {
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout):
+		return errors.New("run did not return after cancel")
+	}
 }
 
 // readOne 用连接 default 以一个新消费组从头读 topic，返回读到的第一条记录。
@@ -271,7 +277,7 @@ func (c *collector) waitN(t *testing.T, n int, timeout time.Duration) []received
 }
 
 // waitFor 每隔 20ms 检查一次 cond，直到返回 true；超过 timeout 时测试失败，what 说明在等什么。
-func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+func waitFor(t testing.TB, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for !cond() {
@@ -644,10 +650,12 @@ func testTenant(t *testing.T, f *fixture) {
 // testCheckTopics 验证 topic 不存在、分区数和配置不一致时 CheckTopics 和 Run 都返回 ErrTopicMismatch。
 func testCheckTopics(t *testing.T, f *fixture) {
 	orders := f.name("orders")
+	var col collector
 	m := f.manager(f.config(map[string]int{"orders": 2}, map[string]mqueue.ConsumerConfig{"c": {DeadLetterTopic: ptr("")}}),
-		mqueue.Consumer{Name: f.name("c"), Topics: []string{orders}, Handler: func(context.Context, mqueue.Message) error { return nil }})
+		mqueue.Consumer{Name: f.name("c"), Topics: []string{orders}, Handler: col.handler(nil)})
 	assert.ErrorIs(t, m.CheckTopics(t.Context()), mqueue.ErrTopicMismatch, "topic does not exist")
 	assert.ErrorIs(t, m.Run(t.Context()), mqueue.ErrTopicMismatch, "run checks topics")
+	assert.Empty(t, col.all(), "no delivery before topic validation")
 
 	f.createTopics(m)
 	assert.NoError(t, m.CheckTopics(t.Context()))
