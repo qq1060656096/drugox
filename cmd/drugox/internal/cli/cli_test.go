@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/internal/clilang"
 )
 
 // useTranslationFiles 在测试期间把内嵌的翻译文件换成 files，结束时恢复。
@@ -35,8 +37,8 @@ func TestRun(t *testing.T) {
 
 	t.Run("process environment", func(t *testing.T) {
 		// Run 读的是进程的环境变量和 userConfigPath 指向的用户配置文件
-		require.NoError(t, writeUserConfig(path, userConfig{Lang: "zh-CN"}))
-		t.Setenv(langEnvVar, "en")
+		require.NoError(t, clilang.WriteUserConfig(path, clilang.UserConfig{Lang: "zh-CN"}))
+		t.Setenv(clilang.EnvVar, "en")
 		var out, errOut bytes.Buffer
 		code := Run([]string{"lang"}, &out, &errOut)
 		require.Equal(t, 0, code, errOut.String())
@@ -117,7 +119,7 @@ func TestExecuteTranslationsFail(t *testing.T) {
 func TestExecuteBadSavedLanguage(t *testing.T) {
 	env := testLangEnv(t, nil)
 	saveLang(t, env, "fr")
-	path, err := env.configPath()
+	path, err := env.ConfigPath()
 	require.NoError(t, err)
 
 	out, errOut, code := execCLI(t, env, "version")

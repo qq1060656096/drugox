@@ -19,8 +19,11 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 )
 
-// translations 是 app 自带的翻译（如租户错误的提示语），在 mhttpx、mvalid 之后、模块之前加载。
+// translations 是 app 自带的翻译：响应里的提示语（如租户错误）和自带命令的文字（见 cliContext）。
+// 给应用的翻译器用时在 mhttpx、mvalid 之后、模块之前加载。改了文字后执行 go generate ./app，
+// 再把 translations/ 里新增的空值填上译文，漏翻或有多余条目时 TestTranslationsComplete 会失败。
 //
+//go:generate go run github.com/qq1060656096/drugox/internal/langupdate
 //go:embed translations
 var translations embed.FS
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/spf13/cobra"
+
+	"github.com/qq1060656096/drugox/internal/clilang"
+	"github.com/qq1060656096/drugox/mlang"
 )
 
 // chiMethods 是 chi 支持的所有请求方法。Handle、Mount 注册的路由匹配所有方法，
@@ -22,18 +26,18 @@ var chiMethods = []string{
 type routeKey struct{ method, path string }
 
 // routeCommand 返回 route 命令及其子命令。
-func routeCommand(opts *Options) *cobra.Command {
+func routeCommand(lctx context.Context, opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "route",
-		Short: "Inspect the registered routes",
+		Short: mlang.T(lctx, "Inspect the registered routes"),
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "list",
-		Short: "List the registered routes and their modules",
-		Long: "Boot the application without starting HTTP and list its routes sorted by path,\n" +
-			"including the built-in /healthz and /readyz, with the module that registered each one.\n" +
-			"A route that matches every method (Handle, Mount) is printed once with method *.",
-		Args: cobra.NoArgs,
+		Short: mlang.T(lctx, "List the registered routes and their modules"),
+		Long: mlang.T(lctx, "Boot the application without starting HTTP and list its routes sorted by path,\n"+
+			"including the built-in /healthz and /readyz, with the module that registered each one.\n"+
+			"A route that matches every method (Handle, Mount) is printed once with method *."),
+		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a := new(App)
 			// Boot 每次回调时，比上次多出来的路由就是 owner 注册的；被覆盖的路由仍算先注册的模块

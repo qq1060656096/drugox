@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
@@ -51,7 +52,7 @@ func migrateCommand(ctx context.Context) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "migrate",
 		Short: mlang.T(ctx, "Manage the database migrations of the current project"),
-		Args:  noArgs(ctx),
+		Args:  clilang.NoArgs(ctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
@@ -78,7 +79,7 @@ migrations that have been applied; to undo a change, create a new migration.`),
 		Example: `  drugox migrate new article add_articles_slug
   drugox migrate new article add_articles_fulltext --driver mysql --driver postgres
   drugox migrate new order create_orders --group business`,
-		Args: exactArgs(ctx, 2),
+		Args: clilang.ExactArgs(ctx, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Module, opts.Name = args[0], args[1]
 			root, err := os.Getwd()
@@ -120,7 +121,7 @@ func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrate
 		seen[d] = true
 	}
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); errors.Is(err, fs.ErrNotExist) {
-		return wrapError(mlang.T(ctx, "go.mod not found in the current directory; run this command in the project root"), err)
+		return clilang.WrapError(mlang.T(ctx, "go.mod not found in the current directory; run this command in the project root"), err)
 	} else if err != nil {
 		return err
 	}

@@ -2,11 +2,15 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	"github.com/qq1060656096/drugox/internal/clilang"
+	"github.com/qq1060656096/drugox/mlang"
 )
 
 // masked 是打码后的值。
@@ -16,18 +20,18 @@ const masked = "******"
 var sensitiveWords = []string{"password", "secret", "token"}
 
 // configCommand 返回 config 命令及其子命令。
-func configCommand(opts *Options) *cobra.Command {
+func configCommand(lctx context.Context, opts *Options) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
-		Short: "Inspect the configuration",
+		Short: mlang.T(lctx, "Inspect the configuration"),
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "check",
-		Short: "Load and validate the configuration, print the effective configuration with secrets masked",
-		Long: "Load the config file and env file, expand ${VAR}, check section names and validate every section.\n" +
-			"On success print the effective configuration (app and http with defaults filled in) as YAML;\n" +
-			"values of keys containing password, secret or token, and passwords in DSNs are masked.",
-		Args: cobra.NoArgs,
+		Short: mlang.T(lctx, "Load and validate the configuration, print the effective configuration with secrets masked"),
+		Long: mlang.T(lctx, "Load the config file and env file, expand ${VAR}, check section names and validate every section.\n"+
+			"On success print the effective configuration (app and http with defaults filled in) as YAML;\n"+
+			"values of keys containing password, secret or token, and passwords in DSNs are masked."),
+		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			src, s, err := loadConfig(*opts)
 			if err != nil {

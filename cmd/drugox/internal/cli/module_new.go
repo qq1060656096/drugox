@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
@@ -54,7 +55,7 @@ without .drugox.yaml need --profile; otherwise --profile must match the recorded
 		Example: `  drugox module new order_item
   drugox module new person --plural people
   drugox module new report --dir internal/admin`,
-		Args: exactArgs(ctx, 1),
+		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Name = args[0]
 			root, err := os.Getwd()
@@ -85,7 +86,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	}
 	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return wrapError(mlang.T(ctx, "go.mod not found in the current directory; run this command in the project root"), err)
+		return clilang.WrapError(mlang.T(ctx, "go.mod not found in the current directory; run this command in the project root"), err)
 	}
 	if err != nil {
 		return err
@@ -125,7 +126,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	rel := path.Join(filepath.ToSlash(filepath.Clean(opts.Dir)), opts.Name) // 模块目录，相对项目根目录
 	target := filepath.Join(root, filepath.FromSlash(rel))
 	if _, err := os.Stat(target); err == nil {
-		return wrapError(mlang.T(ctx, "module directory already exists: {{.Dir}}", map[string]any{"Dir": rel}), errModuleExists)
+		return clilang.WrapError(mlang.T(ctx, "module directory already exists: {{.Dir}}", map[string]any{"Dir": rel}), errModuleExists)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

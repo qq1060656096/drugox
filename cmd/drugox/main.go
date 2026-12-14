@@ -16,6 +16,9 @@
 //  5. 英语。
 //
 // drugox lang 显示当前使用的语言和它的来源。
+//
+// 用 drugox 生成的应用，自带命令的帮助和提示也按 2 到 5 决定语言（应用没有 --lang 参数），见 app 包的文档。
+// 语言的选择在 internal/clilang 包里，两边共用。
 package main
 
 import (

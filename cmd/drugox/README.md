@@ -69,3 +69,5 @@ drugox migrate new order_item add_status
 支持 `en` 和 `zh-CN`。`drugox lang` 显示当前语言及来源；`drugox lang set zh-CN` 保存默认语言，`drugox lang unset` 清除该设置。只想临时切换一次，可运行 `drugox --lang en new --help`。
 
 优先级从高到低：`--lang` → `DRUGOX_LANG` → 已保存的默认语言 → 系统语言 → 英语。
+
+用 drugox 生成的应用，自带命令（`go run ./cmd/app --help`）的帮助和提示也按后四项决定语言，应用没有 `--lang` 参数，见 [app](../../app/README.md#命令行的语言)。

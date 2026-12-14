@@ -51,6 +51,8 @@ article create --title Hello     # 新建文章并打印；校验规则和 HTTP 
 
 全局参数 `--config`（默认 `config/config.yaml`）、`--env-file`（默认 `.env`，不存在时忽略）。配置文件、`.env`、`translations/`、`runtime/` 都相对当前目录，命令要在项目根目录执行。
 
+自带命令的帮助、提示和报错有中英文两种，按环境变量 `DRUGOX_LANG`（`en`、`zh-CN`）、`drugox lang set` 保存的默认语言、系统语言的顺序决定，都没有时是英语；表格和模块的命令不受影响，脚本、CI 里要固定用英语时设 `DRUGOX_LANG=en`。
+
 ## 目录结构
 
 ```

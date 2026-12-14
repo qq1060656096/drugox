@@ -20,11 +20,13 @@
 - 翻译文件 `translations/<语言>.toml`、`testdata/<语言>.toml` 里的译文，如 `zh-CN.toml` 里的中文。
 - 测试里专门用来验证多语言、Unicode 的数据，以及示例里翻译后的输出。
 
-### drugox 命令行的界面文字
+### 命令行的界面文字
 
-- `cmd/drugox` 显示给用户的文字（帮助、输出、错误信息）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，需要按数量区分单复数时用 `mlang.FormatPlural`。英文原文（包括单数和复数形式）和 `mlang.TC` 的语境参数都必须是字符串字面量。
-- 改了文字后执行 `go generate ./cmd/drugox/internal/cli`，再把 `cmd/drugox/internal/cli/translations/zh-CN.toml` 里新增的空值填上译文。漏翻或有多余条目时 `TestTranslationsComplete` 会失败。
-- 命令行的语言按 `--lang` › `DRUGOX_LANG` › `drugox lang set` 保存的默认语言 › 系统语言 › 英语 的顺序决定，见 `cmd/drugox/main.go` 的包文档。
+- `cmd/drugox` 和 `app` 自带的命令显示给用户的文字（帮助、提示、自己的错误信息）用 `mlang.T` 翻译；同一原文需要按语境区分译文时用 `mlang.TC`，需要按数量区分单复数时用 `mlang.FormatPlural`。英文原文（包括单数和复数形式）和 `mlang.TC` 的语境参数都必须是字符串字面量。
+- 两边共用的部分在 `internal/clilang`：语言的选择、cobra 帮助文字的翻译、参数个数的检查（用 `clilang.NoArgs`、`clilang.ExactArgs`，不用 `cobra.NoArgs`、`cobra.ExactArgs`）。
+- `app` 里用构建命令时传进来的 `lctx` 翻译，不用 `cmd.Context()`：模块的命令里它带的是应用的翻译器，按 `lang.default_language` 翻译。错误信息的英文原文保留 `app: ` 前缀，译文里不带。表格的表头和内容、`queue dead-letter show` 的各项、`config check` 和 `version` 的输出不翻译：脚本会解析它们。
+- 改了文字后在改动的包里执行 `go generate`（`./cmd/drugox/internal/cli`、`./app`、`./internal/clilang`），再把这个包 `translations/zh-CN.toml` 里新增的空值填上译文。漏翻或有多余条目时这个包的 `TestTranslationsComplete` 会失败。
+- 命令行的语言按 `--lang`（只有 drugox 有）› `DRUGOX_LANG` › `drugox lang set` 保存的默认语言 › 系统语言 › 英语 的顺序决定，见 `cmd/drugox/main.go` 的包文档。`app` 的测试固定用英语（`app/helper_test.go` 的 `init`），要测中文输出时用 `useCLILang`。
 
 ### 文档：中文为主，附英文版
 

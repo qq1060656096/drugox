@@ -16,13 +16,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/profiles"
 )
 
 // run 用 drugox 版本 version 执行命令行 args，返回标准输出和标准错误合在一起的内容。
 func run(t *testing.T, version string, args ...string) (string, error) {
 	t.Helper()
-	cmd := newRootCommand(t.Context(), version, langSelection{Lang: sourceLanguage}, testLangEnv(t, nil))
+	cmd := newRootCommand(t.Context(), version, clilang.Selection{Lang: clilang.SourceLanguage}, testLangEnv(t, nil))
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)

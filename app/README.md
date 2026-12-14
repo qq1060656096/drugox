@@ -586,7 +586,7 @@ tenant:
 
 1. mhttpx 自带的翻译（HTTP 状态文本、请求体和鉴权错误）；
 2. mvalid 自带的翻译（校验提示语）；
-3. app 自带的翻译（`translations/zh-CN.toml`，目前只有租户错误的提示语）；
+3. app 自带的翻译（`translations/zh-CN.toml`：租户错误的提示语，[自带命令的文字](#命令行的语言)也在这个文件里）；
 4. 各模块的 `Translations`，按注册顺序；
 5. 项目根目录的 `translations/`，存在时加载。
 
@@ -609,6 +609,7 @@ $ go build -o shop ./cmd/shop && ./shop --help
 Application built with drugox
 
 Usage:
+  shop [flags]
   shop [command]
 
 Available Commands:
@@ -652,6 +653,35 @@ Flags:
 | `queue dead-letter skip` | 不处理，把死信标为已处理 | 是，不 `Boot` |
 | `version` | 打印应用、drugox 和 Go 的版本 | 否 |
 | 模块的命令 | 见[模块命令](#模块命令) | 是，不启动 HTTP |
+
+### 命令行的语言
+
+自带命令的帮助、提示和命令自己的错误信息有英语和简体中文两种（`en`、`zh-CN`）。语言和 [drugox 命令行](../cmd/drugox/README.md#界面语言)用同一套设置，取第一个设置了的：
+
+1. 环境变量 `DRUGOX_LANG`，如 `DRUGOX_LANG=en ./shop --help`；
+2. 用 `drugox lang set zh-CN` 保存的默认语言；
+3. 系统语言：`LC_ALL`、`LC_MESSAGES` 或 `LANG`，macOS 和 Windows 上再看系统的语言设置；
+4. 英语。
+
+设置的值不是支持的语言时跳过，不报错。和 drugox 不同，应用没有 `--lang` 参数：`lang extract` 和模块的命令可以有自己的 `--lang`。
+
+```text
+$ DRUGOX_LANG=zh-CN ./shop queue consumer run
+错误：用消费者名或 --all 写明要运行哪些消费者
+$ DRUGOX_LANG=en ./shop queue consumer run
+Error: app: say which consumers to run with their names or --all
+```
+
+不翻译的部分，在哪种语言下都一样：
+
+- 表格（`module list`、`route list`、`queue consumer lag` 等）的表头和内容、`queue dead-letter show` 的各项、`config check` 和 `version` 的输出：脚本会解析它们。
+- 帮助里的示例命令、`completion` 子命令的帮助、参数解析的错误（如 `unknown flag: --x`）。
+- 不是命令自己产生的错误：加载配置、`New`、`Boot` 和各组件返回的错误是英文原文，只有前面的 `Error:` 会翻译。
+- 日志。
+
+脚本、CI 里要让输出固定是英语时设 `DRUGOX_LANG=en`；容器里一般没有设置语言，本来就是英语。
+
+这个语言只管自带的命令。模块命令里的 `mlang.T(cmd.Context(), ...)` 按配置的 `lang.default_language` 翻译，见[模块命令](#模块命令)；HTTP 响应按请求协商语言。项目的 `translations/` 也不会覆盖自带命令的文字。
 
 ### serve
 

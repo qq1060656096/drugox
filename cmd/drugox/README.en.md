@@ -69,3 +69,5 @@ This creates an empty SQL file in `migrations/default/` without connecting to a 
 The CLI supports `en` and `zh-CN`. `drugox lang` shows the active language and its source; `drugox lang set zh-CN` saves a default, and `drugox lang unset` clears it. To switch for one command, run `drugox --lang en new --help`.
 
 Precedence, highest first: `--lang` → `DRUGOX_LANG` → saved default → system language → English.
+
+The built-in commands of an application generated with drugox (`go run ./cmd/app --help`) pick the language of their help and notes by the last four; an application has no `--lang` flag. See [app](../../app/README.en.md#command-line-language).

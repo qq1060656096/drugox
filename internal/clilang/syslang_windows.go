@@ -1,4 +1,4 @@
-package cli
+package clilang
 
 import "golang.org/x/sys/windows"
 

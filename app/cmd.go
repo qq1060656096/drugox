@@ -10,10 +10,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
@@ -34,10 +36,31 @@ var readBuildInfo = debug.ReadBuildInfo
 //		})
 //	}
 func Main(opts Options) {
-	if err := Command(opts).Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
+	lctx := cliContext()
+	if err := command(lctx, opts).Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, mlang.T(lctx, "Error: {{.Err}}", map[string]any{"Err": err}))
 		os.Exit(1)
 	}
+}
+
+// cliLangEnv 返回决定命令行语言时读取的环境，测试里换成固定的环境。
+var cliLangEnv = clilang.DefaultEnv
+
+// cliContext 返回翻译自带命令的文字（帮助、提示和命令自己的错误信息）用的 context，文字写成 mlang.T 里的英文原文，
+// 译文在 translations/<语言>.toml 里。语言和 drugox 命令行一样决定，取第一个设置了的：DRUGOX_LANG 环境变量、
+// drugox lang set 保存的默认语言、系统语言、英语；设置的值不是支持的语言时跳过。没有 --lang 参数：
+// lang extract 和模块的命令可以有自己的 --lang。
+//
+// 它只管自带命令的文字。模块命令里的 mlang.T(cmd.Context(), ...) 用的是应用的翻译器，
+// 按 lang.default_language 翻译，见 withApp。
+func cliContext() context.Context {
+	sel := clilang.Select(nil, cliLangEnv())
+	lctx, err := clilang.NewContext(sel.Lang, appTranslations)
+	if err != nil {
+		// 翻译文件是内嵌的，TestTranslationsComplete 保证它们能加载；真的出错时显示英文原文
+		return context.Background()
+	}
+	return lctx
 }
 
 // Command 返回应用的根命令。全局 flag 有 --config 和 --env-file，
@@ -61,22 +84,37 @@ func Main(opts Options) {
 //
 // 模块的 Commands 返回的命令也挂到根命令下，和内置命令重名时 panic；模块的 Jobs 返回的任务名不合法
 // 或者重复时也 panic。
+//
+// 自带命令的帮助、提示和命令自己的错误信息按命令行的语言翻译，见 cliContext。
 func Command(opts Options) *cobra.Command {
+	return command(cliContext(), opts)
+}
+
+// command 同 Command，自带命令的文字用 lctx 翻译。
+func command(lctx context.Context, opts Options) *cobra.Command {
 	modules := opts.Modules
 	o := &opts
 	root := &cobra.Command{
-		Use:           filepath.Base(os.Args[0]),
-		Short:         "Application built with drugox",
+		Use:   filepath.Base(os.Args[0]),
+		Short: mlang.T(lctx, "Application built with drugox"),
+		// 设成可运行的命令，未知命令才会报翻译过的错误，而不是 cobra 自己的错误。
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			return clilang.UnknownCommand(lctx, cmd, args[0])
+		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().StringVar(&o.ConfigFile, "config", cmp.Or(opts.ConfigFile, defaultConfigFile), "config file")
-	root.PersistentFlags().StringVar(&o.EnvFile, "env-file", cmp.Or(opts.EnvFile, defaultEnvFile), "env file, ignored if it does not exist")
+	root.PersistentFlags().StringVar(&o.ConfigFile, "config", cmp.Or(opts.ConfigFile, defaultConfigFile), mlang.T(lctx, "config file"))
+	root.PersistentFlags().StringVar(&o.EnvFile, "env-file", cmp.Or(opts.EnvFile, defaultEnvFile), mlang.T(lctx, "env file, ignored if it does not exist"))
 	// 模块的命令和任务共用一个 App，执行时才初始化
 	a := new(App)
 	commands := make([][]string, len(modules)) // commands[i] 是 modules[i] 加的命令名，给 module list 用
-	root.AddCommand(serveCommand(o), langCommand(o), configCommand(o), moduleCommand(modules, commands),
-		routeCommand(o), jobCommand(o, a, moduleJobs(modules, a)), migrateCommand(o), queueCommand(o, a), versionCommand())
+	root.AddCommand(serveCommand(lctx, o), langCommand(lctx, o), configCommand(lctx, o), moduleCommand(lctx, modules, commands),
+		routeCommand(lctx, o), jobCommand(lctx, o, a, moduleJobs(modules, a)), migrateCommand(lctx, o), queueCommand(lctx, o, a), versionCommand(lctx))
 
 	for i, m := range modules {
 		if m.Commands == nil {
@@ -93,15 +131,27 @@ func Command(opts Options) *cobra.Command {
 			commands[i] = append(commands[i], c.Name())
 		}
 	}
+
+	// cobra 在执行时才加 completion 命令，这里先加上，翻译它在命令列表里的说明；它的子命令的帮助是 cobra 的英文原文
+	// 模块自己加了 completion 命令时 cobra 不再加，说明也是模块自己的
+	if !slices.ContainsFunc(commands, func(names []string) bool { return slices.Contains(names, "completion") }) {
+		root.InitDefaultCompletionCmd()
+		for _, c := range root.Commands() {
+			if c.Name() == "completion" {
+				c.Short = mlang.T(lctx, "Generate the autocompletion script for the specified shell")
+			}
+		}
+	}
+	clilang.LocalizeHelp(lctx, root)
 	return root
 }
 
 // serveCommand 返回 serve 命令：New → Boot → Run，收到 SIGINT、SIGTERM 后用 http.shutdown_timeout 调用 Shutdown。
-func serveCommand(opts *Options) *cobra.Command {
+func serveCommand(lctx context.Context, opts *Options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
-		Short: "Start the HTTP server",
-		Args:  cobra.NoArgs,
+		Short: mlang.T(lctx, "Start the HTTP server"),
+		Args:  clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -124,11 +174,11 @@ func serveCommand(opts *Options) *cobra.Command {
 }
 
 // versionCommand 返回 version 命令：打印应用（主模块）、drugox 和 Go 的版本。
-func versionCommand() *cobra.Command {
+func versionCommand(lctx context.Context) *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print the application and drugox versions",
-		Args:  cobra.NoArgs,
+		Short: mlang.T(lctx, "Print the application and drugox versions"),
+		Args:  clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			appPath, appVersion, drugoxVersion := "unknown", "unknown", "unknown"
 			if bi, ok := readBuildInfo(); ok {

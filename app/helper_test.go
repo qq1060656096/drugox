@@ -18,9 +18,37 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	_ "github.com/qq1060656096/drugox/mdb/sqlite" // 单元测试用 SQLite 代替 MySQL，不依赖外部服务
 	"github.com/qq1060656096/drugox/mhttpx"
 )
+
+// 自带命令的文字在测试里固定用英语，不随运行测试的机器的语言变化；要测其他语言时用 useCLILang。
+func init() { useLangEnv("") }
+
+// useLangEnv 把决定命令行语言的环境换成固定的：DRUGOX_LANG 是 lang（空表示没设置），
+// 没有保存的默认语言，也识别不出系统语言。
+func useLangEnv(lang string) {
+	cliLangEnv = func() clilang.Env {
+		return clilang.Env{
+			Getenv: func(key string) string {
+				if key == clilang.EnvVar {
+					return lang
+				}
+				return ""
+			},
+			ConfigPath:  func() (string, error) { return "", os.ErrNotExist },
+			OSLanguages: func() []string { return nil },
+		}
+	}
+}
+
+// useCLILang 让本测试里自带命令的文字用 lang，测试结束时恢复成英语。改的是包级变量，不能和 t.Parallel 一起用。
+func useCLILang(t *testing.T, lang string) {
+	t.Helper()
+	useLangEnv(lang)
+	t.Cleanup(func() { useLangEnv("") })
+}
 
 // testContext 返回 30 秒后超时的 ctx，避免会阻塞的测试挂死。
 func testContext(t *testing.T) context.Context {

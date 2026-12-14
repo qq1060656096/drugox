@@ -586,7 +586,7 @@ A failed item's value is the error text, which may contain internal addresses, s
 
 1. mhttpx's built-in translations (HTTP status text, request body and authentication errors);
 2. mvalid's built-in translations (validation messages);
-3. app's built-in translations (`translations/zh-CN.toml`, currently only the tenant error messages);
+3. app's built-in translations (`translations/zh-CN.toml`: the tenant error messages; the [built-in commands' text](#command-line-language) is in the same file);
 4. each module's `Translations`, in registration order;
 5. the project root's `translations/`, if it exists.
 
@@ -609,6 +609,7 @@ $ go build -o shop ./cmd/shop && ./shop --help
 Application built with drugox
 
 Usage:
+  shop [flags]
   shop [command]
 
 Available Commands:
@@ -652,6 +653,35 @@ Flags:
 | `queue dead-letter skip` | Marks dead letters as handled without handling them | Yes, without `Boot` |
 | `version` | Prints the application, drugox, and Go versions | No |
 | Module commands | See [Module commands](#module-commands) | Yes, without starting HTTP |
+
+### Command-line language
+
+The built-in commands' help, notes, and their own error messages come in English and Simplified Chinese (`en`, `zh-CN`). The language uses the same settings as the [drugox command line](../cmd/drugox/README.en.md#cli-language); the first one that is set wins:
+
+1. The `DRUGOX_LANG` environment variable, such as `DRUGOX_LANG=en ./shop --help`;
+2. The default language saved with `drugox lang set zh-CN`;
+3. The system language: `LC_ALL`, `LC_MESSAGES`, or `LANG`, then the system language settings on macOS and Windows;
+4. English.
+
+A value that is not a supported language is skipped without an error. Unlike drugox, an application has no `--lang` flag: `lang extract` and module commands may have their own `--lang`.
+
+```text
+$ DRUGOX_LANG=zh-CN ./shop queue consumer run
+错误：用消费者名或 --all 写明要运行哪些消费者
+$ DRUGOX_LANG=en ./shop queue consumer run
+Error: app: say which consumers to run with their names or --all
+```
+
+Not translated, the same in every language:
+
+- The headers and cells of tables (`module list`, `route list`, `queue consumer lag`, and so on), the fields of `queue dead-letter show`, and the output of `config check` and `version`: scripts parse them.
+- The example commands in the help, the help of the `completion` subcommands, and flag parsing errors (such as `unknown flag: --x`).
+- Errors a command does not produce itself: errors from loading the config, `New`, `Boot`, and the components stay in English; only the leading `Error:` is translated.
+- Logs.
+
+Set `DRUGOX_LANG=en` to keep the output in English in scripts and CI; containers usually have no language set and get English anyway.
+
+This language covers the built-in commands only. `mlang.T(cmd.Context(), ...)` in a module command translates to the configured `lang.default_language`, see [Module commands](#module-commands); HTTP responses negotiate the language per request. The project's `translations/` does not override the built-in commands' text either.
 
 ### serve
 

@@ -1,0 +1,45 @@
+["Additional Commands:"]
+other = "其他命令："
+
+["Additional help topics:"]
+other = "其他帮助主题："
+
+["Aliases:"]
+other = "别名："
+
+["Available Commands:"]
+other = "可用命令："
+
+["Did you mean this?"]
+other = "你是不是要找："
+
+["Examples:"]
+other = "示例："
+
+["Flags:"]
+other = "参数："
+
+["Global Flags:"]
+other = "全局参数："
+
+["Help about any command"]
+other = "查看任意命令的帮助"
+
+["Help provides help for any command in the application.\nSimply type {{.Command}} help [path to command] for full details."]
+other = "help 显示应用里任意命令的帮助。\n输入 {{.Command}} help [命令路径] 查看完整说明。"
+
+["Usage:"]
+other = "用法："
+
+["Use \"{{.Command}} [command] --help\" for more information about a command."]
+other = "执行 \"{{.Command}} [command] --help\" 查看命令的详细说明。"
+
+["help for {{.Command}}"]
+other = "{{.Command}} 的帮助"
+
+["unknown command \"{{.Name}}\" for \"{{.Command}}\""]
+other = "\"{{.Command}}\" 的未知命令 \"{{.Name}}\""
+
+["{{.Command}} takes {{.Count}} arguments, got {{.Got}}"]
+one = "{{.Command}} 需要 {{.Count}} 个参数，实际 {{.Got}} 个"
+other = "{{.Command}} 需要 {{.Count}} 个参数，实际 {{.Got}} 个"

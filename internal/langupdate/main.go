@@ -1,7 +1,9 @@
-// Command langupdate 更新 drugox 命令行的翻译文件：扫描 cli 包里 mlang 调用的文字，合并进每个
-// translations/<语言>.toml，新文字写空值占位，删掉代码不再使用的文字。在 cli 包里这样执行：
+// Command langupdate 更新 drugox 自己的翻译文件：扫描当前目录（包）里 mlang 调用的文字，合并进每个
+// translations/<语言>.toml，新文字写空值占位，删掉代码不再使用的文字。用到它的包在 go:generate 里调用：
 //
-//	go generate ./cmd/drugox/internal/cli
+//	go generate ./cmd/drugox/internal/cli   # drugox 命令行
+//	go generate ./internal/clilang          # 命令行共用的帮助文字
+//	go generate ./app                       # 应用自带的命令
 //
 // 然后填上空着的译文。
 package main

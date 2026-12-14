@@ -94,13 +94,13 @@ func TestQueueCommandBackendFailures(t *testing.T) {
 	t.Run("invalid app configuration", func(t *testing.T) {
 		cmd := &cobra.Command{}
 		cmd.SetContext(t.Context())
-		err := withQueue(cmd, &Options{ConfigFile: t.TempDir()}, func(*mqueue.Manager) error { t.Fatal("unexpected callback"); return nil })
+		err := withQueue(t.Context(), cmd, &Options{ConfigFile: t.TempDir()}, func(*mqueue.Manager) error { t.Fatal("unexpected callback"); return nil })
 		require.Error(t, err)
 	})
 	t.Run("progress output fails", func(t *testing.T) {
 		opts := options(t, "write")
 		want := errors.New("partial progress")
-		cmd := advanceCommand(&opts, "skip", "", "", "", func(context.Context, *mqueue.Manager, string, mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error) {
+		cmd := advanceCommand(t.Context(), &opts, advanceTexts{use: "skip"}, func(context.Context, *mqueue.Manager, string, mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error) {
 			return []mqueue.DeadLetterProgress{{Count: 1, Position: "0"}}, want
 		}, func(*mqueue.Manager, string, int) string { return "skipped" })
 		cmd.SetArgs([]string{"order_mail", "--all"})

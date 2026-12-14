@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +13,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mjob"
+	"github.com/qq1060656096/drugox/mlang"
 )
 
 // jobNameSep 是完整任务名里模块名和任务名之间的分隔符：<模块名>:<任务名>。
@@ -43,37 +47,38 @@ func moduleJobs(modules []Module, a *App) []mjob.Job {
 }
 
 // jobCommand 返回 job 命令及其子命令：list 列出任务，run 执行一次任务。jobs 的 Name 是完整的任务名。
-func jobCommand(opts *Options, a *App, jobs []mjob.Job) *cobra.Command {
+func jobCommand(lctx context.Context, opts *Options, a *App, jobs []mjob.Job) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "job",
-		Short: "List and run the modules' jobs",
+		Short: mlang.T(lctx, "List and run the modules' jobs"),
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "list",
-		Short: "List the jobs of all modules",
-		Long: "List the jobs that modules return from Jobs, in module registration order:\n" +
-			"the full job name <module>:<job> and the description. It does not read the configuration.",
-		Args: cobra.NoArgs,
+		Short: mlang.T(lctx, "List the jobs of all modules"),
+		Long: mlang.T(lctx, "List the jobs that modules return from Jobs, in module registration order:\n"+
+			"the full job name <module>:<job> and the description. It does not read the configuration."),
+		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if len(jobs) == 0 {
-				fmt.Fprintln(cmd.ErrOrStderr(), "no jobs registered")
+				fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no jobs registered"))
 				return nil
 			}
 			return writeJobs(cmd.OutOrStdout(), jobs)
 		},
 	}, &cobra.Command{
 		Use:   "run <module>:<job>",
-		Short: "Run a job once",
-		Long: "Boot the application without starting HTTP, run the job once and shut down.\n" +
-			"The job is named by its full name <module>:<job>, as job list shows it.\n" +
-			"Use it from crontab or a Kubernetes CronJob. The exit code is non-zero if the job fails.\n" +
-			"SIGINT and SIGTERM cancel the job's context; the job should return soon after.",
+		Short: mlang.T(lctx, "Run a job once"),
+		Long: mlang.T(lctx, "Boot the application without starting HTTP, run the job once and shut down.\n"+
+			"The job is named by its full name <module>:<job>, as job list shows it.\n"+
+			"Use it from crontab or a Kubernetes CronJob. The exit code is non-zero if the job fails.\n"+
+			"SIGINT and SIGTERM cancel the job's context; the job should return soon after."),
 		Example: "  0 3 * * * cd /srv/shop && ./shop job run article:clean_drafts",
-		Args:    cobra.ExactArgs(1),
+		Args:    clilang.ExactArgs(lctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			i := slices.IndexFunc(jobs, func(j mjob.Job) bool { return j.Name == args[0] })
 			if i < 0 {
-				return fmt.Errorf("app: unknown job %q, the job name is <module>:<job>, run job list to see the jobs", args[0])
+				return errors.New(mlang.T(lctx, `app: unknown job "{{.Name}}", the job name is <module>:<job>, run job list to see the jobs`,
+					map[string]any{"Name": args[0]}))
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()

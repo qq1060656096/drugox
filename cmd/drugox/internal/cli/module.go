@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
@@ -15,7 +16,7 @@ func moduleCommand(ctx context.Context) *cobra.Command {
 		Use:        "module",
 		Short:      mlang.T(ctx, "Manage the modules of the current project"),
 		SuggestFor: []string{"make"},
-		Args:       noArgs(ctx),
+		Args:       clilang.NoArgs(ctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},

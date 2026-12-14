@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/profiles"
 )
@@ -59,7 +60,7 @@ It fails if <dir> already exists and is not empty, and never overwrites any file
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myapp --profile hello --mod-path github.com/acme/myapp
   drugox new ./demo -m example.com/demo --replace ~/src/drugox   # use a local drugox`),
-		Args: exactArgs(ctx, 1),
+		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Dir = args[0]
 			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, version)
@@ -123,7 +124,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	if opts.NoTidy {
 		fmt.Fprintln(out, mlang.T(ctx, "Skipped go mod tidy; run it manually in {{.Dir}} later", map[string]any{"Dir": opts.Dir}))
 	} else if err := tidy(ctx, out, errOut, opts.Dir); err != nil {
-		return wrapError(mlang.T(ctx, "project generated in {{.Dir}}, but {{.Err}}; fix it and run go mod tidy there",
+		return clilang.WrapError(mlang.T(ctx, "project generated in {{.Dir}}, but {{.Err}}; fix it and run go mod tidy there",
 			map[string]any{"Dir": opts.Dir, "Err": err}), err)
 	}
 
@@ -169,7 +170,7 @@ func resolveVersion(ctx context.Context, flag, build, replace string) (string, e
 	case replace != "":
 		return develVersion, nil
 	}
-	return "", wrapError(mlang.T(ctx, "drugox is a development build and has no release version; set --drugox-version or --replace"), errDevelVersion)
+	return "", clilang.WrapError(mlang.T(ctx, "drugox is a development build and has no release version; set --drugox-version or --replace"), errDevelVersion)
 }
 
 // replacePath 返回 --replace 的绝对路径（相对路径以当前目录为准），检查它是一个 module 的根目录。为空时返回空串。
@@ -199,7 +200,7 @@ func tidy(ctx context.Context, out, errOut io.Writer, dir string) error {
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = out, errOut
 	if err := cmd.Run(); err != nil {
-		return wrapError(mlang.T(ctx, "go mod tidy failed: {{.Err}}", map[string]any{"Err": err}), err)
+		return clilang.WrapError(mlang.T(ctx, "go mod tidy failed: {{.Err}}", map[string]any{"Err": err}), err)
 	}
 	return nil
 }
@@ -214,7 +215,7 @@ func getProfile(ctx context.Context, name string) (profiles.Profile, fs.FS, erro
 				names = append(names, p.Name)
 			}
 		}
-		return p, nil, wrapError(mlang.T(ctx, `unknown profile "{{.Name}}", available: {{.Available}}`,
+		return p, nil, clilang.WrapError(mlang.T(ctx, `unknown profile "{{.Name}}", available: {{.Available}}`,
 			map[string]any{"Name": name, "Available": strings.Join(names, ", ")}), err)
 	}
 	return p, src, err

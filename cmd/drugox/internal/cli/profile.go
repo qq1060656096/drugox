@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
@@ -16,7 +17,7 @@ func profileCommand(ctx context.Context, listing string, listErr error) *cobra.C
 	list := &cobra.Command{
 		Use:   "list",
 		Short: mlang.T(ctx, "List available project profiles"),
-		Args:  noArgs(ctx),
+		Args:  clilang.NoArgs(ctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if listErr != nil {
 				return listErr
@@ -29,7 +30,7 @@ func profileCommand(ctx context.Context, listing string, listErr error) *cobra.C
 		Use:   "profile",
 		Short: list.Short,
 		Long:  mlang.T(ctx, "List the profiles available for drugox new. Running drugox profile without a subcommand is equivalent to drugox profile list."),
-		Args:  noArgs(ctx),
+		Args:  clilang.NoArgs(ctx),
 		RunE:  list.RunE,
 	}
 	cmd.AddCommand(list)

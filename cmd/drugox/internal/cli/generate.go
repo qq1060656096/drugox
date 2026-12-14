@@ -14,6 +14,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 )
 
@@ -134,7 +135,7 @@ func checkEmptyDir(ctx context.Context, dir string) (exists bool, err error) {
 		return false, err
 	}
 	if len(entries) > 0 {
-		return true, wrapError(mlang.T(ctx, "target directory is not empty: {{.Dir}}", map[string]any{"Dir": dir}), errNotEmpty)
+		return true, clilang.WrapError(mlang.T(ctx, "target directory is not empty: {{.Dir}}", map[string]any{"Dir": dir}), errNotEmpty)
 	}
 	return true, nil
 }
