@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -644,6 +645,31 @@ func TestTakeOverExpiredLock(t *testing.T) {
 	})
 }
 
+// noClaim 检查 claims 在 d 之内没有收到分区。
+func noClaim(t *testing.T, claims <-chan mqueue.Claim, d time.Duration, msg string) {
+	t.Helper()
+	select {
+	case cl := <-claims:
+		t.Errorf("%s: got partition %d", msg, cl.Partition())
+	case <-time.After(d):
+	}
+}
+
+// holders 返回消费组 g 的分区锁：分区号 → 成员 ID。
+func holders(t *testing.T, c *conn) map[int]string {
+	t.Helper()
+	var rows []struct {
+		Part     int
+		MemberID string
+	}
+	require.NoError(t, c.db.Raw("SELECT part, member_id FROM mqueue_claims WHERE group_id = 'g'").Scan(&rows).Error)
+	out := make(map[int]string, len(rows))
+	for _, r := range rows {
+		out[r.Part] = r.MemberID
+	}
+	return out
+}
+
 func TestTwoMembersShareTheGroup(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 3}, 0)
@@ -652,36 +678,101 @@ func TestTwoMembersShareTheGroup(t *testing.T) {
 			nextClaim(t, claims1)
 		}
 		claims2, stop2 := consume(t, c, "g", 600*time.Millisecond)
-		// 按成员 ID 轮流分配，排在前面的成员分到两个分区
-		seen := map[int]bool{nextClaim(t, claims2).Partition(): true}
-		settle := time.After(time.Second)
-	collect:
-		for {
-			select {
-			case cl := <-claims2:
-				seen[cl.Partition()] = true
-			case <-settle:
-				break collect
-			}
-		}
-		assert.Contains(t, []int{1, 2}, len(seen), "the second member gets its share, got %v", seen)
-		assert.Eventually(t, func() bool {
-			return count(t, c, "SELECT COUNT(*) FROM mqueue_claims WHERE group_id = 'g'") == 3 &&
-				count(t, c, "SELECT COUNT(DISTINCT member_id) FROM mqueue_claims WHERE group_id = 'g'") == 2
-		}, 3*time.Second, 20*time.Millisecond, "every partition is held, by both members")
+		// 粘性分配：第一个成员留下 0、1，只把排在最后的 2 交给新成员
+		assert.Equal(t, 2, nextClaim(t, claims2).Partition())
+		noClaim(t, claims2, time.Second, "the second member gets one partition")
+		noClaim(t, claims1, 100*time.Millisecond, "the first member keeps its other partitions without restarting them")
+		got := holders(t, c)
+		assert.Len(t, got, 3, "every partition is held")
+		assert.Equal(t, got[0], got[1])
+		assert.NotEqual(t, got[0], got[2])
 
 		// 一个成员停了，它的分区交给剩下的
 		require.NoError(t, stop1())
-		deadline := time.After(5 * time.Second)
-		for len(seen) < 3 {
-			select {
-			case cl := <-claims2:
-				seen[cl.Partition()] = true
-			case <-deadline:
-				t.Fatalf("partitions not taken over, got %v", seen)
+		seen := map[int]bool{}
+		for range 2 {
+			seen[nextClaim(t, claims2).Partition()] = true
+		}
+		assert.Equal(t, map[int]bool{0: true, 1: true}, seen)
+		require.NoError(t, stop2())
+	})
+}
+
+func TestMembershipChangesNoticedQuickly(t *testing.T) {
+	// session_timeout 30 秒，续期间隔是 10 秒；成员变化每秒看一次，不用等续期
+	const session = 30 * time.Second
+	eachDB(t, func(t *testing.T, db testDB) {
+		t.Run("join and leave", func(t *testing.T) {
+			c := newConn(t, db, map[string]int{"orders": 2}, 0)
+			claims1, stop1 := consume(t, c, "g", session)
+			nextClaim(t, claims1)
+			nextClaim(t, claims1)
+			claims2, stop2 := consume(t, c, "g", session)
+			assert.Equal(t, 1, nextClaim(t, claims2).Partition(), "a new member gets its share long before the next renewal")
+			require.NoError(t, stop2())
+			assert.Equal(t, 1, nextClaim(t, claims1).Partition(), "a member that left is noticed long before the next renewal")
+			require.NoError(t, stop1())
+		})
+
+		t.Run("expired member", func(t *testing.T) {
+			c := newConn(t, db, map[string]int{"orders": 1}, 0)
+			// 一个已经挂掉的成员还在成员表里，也还持有分区锁，600ms 后过期
+			expires := c.clock.now().Add(600 * time.Millisecond)
+			require.NoError(t, c.db.Exec("INSERT INTO mqueue_members (group_id, member_id, client, topics, expires_at) VALUES ('g', 'dead', 'x', 'orders', ?)",
+				expires.UnixMilli()).Error)
+			require.NoError(t, c.db.Exec("INSERT INTO mqueue_claims (group_id, topic, part, member_id, expires_at) VALUES ('g', 'orders', 0, 'dead', ?)",
+				expires.UnixMilli()).Error)
+			claims, stop := consume(t, c, "g", session)
+			nextClaim(t, claims)
+			assert.False(t, c.clock.now().Before(expires), "partition taken before the dead member expired")
+			require.NoError(t, stop())
+		})
+	})
+}
+
+func TestRevokeTimeout(t *testing.T) {
+	eachDB(t, func(t *testing.T, db testDB) {
+		c := newConn(t, db, map[string]int{"orders": 2}, 0)
+		unblock := make(chan struct{})
+		// run 在后台以消费组 g 的成员运行 Consume；fn 把 Claim 发到返回的通道，ctx 结束后不理会，等 unblock 关闭才返回
+		run := func() (<-chan mqueue.Claim, func()) {
+			claims := make(chan mqueue.Claim, 4)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- c.Consume(ctx, mqueue.ConsumeOptions{
+					GroupID: "g", Topics: []string{"orders"}, AutoOffsetReset: mqueue.OffsetEarliest,
+					SessionTimeout: 600 * time.Millisecond, RebalanceTimeout: 300 * time.Millisecond,
+				}, func(ctx context.Context, cl mqueue.Claim) error {
+					claims <- cl
+					<-ctx.Done()
+					<-unblock
+					return nil
+				})
+			}()
+			return claims, func() {
+				cancel()
+				assert.NoError(t, <-done)
 			}
 		}
-		require.NoError(t, stop2())
+		claims1, stop1 := run()
+		held := map[int]mqueue.Claim{}
+		for range 2 {
+			cl := nextClaim(t, claims1)
+			held[cl.Partition()] = cl
+		}
+		claims2, stop2 := run()
+		// 第一个成员交出 1，处理函数一直不返回；过了 rebalance timeout 放掉锁，第二个成员开始处理
+		revoked := time.Now()
+		assert.Equal(t, 1, nextClaim(t, claims2).Partition())
+		assert.GreaterOrEqual(t, time.Since(revoked), 300*time.Millisecond, "the lock is kept for the rebalance timeout")
+		assert.EqualError(t, held[1].Commit(t.Context(), 1), "partition orders/1 is no longer held by this member",
+			"the handler that overran cannot commit")
+		assert.NoError(t, held[0].Commit(t.Context(), 1), "the partition that was not revoked is still held")
+
+		close(unblock)
+		stop2()
+		stop1()
 	})
 }
 
@@ -743,18 +834,90 @@ func TestConsumeFnError(t *testing.T) {
 	assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_members"), "member removed")
 }
 
-func TestAssign(t *testing.T) {
-	members := []memberTopics{
-		{ID: "b", Topics: []string{"orders"}},
-		{ID: "a", Topics: []string{"orders", "refunds"}},
+// ownersOf 把 assign 的结果转成分区 → 成员，当作下一次计算时分区锁的主人。
+func ownersOf(assignment map[string][]topicPartition) map[topicPartition]string {
+	out := make(map[topicPartition]string)
+	for id, tps := range assignment {
+		for _, tp := range tps {
+			out[tp] = id
+		}
 	}
-	got := assign(members, map[string]int{"orders": 3, "refunds": 2})
-	assert.Equal(t, map[string][]topicPartition{
-		"a": {{"orders", 0}, {"orders", 2}, {"refunds", 0}, {"refunds", 1}},
-		"b": {{"orders", 1}},
-	}, got, "round robin over the members subscribed to each topic, sorted by id")
-	assert.Empty(t, assign(nil, map[string]int{"orders": 1}))
-	assert.Equal(t, map[string][]topicPartition{}, assign([]memberTopics{{ID: "a", Topics: []string{"missing"}}}, map[string]int{}))
+	return out
+}
+
+// orders 返回 orders 的这些分区。
+func orders(parts ...int) []topicPartition {
+	out := make([]topicPartition, len(parts))
+	for i, p := range parts {
+		out[i] = topicPartition{Topic: "orders", Part: p}
+	}
+	return out
+}
+
+func TestAssign(t *testing.T) {
+	both := []memberTopics{{ID: "b", Topics: []string{"orders"}}, {ID: "a", Topics: []string{"orders", "refunds"}}}
+	three := []memberTopics{{ID: "a", Topics: []string{"orders"}}, {ID: "b", Topics: []string{"orders"}}, {ID: "c", Topics: []string{"orders"}}}
+	tests := []struct {
+		name       string
+		members    []memberTopics
+		partitions map[string]int
+		owners     map[topicPartition]string
+		want       map[string][]topicPartition
+	}{
+		{
+			name: "no owners", members: both, partitions: map[string]int{"orders": 3, "refunds": 2},
+			want: map[string][]topicPartition{
+				"a": {{"orders", 0}, {"refunds", 0}, {"refunds", 1}},
+				"b": {{"orders", 1}, {"orders", 2}},
+			},
+		},
+		{
+			name: "a new member takes only what balancing needs", members: three, partitions: map[string]int{"orders": 6},
+			owners: ownersOf(map[string][]topicPartition{"a": orders(0, 1, 2), "b": orders(3, 4, 5)}),
+			want:   map[string][]topicPartition{"a": orders(0, 1), "b": orders(3, 4), "c": orders(2, 5)},
+		},
+		{
+			name: "the partitions of a member that left go to the others", members: three[:2], partitions: map[string]int{"orders": 6},
+			owners: ownersOf(map[string][]topicPartition{"a": orders(0, 1), "b": orders(3, 4), "c": orders(2, 5)}),
+			want:   map[string][]topicPartition{"a": orders(0, 1, 2), "b": orders(3, 4, 5)},
+		},
+		{
+			name: "owners that are gone or no longer subscribe", members: both, partitions: map[string]int{"orders": 1, "refunds": 1},
+			owners: map[topicPartition]string{{"orders", 0}: "x", {"refunds", 0}: "b"},
+			want:   map[string][]topicPartition{"a": {{"refunds", 0}}, "b": {{"orders", 0}}},
+		},
+		{name: "no members", partitions: map[string]int{"orders": 1}, want: map[string][]topicPartition{}},
+		{name: "missing topic", members: []memberTopics{{ID: "a", Topics: []string{"missing"}}}, want: map[string][]topicPartition{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := assign(tt.members, tt.partitions, tt.owners)
+			assert.Equal(t, tt.want, got)
+			reversed := slices.Clone(tt.members)
+			slices.Reverse(reversed)
+			assert.Equal(t, got, assign(reversed, tt.partitions, tt.owners), "the order of the members does not matter")
+			assert.Equal(t, got, assign(tt.members, tt.partitions, ownersOf(got)), "an assignment in place stays as it is")
+		})
+	}
+
+	t.Run("balanced", func(t *testing.T) {
+		members := make([]memberTopics, 7)
+		for i := range members {
+			members[i] = memberTopics{ID: string(rune('a' + i)), Topics: []string{"orders"}}
+		}
+		owners := ownersOf(map[string][]topicPartition{"a": orders(0, 1, 2, 3, 4, 5, 6, 7, 8, 9), "b": orders(10, 11, 12)})
+		got := assign(members, map[string]int{"orders": 20}, owners)
+		moved := 0
+		for id, tps := range got {
+			assert.Contains(t, []int{2, 3}, len(tps), "member %s", id)
+			for _, tp := range tps {
+				if owner, ok := owners[tp]; ok && owner != id {
+					moved++
+				}
+			}
+		}
+		assert.Equal(t, 7, moved, "a keeps 3 of its 10 partitions, b keeps all of its 3")
+	})
 }
 
 func TestPrintedSQL(t *testing.T) {

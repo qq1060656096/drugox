@@ -299,7 +299,7 @@ A backend implements `Driver`, `Conn` and `Claim` (and `SQLPrinter` when it uses
 
 | | Kafka | Database |
 | --- | --- | --- |
-| Consumer groups | Kafka consumer groups | Members renew themselves regularly, partitions are shared evenly among the live members |
+| Consumer groups | Kafka consumer groups | Members are kept in tables with Kafka's rules: sticky assignment, membership changes handled within a second, partitions released after the rebalance timeout |
 | New messages are read | at once | at once when sent by the same process, at most `poll_interval` later otherwise |
 | Retention | Kafka deletes by `retention.ms` | Running consumers delete by the config once a minute; nothing is deleted while no consumer runs |
 | `--print-sql` | skipped | prints the SQL to create topics and set start offsets |

@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -23,50 +24,60 @@ import (
 const (
 	// releaseTimeout 是停止时释放分区锁、退出消费组的超时，这时 Consume 的 ctx 已经结束。
 	releaseTimeout = 10 * time.Second
-	// maxClaimRetry 是等别的成员交出分区时，多久看一次分区锁放了没有；续期的间隔更短时用续期的间隔。
-	maxClaimRetry = time.Second
+	// maxCheckInterval 是多久看一次消费组的成员有没有变化、等别的成员交出的分区锁放了没有；续期的间隔更短时用续期的间隔。
+	maxCheckInterval = time.Second
 )
 
 // 消费组的工作方式：
 //
 //   - 每次 Consume 是一个成员，在 mqueue_members 里一行，每隔 session_timeout 的三分之一续期一次，处理函数运行时照样续期；
 //     过期（进程挂了）的成员由别的成员删除。
-//   - 每个成员按同样的规则（assign）计算整个消费组的分配，只认领分给自己的分区，所以不需要选主。
+//   - 每个成员按同样的规则（assign）计算整个消费组的分配，只认领分给自己的分区，所以不需要选主。分配是粘性的，
+//     同 Kafka 的 cooperative-sticky：分区尽量留在现在持有它的成员手里，只挪为了均衡必须挪的。
+//   - 每隔 min(续期间隔, 1 秒) 看一次成员表，计算时不算已经过期的成员：成员加入、退出、过期后很快重新分配，不用等下一次续期。
+//     成员没变时只在续期后重新计算，处理分区锁的变化。
 //   - 分区由 mqueue_claims 里的锁保证同一时间只有一个成员处理：成员计算出新分配时，交出去的分区先停止处理再释放锁，
-//     新分到的分区等锁释放或过期后才开始处理。锁随成员一起续期，提交位置时检查锁还是自己的，防止被判过期后还在提交。
+//     新分到的分区等锁释放或过期后才开始处理。交出的分区过了 rebalance timeout 处理函数还没返回时先放掉锁，
+//     同 Kafka 上交出分区超时的成员被踢出消费组。锁随成员一起续期，提交位置时检查锁还是自己的，
+//     防止被判过期、锁被放掉后还在提交。
 //   - 过期时间（毫秒）用 clock：SQLite 上是本机时钟，其他数据库上是数据库的时钟，各机器的时钟有偏差也不影响。
 //   - 不靠 UPDATE 影响的行数判断行在不在：MySQL 默认返回改变了的行数，同一毫秒里续期两次时第二次是 0，
 //     这时再查一次。
 
-// member 是消费组里的一个成员，即一次 Consume 调用。owned 和 lastRenew 只在 Consume 的 goroutine 里使用。
+// member 是消费组里的一个成员，即一次 Consume 调用。owned、lastRenew、nextRenew、lastMembers 只在 Consume 的 goroutine 里使用。
 type member struct {
-	c          *conn
-	group      string
-	id         string
-	client     string
-	topics     []string // 排好序
-	reset      mqueue.OffsetReset
-	session    time.Duration
-	heartbeat  time.Duration // 续期、重新计算分配的间隔：session 的三分之一
-	claimRetry time.Duration // 等分区锁时重试的间隔
-	fn         mqueue.ClaimFunc
+	c         *conn
+	group     string
+	id        string
+	client    string
+	topics    []string // 排好序
+	reset     mqueue.OffsetReset
+	session   time.Duration
+	heartbeat time.Duration // 续期的间隔：session 的三分之一
+	check     time.Duration // 看成员有没有变化、等分区锁的间隔：heartbeat 和 maxCheckInterval 中较小的
+	rebalance time.Duration // 交出分区时最多等 fn 多久，过了就先放掉锁；0 表示一直等
+	fn        mqueue.ClaimFunc
 
-	owned     map[topicPartition]*partitionRun // 分到的分区，包括还在等锁的
-	lastRenew time.Time                        // 最后一次续期成功的时间
-	failed    chan error                       // 某个分区的 fn 返回的第一个错误
+	owned       map[topicPartition]*partitionRun // 分到的分区，包括还在等锁的
+	lastRenew   time.Time                        // 最后一次续期成功的时间
+	nextRenew   time.Time                        // 下一次续期的时间
+	lastMembers string                           // 上一次计算分配时的成员，见 membersKey
+	failed      chan error                       // 某个分区的 fn 返回的第一个错误
 }
 
-// partitionRun 是处理一个分区的 goroutine。
+// partitionRun 是处理一个分区的 goroutine。除了 acquired，字段只在 Consume 的 goroutine 里使用。
 type partitionRun struct {
-	cancel   context.CancelFunc
-	done     chan struct{} // goroutine 结束（已经释放锁）时关闭
-	acquired atomic.Bool   // 已经拿到锁
-	stopping bool          // 已经取消（不再分给自己或锁被抢走），等它结束
+	cancel    context.CancelFunc
+	done      chan struct{} // goroutine 结束（已经释放锁）时关闭
+	acquired  atomic.Bool   // 已经拿到锁
+	stopping  bool          // 已经取消（不再分给自己或锁被抢走），等它结束
+	revokedAt time.Time     // 因为不再分给自己而交出的时间，零值表示不是这个原因
+	released  bool          // 交出后 fn 过了 rebalance timeout 还没返回，已经先放掉了锁
 }
 
 // Consume 实现 mqueue.Conn：以消费组 opts.GroupID 的一个新成员加入，每隔 session_timeout 的三分之一续期、重新计算分配，
-// 直到 ctx 结束或某个分区的 fn 出错。返回前停止所有分区、释放锁、退出消费组。订阅的 topic 不存在、
-// 队列的表没建时返回错误；之后数据库暂时不通只记日志，下次续期再试。
+// 其间每隔最多 1 秒看一次成员有没有变化，直到 ctx 结束或某个分区的 fn 出错。返回前停止所有分区、释放锁、退出消费组。
+// 订阅的 topic 不存在、队列的表没建时返回错误；之后数据库暂时不通只记日志，下次续期再试。
 func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueue.ClaimFunc) error {
 	if len(opts.Topics) == 0 {
 		return errors.New("no topics to consume")
@@ -82,18 +93,19 @@ func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueu
 	}
 	heartbeat := max(opts.SessionTimeout/3, time.Millisecond)
 	m := &member{
-		c:          c,
-		group:      opts.GroupID,
-		id:         newMemberID(),
-		client:     clientName(),
-		topics:     slices.Sorted(slices.Values(opts.Topics)),
-		reset:      opts.AutoOffsetReset,
-		session:    opts.SessionTimeout,
-		heartbeat:  heartbeat,
-		claimRetry: min(heartbeat, maxClaimRetry),
-		fn:         fn,
-		owned:      make(map[topicPartition]*partitionRun),
-		failed:     make(chan error, 1),
+		c:         c,
+		group:     opts.GroupID,
+		id:        newMemberID(),
+		client:    clientName(),
+		topics:    slices.Sorted(slices.Values(opts.Topics)),
+		reset:     opts.AutoOffsetReset,
+		session:   opts.SessionTimeout,
+		heartbeat: heartbeat,
+		check:     min(heartbeat, maxCheckInterval),
+		rebalance: opts.RebalanceTimeout,
+		fn:        fn,
+		owned:     make(map[topicPartition]*partitionRun),
+		failed:    make(chan error, 1),
 	}
 	c.watch.start()
 	defer c.watch.stop()
@@ -112,10 +124,10 @@ func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueu
 	}
 	defer m.leave(ctx)
 
-	ticker := time.NewTicker(m.heartbeat)
+	ticker := time.NewTicker(m.check)
 	defer ticker.Stop()
 	for {
-		m.sync(ctx)
+		m.tick(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -176,10 +188,33 @@ func (m *member) leave(ctx context.Context) {
 	}
 }
 
-// sync 续期，再按最新的成员重新计算分配，停止交出去的分区、开始处理新分到的分区。
-// 数据库出错时记日志，下次续期再试；连续 session_timeout 续期失败时停止所有分区，因为别的成员已经认为它挂了。
-func (m *member) sync(ctx context.Context) {
+// tick 每隔 check 执行一次：去掉已经结束的分区，放掉交出超时的分区锁；到了续期的时间就续期、重新计算分配，
+// 否则只看成员有没有变化，变了才重新计算。
+func (m *member) tick(ctx context.Context) {
 	m.reap()
+	m.releaseOverdue(ctx)
+	if time.Until(m.nextRenew) <= m.check/2 { // 和 ticker 的触发时间有偏差，差不到半个间隔就算到了，免得推迟一整个间隔
+		m.sync(ctx)
+		return
+	}
+	members, err := m.liveMembers(ctx)
+	if err != nil {
+		return // 数据库暂时不通：续期时会记日志
+	}
+	if !slices.ContainsFunc(members, func(mt memberTopics) bool { return mt.ID == m.id }) {
+		// 自己的成员行被别人当成过期删掉了：马上续期重新加入，不先交出分区
+		m.sync(ctx)
+		return
+	}
+	if membersKey(members) != m.lastMembers {
+		m.reassign(ctx, members)
+	}
+}
+
+// sync 续期，再按最新的成员重新计算分配。数据库出错时记日志，下次续期再试；连续 session_timeout 续期失败时停止所有分区，
+// 因为别的成员已经认为它挂了。
+func (m *member) sync(ctx context.Context) {
+	m.nextRenew = time.Now().Add(m.heartbeat)
 	if err := m.renew(ctx); err != nil {
 		if ctx.Err() != nil {
 			return
@@ -193,14 +228,27 @@ func (m *member) sync(ctx context.Context) {
 		}
 		return
 	}
-	target, err := m.assignment(ctx)
+	members, err := m.liveMembers(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "consumer group assignment failed", mlog.Err(err))
 		}
 		return
 	}
-	m.rebalance(ctx, target)
+	m.reassign(ctx, members)
+}
+
+// reassign 按成员 members 和分区锁现在的主人重新计算分配，停止交出去的分区、开始处理新分到的分区。
+func (m *member) reassign(ctx context.Context, members []memberTopics) {
+	target, err := m.assignment(ctx, members)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "consumer group assignment failed", mlog.Err(err))
+		}
+		return
+	}
+	m.lastMembers = membersKey(members)
+	m.applyAssignment(ctx, target)
 }
 
 // reap 去掉已经结束的分区，下次分配到时重新开始。
@@ -267,20 +315,42 @@ func (m *member) renew(ctx context.Context) error {
 	return nil
 }
 
-// assignment 读取消费组的成员和它们订阅的 topic 的分区数，返回分给自己的分区。
-func (m *member) assignment(ctx context.Context) (map[topicPartition]bool, error) {
+// liveMembers 返回消费组里还没过期的成员，按 ID 排序。
+func (m *member) liveMembers(ctx context.Context) ([]memberTopics, error) {
 	var rows []struct {
 		MemberID string
 		Topics   string
 	}
-	if err := m.c.db.WithContext(ctx).Raw("SELECT member_id, topics FROM mqueue_members WHERE group_id = ?", m.group).Scan(&rows).Error; err != nil {
+	err := m.c.db.WithContext(ctx).Raw("SELECT member_id, topics FROM mqueue_members WHERE group_id = ? AND expires_at >= ?",
+		m.group, m.c.clock.now().UnixMilli()).Scan(&rows).Error
+	if err != nil {
 		return nil, err
 	}
 	members := make([]memberTopics, len(rows))
-	all := make(map[string]bool)
 	for i, r := range rows {
 		members[i] = memberTopics{ID: r.MemberID, Topics: strings.Fields(r.Topics)}
-		for _, t := range members[i].Topics {
+	}
+	slices.SortFunc(members, func(a, b memberTopics) int { return strings.Compare(a.ID, b.ID) })
+	return members, nil
+}
+
+// membersKey 把按 ID 排好序的成员和它们订阅的 topic 拼成一个字符串，用来比较成员有没有变化。
+func membersKey(members []memberTopics) string {
+	var b strings.Builder
+	for _, mt := range members {
+		b.WriteString(mt.ID)
+		b.WriteByte(' ')
+		b.WriteString(strings.Join(mt.Topics, " "))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// assignment 读取成员订阅的 topic 的分区数和分区锁现在的主人（不算过期的锁），返回分给自己的分区。
+func (m *member) assignment(ctx context.Context, members []memberTopics) (map[topicPartition]bool, error) {
+	all := make(map[string]bool)
+	for _, mt := range members {
+		for _, t := range mt.Topics {
 			all[t] = true
 		}
 	}
@@ -288,19 +358,34 @@ func (m *member) assignment(ctx context.Context) (map[topicPartition]bool, error
 	if err != nil {
 		return nil, err
 	}
+	var rows []struct {
+		Topic    string
+		Part     int
+		MemberID string
+	}
+	err = m.c.db.WithContext(ctx).Raw("SELECT topic, part, member_id FROM mqueue_claims WHERE group_id = ? AND expires_at >= ?",
+		m.group, m.c.clock.now().UnixMilli()).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[topicPartition]string, len(rows))
+	for _, r := range rows {
+		owners[topicPartition{Topic: r.Topic, Part: r.Part}] = r.MemberID
+	}
 	target := make(map[topicPartition]bool)
-	for _, tp := range assign(members, counts)[m.id] {
+	for _, tp := range assign(members, counts, owners)[m.id] {
 		target[tp] = true
 	}
 	return target, nil
 }
 
-// rebalance 停止不再分给自己的分区，开始处理新分到的分区。
-func (m *member) rebalance(ctx context.Context, target map[topicPartition]bool) {
+// applyAssignment 停止不再分给自己的分区，开始处理新分到的分区。
+func (m *member) applyAssignment(ctx context.Context, target map[topicPartition]bool) {
 	var added, revoked []string
 	for tp, r := range m.owned {
 		if !target[tp] && !r.stopping {
 			r.stopping = true
+			r.revokedAt = time.Now()
 			r.cancel()
 			revoked = append(revoked, tp.String())
 		}
@@ -323,6 +408,29 @@ func (m *member) rebalance(ctx context.Context, target map[topicPartition]bool) 
 	}
 }
 
+// releaseOverdue 放掉交出去超过 rebalance timeout、fn 还没返回的分区的锁，让新分到这个分区的成员开始处理，
+// 同 Kafka 上交出分区超时的成员被踢出消费组。fn 之后的提交因为锁不是自己的而被拒绝；fn 返回后不再重复释放。
+func (m *member) releaseOverdue(ctx context.Context) {
+	if m.rebalance <= 0 {
+		return
+	}
+	for tp, r := range m.owned {
+		if r.released || r.revokedAt.IsZero() || !r.acquired.Load() || time.Since(r.revokedAt) < m.rebalance {
+			continue
+		}
+		select {
+		case <-r.done:
+			continue // 已经结束，reap 会去掉
+		default:
+		}
+		r.released = true
+		m.c.logger.LogAttrs(ctx, slog.LevelError, "partition released after rebalance timeout, handler still running",
+			slog.String("group_id", m.group), slog.String("member", m.id), slog.String("topic", tp.Topic), slog.Int("partition", tp.Part),
+			slog.Duration("rebalance_timeout", m.rebalance))
+		m.release(ctx, tp)
+	}
+}
+
 // runPartition 等拿到分区锁后处理这个分区，ctx 结束（分区交出去或停止消费）、fn 返回后才释放锁。
 func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partitionRun) {
 	defer close(r.done)
@@ -336,7 +444,7 @@ func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partiti
 		if ok {
 			break
 		}
-		if !sleep(ctx, m.claimRetry) {
+		if !sleep(ctx, m.check) {
 			return
 		}
 	}
@@ -407,36 +515,79 @@ type memberTopics struct {
 	Topics []string
 }
 
-// assign 计算整个消费组的分配，返回成员 ID → 分区。和 Kafka 的 RoundRobinAssignor 一样：
-// 成员按 ID 排序，所有被订阅的分区按 topic、分区号排序，依次分给下一个订阅了这个 topic 的成员，
-// 所以各成员分到的分区数最多差一个。所有成员用同样的输入算出同样的结果。
-// partitions 是 topic → 分区数，没有的 topic 当作 0 个分区。
-func assign(members []memberTopics, partitions map[string]int) map[string][]topicPartition {
-	out := make(map[string][]topicPartition, len(members))
-	if len(members) == 0 {
-		return out
-	}
+// assign 计算整个消费组的分配，返回成员 ID → 分区（按 topic、分区号排序），没分到分区的成员不在结果里。
+// 和 Kafka 的 cooperative-sticky 一样是粘性的：
+//
+//  1. 分区现在的主人还在消费组里、也还订阅着它的 topic 时，留在它手里；
+//  2. 剩下的分区按 topic、分区号的顺序，依次分给订阅了这个 topic、分到的分区最少的成员；
+//  3. 一个成员比另一个订阅了同一 topic 的成员多两个以上分区时，挪一个给分到最少的，直到挪不动为止。
+//
+// 所以成员和分区锁不变时分配不变，成员增减时只挪为了均衡必须挪的分区；订阅相同的成员分到的分区数最多差一个。
+// 分区数相同时取成员 ID 排在前面的，挪分区时从分到最多的成员排在后面的分区挪起，所有成员用同样的输入算出同样的结果。
+// partitions 是 topic → 分区数，没有的 topic 当作 0 个分区；owners 是分区 → 现在持有它的锁的成员 ID。
+func assign(members []memberTopics, partitions map[string]int, owners map[topicPartition]string) map[string][]topicPartition {
 	members = slices.SortedFunc(slices.Values(members), func(a, b memberTopics) int { return strings.Compare(a.ID, b.ID) })
-	subscribed := make([]map[string]bool, len(members))
+	subscribed := make(map[string]map[string]bool, len(members)) // 成员 ID → 订阅的 topic
+	held := make(map[string]map[topicPartition]bool, len(members))
 	all := make(map[string]bool)
-	for i, mt := range members {
-		subscribed[i] = make(map[string]bool, len(mt.Topics))
+	for _, mt := range members {
+		subscribed[mt.ID] = make(map[string]bool, len(mt.Topics))
+		held[mt.ID] = make(map[topicPartition]bool)
 		for _, t := range mt.Topics {
-			subscribed[i][t] = true
+			subscribed[mt.ID][t] = true
 			all[t] = true
 		}
 	}
-	k := 0 // 下一个候选成员
+	// fewest 返回订阅了 topic、分到的分区最少的成员，跳过 except；没有时返回空字符串。
+	fewest := func(topic, except string) string {
+		best := ""
+		for _, mt := range members {
+			if mt.ID != except && subscribed[mt.ID][topic] && (best == "" || len(held[mt.ID]) < len(held[best])) {
+				best = mt.ID
+			}
+		}
+		return best
+	}
+
+	var free []topicPartition
 	for _, t := range slices.Sorted(maps.Keys(all)) {
 		for p := range partitions[t] {
-			for range members {
-				i := k % len(members)
-				k++
-				if subscribed[i][t] {
-					out[members[i].ID] = append(out[members[i].ID], topicPartition{Topic: t, Part: p})
-					break
+			tp := topicPartition{Topic: t, Part: p}
+			if owner, ok := owners[tp]; ok && subscribed[owner][t] {
+				held[owner][tp] = true
+			} else {
+				free = append(free, tp)
+			}
+		}
+	}
+	for _, tp := range free {
+		if id := fewest(tp.Topic, ""); id != "" {
+			held[id][tp] = true
+		}
+	}
+	for moved := true; moved; {
+		moved = false
+		byLoad := slices.SortedFunc(slices.Values(members), func(a, b memberTopics) int {
+			return cmp.Or(cmp.Compare(len(held[b.ID]), len(held[a.ID])), strings.Compare(a.ID, b.ID))
+		})
+	scan:
+		for _, from := range byLoad {
+			tps := slices.SortedFunc(maps.Keys(held[from.ID]), compareTP)
+			for _, tp := range slices.Backward(tps) {
+				if to := fewest(tp.Topic, from.ID); to != "" && len(held[to])+2 <= len(held[from.ID]) {
+					delete(held[from.ID], tp)
+					held[to][tp] = true
+					moved = true
+					break scan
 				}
 			}
+		}
+	}
+
+	out := make(map[string][]topicPartition, len(members))
+	for id, tps := range held {
+		if len(tps) > 0 {
+			out[id] = slices.SortedFunc(maps.Keys(tps), compareTP)
 		}
 	}
 	return out

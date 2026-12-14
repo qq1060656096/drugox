@@ -69,7 +69,7 @@ func (cl *claim) Next(ctx context.Context) (mqueue.Record, error) {
 		case err != nil:
 			cl.m.c.logger.LogAttrs(ctx, slog.LevelWarn, "fetch records failed",
 				slog.String("topic", cl.tp.Topic), slog.Int("partition", cl.tp.Part), mlog.Err(err))
-			if !sleep(ctx, cl.m.claimRetry) {
+			if !sleep(ctx, cl.m.check) {
 				return mqueue.Record{}, ctx.Err()
 			}
 		case len(recs) > 0:
