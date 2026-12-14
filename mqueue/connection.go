@@ -293,11 +293,7 @@ func (c *Connection) CreateTopic(ctx context.Context, name string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	created, err := c.conn.CreateTopic(ctx, spec)
-	if err != nil {
-		return false, fmt.Errorf("mqueue: create topic %s on connection %s: %w", name, c.name, err)
-	}
-	return created, nil
+	return c.createTopic(ctx, spec)
 }
 
 // CreateTopicSQL 返回建声明的 topic name 的 SQL，不连后端、不执行，交给 DBA 执行。只有数据库后端有；
@@ -307,6 +303,56 @@ func (c *Connection) CreateTopicSQL(name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return c.createTopicSQL(spec)
+}
+
+// CheckTopicSpec 按声明 topic 的规则校验 spec，不连后端：名字符合后端的限制，分区数至少为 1，保留时间不为负。
+// 所有错误一次返回。
+func (c *Connection) CheckTopicSpec(spec TopicSpec) error {
+	var errs []error
+	if err := checkTopicName(c.driver, spec.Name); err != nil {
+		errs = append(errs, fmt.Errorf("name: %w", err))
+	}
+	if spec.Partitions < 1 {
+		errs = append(errs, errors.New("partitions: must be at least 1"))
+	}
+	if spec.Retention < 0 {
+		errs = append(errs, errors.New("retention: must not be negative, 0 means forever"))
+	}
+	for i, err := range errs {
+		errs[i] = fmt.Errorf("mqueue: topic %q on connection %s: %w", spec.Name, c.name, err)
+	}
+	return errors.Join(errs...)
+}
+
+// CreateTopicSpec 同 CreateTopic，但按 spec 建，topic 不必在配置里声明：先建出 topic，再把它加进配置。
+// spec 先用 CheckTopicSpec 校验。
+func (c *Connection) CreateTopicSpec(ctx context.Context, spec TopicSpec) (bool, error) {
+	if err := c.CheckTopicSpec(spec); err != nil {
+		return false, err
+	}
+	return c.createTopic(ctx, spec)
+}
+
+// CreateTopicSpecSQL 同 CreateTopicSQL，但按 spec 生成，topic 不必在配置里声明。spec 先用 CheckTopicSpec 校验。
+func (c *Connection) CreateTopicSpecSQL(spec TopicSpec) ([]string, error) {
+	if err := c.CheckTopicSpec(spec); err != nil {
+		return nil, err
+	}
+	return c.createTopicSQL(spec)
+}
+
+// createTopic 在后端里建 spec，见 CreateTopic。
+func (c *Connection) createTopic(ctx context.Context, spec TopicSpec) (bool, error) {
+	created, err := c.conn.CreateTopic(ctx, spec)
+	if err != nil {
+		return false, fmt.Errorf("mqueue: create topic %s on connection %s: %w", spec.Name, c.name, err)
+	}
+	return created, nil
+}
+
+// createTopicSQL 返回建 spec 的 SQL，见 CreateTopicSQL。
+func (c *Connection) createTopicSQL(spec TopicSpec) ([]string, error) {
 	p, ok := c.conn.(SQLPrinter)
 	if !ok {
 		return nil, fmt.Errorf("%w: connection %s (driver %s) has no SQL to print", ErrUnsupported, c.name, c.driver)

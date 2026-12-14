@@ -155,7 +155,7 @@ func (cc ConnectionConfig) validate(path string) []error {
 		case declared[tc.Name]:
 			errs = append(errs, fmt.Errorf("%s.name: duplicate topic name %q", tpath, tc.Name))
 		case d != nil:
-			if err := d.ValidateTopic(tc.Name); err != nil {
+			if err := checkTopicName(cc.Connection.Driver, tc.Name); err != nil {
 				errs = append(errs, fmt.Errorf("%s.name: %w", tpath, err))
 			}
 		}
@@ -341,6 +341,17 @@ func checkName(name string) error {
 	}
 	if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return fmt.Errorf("invalid name %q, must not contain whitespace or control characters", name)
+	}
+	return nil
+}
+
+// checkTopicName 校验 topic 名：不为空、没有空白和控制字符，再由驱动 driver 校验后端的限制；驱动没有注册时只做前一项。
+func checkTopicName(driver, name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if d, ok := lookupDriver(driver); ok {
+		return d.ValidateTopic(name)
 	}
 	return nil
 }

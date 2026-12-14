@@ -30,9 +30,9 @@ job list                    # 按模块注册顺序列出所有模块的任务�
 job run <名字>              # 先用 job list 查看已注册的任务，再按名字执行一次（不启动 HTTP）；给 crontab、K8s CronJob 调用，失败时退出码非零
 migrate up                  # 执行还没执行的迁移；migrate status 看状态
 queue topic list            # 列出配置里的 topic 和它们在后端里的状态：不存在、分区数或保留时间和配置不一致时标出来
-queue topic create --all    # 建出还没有的 topic，已有的不动；只建一部分时把 --all 换成 topic 名，加 --print-sql 只打印数据库连接上要执行的 SQL
+queue topic create --all    # 建出还没有的 topic，已有的不动；只建一部分时把 --all 换成 topic 名，加 --dry-run 什么都不改，只打印数据库连接上要执行的 SQL
 queue consumer list         # 列出配置里的消费组：订阅的 topic、次数用完后怎么办、死信 topic 和死信消费组
-queue consumer create --all # 给还没有位置的消费组（连同死信消费组）定下起始位置，已有的不动；只建一部分时把 --all 换成 group_id，--print-sql 同上
+queue consumer create --all # 给还没有位置的消费组（连同死信消费组）定下起始位置，已有的不动；只建一部分时把 --all 换成 group_id，--dry-run 同上
 queue consumer lag          # 各消费组在每个分区上的积压
 queue consumer run --all    # 运行所有消费组，只运行一部分时把 --all 换成 group_id；收到 SIGINT、SIGTERM 后处理完手上的消息再退出
 queue dead-letter list      # 各消费组还没处理的死信条数
@@ -190,7 +190,7 @@ entry（HTTP、命令行等入口） → service（应用层：输入输出、�
 
 ### 加一个 topic 和消费组
 
-1. 在连接的 `topics` 里声明 topic：`name`（就是后端里的名字，只用字母、数字、`.`、`_`、`-`，如 `order.created`）、`partitions`（分区数）、`retention`（保留时间，0 表示永久保留）。
+1. 在连接的 `topics` 里声明 topic：`name`（就是后端里的名字，只用字母、数字、`.`、`_`、`-`，如 `order.created`）、`partitions`（分区数）、`retention`（保留时间，0 表示永久保留）。也可以执行 `queue topic create <名字> --connection <连接> --partitions <分区数> --retention <保留时间> --save-config`：在本地建出 topic，同时把它加到 `config/config.yaml` 里这个连接的 `topics` 末尾，文件里别的内容不动。
 2. 发送：连接的 `producers` 里有合适的生产者就复用，没有就加一个。在 data 层实现 biz 里定义的发送接口，用生产者的 `Send(ctx, topic, msgs...)`：同步发送，一次可以发多条，返回每条的分区和 offset；topic 没在这个连接上声明时返回错误，一条都不发。模块的 `Boot` 里用 `a.Queue.MustConnection("<连接>").MustProducer("<生产者>")` 取生产者，连同 topic 名交给 data 层。消息（`mqueue.Message`：`Key`、`Value`、`Headers`）的格式由 data 层决定，见 `webhook/data`、`mail/data`。
 3. 消费：在连接的 `consumers` 里加消费组，各项的含义见 `config/config.yaml` 里的注释；`on_exhausted: dead_letter` 时还要 `dead_letter_topic`（也要在 `topics` 里声明）和 `dead_letter_group_id`。在 `entry/queue.go` 里写处理函数 `func(ctx context.Context, msg mqueue.TopicMessage) error`：把消息解码成 service 的输入，调用 service，把错误转成队列能理解的形式，重试也不会成功的（解不出来、通不过校验、业务上不合法）返回 `mqueue.Permanent(err)`，其他错误原样返回。模块的 `Consumers` 里用 `a.Queue.MustConnection("<连接>").MustConsumer("<group_id>", handler)` 注册：它在 `app.New` 创建队列时调用，这时还没有 `Boot`，所以交给 entry 的是取 service 的函数，见 `webhook/module.go`。配置里的消费组和代码里注册的一一对应，多一个少一个都启动失败，`cmd/app/main_test.go` 的 `TestQueueConfig` 在单元测试里就能发现。
 4. `make migrate`：`queue topic create --all` 建出新的 topic，`queue consumer create --all` 给新的消费组定下起始位置。
@@ -225,7 +225,7 @@ Kafka 上没有成员的消费组的位置只保留 broker 的 `offsets.retentio
 ### 部署
 
 - 发布顺序：`migrate up` → `queue topic create --all` → `queue consumer create --all` → 启动 `serve` 和 `queue consumer run --all`。前三步可以重复执行（已有的不动），只从一个地方执行，不要写进每个进程的启动命令。
-- topic 和消费组可以由应用的账号建，也可以由运维照 `queue topic list`、`queue consumer list` 的表建好、给好权限，能不能建由后端的权限决定。`queue topic list` 标出分区数、保留时间和配置不一致的 topic，只有 topic 不存在才算错。数据库连接上要交给 DBA 执行时加 `--print-sql`，只打印 SQL。Kafka 账号要的权限见 [mqueue/kafka](https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue/kafka)。
+- topic 和消费组可以由应用的账号建，也可以由运维照 `queue topic list`、`queue consumer list` 的表建好、给好权限，能不能建由后端的权限决定。`queue topic list` 标出分区数、保留时间和配置不一致的 topic，只有 topic 不存在才算错。数据库连接上要交给 DBA 执行时加 `--dry-run`，只打印 SQL。Kafka 账号要的权限见 [mqueue/kafka](https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue/kafka)。
 - 生产环境的 Kafka 一般要认证：`events` 连接的 `security_protocol` 改成 `SASL_SSL`，再写上 `sasl_mechanism`、`sasl_username`、`sasl_password`（值放 `.env`），见 `config/config.yaml` 里的注释。
 - `serve` 不运行消费者，`queue consumer run` 是单独的常驻进程（单独的容器或 systemd 服务），可以跑多个实例分摊分区：Kafka 上是消费组的成员，数据库上靠库里的成员表和分区锁。
 - 停止 `queue consumer run` 时发 SIGTERM，它会处理完手上的消息、提交后再退出，最多等 `handle_timeout`；容器编排里的停止等待时间要比它长（compose 里是 40 秒）。

@@ -172,7 +172,7 @@ type Conn interface {
 }
 
 // SQLPrinter 由用 SQL 建 topic、消费组的驱动实现（数据库后端），queue topic create、queue consumer create 的
-// --print-sql 用它打印要执行的 SQL，交给 DBA 执行。返回的 SQL 不连后端就能生成，可以重复执行。
+// --dry-run 用它打印要执行的 SQL，交给 DBA 执行。返回的 SQL 不连后端就能生成，可以重复执行。
 type SQLPrinter interface {
 	// CreateTopicSQL 返回建 spec 这个 topic 的 SQL，已经存在时这些 SQL 什么都不改。
 	CreateTopicSQL(spec TopicSpec) ([]string, error)

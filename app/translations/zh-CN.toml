@@ -22,11 +22,11 @@ other = "启动应用（不启动 HTTP），运行给了 group_id 的消费组�
 ["Boot the application without starting HTTP, run the job once and shut down.\nThe job is named by its full name <module>:<job>, as job list shows it.\nUse it from crontab or a Kubernetes CronJob. The exit code is non-zero if the job fails.\nSIGINT and SIGTERM cancel the job's context; the job should return soon after."]
 other = "启动应用（不启动 HTTP），执行一次任务，然后关闭。\n任务用完整的名字 <module>:<job> 指定，和 job list 显示的一样。\n给 crontab、Kubernetes CronJob 调用，任务失败时退出码非零。\n收到 SIGINT、SIGTERM 时取消任务的 context，任务应该尽快返回。"
 
-["Create the declared topics that do not exist in the backend"]
-other = "建出后端里还没有的、配置里声明的 topic"
+["Create the named topics, or with --all every topic declared in the queue section, with the\npartitions and retention in the config; one of the two is required. A name that is not declared\nis created with --partitions and --retention on the connection given by --connection, which\nmay be left out when there is only one; --save-config also adds it to the topics of that\nconnection in the config file and leaves the rest of the file as it is.\nExisting topics are left as they are, even with other partitions or retention, so it can run\non every deployment. Every topic is tried; the command fails if the backend refused one, such\nas an account that may not create topics. Database connections need their tables: run\nmigrate up first.\nWith --dry-run nothing is changed: the SQL for database connections is printed for a DBA to\nrun, other connections are skipped, and what --save-config would add goes to stderr.\nThe application is created but not booted."]
+other = "按配置的分区数和保留时间建出给了名字的 topic，或者用 --all 建出 queue 段里声明的所有 topic；\n名字和 --all 必须给一个。配置里没有声明的名字按 --partitions、--retention 建在 --connection 指明的连接上，\n只有一个连接时可以不给 --connection；加 --save-config 时再把它加进配置文件里这个连接的 topics，\n文件里别的内容保持不变。\n已经存在的 topic 保持不变，哪怕分区数、保留时间不一样，所以每次部署都可以执行。\n每个 topic 都会去建；后端拒绝了其中任何一个（比如账号没有建 topic 的权限）时命令失败。\n数据库连接需要先有它的表：先执行 migrate up。\n加 --dry-run 时什么都不改：打印数据库连接上要执行的 SQL，交给 DBA 执行，其他连接跳过；\n--save-config 要加的内容打到 stderr。\n只创建应用，不 Boot。"
 
-["Create the named topics, or with --all every topic declared in the queue section, with the\npartitions and retention in the config; one of the two is required. Existing topics are left\nas they are, even with other partitions or retention, so it can run on every deployment.\nEvery topic is tried; the command fails if the backend refused one, such as an account that\nmay not create topics. Database connections need their tables: run migrate up first.\nWith --print-sql nothing is created: the SQL for database connections is printed for a DBA\nto run, other connections are skipped.\nThe application is created but not booted."]
-other = "按配置的分区数和保留时间建出给了名字的 topic，或者用 --all 建出 queue 段里声明的所有 topic；\n名字和 --all 必须给一个。已经存在的保持不变，哪怕分区数、保留时间不一样，所以每次部署都可以执行。\n每个 topic 都会去建；后端拒绝了其中任何一个（比如账号没有建 topic 的权限）时命令失败。\n数据库连接需要先有它的表：先执行 migrate up。\n加 --print-sql 时什么都不建：打印数据库连接上要执行的 SQL，交给 DBA 执行，其他连接跳过。\n只创建应用，不 Boot。"
+["Create topics that do not exist in the backend"]
+other = "建出后端里还没有的 topic"
 
 ["Error: {{.Err}}"]
 other = "错误：{{.Err}}"
@@ -46,8 +46,8 @@ other = "对每个消费组（默认所有），列出它订阅的 topic 每个�
 ["For each target database, show the number of the last applied migration (VERSION),\nthe largest number in the files (LATEST) and the pending numbers. It only reads the databases."]
 other = "列出每个目标库最后执行的迁移的序号（VERSION）、迁移文件里最大的序号（LATEST）和待执行的序号。\n只读数据库，不做改动。"
 
-["For the named consumer groups, or with --all every one in the queue section, set the start\noffset on every partition they subscribe to: the earliest message still kept, or with\nauto_offset_reset latest the end at this moment; one of the two is required. The dead letter\ngroup of a group is created with it, at the earliest dead letter. Partitions that already\nhave an offset, and Kafka groups that are running, are left as they are, so it can run on\nevery deployment. Every group is tried; the command fails if the backend refused one or a\ntopic is missing.\nWith --print-sql nothing is changed: the SQL for database connections is printed for a DBA\nto run, the offsets are worked out when it runs; other connections are skipped.\nThe application is created but not booted."]
-other = "给给了 group_id 的消费组，或者用 --all 给 queue 段里的所有消费组，在它订阅的每个分区上定下起始位置：\n还保留着的最早一条，auto_offset_reset 是 latest 时是这一刻的末尾；group_id 和 --all 必须给一个。\n消费组的死信消费组一起建，从最早一条死信开始。已经有位置的分区、正在运行的 Kafka 消费组保持不变，\n所以每次部署都可以执行。每个消费组都会去建；后端拒绝了其中任何一个或者缺 topic 时命令失败。\n加 --print-sql 时什么都不改：打印数据库连接上要执行的 SQL，交给 DBA 执行，位置在执行时才算；\n其他连接跳过。\n只创建应用，不 Boot。"
+["For the named consumer groups, or with --all every one in the queue section, set the start\noffset on every partition they subscribe to: the earliest message still kept, or with\nauto_offset_reset latest the end at this moment; one of the two is required. The dead letter\ngroup of a group is created with it, at the earliest dead letter. Partitions that already\nhave an offset, and Kafka groups that are running, are left as they are, so it can run on\nevery deployment. Every group is tried; the command fails if the backend refused one or a\ntopic is missing.\nWith --dry-run nothing is changed: the SQL for database connections is printed for a DBA\nto run, the offsets are worked out when it runs; other connections are skipped.\nThe application is created but not booted."]
+other = "给给了 group_id 的消费组，或者用 --all 给 queue 段里的所有消费组，在它订阅的每个分区上定下起始位置：\n还保留着的最早一条，auto_offset_reset 是 latest 时是这一刻的末尾；group_id 和 --all 必须给一个。\n消费组的死信消费组一起建，从最早一条死信开始。已经有位置的分区、正在运行的 Kafka 消费组保持不变，\n所以每次部署都可以执行。每个消费组都会去建；后端拒绝了其中任何一个或者缺 topic 时命令失败。\n加 --dry-run 时什么都不改：打印数据库连接上要执行的 SQL，交给 DBA 执行，位置在执行时才算；\n其他连接跳过。\n只创建应用，不 Boot。"
 
 ["Generate the autocompletion script for the specified shell"]
 other = "生成指定 shell 的自动补全脚本"
@@ -163,6 +163,12 @@ other = "启动 HTTP 服务"
 ["Work with the queue section (see the mqueue package): list and create its topics and\nconsumer groups, show the lag, run the consumers that modules register, and handle dead letters.\nTopics and consumer groups are given by name; add --connection when a name is on several\nconnections. To deploy: migrate up, queue topic create --all, queue consumer create --all,\nthen start serve and queue consumer run."]
 other = "使用 queue 段（见 mqueue 包）：列出和建 topic、消费组，查看积压，运行模块注册的消费者，处理死信。\ntopic 和消费组按名字给；名字在几个连接上都有时加 --connection。\n部署的顺序：migrate up、queue topic create --all、queue consumer create --all，\n然后启动 serve 和 queue consumer run。"
 
+["add the topics that are not declared to the config file"]
+other = "把没有声明的 topic 加进配置文件"
+
+["added topic {{.Name}} to connection {{.Connection}} in {{.File}}"]
+other = "已把 topic {{.Name}} 加进 {{.File}} 里连接 {{.Connection}} 的 topics"
+
 ["app: --all and --limit cannot be used together"]
 other = "--all 和 --limit 不能同时使用"
 
@@ -180,6 +186,15 @@ other = "--offset 不能为负数"
 
 ["app: --offset needs exactly one --partition"]
 other = "--offset 需要正好一个 --partition"
+
+["app: --partitions, --retention and --save-config are for topics given by name, not --all"]
+other = "--partitions、--retention 和 --save-config 只用于按名字给的 topic，不能和 --all 一起用"
+
+["app: cannot add topics to {{.File}}: {{.Error}}"]
+other = "没法往 {{.File}} 里加 topic：{{.Error}}"
+
+["app: cannot find where to add topic {{.Name}} in {{.File}}, add it to the topics of connection {{.Connection}} by hand: {{.Topic}}"]
+other = "在 {{.File}} 里找不到加 topic {{.Name}} 的位置，请手动加到连接 {{.Connection}} 的 topics 里：{{.Topic}}"
 
 ["app: connection \"{{.Connection}}\" is not in the queue section"]
 other = "queue 段里没有连接 \"{{.Connection}}\""
@@ -220,14 +235,26 @@ other = "用 topic 名或 --all 写明要建哪些 topic"
 ["app: the queue section is not configured"]
 other = "没有配置 queue 段"
 
+["app: topic \"{{.Name}}\" is declared on connection {{.Connection}} with {{.Partitions}} partitions and retention {{.Retention}}, leave out --partitions and --retention or give the same"]
+other = "topic \"{{.Name}}\" 已在连接 {{.Connection}} 上声明，分区数 {{.Partitions}}，保留时间 {{.Retention}}；不要给 --partitions 和 --retention，或者给一样的值"
+
 ["app: topic \"{{.Name}}\" is declared on several connections ({{.Connections}}), say which one with --connection"]
 other = "topic \"{{.Name}}\" 在几个连接上都有声明（{{.Connections}}），用 --connection 指明是哪一个"
 
 ["app: topic \"{{.Name}}\" is not declared in the queue section"]
 other = "queue 段里没有声明 topic \"{{.Name}}\""
 
+["app: topic \"{{.Name}}\" is not declared in the queue section, give --partitions and --retention to create it"]
+other = "queue 段里没有声明 topic \"{{.Name}}\"，要建它请给出 --partitions 和 --retention"
+
 ["app: topic \"{{.Name}}\" is not declared on connection {{.Connection}}"]
 other = "连接 {{.Connection}} 上没有声明 topic \"{{.Name}}\""
+
+["app: topic \"{{.Name}}\" is not declared on connection {{.Connection}}, give --partitions and --retention to create it"]
+other = "连接 {{.Connection}} 上没有声明 topic \"{{.Name}}\"，要建它请给出 --partitions 和 --retention"
+
+["app: topic \"{{.Name}}\" is not declared, say which connection to create it on with --connection"]
+other = "没有声明 topic \"{{.Name}}\"，用 --connection 指明在哪个连接上建"
 
 ["app: unknown job \"{{.Name}}\", the job name is <module>:<job>, run job list to see the jobs"]
 other = "没有任务 \"{{.Name}}\"，任务名是 <module>:<job>，用 job list 查看有哪些任务"
@@ -235,6 +262,12 @@ other = "没有任务 \"{{.Name}}\"，任务名是 <module>:<job>，用 job list
 ["app: {{.Count}} topics are missing in the backend, create them with queue topic create"]
 one = "后端里缺 {{.Count}} 个 topic，用 queue topic create 建出来"
 other = "后端里缺 {{.Count}} 个 topic，用 queue topic create 建出来"
+
+["change nothing: print the SQL for database connections"]
+other = "什么都不改：打印数据库连接上要执行的 SQL"
+
+["change nothing: print the SQL for database connections and what --save-config would add"]
+other = "什么都不改：打印数据库连接上要执行的 SQL 和 --save-config 要加的内容"
 
 ["config file"]
 other = "配置文件"
@@ -315,8 +348,8 @@ other = "只看 queue 段里的这个连接"
 ["only this database, one of a connection's db_names"]
 other = "只处理这个库，它是某个连接的 db_names 之一"
 
-["print the SQL for database connections instead of running it"]
-other = "打印数据库连接上要执行的 SQL，不执行"
+["partitions of a topic that is not declared"]
+other = "没有声明的 topic 的分区数"
 
 ["remove entries no longer used in code"]
 other = "删除代码里不再使用的条目"
@@ -324,6 +357,9 @@ other = "删除代码里不再使用的条目"
 ["replayed {{.Count}} dead letters of {{.GroupID}}"]
 one = "已重新处理 {{.GroupID}} 的 {{.Count}} 条死信"
 other = "已重新处理 {{.GroupID}} 的 {{.Count}} 条死信"
+
+["retention of a topic that is not declared, 0 for forever"]
+other = "没有声明的 topic 的保留时间，0 表示永久保留"
 
 ["run the consumers of all consumer groups"]
 other = "运行所有消费组的消费者"
@@ -355,6 +391,9 @@ other = "连接 {{.Connection}} 上已经有 topic {{.Name}}"
 
 ["warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"
+
+["would add topic {{.Name}} to connection {{.Connection}} in {{.File}}:"]
+other = "将把 topic {{.Name}} 加进 {{.File}} 里连接 {{.Connection}} 的 topics："
 
 ["{{.Path}}: {{.Added}} added, {{.Kept}} kept, {{.Obsolete}} obsolete, {{.Pruned}} pruned"]
 other = "{{.Path}}：新增 {{.Added}} 条，保留 {{.Kept}} 条，不再使用 {{.Obsolete}} 条，删除 {{.Pruned}} 条"

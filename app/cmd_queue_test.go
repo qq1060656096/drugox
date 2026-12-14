@@ -1,6 +1,8 @@
 package app
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -60,10 +62,10 @@ func TestQueueTopicCommands(t *testing.T) {
 		_, _, err := f.run(t, "topic", "create", "order.created")
 		assert.EqualError(t, err, `app: topic "order.created" is declared on several connections (main, events), say which one with --connection`)
 		_, _, err = f.run(t, "topic", "create", "order.paid", "audit.log", "order.shipped")
-		assert.EqualError(t, err, `app: topic "order.paid" is not declared in the queue section`+"\n"+
-			`app: topic "order.shipped" is not declared in the queue section`)
+		assert.EqualError(t, err, `app: topic "order.paid" is not declared in the queue section, give --partitions and --retention to create it`+"\n"+
+			`app: topic "order.shipped" is not declared in the queue section, give --partitions and --retention to create it`)
 		_, _, err = f.run(t, "topic", "create", "audit.log", "--connection", "main")
-		assert.EqualError(t, err, `app: topic "audit.log" is not declared on connection main`)
+		assert.EqualError(t, err, `app: topic "audit.log" is not declared on connection main, give --partitions and --retention to create it`)
 		_, _, err = f.run(t, "topic", "list", "--connection", "kafka")
 		require.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
 		assert.EqualError(t, err, `app: connection "kafka" is not in the queue section`)
@@ -73,8 +75,8 @@ func TestQueueTopicCommands(t *testing.T) {
 		assert.NotContains(t, out, "ok", "a command that failed to find its topics creates nothing")
 	})
 
-	t.Run("print-sql changes nothing and skips connections without sql", func(t *testing.T) {
-		out, errOut := f.mustRun(t, "topic", "create", "--all", "--print-sql")
+	t.Run("dry-run changes nothing and skips connections without sql", func(t *testing.T) {
+		out, errOut := f.mustRun(t, "topic", "create", "--all", "--dry-run")
 		assert.Empty(t, out)
 		assert.Equal(t, "skipped connection main: driver memory has no SQL to print\n"+
 			"skipped connection events: driver memory has no SQL to print\n", errOut)
@@ -119,6 +121,119 @@ func TestQueueTopicCommands(t *testing.T) {
 			{"order.inventory.dlq", "main", "1", "720h", "1", "720h", "ok"},
 		}, table(out))
 	})
+}
+
+func TestQueueTopicCreateUndeclared(t *testing.T) {
+	f := newQueueFixture(t)
+	original, err := os.ReadFile(f.opts.ConfigFile)
+	require.NoError(t, err)
+	unchanged := func(t *testing.T) {
+		t.Helper()
+		b, err := os.ReadFile(f.opts.ConfigFile)
+		require.NoError(t, err)
+		assert.Equal(t, string(original), string(b), "the config file is unchanged")
+	}
+	// refunded 返回建 order.refunded 的参数，后面接上 extra
+	refunded := func(extra ...string) []string {
+		return append([]string{"topic", "create", "order.refunded", "--connection", "main", "--partitions", "6", "--retention", "168h"}, extra...)
+	}
+
+	t.Run("flags", func(t *testing.T) {
+		_, _, err := f.run(t, "topic", "create", "--all", "--partitions", "3")
+		assert.EqualError(t, err, "app: --partitions, --retention and --save-config are for topics given by name, not --all")
+		_, _, err = f.run(t, "topic", "create", "--all", "--save-config")
+		assert.EqualError(t, err, "app: --partitions, --retention and --save-config are for topics given by name, not --all")
+		_, _, err = f.run(t, "topic", "create", "order.refunded", "--connection", "main", "--partitions", "6")
+		assert.EqualError(t, err, `app: topic "order.refunded" is not declared on connection main, give --partitions and --retention to create it`)
+		_, _, err = f.run(t, "topic", "create", "order.refunded", "--partitions", "6", "--retention", "168h")
+		assert.EqualError(t, err, `app: topic "order.refunded" is not declared, say which connection to create it on with --connection`,
+			"there are two connections")
+		_, _, err = f.run(t, "topic", "create", "order.refunded", "--connection", "main", "--partitions", "0", "--retention", "-1s")
+		assert.EqualError(t, err, `mqueue: topic "order.refunded" on connection main: partitions: must be at least 1`+"\n"+
+			`mqueue: topic "order.refunded" on connection main: retention: must not be negative, 0 means forever`)
+		_, _, err = f.run(t, "topic", "create", "audit.log", "--partitions", "2")
+		assert.EqualError(t, err, `app: topic "audit.log" is declared on connection events with 1 partitions and retention 24h, leave out --partitions and --retention or give the same`)
+		unchanged(t)
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		out, errOut := f.mustRun(t, refunded("--save-config", "--dry-run")...)
+		assert.Empty(t, out)
+		assert.Equal(t, "skipped connection main: driver memory has no SQL to print\n"+
+			"would add topic order.refunded to connection main in "+f.opts.ConfigFile+":\n"+
+			"      - {name: order.refunded, partitions: 6, retention: 168h}\n", errOut)
+		unchanged(t)
+	})
+
+	t.Run("create without saving", func(t *testing.T) {
+		out, _ := f.mustRun(t, refunded()...)
+		assert.Equal(t, "created topic order.refunded on connection main\n", out)
+		unchanged(t)
+	})
+
+	t.Run("save", func(t *testing.T) {
+		out, _ := f.mustRun(t, refunded("--save-config")...)
+		assert.Equal(t, "topic order.refunded already exists on connection main\n"+
+			"added topic order.refunded to connection main in "+f.opts.ConfigFile+"\n", out)
+		b, err := os.ReadFile(f.opts.ConfigFile)
+		require.NoError(t, err)
+		assert.Equal(t, strings.Replace(string(original), "      - {name: order.inventory.dlq, partitions: 1, retention: 720h}\n",
+			"      - {name: order.inventory.dlq, partitions: 1, retention: 720h}\n"+
+				"      - {name: order.refunded, partitions: 6, retention: 168h}\n", 1), string(b))
+		info, err := os.Stat(f.opts.ConfigFile)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "the file keeps its permissions")
+
+		out, _, err = f.run(t, "topic", "list", "order.refunded")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"order.refunded", "main", "6", "168h", "6", "168h", "ok"}, table(out)[1], "the topic is declared now")
+
+		out, _ = f.mustRun(t, refunded("--save-config")...)
+		assert.Equal(t, "topic order.refunded already exists on connection main\n", out, "running it again changes nothing")
+	})
+}
+
+func TestQueueTopicCreateOneConnection(t *testing.T) {
+	cfg, env := writeConfig(t, baseConfig(t)+fmt.Sprintf(`queue:
+  - name: main
+    connection: {driver: memory, store: %q}
+    topics:
+      - name: order.created
+        partitions: 2
+        retention: 168h   # 保留 7 天
+
+    producers:
+      - {name: order, delivery_timeout: 5s}
+`, newStore(t)))
+	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+	out, _, err := executeOptions(t, testContext(t), opts, "queue", "topic", "create", "order.refunded", "--partitions", "3",
+		"--retention", "0s", "--save-config")
+	require.NoError(t, err, "the connection may be left out when there is only one")
+	assert.Equal(t, "created topic order.refunded on connection main\n"+
+		"added topic order.refunded to connection main in "+cfg+"\n", out)
+	b, err := os.ReadFile(cfg)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `      - name: order.created
+        partitions: 2
+        retention: 168h   # 保留 7 天
+      - name: order.refunded
+        partitions: 3
+        retention: 0s
+
+    producers:
+`)
+
+	cfg, env = writeConfig(t, baseConfig(t)+fmt.Sprintf(`queue:
+  - name: main
+    connection: {driver: memory, store: %q}
+    topics: [{name: order.created, partitions: 2, retention: 168h}]
+`, newStore(t)))
+	opts = Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+	out, _, err = executeOptions(t, testContext(t), opts, "queue", "topic", "create", "order.refunded", "--partitions", "3",
+		"--retention", "1h", "--save-config")
+	assert.EqualError(t, err, "app: cannot find where to add topic order.refunded in "+cfg+
+		", add it to the topics of connection main by hand: {name: order.refunded, partitions: 3, retention: 1h}")
+	assert.Equal(t, "created topic order.refunded on connection main\n", out, "the topic is created all the same")
 }
 
 func TestQueueTopicMismatch(t *testing.T) {
@@ -196,7 +311,7 @@ func TestQueueConsumerCommands(t *testing.T) {
 	f.mustRun(t, "topic", "create", "--all")
 
 	t.Run("create", func(t *testing.T) {
-		out, errOut := f.mustRun(t, "consumer", "create", "--all", "--print-sql")
+		out, errOut := f.mustRun(t, "consumer", "create", "--all", "--dry-run")
 		assert.Empty(t, out)
 		assert.Contains(t, errOut, "skipped connection main: driver memory has no SQL to print")
 

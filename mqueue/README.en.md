@@ -261,7 +261,7 @@ The commands are in `app`; every application that uses mqueue has them:
 | Command | What it does |
 | --- | --- |
 | `queue topic list` | Lists the declared topics: configured partitions and retention, the actual values in the backend, and a status of `ok`, `missing`, `partitions_mismatch` or `retention_mismatch`. Exits non-zero only on `missing` |
-| `queue topic create` | Creates the topics that do not exist yet, existing ones are left alone |
+| `queue topic create` | Creates the topics that do not exist yet, existing ones are left alone; undeclared ones are created with `--partitions` and `--retention`, and `--save-config` adds them to the config file |
 | `queue consumer list` | Lists consumer groups, their topics, `on_exhausted`, dead letter topic and dead letter group. Together with `topic list` this is everything operations has to create |
 | `queue consumer create` | Sets the start offsets of consumer groups and their dead letter groups, existing ones are left alone |
 | `queue consumer lag` | Committed offsets and lag per partition |
@@ -270,7 +270,7 @@ The commands are in `app`; every application that uses mqueue has them:
 
 - Commands that change things or run consumers (`topic create`, `consumer create`, `consumer run`) require names or `--all`; read-only commands list everything when no name is given.
 - When a name exists on several connections, pick one with `--connection`.
-- `topic create` and `consumer create` with `--print-sql` only print the SQL to run on database connections, for a DBA to run; Kafka connections are skipped.
+- `topic create` and `consumer create` with `--dry-run` change nothing and only print the SQL to run on database connections, for a DBA to run; Kafka connections are skipped.
 - Table headers and cells and the fields of `dead-letter show` are not translated, empty cells are `-`, so scripts can split columns on whitespace.
 
 ## Tenants and logs
@@ -302,7 +302,7 @@ A backend implements `Driver`, `Conn` and `Claim` (and `SQLPrinter` when it uses
 | Consumer groups | Kafka consumer groups | Members are kept in tables with Kafka's rules: sticky assignment, membership changes handled within a second, partitions released after the rebalance timeout |
 | New messages are read | at once | at once when sent by the same process, at most `poll_interval` later otherwise |
 | Retention | Kafka deletes by `retention.ms` | Running consumers delete by the config once a minute; nothing is deleted while no consumer runs |
-| `--print-sql` | skipped | prints the SQL to create topics and set start offsets |
+| `--dry-run` | skipped | prints the SQL to create topics and set start offsets |
 | Tables | not needed | migrations, see [database](database/doc.go) |
 
 ## Not done
@@ -335,7 +335,8 @@ Asynchronous sending, transactions and exactly once, retry topics, delayed messa
 | `Manager.Close` | Closes every connection |
 | `Connection.Producer`, `MustProducer` | Get producers |
 | `Connection.Consumer`, `MustConsumer` | Register consumers |
-| `Connection.Topics`, `CreateTopic`, `CreateTopicSQL` | Look at and create topics |
+| `Connection.Topics`, `CreateTopic`, `CreateTopicSQL` | Look at and create declared topics |
+| `Connection.CheckTopicSpec`, `CreateTopicSpec`, `CreateTopicSpecSQL` | Check and create topics that are not declared yet |
 | `Connection.Groups`, `CreateGroup`, `CreateGroupSQL`, `Lag` | Look at consumer groups, set their start offsets, look at their lag |
 | `Connection.DeadLetterPending`, `DeadLetters`, `DeadLetter`, `ReplayDeadLetters`, `SkipDeadLetters` | Dead letters |
 | `Producer.Send(ctx, topic, msgs...)` | Synchronous sending |

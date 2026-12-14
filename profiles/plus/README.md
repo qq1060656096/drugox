@@ -133,6 +133,6 @@ docker run --rm --env-file prod.env drugox-plus queue topic create --all
 docker run --rm --env-file prod.env drugox-plus queue consumer create --all
 ```
 
-- topic 和消费组可以由这两个命令建，也可以由运维照 `queue topic list`、`queue consumer list` 的表建好、给好权限，能不能建由后端的权限决定。已经有的不动，所以 Kafka 账号没有建 topic 的权限也能执行，只在 topic 不存在时失败，这时先让运维建好再发布；分区数、保留时间和配置不一致时只是标出来。MySQL 上要交给 DBA 执行时加 `--print-sql`，只打印 SQL。
+- topic 和消费组可以由这两个命令建，也可以由运维照 `queue topic list`、`queue consumer list` 的表建好、给好权限，能不能建由后端的权限决定。已经有的不动，所以 Kafka 账号没有建 topic 的权限也能执行，只在 topic 不存在时失败，这时先让运维建好再发布；分区数、保留时间和配置不一致时只是标出来。MySQL 上要交给 DBA 执行时加 `--dry-run`，只打印 SQL。
 - 生产环境的 Kafka 一般要认证：把 `config/config.yaml` 里 `events` 连接的 `security_protocol` 改成 `SASL_SSL`，再加上 `sasl_mechanism`、`sasl_username`、`sasl_password`（值用环境变量传入）。
 - `migrate up` 不加锁，几个进程同时执行会互相冲突：这三步在发布流程里单独执行一次，不要写进每个副本的启动命令。

@@ -640,7 +640,7 @@ Flags:
 | `migrate status` | Lists the migration status of each target database | Yes, without `Boot` |
 | `migrate up` | Applies the pending migrations | Yes, without `Boot` |
 | `queue topic list` | Lists the declared topics, comparing the config with the actual values in the backend | Yes, without `Boot` |
-| `queue topic create` | Creates the named topics, or with `--all` every declared topic that does not exist | Yes, without `Boot` |
+| `queue topic create` | Creates the named topics (undeclared ones from the command line, optionally added to the config file), or with `--all` every declared topic that does not exist | Yes, without `Boot` |
 | `queue consumer list` | Lists the consumer groups of the config | Yes, without `Boot` |
 | `queue consumer create` | Sets the start offsets of consumer groups, leaving existing ones alone | Yes, without `Boot` |
 | `queue consumer lag` | Lists the consumer groups' lag on each partition | Yes, without `Boot` |
@@ -860,7 +860,16 @@ created topic order.inventory.dlq on connection main
 ```
 
 - There is no switch for whether creating is allowed; that is up to the backend's permissions. When the backend refuses one, the others are still created and the command fails at the end.
-- `--print-sql` creates nothing and prints the SQL to run on database connections, for a DBA to run; Kafka connections are skipped with `skipped connection <connection>: driver kafka has no SQL to print` on stderr.
+- A topic that is not declared in the config yet takes its partitions and retention from `--partitions` and `--retention` and is created on the connection named by `--connection` (which may be left out when there is only one connection). With `--save-config` it is also added at the end of that connection's `topics` in the config file given by `--config`, written like the last item with the same indentation; comments, blank lines and everything else in the file stay as they are:
+
+  ```text
+  $ go run ./cmd/shop queue topic create order.refunded --connection main --partitions 6 --retention 168h --save-config
+  created topic order.refunded on connection main
+  added topic order.refunded to connection main in config/config.yaml
+  ```
+
+  Declared topics need neither flag; when given, they must match the config. When `topics` is written in a way that cannot be extended automatically, such as `[...]` or an empty list, the command fails and the error gives the item to add by hand.
+- `--dry-run` changes nothing: the SQL to run on database connections goes to stdout, ready to save to a file for a DBA to run; Kafka connections are skipped with `skipped connection <connection>: driver kafka has no SQL to print` on stderr; with `--save-config` the lines it would add to the config file also go to stderr.
 - Database connections need their tables created by a migration first, see [mqueue/database](../mqueue/database/doc.go).
 
 `queue consumer list [group_id...]` lists the consumer groups of the config without reading the backend. Together with `queue topic list` this is everything operations has to create:
@@ -882,7 +891,7 @@ created consumer group order.inventory on connection main: start offsets set on 
 consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
 
-`--print-sql` works as for `topic create`. Create the groups before starting, so groups with `latest` do not miss the messages sent before they start.
+`--dry-run` works as for `topic create`. Create the groups before starting, so groups with `latest` do not miss the messages sent before they start.
 
 `queue consumer lag [group_id...]` lists the lag of consumer groups on every partition of the topics they subscribe to. `COMMITTED` is the committed offset (the next one to read), `-` when nothing was committed yet; `LAG` is the number of messages after it not handled yet:
 

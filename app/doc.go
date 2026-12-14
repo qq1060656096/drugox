@@ -132,14 +132,15 @@
 //	queue topic list [topic...] [--connection]
 //	                                          列出声明的 topic（默认所有）：配置的分区数、保留时间，后端里实际的，以及状态
 //	                                          （ok、missing、partitions_mismatch、retention_mismatch）；只有缺 topic 时返回非零
-//	queue topic create (--all | topic...) [--connection] [--print-sql]
+//	queue topic create (--all | topic...) [--connection] [--partitions] [--retention] [--save-config] [--dry-run]
 //	                                          按配置建出给了名字的 topic，--all 建出所有声明了的，两者必须写一个；已有的不动，
-//	                                          可以重复执行。--print-sql 只打印数据库连接上要执行的 SQL，不执行
+//	                                          可以重复执行。没有声明的名字按 --partitions、--retention 建，--save-config
+//	                                          再把它加进配置文件。--dry-run 什么都不改，只打印数据库连接上要执行的 SQL
 //	queue consumer list [group_id...] [--connection]
 //	                                          列出消费组（group_id、连接、订阅的 topic、次数用完后怎么办、死信 topic、死信消费组）；不读后端
-//	queue consumer create (--all | group_id...) [--connection] [--print-sql]
+//	queue consumer create (--all | group_id...) [--connection] [--dry-run]
 //	                                          给消费组和它的死信消费组在每个分区上定下起始位置，已经有位置的不动，可以重复执行；
-//	                                          --print-sql 同上
+//	                                          --dry-run 同上
 //	queue consumer lag [group_id...] [--connection]
 //	                                          列出消费组（默认所有）在各分区上已提交的位置和积压
 //	queue consumer run (--all | group_id...) [--connection]

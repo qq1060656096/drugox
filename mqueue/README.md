@@ -261,7 +261,7 @@ Kafka 只把没有成员的消费组的位置保留 `offsets.retention.minutes`�
 | 命令 | 做什么 |
 | --- | --- |
 | `queue topic list` | 列出声明的 topic：配置的分区数、保留时间，后端里的实际值，状态 `ok`、`missing`、`partitions_mismatch`、`retention_mismatch`。只有 `missing` 时非零退出 |
-| `queue topic create` | 建出还不存在的 topic，已有的不动 |
+| `queue topic create` | 建出还不存在的 topic，已有的不动；没声明的按 `--partitions`、`--retention` 建，`--save-config` 再加进配置文件 |
 | `queue consumer list` | 列出消费组、订阅的 topic、`on_exhausted`、死信 topic、死信消费组。和 `topic list` 一起是运维要建的全部东西 |
 | `queue consumer create` | 给消费组和死信消费组定下起始位置，已有的不动 |
 | `queue consumer lag` | 各分区已提交的位置和积压 |
@@ -270,7 +270,7 @@ Kafka 只把没有成员的消费组的位置保留 `offsets.retention.minutes`�
 
 - 会改动东西或运行消费者的命令（`topic create`、`consumer create`、`consumer run`）必须给名字或 `--all`；只读的命令不给名字时列出全部。
 - 名字在几个连接上都有时用 `--connection` 指明。
-- `topic create`、`consumer create` 加 `--print-sql` 时只打印数据库连接上要执行的 SQL，交给 DBA 执行；Kafka 连接跳过。
+- `topic create`、`consumer create` 加 `--dry-run` 时什么都不改，只打印数据库连接上要执行的 SQL，交给 DBA 执行；Kafka 连接跳过。
 - 表格的表头和内容、`dead-letter show` 的各项不翻译，空格子写 `-`，脚本可以按空白分列。
 
 ## 租户和日志
@@ -302,7 +302,7 @@ mqueue 记的日志文字固定，可以用来配告警（`app` 里写进 `queue
 | 消费组 | Kafka 的消费组 | 成员记在表里，规则同 Kafka：粘性分配，成员变化最多一秒后重新分配，交出分区超时后放掉 |
 | 读到新消息 | 立即 | 本进程发的立即，别的进程发的最多晚 `poll_interval` |
 | 保留时间 | Kafka 按 `retention.ms` 删 | 运行着的消费者每分钟按配置删一次，没有消费者运行时不删 |
-| `--print-sql` | 跳过 | 打印建 topic、定起始位置的 SQL |
+| `--dry-run` | 跳过 | 打印建 topic、定起始位置的 SQL |
 | 建表 | 不需要 | 迁移，见 [database](database/doc.go) |
 
 ## 不做的事
@@ -335,7 +335,8 @@ mqueue 记的日志文字固定，可以用来配告警（`app` 里写进 `queue
 | `Manager.Close` | 关闭所有连接 |
 | `Connection.Producer`、`MustProducer` | 取生产者 |
 | `Connection.Consumer`、`MustConsumer` | 注册消费者 |
-| `Connection.Topics`、`CreateTopic`、`CreateTopicSQL` | 查看、建 topic |
+| `Connection.Topics`、`CreateTopic`、`CreateTopicSQL` | 查看、建声明的 topic |
+| `Connection.CheckTopicSpec`、`CreateTopicSpec`、`CreateTopicSpecSQL` | 校验、建还没有声明的 topic |
 | `Connection.Groups`、`CreateGroup`、`CreateGroupSQL`、`Lag` | 查看消费组、定起始位置、查看积压 |
 | `Connection.DeadLetterPending`、`DeadLetters`、`DeadLetter`、`ReplayDeadLetters`、`SkipDeadLetters` | 死信 |
 | `Producer.Send(ctx, topic, msgs...)` | 同步发送 |

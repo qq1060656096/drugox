@@ -93,37 +93,64 @@ func topicListCommand(lctx context.Context, opts *Options) *cobra.Command {
 }
 
 // topicCreateCommand 返回 queue topic create。建 topic 会改后端，要建哪些必须写明：给 topic 名，或者 --all。
+// 配置里没有声明的 topic 照 --partitions、--retention 建，--save-config 再把它加进配置文件。
 func topicCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
-	var all, printSQL bool
+	var all, save, dryRun bool
 	var conn string
+	var nt newTopic
 	cmd := &cobra.Command{
 		Use:   "create (--all | topic...)",
-		Short: mlang.T(lctx, "Create the declared topics that do not exist in the backend"),
+		Short: mlang.T(lctx, "Create topics that do not exist in the backend"),
 		Long: mlang.T(lctx, "Create the named topics, or with --all every topic declared in the queue section, with the\n"+
-			"partitions and retention in the config; one of the two is required. Existing topics are left\n"+
-			"as they are, even with other partitions or retention, so it can run on every deployment.\n"+
-			"Every topic is tried; the command fails if the backend refused one, such as an account that\n"+
-			"may not create topics. Database connections need their tables: run migrate up first.\n"+
-			"With --print-sql nothing is created: the SQL for database connections is printed for a DBA\n"+
-			"to run, other connections are skipped.\n"+
+			"partitions and retention in the config; one of the two is required. A name that is not declared\n"+
+			"is created with --partitions and --retention on the connection given by --connection, which\n"+
+			"may be left out when there is only one; --save-config also adds it to the topics of that\n"+
+			"connection in the config file and leaves the rest of the file as it is.\n"+
+			"Existing topics are left as they are, even with other partitions or retention, so it can run\n"+
+			"on every deployment. Every topic is tried; the command fails if the backend refused one, such\n"+
+			"as an account that may not create topics. Database connections need their tables: run\n"+
+			"migrate up first.\n"+
+			"With --dry-run nothing is changed: the SQL for database connections is printed for a DBA to\n"+
+			"run, other connections are skipped, and what --save-config would add goes to stderr.\n"+
 			"The application is created but not booted."),
 		Example: "  queue topic create --all\n" +
 			"  queue topic create order.created order.inventory.dlq\n" +
-			"  queue topic create --all --connection main --print-sql",
+			"  queue topic create order.refunded --connection main --partitions 6 --retention 168h --save-config\n" +
+			"  queue topic create --all --connection main --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			nt.partitionsSet = cmd.Flags().Changed("partitions")
+			nt.retentionSet = cmd.Flags().Changed("retention")
 			switch {
 			case all && len(args) > 0:
 				return errors.New(mlang.T(lctx, "app: --all and topic names cannot be used together"))
 			case !all && len(args) == 0:
 				return errors.New(mlang.T(lctx, "app: say which topics to create with their names or --all"))
+			case all && (nt.partitionsSet || nt.retentionSet || save):
+				return errors.New(mlang.T(lctx, "app: --partitions, --retention and --save-config are for topics given by name, not --all"))
 			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				return createTopics(lctx, cmd, m, args, conn, printSQL)
+				targets, err := topicsToCreate(lctx, m, args, conn, nt)
+				if err != nil {
+					return err
+				}
+				if len(targets) == 0 {
+					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no topics declared"))
+					return nil
+				}
+				var file string
+				if save {
+					file = cmp.Or(opts.ConfigFile, defaultConfigFile)
+				}
+				return createTopics(lctx, cmd, targets, file, dryRun)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "create all declared topics that do not exist"))
-	cmd.Flags().BoolVar(&printSQL, "print-sql", false, mlang.T(lctx, "print the SQL for database connections instead of running it"))
+	cmd.Flags().IntVar(&nt.partitions, "partitions", 0, mlang.T(lctx, "partitions of a topic that is not declared"))
+	cmd.Flags().DurationVar(&nt.retention, "retention", 0, mlang.T(lctx, "retention of a topic that is not declared, 0 for forever"))
+	cmd.Flags().BoolVar(&save, "save-config", false, mlang.T(lctx, "add the topics that are not declared to the config file"))
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
+		mlang.T(lctx, "change nothing: print the SQL for database connections and what --save-config would add"))
 	connectionFlag(lctx, cmd, &conn)
 	return cmd
 }
@@ -160,7 +187,7 @@ func consumerListCommand(lctx context.Context, opts *Options) *cobra.Command {
 
 // consumerCreateCommand 返回 queue consumer create。它会改后端，要建哪些必须写明：给 group_id，或者 --all。
 func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
-	var all, printSQL bool
+	var all, dryRun bool
 	var conn string
 	cmd := &cobra.Command{
 		Use:   "create (--all | group_id...)",
@@ -172,12 +199,12 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 			"have an offset, and Kafka groups that are running, are left as they are, so it can run on\n"+
 			"every deployment. Every group is tried; the command fails if the backend refused one or a\n"+
 			"topic is missing.\n"+
-			"With --print-sql nothing is changed: the SQL for database connections is printed for a DBA\n"+
+			"With --dry-run nothing is changed: the SQL for database connections is printed for a DBA\n"+
 			"to run, the offsets are worked out when it runs; other connections are skipped.\n"+
 			"The application is created but not booted."),
 		Example: "  queue consumer create --all\n" +
 			"  queue consumer create order.inventory\n" +
-			"  queue consumer create --all --print-sql",
+			"  queue consumer create --all --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			switch {
 			case all && len(args) > 0:
@@ -186,12 +213,12 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				return errors.New(mlang.T(lctx, "app: say which consumer groups to create with their group ids or --all"))
 			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				return createGroups(lctx, cmd, m, args, conn, printSQL)
+				return createGroups(lctx, cmd, m, args, conn, dryRun)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "create all consumer groups"))
-	cmd.Flags().BoolVar(&printSQL, "print-sql", false, mlang.T(lctx, "print the SQL for database connections instead of running it"))
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, mlang.T(lctx, "change nothing: print the SQL for database connections"))
 	connectionFlag(lctx, cmd, &conn)
 	return cmd
 }
@@ -499,25 +526,134 @@ func listTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, nam
 	return errors.Join(errs...)
 }
 
-// createTopics 实现 queue topic create：逐个建出选中的 topic 里还不存在的，每个打印一行结果；全部试完后返回失败的那些的错误。
-// printSQL 为 true 时不建，只打印数据库连接上要执行的 SQL。
-func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string, printSQL bool) error {
-	targets, err := pickTopics(lctx, m, names, connName)
-	if err != nil {
-		return err
+// newTopic 是 queue topic create 的 --partitions、--retention：没有声明的 topic 照它建，声明了的要和配置一样。
+type newTopic struct {
+	partitions    int
+	retention     time.Duration
+	partitionsSet bool // 命令行里给了 --partitions
+	retentionSet  bool // 命令行里给了 --retention
+}
+
+// topicTarget 是 queue topic create 要建的一个 topic；declared 为 false 表示配置里没有声明，照 --partitions、--retention 建。
+type topicTarget struct {
+	queueTarget[mqueue.TopicSpec]
+	declared bool
+}
+
+// topicsToCreate 找出 queue topic create 要建的 topic。names 为空（--all）时是声明的全部，connName 不为空时只有那个连接上的。
+// 否则每个名字按 pick 的规则找声明；没有声明时，给了 --partitions 和 --retention 就照它们在 connName 上建，
+// 只有一个连接时可以不给 connName。声明了的 topic 给了 --partitions、--retention 时要和配置一样。所有错误一次返回。
+func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, nt newTopic) ([]topicTarget, error) {
+	if len(names) == 0 {
+		picked, err := pickTopics(lctx, m, nil, connName)
+		targets := make([]topicTarget, len(picked))
+		for i, t := range picked {
+			targets[i] = topicTarget{t, true}
+		}
+		return targets, err
 	}
-	if len(targets) == 0 {
-		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no topics declared"))
-		return nil
+	conns := m.Connections()
+	var on *mqueue.Connection // --connection 指明的连接
+	if connName != "" {
+		c, err := m.Connection(connName)
+		if err != nil {
+			return nil, clilang.WrapError(noConnectionText(lctx)(connName), err)
+		}
+		on = c
 	}
-	if printSQL {
-		return writeSQL(lctx, cmd, targets, func(t queueTarget[mqueue.TopicSpec]) ([]string, error) {
-			return t.conn.CreateTopicSQL(t.item.Name)
+	var targets []topicTarget
+	var errs []error
+	for _, name := range unique(names) {
+		var found []topicTarget
+		for _, c := range conns {
+			if on != nil && c != on {
+				continue
+			}
+			for _, spec := range c.TopicSpecs() {
+				if spec.Name == name {
+					found = append(found, topicTarget{queueTarget[mqueue.TopicSpec]{c, spec}, true})
+				}
+			}
+		}
+		switch {
+		case len(found) > 1:
+			on := make([]string, len(found))
+			for i, t := range found {
+				on[i] = t.conn.Name()
+			}
+			errs = append(errs, errors.New(mlang.T(lctx,
+				`app: topic "{{.Name}}" is declared on several connections ({{.Connections}}), say which one with --connection`,
+				map[string]any{"Name": name, "Connections": strings.Join(on, ", ")})))
+		case len(found) == 1:
+			t := found[0]
+			if nt.partitionsSet && nt.partitions != t.item.Partitions || nt.retentionSet && nt.retention != t.item.Retention {
+				errs = append(errs, errors.New(mlang.T(lctx,
+					`app: topic "{{.Name}}" is declared on connection {{.Connection}} with {{.Partitions}} partitions and retention {{.Retention}}, leave out --partitions and --retention or give the same`,
+					map[string]any{"Name": name, "Connection": t.conn.Name(), "Partitions": t.item.Partitions, "Retention": retention(t.item.Retention)})))
+				continue
+			}
+			targets = append(targets, t)
+		case !nt.partitionsSet || !nt.retentionSet:
+			if on != nil {
+				errs = append(errs, errors.New(mlang.T(lctx,
+					`app: topic "{{.Name}}" is not declared on connection {{.Connection}}, give --partitions and --retention to create it`,
+					map[string]any{"Name": name, "Connection": on.Name()})))
+			} else {
+				errs = append(errs, errors.New(mlang.T(lctx,
+					`app: topic "{{.Name}}" is not declared in the queue section, give --partitions and --retention to create it`,
+					map[string]any{"Name": name})))
+			}
+		default:
+			c := on
+			if c == nil {
+				if len(conns) != 1 {
+					errs = append(errs, errors.New(mlang.T(lctx,
+						`app: topic "{{.Name}}" is not declared, say which connection to create it on with --connection`,
+						map[string]any{"Name": name})))
+					continue
+				}
+				c = conns[0]
+			}
+			spec := mqueue.TopicSpec{Name: name, Partitions: nt.partitions, Retention: nt.retention}
+			if err := c.CheckTopicSpec(spec); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			targets = append(targets, topicTarget{queueTarget[mqueue.TopicSpec]{c, spec}, false})
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return targets, nil
+}
+
+// createTopics 实现 queue topic create：逐个建出 targets 里还不存在的，每个打印一行结果；全部试完后返回失败的那些的错误。
+// file 不为空（--save-config）时再把建好或已经存在的、没有声明的 topic 加进配置文件 file。
+// dryRun 为 true 时什么都不改，只打印数据库连接上要执行的 SQL，要加进配置文件的内容打到 stderr。
+func createTopics(lctx context.Context, cmd *cobra.Command, targets []topicTarget, file string, dryRun bool) error {
+	var save []topicTarget
+	if file != "" {
+		for _, t := range targets {
+			if !t.declared {
+				save = append(save, t)
+			}
+		}
+	}
+	if dryRun {
+		plain := make([]queueTarget[mqueue.TopicSpec], len(targets))
+		for i, t := range targets {
+			plain[i] = t.queueTarget
+		}
+		err := writeSQL(lctx, cmd, plain, func(t queueTarget[mqueue.TopicSpec]) ([]string, error) {
+			return t.conn.CreateTopicSpecSQL(t.item)
 		})
+		return errors.Join(err, saveTopics(lctx, cmd, file, save, true))
 	}
 	var errs []error
+	var ok []topicTarget // 要加进配置文件、后端里也已经有了的
 	for _, t := range targets {
-		created, err := t.conn.CreateTopic(cmd.Context(), t.item.Name)
+		created, err := t.conn.CreateTopicSpec(cmd.Context(), t.item)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -528,13 +664,16 @@ func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, n
 		} else {
 			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}", data))
 		}
+		if file != "" && !t.declared {
+			ok = append(ok, t)
+		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, saveTopics(lctx, cmd, file, ok, false))...)
 }
 
 // createGroups 实现 queue consumer create：逐个给选中的消费组（和它们的死信消费组）定下起始位置，每个打印一行结果；
-// 全部试完后返回失败的那些的错误。printSQL 为 true 时不改后端，只打印数据库连接上要执行的 SQL。
-func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string, printSQL bool) error {
+// 全部试完后返回失败的那些的错误。dryRun 为 true 时不改后端，只打印数据库连接上要执行的 SQL。
+func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string, dryRun bool) error {
 	targets, err := pickGroups(lctx, m, names, connName)
 	if err != nil {
 		return err
@@ -543,7 +682,7 @@ func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, n
 		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
 		return nil
 	}
-	if printSQL {
+	if dryRun {
 		return writeSQL(lctx, cmd, targets, func(t queueTarget[mqueue.GroupInfo]) ([]string, error) {
 			return t.conn.CreateGroupSQL(t.item.GroupID)
 		})
@@ -568,7 +707,7 @@ func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, n
 	return errors.Join(errs...)
 }
 
-// writeSQL 实现 --print-sql：把 sql 给每个 target 返回的语句一行一条打印出来，以分号结尾，不执行。
+// writeSQL 实现 --dry-run：把 sql 给每个 target 返回的语句一行一条打印出来，以分号结尾，不执行。
 // 没有 SQL 可以打印的连接（如 Kafka）在 stderr 提示一次后跳过。
 func writeSQL[T any](lctx context.Context, cmd *cobra.Command, targets []queueTarget[T], sql func(queueTarget[T]) ([]string, error)) error {
 	var errs []error
