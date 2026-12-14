@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/qq1060656096/drugox/mqueue"
 )
 
 // dialect 是数据库的类型，即 gorm 的 Dialector.Name()，和 mdb 配置里的 driver 相同，决定各数据库上写法不同的 SQL。
@@ -214,26 +217,68 @@ func (d dialect) hasTable(db *gorm.DB, table string) (bool, error) {
 	return db.Migrator().HasTable(table), nil
 }
 
-// checkDialect 检查数据库是支持的类型、设置满足队列的要求，返回数据库的类型。
-func checkDialect(db *gorm.DB) (dialect, error) {
-	switch d := dialect(db.Dialector.Name()); d {
-	case sqlite:
-		return d, checkSQLite(db)
-	case mysql:
-		return d, checkMySQL(db)
-	case postgres:
-		return d, checkPostgres(db)
-	case sqlserver:
-		return d, checkSQLServer(db)
-	case oracle:
-		return d, checkOracle(db)
-	default:
-		return "", fmt.Errorf("%s is not supported yet, only %s", d, supported)
+// literal 把名字（topic 名、消费组 ID）写成 SQL 里的字符串常量。名字已经通过 validateName，只有字母、数字、
+// '.'、'_'、'-'，不需要转义；这里仍然把单引号写两遍，防止没校验过的名字拼进 SQL。SQL Server 的名字列是 NVARCHAR，
+// 常量前面加 N，和列的类型一样才能直接走索引。
+func (d dialect) literal(name string) string {
+	s := "'" + strings.ReplaceAll(name, "'", "''") + "'"
+	if d == sqlserver {
+		return "N" + s
 	}
+	return s
 }
 
-// checkSQLite 检查 SQLite 的设置：WAL 让读不挡写；busy_timeout 让多个进程写同一个文件时排队等待而不是立即报错；
-// synchronous=FULL 保证提交的事务在断电后也不丢，Publish 返回 nil 时消息已经持久化。
+// createTopicSQL 返回建 spec 这个 topic 的 SQL：给每个分区插入一行。topic 已经有分区行时什么都不插入，
+// 哪怕分区数不一样。Oracle 的 SELECT 必须有 FROM。
+func (d dialect) createTopicSQL(spec mqueue.TopicSpec) string {
+	from := ""
+	if d == oracle {
+		from = " FROM DUAL"
+	}
+	name := d.literal(spec.Name)
+	rows := make([]string, spec.Partitions)
+	for p := range rows {
+		rows[p] = "SELECT " + strconv.Itoa(p) + " AS part" + from
+	}
+	return "INSERT INTO mqueue_partitions (topic, part, next_offset) SELECT " + name + ", n.part, 0 FROM (" +
+		strings.Join(rows, " UNION ALL ") + ") n WHERE NOT EXISTS (SELECT 1 FROM mqueue_partitions p WHERE p.topic = " + name + ")"
+}
+
+// initOffsetsSQL 返回给消费组 group 在 topics 的每个分区上定下起始位置的 SQL：earliest 是分区里还保留着的最早一条
+// （分区是空的时是末尾），latest 是末尾，都在执行的那一刻算。已经有位置的分区不插入。
+func (d dialect) initOffsetsSQL(group string, topics []string, reset mqueue.OffsetReset) string {
+	pos := "p.next_offset"
+	if reset != mqueue.OffsetLatest {
+		pos = "COALESCE((SELECT MIN(r.msg_offset) FROM mqueue_records r WHERE r.topic = p.topic AND r.part = p.part), p.next_offset)"
+	}
+	names := make([]string, len(topics))
+	for i, t := range topics {
+		names[i] = d.literal(t)
+	}
+	g := d.literal(group)
+	return "INSERT INTO mqueue_offsets (group_id, topic, part, next_offset) SELECT " + g + ", p.topic, p.part, " + pos +
+		" FROM mqueue_partitions p WHERE p.topic IN (" + strings.Join(names, ", ") + ") AND NOT EXISTS (" +
+		"SELECT 1 FROM mqueue_offsets o WHERE o.group_id = " + g + " AND o.topic = p.topic AND o.part = p.part)"
+}
+
+// checkSettings 检查要连上数据库才知道的设置，第一次用到这个库时执行。SQLite 的在打开连接时就查了，见 checkSQLite。
+func (d dialect) checkSettings(db *gorm.DB) error {
+	switch d {
+	case mysql:
+		return checkMySQL(db)
+	case postgres:
+		return checkPostgres(db)
+	case sqlserver:
+		return checkSQLServer(db)
+	case oracle:
+		return checkOracle(db)
+	}
+	return nil
+}
+
+// checkSQLite 检查 SQLite 的设置，它们都由 DSN 决定：WAL 让读不挡写；busy_timeout 让多个连接、多个进程写同一个文件时
+// 排队等待而不是立即报错；synchronous=FULL 保证提交的事务在断电后也不丢，Send 返回 nil 时消息已经持久化。
+// 读的是连接上实际生效的值，只读本地文件，不算连后端。
 func checkSQLite(db *gorm.DB) error {
 	var mode string
 	if err := db.Raw("PRAGMA journal_mode").Scan(&mode).Error; err != nil {
@@ -276,14 +321,14 @@ func checkMySQL(db *gorm.DB) error {
 }
 
 // checkPostgres 检查 PostgreSQL 的 synchronous_commit 不是 off：off 时提交不等 WAL 落盘就返回，
-// 数据库崩溃后最近提交的事务可能丢失，Publish 返回 nil 时消息不一定已经持久化。事务隔离级别不用检查，见 txOptions。
+// 数据库崩溃后最近提交的事务可能丢失，Send 返回 nil 时消息不一定已经持久化。事务隔离级别不用检查，见 txOptions。
 func checkPostgres(db *gorm.DB) error {
 	var commit string
 	if err := db.Raw("SELECT current_setting('synchronous_commit')").Scan(&commit).Error; err != nil {
 		return err
 	}
 	if strings.EqualFold(commit, "off") {
-		return errors.New("postgres synchronous_commit is off, the queue needs it on so that a published message survives a crash: " +
+		return errors.New("postgres synchronous_commit is off, the queue needs it on so that a sent message survives a crash: " +
 			"set it on the server or add synchronous_commit=on to the dsn")
 	}
 	return nil
@@ -291,7 +336,7 @@ func checkPostgres(db *gorm.DB) error {
 
 // checkSQLServer 检查 SQL Server 的设置：
 //   - 库的 DELAYED_DURABILITY 不是 FORCED：FORCED 时提交不等日志落盘就返回，数据库崩溃后最近提交的事务可能丢失，
-//     Publish 返回 nil 时消息不一定已经持久化。ALLOWED 只对自己要求延迟的事务生效，队列不要求。
+//     Send 返回 nil 时消息不一定已经持久化。ALLOWED 只对自己要求延迟的事务生效，队列不要求。
 //   - 连接的 NOCOUNT 是关的：打开时语句不返回影响的行数，发送靠它判断分区在不在，删除旧消息靠它判断删完没有。
 //     默认是关的，服务器的 user options 设了 512 时新连接默认打开。
 func checkSQLServer(db *gorm.DB) error {
@@ -300,7 +345,7 @@ func checkSQLServer(db *gorm.DB) error {
 		return err
 	}
 	if strings.EqualFold(durability, "FORCED") {
-		return errors.New("sqlserver delayed durability is forced, the queue needs it disabled so that a published message survives a crash: " +
+		return errors.New("sqlserver delayed durability is forced, the queue needs it disabled so that a sent message survives a crash: " +
 			"run ALTER DATABASE ... SET DELAYED_DURABILITY = DISABLED")
 	}
 	var nocount int
@@ -318,9 +363,9 @@ func checkSQLServer(db *gorm.DB) error {
 const oraTableNotFound = 942
 
 // checkOracle 检查 Oracle 会话的 COMMIT_WAIT 不是 NOWAIT：NOWAIT 时提交不等重做日志落盘就返回，数据库崩溃后
-// 最近提交的事务可能丢失，Publish 返回 nil 时消息不一定已经持久化。COMMIT_WAIT 从 V$PARAMETER 读，
+// 最近提交的事务可能丢失，Send 返回 nil 时消息不一定已经持久化。COMMIT_WAIT 从 V$PARAMETER 读，
 // 它要 SELECT_CATALOG_ROLE 之类的权限，一般的应用账号没有，查不了时不检查；没有设置时是 WAIT。
-// 查不了是常见情况，这条 SQL 不记日志，免得 mdb 的 SQL 日志每次打开连接都记一条 error。
+// 查不了是常见情况，这条 SQL 不记日志，免得 mdb 的 SQL 日志记一条 error。
 func checkOracle(db *gorm.DB) error {
 	var wait string
 	err := db.Session(&gorm.Session{Logger: logger.Discard}).
@@ -333,7 +378,7 @@ func checkOracle(db *gorm.DB) error {
 		return err
 	}
 	if strings.EqualFold(wait, "NOWAIT") {
-		return errors.New("oracle commit_wait is nowait, the queue needs commits to wait for the redo log so that a published message survives a crash: " +
+		return errors.New("oracle commit_wait is nowait, the queue needs commits to wait for the redo log so that a sent message survives a crash: " +
 			"set COMMIT_WAIT to WAIT on the server and in the session")
 	}
 	return nil
@@ -342,9 +387,10 @@ func checkOracle(db *gorm.DB) error {
 // clockSyncInterval 是多久重新测量一次数据库时钟和本机时钟的差。
 const clockSyncInterval = 30 * time.Second
 
-// clock 是成员、分区锁的过期时间用的时钟。各进程靠过期时间判断别的成员是不是挂了、锁能不能抢，所以要用同一个时钟：
-// SQLite 只在一台机器上，直接用本机时钟；其他数据库上可能有多台机器的进程连同一个库，各机器的时钟有偏差，
-// 统一用数据库的时钟：每隔 clockSyncInterval 查一次数据库的时间，记下它和本机时钟的差，平时用本机时钟加上这个差。
+// clock 是消息的写入时间、成员和分区锁的过期时间用的时钟。各进程靠过期时间判断别的成员是不是挂了、锁能不能抢，
+// 所以要用同一个时钟：SQLite 只在一台机器上，直接用本机时钟；其他数据库上可能有多台机器的进程连同一个库，
+// 各机器的时钟有偏差，统一用数据库的时钟：每隔 clockSyncInterval 查一次数据库的时间，记下它和本机时钟的差，
+// 平时用本机时钟加上这个差。
 type clock struct {
 	query string // 查数据库当前 Unix 微秒的 SQL，空表示用本机时钟
 

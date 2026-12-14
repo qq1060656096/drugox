@@ -73,7 +73,7 @@ func TestHTTPSend(t *testing.T) {
 				assert.Empty(t, q.Mails(), "nothing is queued")
 				return
 			}
-			assert.JSONEq(t, `{"partition":0,"position":"0"}`, rec.Body.String())
+			assert.JSONEq(t, `{"partition":0,"offset":0}`, rec.Body.String())
 			assert.Equal(t, []biz.Mail{{To: "gopher@example.com", Subject: "Hello", Body: "Hi"}}, q.Mails())
 		})
 	}

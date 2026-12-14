@@ -9,19 +9,19 @@ import (
 	"github.com/qq1060656096/drugox/mlog"
 )
 
-// cleanupBatch 是删除过期消息时一条 DELETE 最多覆盖的序号范围，避免一次删太多长时间占着写锁。
+// cleanupBatch 是删除过期消息时一条 DELETE 最多覆盖的 offset 范围，避免一次删太多长时间占着写锁。
 const cleanupBatch = 1000
 
 // watcher 发现分区有新写入时唤醒等待的 Claim.Next。本连接发送的消息写入后立即唤醒；别的进程、别的连接
-// 发送的消息靠每 poll_interval 读一次 mqueue_partitions 的 next_seq 发现。有消费者在运行时才轮询，
-// 轮询时顺便按 cleanup_interval 删除过期的消息。
+// 发送的消息靠每 poll_interval 读一次 mqueue_partitions 的 next_offset 发现。有消费者在运行时才轮询，
+// 轮询时顺便每分钟删除一次过期的消息。
 type watcher struct {
 	c *conn
 
 	mu      sync.Mutex
 	changed chan struct{}      // 有新写入时关闭，再换一个新的
 	users   int                // 正在运行的 Consume 个数
-	cancel  context.CancelFunc // 停止轮询
+	cancel  context.CancelFunc // 停止轮询，没有在轮询时为 nil
 	done    chan struct{}      // 轮询结束时关闭
 }
 
@@ -66,17 +66,32 @@ func (w *watcher) stop() {
 		return
 	}
 	cancel, done := w.cancel, w.done
+	w.cancel = nil
 	w.mu.Unlock()
-	cancel()
-	<-done
+	if cancel != nil {
+		cancel()
+		<-done
+	}
 }
 
-// loop 每 poll_interval 检查一次各分区的 next_seq，有变化就唤醒；每 cleanup_interval 删除一次过期的消息，开始时先删一次。
+// close 在关闭连接时调用：还在轮询的话停掉并等它结束。正常情况下消费者都已经停了，这里什么都不用做。
+func (w *watcher) close() {
+	w.mu.Lock()
+	cancel, done := w.cancel, w.done
+	w.cancel = nil
+	w.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
+}
+
+// loop 每 poll_interval 检查一次各分区的 next_offset，有变化就唤醒；每分钟删除一次过期的消息，开始时先删一次。
 func (w *watcher) loop(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	poll := time.NewTicker(w.c.opts.PollInterval)
+	poll := time.NewTicker(w.c.pollInterval)
 	defer poll.Stop()
-	cleanup := time.NewTicker(w.c.opts.CleanupInterval)
+	cleanup := time.NewTicker(w.c.cleanupInterval)
 	defer cleanup.Stop()
 
 	names := make([]string, len(w.c.topics))
@@ -109,40 +124,53 @@ func (w *watcher) loop(ctx context.Context, done chan struct{}) {
 	}
 }
 
-// poll 读取 names 各分区的 next_seq，和上一次的 marks 比较，有变化时返回 true 并更新 marks。
+// poll 读取 names 各分区的 next_offset，和上一次的 marks 比较，有变化时返回 true 并更新 marks。
 func (w *watcher) poll(ctx context.Context, names []string, marks map[topicPartition]int64) (bool, error) {
 	if len(names) == 0 {
 		return false, nil
 	}
-	var rows []struct {
-		Topic   string
-		Part    int
-		NextSeq int64
-	}
-	err := w.c.db.WithContext(ctx).Raw("SELECT topic, part, next_seq FROM mqueue_partitions WHERE topic IN ?", names).Scan(&rows).Error
+	var rows []partitionRow
+	err := w.c.db.WithContext(ctx).Raw("SELECT topic, part, next_offset FROM mqueue_partitions WHERE topic IN ?", names).Scan(&rows).Error
 	if err != nil {
 		return false, err
 	}
 	changed := false
 	for _, r := range rows {
 		tp := topicPartition{Topic: r.Topic, Part: r.Part}
-		if old, ok := marks[tp]; !ok || old != r.NextSeq {
-			marks[tp] = r.NextSeq
+		if old, ok := marks[tp]; !ok || old != r.NextOffset {
+			marks[tp] = r.NextOffset
 			changed = true
 		}
 	}
 	return changed, nil
 }
 
-// cleanup 删除各 topic 里超过保留时间的消息，retention 为 0 的 topic 不删。多个进程同时删也没关系。
+// cleanup 删除这个连接上声明的各 topic 里超过保留时间的消息，包括死信 topic 和没有人订阅的；retention 为 0 的不删。
+// 分区数按库里实际的。多个进程同时删也没关系。
 func (c *conn) cleanup(ctx context.Context) {
+	var names []string
+	for _, t := range c.topics {
+		if t.Retention > 0 {
+			names = append(names, t.Name)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	counts, err := c.partitionCounts(ctx, names)
+	if err != nil {
+		if ctx.Err() == nil {
+			c.logger.LogAttrs(ctx, slog.LevelWarn, "delete expired messages failed", mlog.Err(err))
+		}
+		return
+	}
 	now := c.clock.now()
 	for _, t := range c.topics {
 		if t.Retention <= 0 {
 			continue
 		}
 		cutoff := now.Add(-t.Retention).UnixNano()
-		for p := range t.Partitions {
+		for p := range counts[t.Name] {
 			tp := topicPartition{Topic: t.Name, Part: p}
 			n, err := c.deleteExpired(ctx, tp, cutoff)
 			if ctx.Err() != nil {
@@ -161,18 +189,18 @@ func (c *conn) cleanup(ctx context.Context) {
 	}
 }
 
-// deleteExpired 删除分区里时间早于 cutoff（Unix 纳秒）的消息：从还保留着的最早一条开始，按序号每 cleanupBatch 条一段，
-// 删除段里过期的消息，碰到一段里一条都没过期时停止。消息基本按时间写入，过期的都在前面；和 Kafka 按段删除一样，
-// 排在没过期的消息后面很远的旧消息要等前面的过期后才删。返回删除的条数。
+// deleteExpired 删除分区里时间早于 cutoff（Unix 纳秒）的消息：从还保留着的最早一条开始，按 offset 每 cleanupBatch 条一段，
+// 删除段里过期的消息，碰到一段里一条都没过期时停止。消息按时间写入，过期的都在前面；和 Kafka 按段删除一样，
+// 只从分区前面删。返回删除的条数。
 func (c *conn) deleteExpired(ctx context.Context, tp topicPartition, cutoff int64) (int64, error) {
 	db := c.db.WithContext(ctx)
 	var total int64
 	for {
-		low, err := c.lowSeq(ctx, tp, -1)
+		low, err := c.lowOffset(ctx, tp, -1)
 		if err != nil || low < 0 {
 			return total, err
 		}
-		res := db.Exec("DELETE FROM mqueue_records WHERE topic = ? AND part = ? AND seq >= ? AND seq < ? AND ts < ?",
+		res := db.Exec("DELETE FROM mqueue_records WHERE topic = ? AND part = ? AND msg_offset >= ? AND msg_offset < ? AND ts < ?",
 			tp.Topic, tp.Part, low, low+cleanupBatch, cutoff)
 		if res.Error != nil {
 			return total, res.Error

@@ -1,227 +1,341 @@
 package mqueue_test
 
 import (
-	"os"
-	"path/filepath"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/internal/mqueuetest"
-	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
-// configYAML 是一份完整的队列配置，和包文档里的示例一致。
-const configYAML = `
-queue:
-  connections:
-    default:
-      driver: memory
-      store: config_test
-  topics:
-    order_created:
-      connection: default
-      partitions: 12
-      retention: 168h
-    order_send_email_retry_10s:
-      connection: default
-      partitions: 3
-      retention: 24h
-    order_send_email_dlq:
-      connection: default
-      partitions: 3
-      retention: 0
-  consumers:
-    default:
-      start: earliest
-      session_timeout: 45s
-      handle_timeout: 30s
-      attempts: 3
-      backoff: 1s
-      commit_interval: 1s
-    order_send_email:
-      retry:
-        - {delay: 10s, topic: order_send_email_retry_10s}
-      dead_letter_topic: order_send_email_dlq
-      commit_interval: 0
-    order_stats:
-      dead_letter_topic: ""
-`
-
-// loadConfig 把 YAML 写进临时文件，用 mconfig 包加载后解码 queue 段，和 app 读取配置的方式一致。
-func loadConfig(t *testing.T, yaml string) mqueue.Config {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(yaml), 0o600))
-	src, err := mconfig.Load(path)
-	require.NoError(t, err)
-	var cfg mqueue.Config
-	require.NoError(t, src.Decode("queue", &cfg))
-	return cfg
-}
-
-func TestConfigDecode(t *testing.T) {
-	cfg := loadConfig(t, configYAML)
-	require.NoError(t, cfg.Validate())
-
-	assert.Equal(t, "memory", cfg.Connections["default"].Driver)
-	assert.Equal(t, map[string]any{"store": "config_test"}, cfg.Connections["default"].Options)
-	assert.Equal(t, mqueue.TopicConfig{Connection: "default", Partitions: 12, Retention: ptr(168 * time.Hour)}, cfg.Topics["order_created"])
-	assert.Equal(t, ptr(time.Duration(0)), cfg.Topics["order_send_email_dlq"].Retention, "retention 0 is set, not missing")
-
-	def := cfg.Consumers[mqueue.DefaultConsumer]
-	assert.Equal(t, ptr(mqueue.StartEarliest), def.Start)
-	assert.Equal(t, ptr(45*time.Second), def.SessionTimeout)
-	assert.Equal(t, ptr(3), def.Attempts)
-
-	send := cfg.Consumers["order_send_email"]
-	assert.Nil(t, send.Start, "not written means use default")
-	assert.Equal(t, ptr(time.Duration(0)), send.CommitInterval, "0 is set, not missing")
-	assert.Equal(t, []mqueue.RetryConfig{{Delay: 10 * time.Second, Topic: "order_send_email_retry_10s"}}, send.Retry)
-	assert.Equal(t, ptr("order_send_email_dlq"), send.DeadLetterTopic)
-	assert.Equal(t, ptr(""), cfg.Consumers["order_stats"].DeadLetterTopic, `"" is set, not missing`)
-}
-
-// validConfig 返回一份合法的配置，各用例在它的基础上修改。
-func validConfig() mqueue.Config {
-	return mqueue.Config{
-		Connections: map[string]mqueue.ConnectionConfig{"default": {Driver: mqueuetest.MemoryDriver}},
-		Topics: map[string]mqueue.TopicConfig{
-			"orders": {Connection: "default", Partitions: 2, Retention: ptr(time.Hour)},
-			"retry":  {Connection: "default", Partitions: 1, Retention: ptr(time.Hour)},
-			"dlq":    {Connection: "default", Partitions: 1, Retention: ptr(time.Duration(0))},
-		},
-		Consumers: map[string]mqueue.ConsumerConfig{
-			mqueue.DefaultConsumer: {
-				Start:          ptr(mqueue.StartEarliest),
-				SessionTimeout: ptr(10 * time.Second),
-				HandleTimeout:  ptr(5 * time.Second),
-				Attempts:       ptr(2),
-				Backoff:        ptr(time.Millisecond),
-				CommitInterval: ptr(time.Duration(0)),
-			},
-			"send_email": {
-				Retry:           []mqueue.RetryConfig{{Delay: time.Second, Topic: "retry"}},
-				DeadLetterTopic: ptr("dlq"),
-			},
-		},
+// validConnection 返回一个能通过校验的连接：topic order.created 和死信 topic，生产者 order，
+// 消费组 order.inventory（进死信）和 order.statistics（丢弃）。
+func validConnection(name string) mqueue.ConnectionConfig {
+	c := mqueuetest.MemoryConnection(name, "config-test")
+	c.Topics = []mqueue.TopicConfig{
+		mqueuetest.Topic("order.created", 6, 168*time.Hour),
+		mqueuetest.Topic("order.inventory.dlq", 3, 0),
 	}
+	c.Producers = []mqueue.ProducerConfig{mqueuetest.Producer("order", nil)}
+	c.Consumers = []mqueue.ConsumerConfig{
+		mqueuetest.DeadLetter(mqueuetest.Group("order.inventory", "order.created"), "order.inventory.dlq"),
+		mqueuetest.Group("order.statistics", "order.created"),
+	}
+	return c
+}
+
+// errorLines 把 errors.Join 合起来的错误拆成一行一条。
+func errorLines(err error) []string {
+	if err == nil {
+		return nil
+	}
+	return strings.Split(err.Error(), "\n")
 }
 
 func TestConfigValidate(t *testing.T) {
-	require.NoError(t, validConfig().Validate(), "valid config")
-	require.NoError(t, mqueue.Config{}.Validate(), "empty config")
+	t.Run("valid", func(t *testing.T) {
+		assert.NoError(t, mqueue.Config{validConnection("main"), validConnection("events")}.Validate())
+		assert.NoError(t, mqueue.Config{}.Validate(), "an empty queue section is valid")
+		assert.NoError(t, mqueue.Config{mqueuetest.MemoryConnection("main", "x")}.Validate(),
+			"topics, producers and consumers can be left out")
+	})
 
-	cases := []struct {
+	tests := []struct {
 		name   string
-		mutate func(c *mqueue.Config)
-		want   string
+		modify func(c *mqueue.ConnectionConfig)
+		want   []string
 	}{
-		{"missing driver", func(c *mqueue.Config) { c.Connections["default"] = mqueue.ConnectionConfig{} },
-			"queue.connections.default.driver: required"},
-		{"unknown driver", func(c *mqueue.Config) { c.Connections["default"] = mqueue.ConnectionConfig{Driver: "nope"} },
-			`queue.connections.default.driver: mqueue: unknown driver "nope"`},
-		{"invalid connection name", func(c *mqueue.Config) {
-			c.Connections["Other"] = mqueue.ConnectionConfig{Driver: mqueuetest.MemoryDriver}
-		},
-			"queue.connections.Other: invalid connection name"},
-		{"invalid topic name", func(c *mqueue.Config) { c.Topics["1orders"] = c.Topics["orders"] },
-			"queue.topics.1orders: invalid topic name"},
-		{"topic without connection", func(c *mqueue.Config) { setTopic(c, "orders", func(tc *mqueue.TopicConfig) { tc.Connection = "" }) },
-			"queue.topics.orders.connection: required"},
-		{"topic with unknown connection", func(c *mqueue.Config) {
-			setTopic(c, "orders", func(tc *mqueue.TopicConfig) { tc.Connection = "kafka" })
-		},
-			`queue.topics.orders.connection: unknown connection "kafka"`},
-		{"topic without partitions", func(c *mqueue.Config) { setTopic(c, "orders", func(tc *mqueue.TopicConfig) { tc.Partitions = 0 }) },
-			"queue.topics.orders.partitions: required"},
-		{"topic without retention", func(c *mqueue.Config) { setTopic(c, "orders", func(tc *mqueue.TopicConfig) { tc.Retention = nil }) },
-			"queue.topics.orders.retention: required"},
-		{"negative retention", func(c *mqueue.Config) {
-			setTopic(c, "orders", func(tc *mqueue.TopicConfig) { tc.Retention = ptr(-time.Second) })
-		},
-			"queue.topics.orders.retention: must not be negative"},
-		{"missing default", func(c *mqueue.Config) { delete(c.Consumers, mqueue.DefaultConsumer) },
-			"queue.consumers.default: required"},
-		{"default without attempts", func(c *mqueue.Config) { setDefault(c, func(cc *mqueue.ConsumerConfig) { cc.Attempts = nil }) },
-			"queue.consumers.default.attempts: required"},
-		{"default without commit interval", func(c *mqueue.Config) { setDefault(c, func(cc *mqueue.ConsumerConfig) { cc.CommitInterval = nil }) },
-			"queue.consumers.default.commit_interval: required"},
-		{"default with retry", func(c *mqueue.Config) {
-			setDefault(c, func(cc *mqueue.ConsumerConfig) { cc.Retry = []mqueue.RetryConfig{} })
-		}, "queue.consumers.default.retry: not allowed in default"},
-		{"default with dead letter topic", func(c *mqueue.Config) {
-			setDefault(c, func(cc *mqueue.ConsumerConfig) { cc.DeadLetterTopic = ptr("") })
-		},
-			"queue.consumers.default.dead_letter_topic: not allowed in default"},
-		{"invalid start", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.Start = ptr(mqueue.Start("now")) })
-		},
-			`queue.consumers.send_email.start: invalid start "now"`},
-		{"zero handle timeout", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.HandleTimeout = ptr(time.Duration(0)) })
-		},
-			"queue.consumers.send_email.handle_timeout: must be positive"},
-		{"zero attempts", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.Attempts = ptr(0) })
-		},
-			"queue.consumers.send_email.attempts: must be at least 1"},
-		{"negative backoff", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.Backoff = ptr(-time.Second) })
-		},
-			"queue.consumers.send_email.backoff: must not be negative"},
-		{"invalid consumer name", func(c *mqueue.Config) { c.Consumers["Send"] = mqueue.ConsumerConfig{DeadLetterTopic: ptr("")} },
-			"queue.consumers.Send: invalid consumer name"},
-		{"missing dead letter topic", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.DeadLetterTopic = nil })
-		},
-			"queue.consumers.send_email.dead_letter_topic: required"},
-		{"unknown dead letter topic", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.DeadLetterTopic = ptr("nope") })
-		},
-			`queue.consumers.send_email.dead_letter_topic: unknown topic "nope"`},
-		{"retry without delay", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.Retry = []mqueue.RetryConfig{{Topic: "retry"}} })
-		}, "queue.consumers.send_email.retry[0].delay: must be positive"},
-		{"retry without topic", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.Retry = []mqueue.RetryConfig{{Delay: time.Second}} })
-		}, "queue.consumers.send_email.retry[0].topic: required"},
-		{"retry topic used as dead letter topic", func(c *mqueue.Config) {
-			setConsumer(c, "send_email", func(cc *mqueue.ConsumerConfig) { cc.DeadLetterTopic = ptr("retry") })
-		}, `queue.consumers.send_email.dead_letter_topic: topic "retry" is already used by queue.consumers.send_email.retry[0].topic`},
-		{"dead letter topic shared by consumers", func(c *mqueue.Config) { c.Consumers["stats"] = mqueue.ConsumerConfig{DeadLetterTopic: ptr("dlq")} },
-			`queue.consumers.stats.dead_letter_topic: topic "dlq" is already used by queue.consumers.send_email.dead_letter_topic`},
+		{"connection name", func(c *mqueue.ConnectionConfig) { c.Name = "" },
+			[]string{"queue[0].name: required"}},
+		{"whitespace in a name", func(c *mqueue.ConnectionConfig) { c.Topics[0].Name = "order created"; c.Consumers = nil },
+			[]string{`queue[main].topics[order created].name: invalid name "order created", must not contain whitespace or control characters`}},
+		{"unknown keys", func(c *mqueue.ConnectionConfig) {
+			c.Unknown = map[string]any{"defaults": 1}
+			c.Topics[0].Unknown = map[string]any{"replicas": 3}
+			c.Consumers[0].Unknown = map[string]any{"retry": 1, "commit_interval": "1s"}
+		}, []string{
+			"queue[main].defaults: unknown key",
+			"queue[main].topics[order.created].replicas: unknown key",
+			"queue[main].consumers[order.inventory].commit_interval: unknown key",
+			"queue[main].consumers[order.inventory].retry: unknown key",
+		}},
+		{"driver required", func(c *mqueue.ConnectionConfig) { c.Connection = mqueue.BackendConfig{} },
+			[]string{"queue[main].connection.driver: required"}},
+		{"unknown driver", func(c *mqueue.ConnectionConfig) { c.Connection.Driver = "rabbitmq" },
+			[]string{`queue[main].connection.driver: mqueue: unknown driver "rabbitmq", registered drivers: `}},
+		{"driver options", func(c *mqueue.ConnectionConfig) {
+			c.Connection.Options = map[string]any{"dsn": "x"}
+			c.Producers[0].Options = map[string]any{"acks": "all"}
+		}, []string{
+			"queue[main].connection.store: required",
+			"queue[main].connection.dsn: not supported by driver memory",
+			"queue[main].producers[order].acks: not supported by driver memory",
+		}},
+		{"names checked by the driver", func(c *mqueue.ConnectionConfig) {
+			c.Topics = append(c.Topics, mqueuetest.Topic("a/b", 1, 0))
+			c.Consumers[1].GroupID = "x/y"
+		}, []string{
+			`queue[main].topics[a/b].name: invalid name "a/b", must not contain '/'`,
+			`queue[main].consumers[x/y].group_id: invalid name "x/y", must not contain '/'`,
+		}},
+		{"topic", func(c *mqueue.ConnectionConfig) {
+			c.Topics = append(c.Topics,
+				mqueue.TopicConfig{Name: "a"},
+				mqueuetest.Topic("b", 0, -time.Second),
+				mqueuetest.Topic("order.created", 1, 0),
+				mqueue.TopicConfig{Partitions: mqueuetest.Ptr(1), Retention: mqueuetest.Ptr(time.Duration(0))})
+		}, []string{
+			"queue[main].topics[a].partitions: required",
+			"queue[main].topics[a].retention: required, 0 means forever",
+			"queue[main].topics[b].partitions: must be at least 1",
+			"queue[main].topics[b].retention: must not be negative, 0 means forever",
+			`queue[main].topics[order.created].name: duplicate topic name "order.created"`,
+			"queue[main].topics[5].name: required",
+		}},
+		{"producer", func(c *mqueue.ConnectionConfig) {
+			c.Producers = append(c.Producers, mqueue.ProducerConfig{Name: "order"}, mqueue.ProducerConfig{Name: "log", DeliveryTimeout: mqueuetest.Ptr(time.Duration(0))})
+		}, []string{
+			`queue[main].producers[order].name: duplicate producer name "order"`,
+			"queue[main].producers[order].delivery_timeout: required",
+			"queue[main].producers[log].delivery_timeout: must be positive",
+		}},
+		{"every consumer key is required", func(c *mqueue.ConnectionConfig) {
+			c.Consumers = []mqueue.ConsumerConfig{{GroupID: "g"}}
+		}, []string{
+			"queue[main].consumers[g].topics: required, at least one topic",
+			"queue[main].consumers[g].auto_offset_reset: required, earliest or latest",
+			"queue[main].consumers[g].session_timeout: required",
+			"queue[main].consumers[g].auto_commit_interval: required",
+			"queue[main].consumers[g].handle_timeout: required",
+			"queue[main].consumers[g].backoff: required",
+			"queue[main].consumers[g].attempts: required",
+			"queue[main].consumers[g].on_exhausted: required, dead_letter or drop",
+		}},
+		{"consumer values", func(c *mqueue.ConnectionConfig) {
+			g := &c.Consumers[1]
+			g.Topics = []string{"order.created", "order.created", "order.paid", ""}
+			g.AutoOffsetReset = "newest"
+			g.SessionTimeout = mqueuetest.Ptr(time.Duration(0))
+			g.AutoCommitInterval = mqueuetest.Ptr(-time.Second)
+			g.HandleTimeout = mqueuetest.Ptr(-time.Second)
+			g.Backoff = mqueuetest.Ptr(2 * time.Hour)
+			g.Attempts = mqueuetest.Ptr(0)
+			g.OnExhausted = "retry"
+		}, []string{
+			`queue[main].consumers[order.statistics].topics[1]: duplicate topic "order.created"`,
+			`queue[main].consumers[order.statistics].topics[2]: topic "order.paid" is not declared in queue[main].topics`,
+			"queue[main].consumers[order.statistics].topics[3]: must not be empty",
+			`queue[main].consumers[order.statistics].auto_offset_reset: invalid value "newest", must be earliest or latest`,
+			"queue[main].consumers[order.statistics].session_timeout: must be positive",
+			"queue[main].consumers[order.statistics].auto_commit_interval: must not be negative",
+			"queue[main].consumers[order.statistics].handle_timeout: must be positive",
+			"queue[main].consumers[order.statistics].backoff: must not be more than 1h0m0s",
+			"queue[main].consumers[order.statistics].attempts: must be at least 1",
+			`queue[main].consumers[order.statistics].on_exhausted: invalid value "retry", must be dead_letter or drop`,
+		}},
+		{"duplicate group id", func(c *mqueue.ConnectionConfig) { c.Consumers[1].GroupID = "order.inventory" },
+			[]string{`queue[main].consumers[order.inventory].group_id: duplicate group_id "order.inventory"`}},
+		{"drop has no dead letter", func(c *mqueue.ConnectionConfig) {
+			c.Consumers[1].DeadLetterTopic = "order.inventory.dlq"
+			c.Consumers[1].DeadLetterGroupID = "x"
+		}, []string{
+			"queue[main].consumers[order.statistics].dead_letter_topic: not allowed when on_exhausted is drop",
+			"queue[main].consumers[order.statistics].dead_letter_group_id: not allowed when on_exhausted is drop",
+		}},
+		{"dead letter required", func(c *mqueue.ConnectionConfig) {
+			c.Consumers[0].DeadLetterTopic = ""
+			c.Consumers[0].DeadLetterGroupID = ""
+		}, []string{
+			"queue[main].consumers[order.inventory].dead_letter_topic: required when on_exhausted is dead_letter",
+			"queue[main].consumers[order.inventory].dead_letter_group_id: required when on_exhausted is dead_letter",
+		}},
+		{"dead letter topic must be declared", func(c *mqueue.ConnectionConfig) { c.Consumers[0].DeadLetterTopic = "order.dlq" },
+			[]string{`queue[main].consumers[order.inventory].dead_letter_topic: topic "order.dlq" is not declared in queue[main].topics`}},
+		{"dead letter topic cannot be subscribed to", func(c *mqueue.ConnectionConfig) {
+			c.Consumers[1].Topics = []string{"order.inventory.dlq"}
+		}, []string{`queue[main].consumers[order.statistics].topics[0]: topic "order.inventory.dlq" is the dead letter topic of consumer group "order.inventory", it cannot be subscribed to`}},
+		{"dead letter topic and group belong to one group", func(c *mqueue.ConnectionConfig) {
+			c.Consumers[1] = mqueuetest.DeadLetter(c.Consumers[1], "order.inventory.dlq")
+			c.Consumers[1].DeadLetterGroupID = "order.inventory.dead-letter"
+		}, []string{
+			`queue[main].consumers[order.statistics].dead_letter_topic: topic "order.inventory.dlq" is already the dead letter topic of consumer group "order.inventory"`,
+			`queue[main].consumers[order.statistics].dead_letter_group_id: "order.inventory.dead-letter" is already the dead letter group of consumer group "order.inventory"`,
+		}},
+		{"dead letter group is a group of its own", func(c *mqueue.ConnectionConfig) {
+			c.Consumers[0].DeadLetterGroupID = "order.statistics"
+		}, []string{`queue[main].consumers[order.inventory].dead_letter_group_id: "order.statistics" is also a group_id, the dead letter group must be a group of its own`}},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			cfg := validConfig()
-			c.mutate(&cfg)
-			assert.ErrorContains(t, cfg.Validate(), c.want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validConnection("main")
+			tt.modify(&c)
+			err := mqueue.Config{c}.Validate()
+			require.Error(t, err)
+			lines := errorLines(err)
+			for _, want := range tt.want {
+				assert.True(t, containsPrefix(lines, want), "missing %q in\n%s", want, err)
+			}
+			assert.Len(t, lines, len(tt.want), "every mistake is reported once:\n%s", err)
 		})
 	}
+
+	t.Run("every mistake at once", func(t *testing.T) {
+		a, b := validConnection("main"), validConnection("main")
+		a.Topics[0].Partitions = nil
+		b.Consumers[0].Attempts = nil
+		err := mqueue.Config{a, b}.Validate()
+		assert.Equal(t, []string{
+			"queue[main].topics[order.created].partitions: required",
+			`queue[main].name: duplicate connection name "main"`,
+			"queue[main].consumers[order.inventory].attempts: required",
+		}, errorLines(err))
+	})
+
+	t.Run("unknown driver wraps ErrUnknownDriver", func(t *testing.T) {
+		c := validConnection("main")
+		c.Connection.Driver = "rabbitmq"
+		assert.ErrorIs(t, mqueue.Config{c}.Validate(), mqueue.ErrUnknownDriver)
+	})
 }
 
-// setTopic 修改 topic name 的配置。
-func setTopic(c *mqueue.Config, name string, fn func(tc *mqueue.TopicConfig)) {
-	tc := c.Topics[name]
-	fn(&tc)
-	c.Topics[name] = tc
+// containsPrefix 报告 lines 里有没有以 prefix 开头的一行。
+func containsPrefix(lines []string, prefix string) bool {
+	for _, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
-// setConsumer 修改消费者 name 的配置。
-func setConsumer(c *mqueue.Config, name string, fn func(cc *mqueue.ConsumerConfig)) {
-	cc := c.Consumers[name]
-	fn(&cc)
-	c.Consumers[name] = cc
+func TestConfigDecode(t *testing.T) {
+	// 配置文件里的写法：数值和时间是字符串（${VAR} 展开后），不认识的项收进 Unknown
+	raw := []any{map[string]any{
+		"name":       "main",
+		"connection": map[string]any{"driver": "memory", "store": "decode"},
+		"topics":     []any{map[string]any{"name": "order.created", "partitions": "6", "retention": "168h"}},
+		"producers":  []any{map[string]any{"name": "order", "delivery_timeout": "5s"}},
+		"consumers": []any{map[string]any{
+			"group_id": "order.inventory", "topics": []any{"order.created"}, "auto_offset_reset": "earliest",
+			"session_timeout": "45s", "auto_commit_interval": "1s", "handle_timeout": "30s", "attempts": "5",
+			"backoff": "1s", "on_exhausted": "drop", "retries": 3,
+		}},
+	}}
+	var cfg mqueue.Config
+	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		DecodeHook: mapstructure.StringToTimeDurationHookFunc(), WeaklyTypedInput: true, ErrorUnused: true, Result: &cfg,
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.Decode(raw))
+	require.Len(t, cfg, 1)
+	assert.Equal(t, map[string]any{"store": "decode"}, cfg[0].Connection.Options)
+	assert.Equal(t, 6, *cfg[0].Topics[0].Partitions)
+	assert.Equal(t, 168*time.Hour, *cfg[0].Topics[0].Retention)
+	assert.Equal(t, 5*time.Second, *cfg[0].Producers[0].DeliveryTimeout)
+	assert.Equal(t, 5, *cfg[0].Consumers[0].Attempts)
+	assert.Equal(t, []string{"queue[main].consumers[order.inventory].retries: unknown key"}, errorLines(cfg.Validate()))
 }
 
-// setDefault 修改 default 消费者配置。
-func setDefault(c *mqueue.Config, fn func(cc *mqueue.ConsumerConfig)) {
-	setConsumer(c, mqueue.DefaultConsumer, fn)
+func TestNew(t *testing.T) {
+	t.Run("invalid config", func(t *testing.T) {
+		c := validConnection("main")
+		c.Topics[0].Partitions = nil
+		_, err := mqueue.New(mqueue.Config{c}, mqueue.Env{})
+		assert.EqualError(t, err, "queue[main].topics[order.created].partitions: required")
+	})
+
+	t.Run("connections", func(t *testing.T) {
+		m, err := mqueue.New(mqueue.Config{validConnection("main"), validConnection("events")}, mqueue.Env{})
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, m.Close()) })
+
+		var names []string
+		for _, c := range m.Connections() {
+			names = append(names, c.Name())
+		}
+		assert.Equal(t, []string{"main", "events"}, names)
+		c, err := m.Connection("main")
+		require.NoError(t, err)
+		assert.Same(t, c, m.MustConnection("main"))
+		assert.Equal(t, mqueuetest.MemoryDriver, c.Driver())
+
+		_, err = m.Connection("kafka")
+		assert.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
+		assert.Panics(t, func() { m.MustConnection("kafka") })
+
+		p, err := c.Producer("order")
+		require.NoError(t, err)
+		assert.Same(t, p, c.MustProducer("order"))
+		assert.Equal(t, "order", p.Name())
+		_, err = c.Producer("log")
+		assert.ErrorIs(t, err, mqueue.ErrProducerNotFound)
+		assert.Panics(t, func() { c.MustProducer("log") })
+
+		assert.Equal(t, []mqueue.TopicSpec{
+			{Name: "order.created", Partitions: 6, Retention: 168 * time.Hour},
+			{Name: "order.inventory.dlq", Partitions: 3, Retention: 0},
+		}, c.TopicSpecs())
+		assert.Equal(t, []mqueue.GroupInfo{
+			{GroupID: "order.inventory", Connection: "main", Topics: []string{"order.created"}, AutoOffsetReset: mqueue.OffsetEarliest,
+				OnExhausted: mqueue.ExhaustedDeadLetter, DeadLetterTopic: "order.inventory.dlq", DeadLetterGroupID: "order.inventory.dead-letter"},
+			{GroupID: "order.statistics", Connection: "main", Topics: []string{"order.created"}, AutoOffsetReset: mqueue.OffsetEarliest,
+				OnExhausted: mqueue.ExhaustedDrop},
+		}, c.Groups())
+		assert.NoError(t, m.Close())
+		assert.NoError(t, m.Close(), "closing twice is fine")
+	})
 }
 
-// ptr 返回 v 的指针，用来填写配置里的可选项。
-func ptr[T any](v T) *T { return &v }
+func TestConsumerRegistration(t *testing.T) {
+	m, err := mqueue.New(mqueue.Config{validConnection("main"), validConnection("events")}, mqueue.Env{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, m.Close()) })
+	main, events := m.MustConnection("main"), m.MustConnection("events")
+
+	err = m.CheckConsumers()
+	require.ErrorIs(t, err, mqueue.ErrInvalidConsumer)
+	assert.Len(t, errorLines(err), 4, "every group without a consumer is reported:\n%s", err)
+
+	inv := main.MustConsumer("order.inventory", noop)
+	assert.Equal(t, "order.inventory", inv.GroupID())
+	assert.Same(t, main, inv.Connection())
+	assert.Equal(t, "order.inventory.dlq", inv.Info().DeadLetterTopic)
+
+	_, err = main.Consumer("order.inventory", noop)
+	assert.ErrorIs(t, err, mqueue.ErrInvalidConsumer, "one handler per group")
+	_, err = main.Consumer("order.statistics", nil)
+	assert.ErrorIs(t, err, mqueue.ErrInvalidConsumer, "a handler is required")
+	_, err = main.Consumer("order.shipping", noop)
+	assert.ErrorIs(t, err, mqueue.ErrGroupNotFound)
+	assert.Panics(t, func() { main.MustConsumer("order.shipping", noop) })
+
+	stats := main.MustConsumer("order.statistics", noop)
+	events.MustConsumer("order.statistics", noop)
+	err = m.CheckConsumers()
+	assert.Equal(t, []string{
+		"mqueue: invalid consumer: queue[events].consumers[order.inventory] is configured, but no consumer is registered for it: " +
+			"register one with Connection.MustConsumer or remove it from the config",
+	}, errorLines(err))
+
+	events.MustConsumer("order.inventory", noop)
+	assert.NoError(t, m.CheckConsumers())
+	assert.Equal(t, []*mqueue.Consumer{inv, stats}, main.Consumers(), "in the order of the config")
+	assert.Len(t, m.Consumers(), 4)
+}
+
+func TestPermanent(t *testing.T) {
+	cause := errors.New("bad format")
+	err := mqueue.Permanent(cause)
+	assert.True(t, mqueue.IsPermanent(err))
+	assert.ErrorIs(t, err, cause)
+	assert.EqualError(t, err, "bad format")
+	assert.True(t, mqueue.IsPermanent(errors.Join(errors.New("x"), err)), "found when wrapped")
+	assert.False(t, mqueue.IsPermanent(cause))
+	assert.NoError(t, mqueue.Permanent(nil))
+}

@@ -4,11 +4,9 @@ package database
 
 import (
 	"database/sql"
-	"log/slog"
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // 注册 database/sql 的 pgx 驱动，建、删 schema 用
 	"github.com/stretchr/testify/assert"
@@ -60,25 +58,15 @@ func withParam(dsn, key, value string) string {
 
 func TestPostgresSynchronousCommitOff(t *testing.T) {
 	dsn := withParam(postgresDB.newDSN(t), "synchronous_commit", "off")
-	_, err := open(mqueue.DriverConfig{
-		Name: "default", Options: testOptions(), Env: postgresDB.openEnv(t, dsn, false), Logger: slog.New(slog.DiscardHandler),
-	})
-	assert.EqualError(t, err, "database queue.default: postgres synchronous_commit is off, the queue needs it on so that "+
-		"a published message survives a crash: set it on the server or add synchronous_commit=on to the dsn")
+	assert.EqualError(t, settingsError(t, postgresDB, dsn), "database queue.default: postgres synchronous_commit is off, "+
+		"the queue needs it on so that a sent message survives a crash: set it on the server or add synchronous_commit=on to the dsn")
 }
 
 // TestPostgresRepeatableReadDefault 服务器默认的隔离级别是 REPEATABLE READ 时，事务仍然用 READ COMMITTED：
-// 多个连接同时往同一个分区发送都成功，序号连续不重复。
+// 多个连接同时往同一个分区发送都成功，offset 连续不重复。
 func TestPostgresRepeatableReadDefault(t *testing.T) {
 	dsn := withParam(postgresDB.newDSN(t), "default_transaction_isolation", "repeatable read")
-	spec := mqueue.TopicSpec{Name: "orders", Partitions: 1}
-	mc, err := open(mqueue.DriverConfig{
-		Name: "default", Options: testOptions(), Topics: []mqueue.TopicSpec{spec},
-		Env: postgresDB.openEnv(t, dsn, true), Logger: slog.New(slog.DiscardHandler),
-	})
-	require.NoError(t, err)
-	require.NoError(t, mc.CreateTopics(t.Context(), []mqueue.TopicSpec{spec}))
-	c := mc.(*conn)
+	c := connOn(t, postgresDB.openEnv(t, dsn, true), map[string]int{"orders": 1}, 0)
 	var level string
 	require.NoError(t, c.db.Raw("SELECT current_setting('transaction_isolation')").Scan(&level).Error)
 	require.Equal(t, "repeatable read", level, "the session default is repeatable read")
@@ -89,7 +77,7 @@ func TestPostgresRepeatableReadDefault(t *testing.T) {
 		go func() {
 			var err error
 			for range each {
-				if err = c.Publish(t.Context(), []mqueue.Record{{Topic: "orders", Value: []byte("x"), Time: time.Now()}}); err != nil {
+				if err = c.Send(t.Context(), "default", []mqueue.Record{{Topic: "orders", Value: []byte("x")}}); err != nil {
 					break
 				}
 			}
@@ -97,24 +85,12 @@ func TestPostgresRepeatableReadDefault(t *testing.T) {
 		}()
 	}
 	for range senders {
-		require.NoError(t, <-errs, "concurrent publish to one partition")
+		require.NoError(t, <-errs, "concurrent sends to one partition")
 	}
-	var next, count int64
-	require.NoError(t, c.db.Raw("SELECT next_seq FROM mqueue_partitions WHERE topic = 'orders'").Scan(&next).Error)
-	require.NoError(t, c.db.Raw("SELECT COUNT(DISTINCT seq) FROM mqueue_records WHERE topic = 'orders'").Scan(&count).Error)
-	assert.Equal(t, int64(senders*each), next)
-	assert.Equal(t, int64(senders*each), count)
+	assert.EqualValues(t, senders*each, count(t, c, "SELECT next_offset FROM mqueue_partitions WHERE topic = 'orders'"))
+	assert.EqualValues(t, senders*each, count(t, c, "SELECT COUNT(DISTINCT msg_offset) FROM mqueue_records WHERE topic = 'orders'"))
 }
 
 func TestPostgresClock(t *testing.T) {
-	c := newConn(t, postgresDB, map[string]int{"orders": 1}, 0)
-	var micros int64
-	require.NoError(t, c.db.Raw(postgres.timeSQL()).Scan(&micros).Error)
-	assert.WithinDuration(t, time.UnixMicro(micros), c.clock.now(), 100*time.Millisecond, "now follows the database clock")
-
-	// 假装数据库的时钟比本机快一小时
-	c.clock.query = postgres.timeSQL() + " + 3600000000"
-	c.clock.synced = time.Time{}
-	require.NoError(t, c.clock.sync(t.Context(), c.db))
-	assert.WithinDuration(t, time.UnixMicro(micros).Add(time.Hour), c.clock.now(), time.Second)
+	testClock(t, newConn(t, postgresDB, map[string]int{"orders": 1}, 0), postgres)
 }

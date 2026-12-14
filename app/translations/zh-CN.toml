@@ -1,3 +1,6 @@
+["A consumer group with on_exhausted: dead_letter writes the messages it could not handle to its\ndead letter topic. The offset its dead letter group has committed there is the cursor: the dead\nletters before it are handled (replayed or skipped), the ones after it are pending. Only replay\nand skip move the cursor; the dead letters stay in the topic until its retention deletes them.\nPartitions and offsets in these commands are those on the dead letter topic."]
+other = "on_exhausted 是 dead_letter 的消费组把处理不了的消息写进它的死信 topic。\n死信消费组在死信 topic 上提交的位置就是游标：之前的死信处理过了（重新处理或跳过），之后的待处理。\n只有 replay 和 skip 移动游标；死信留在 topic 里，直到过了保留时间被删除。\n这些命令里的分区和位置都是死信 topic 上的。"
+
 ["Application built with drugox"]
 other = "用 drugox 构建的应用"
 
@@ -7,23 +10,23 @@ other = "执行待执行的迁移"
 ["Apply the pending migrations on every target database, in order, and log each one\non the migrate channel. Migrations only go forward; to undo a change, add a new migration.\nIt stops at the first error; fix it and run again to continue from the failed migration.\nDatabases are not locked: run it from one place, such as one step of a deployment,\nnot on every replica at startup. SIGINT and SIGTERM stop it between migrations."]
 other = "在每个目标库上按顺序执行待执行的迁移，每个迁移在 migrate 通道记一条日志。\n迁移只能往前；要撤销改动就新增一个迁移。\n出错就停；修好后重新执行，从失败的那个迁移接着执行。\n不给数据库加锁：只从一个地方执行，比如部署流程里的一步，不要写进每个副本的启动命令。\n收到 SIGINT、SIGTERM 时在两个迁移之间停下。"
 
+["Boot the application without starting HTTP and give the pending dead letters of the consumer\ngroup, all of them or the first --limit in order of partition and offset, to the handler\nregistered for the group, one call each, in this process. The handler sees the original topic,\npartition, offset and time, and an attempt one more than recorded on the dead letter. The\ncursor moves past each dead letter that succeeds. Nothing is written to any topic, so other\nconsumer groups do not get the message again, and no consumer has to be running.\nWhen the handler fails, the command stops at that dead letter and reports its partition,\noffset and error: it is not retried and no new dead letter is written. Fix the cause and\nreplay again, skip it with skip --limit 1, or handle other partitions with --partition.\nOn SIGINT or SIGTERM the dead letter being handled is finished first."]
+other = "启动应用（不启动 HTTP），把消费组待处理的死信（全部，或者按分区、位置的顺序取前 --limit 条）\n在这个进程里交给这个消费组注册的处理函数，每条调用一次。处理函数看到的是原消息的 topic、分区、\n位置和时间，第几次处理是死信上记的次数加 1。成功一条，游标移过一条。\n不往任何 topic 写消息，所以别的消费组不会再收到这条消息，也不需要有消费者在运行。\n处理函数失败时命令停在这条死信上，报出它的分区、位置和错误：不重试，也不再写一条新的死信。\n修好原因后再执行一次，或者用 skip --limit 1 跳过它，或者用 --partition 先处理别的分区。\n收到 SIGINT、SIGTERM 时先把正在处理的那条处理完。"
+
 ["Boot the application without starting HTTP and list its routes sorted by path,\nincluding the built-in /healthz and /readyz, with the module that registered each one.\nA route that matches every method (Handle, Mount) is printed once with method *."]
 other = "启动应用（不启动 HTTP），按路径列出所有路由和注册它们的模块，\n包括内置的 /healthz 和 /readyz。\n匹配所有方法的路由（Handle、Mount）只列一行，方法写 *。"
 
-["Boot the application without starting HTTP and run the named consumers, or all of them\nwith --all, until SIGINT or SIGTERM; one of the two is required. Run it as a long-running\nprocess next to serve, such as its own container or service; more instances share the\npartitions of each consumer.\nIt first checks the consumers' topics and fails if one is missing or has other partitions.\nOn a signal it stops reading, finishes and commits the messages being handled (at most\nhandle_timeout), then shuts down; a second signal exits at once."]
-other = "启动应用（不启动 HTTP），运行写了名字的消费者，或者用 --all 运行所有消费者，\n直到收到 SIGINT 或 SIGTERM；消费者名和 --all 必须写一个。\n它是常驻进程，和 serve 分开运行，比如单独的容器或服务；\n可以运行多个实例，分摊每个消费者的分区。\n运行前先检查消费者用到的 topic，有 topic 不存在或分区数不一致时报错。\n收到信号后停止读取，处理完手上的消息并提交（最多等 handle_timeout），然后关闭；\n再收到一次信号立即退出。"
+["Boot the application without starting HTTP and run the consumers of the named consumer\ngroups, or of all of them with --all, until SIGINT or SIGTERM; one of the two is required.\nRun it as a long-running process next to serve, such as its own container or service;\nmore instances share the partitions of each group.\nIt first checks that the topics and dead letter topics of these groups exist and runs\nnothing if one is missing. On a signal it stops reading, waits for the messages being\nhandled, commits them, then shuts down; a second signal exits at once."]
+other = "启动应用（不启动 HTTP），运行给了 group_id 的消费组的消费者，或者用 --all 运行所有消费组的，\n直到收到 SIGINT 或 SIGTERM；group_id 和 --all 必须给一个。\n它是常驻进程，和 serve 分开运行，比如单独的容器或服务；运行多个实例时分摊每个消费组的分区。\n运行前先检查这些消费组订阅的 topic 和死信 topic 都存在，缺一个就什么都不运行。\n收到信号后停止读取，等正在处理的消息处理完并提交，然后关闭；再收到一次信号立即退出。"
 
 ["Boot the application without starting HTTP, run the job once and shut down.\nThe job is named by its full name <module>:<job>, as job list shows it.\nUse it from crontab or a Kubernetes CronJob. The exit code is non-zero if the job fails.\nSIGINT and SIGTERM cancel the job's context; the job should return soon after."]
 other = "启动应用（不启动 HTTP），执行一次任务，然后关闭。\n任务用完整的名字 <module>:<job> 指定，和 job list 显示的一样。\n给 crontab、Kubernetes CronJob 调用，任务失败时退出码非零。\n收到 SIGINT、SIGTERM 时取消任务的 context，任务应该尽快返回。"
 
-["Create the named topics, or with --all every topic declared in queue.topics, that do not\nexist in the backend; one of the two is required. Declared topics get the partitions in the\nconfig. Existing topics are left as they are, so it can run on every deployment. It prints\nwhat it created, lists the topics like queue topic list, and fails if one of them still does\nnot match the config, such as an existing topic with other partitions.\n--connection and --partitions describe the one topic named. For a declared topic they must\nequal the config, so the command says exactly what it creates. A topic that is not declared\nyet is created as they say, before it is added to queue.topics: --partitions is required,\n--connection too when queue.connections has more than one connection.\nConnections whose driver does not create topics, such as kafka without create_topics, are\nskipped with a note on stderr: create their topics with the backend's own tools, the check\nafterwards still fails if they are missing or have other partitions. The database driver\nneeds its tables: add the migration and run migrate up."]
-other = "建出写了名字的 topic，或者用 --all 建出 queue.topics 里声明的所有 topic 中后端里还没有的；\n名字和 --all 必须写一个。声明过的 topic 按配置的分区数建。已经存在的保持不变，所以每次部署都可以执行。\n它会打印这次建了哪些，再像 queue topic list 一样列出这些 topic；还有和配置不一致的\n（如已有的 topic 分区数不同）时返回错误。\n--connection 和 --partitions 说明写了名字的那一个 topic。声明过的 topic，它们必须和配置一致，\n这样命令本身就写明了要建什么。还没声明的 topic 按它们建，建完再加进 queue.topics：\n--partitions 必须写，queue.connections 里不止一个连接时 --connection 也必须写。\n驱动不负责建 topic 的连接（如没开 create_topics 的 kafka）会跳过，并在 stderr 提示：\n它们的 topic 用后端自己的工具建，之后的检查在它们缺失或分区数不同时仍然失败。\n数据库驱动需要先有它的表：加上迁移并执行 migrate up。"
+["Create the declared topics that do not exist in the backend"]
+other = "建出后端里还没有的、配置里声明的 topic"
 
-["Create topics in the backend"]
-other = "在后端里建 topic"
-
-["Each consumer with a dead_letter_topic keeps a cursor on it, the committed position of the\nconsumer group <consumer>.dead_letter: the dead letters up to the cursor are handled (replayed\nor skipped), the ones after it are pending. replay and skip move the cursor; the dead letters\nstay in the topic until its retention deletes them."]
-other = "配了 dead_letter_topic 的消费者在死信 topic 上各有一个游标，\n即消费组 <consumer>.dead_letter 提交的位置：游标之前的死信处理过了（重新处理或跳过），\n之后的待处理。replay 和 skip 移动游标；死信留在 topic 里，直到过了保留时间被删除。"
+["Create the named topics, or with --all every topic declared in the queue section, with the\npartitions and retention in the config; one of the two is required. Existing topics are left\nas they are, even with other partitions or retention, so it can run on every deployment.\nEvery topic is tried; the command fails if the backend refused one, such as an account that\nmay not create topics. Database connections need their tables: run migrate up first.\nWith --print-sql nothing is created: the SQL for database connections is printed for a DBA\nto run, other connections are skipped.\nThe application is created but not booted."]
+other = "按配置的分区数和保留时间建出给了名字的 topic，或者用 --all 建出 queue 段里声明的所有 topic；\n名字和 --all 必须给一个。已经存在的保持不变，哪怕分区数、保留时间不一样，所以每次部署都可以执行。\n每个 topic 都会去建；后端拒绝了其中任何一个（比如账号没有建 topic 的权限）时命令失败。\n数据库连接需要先有它的表：先执行 migrate up。\n加 --print-sql 时什么都不建：打印数据库连接上要执行的 SQL，交给 DBA 执行，其他连接跳过。\n只创建应用，不 Boot。"
 
 ["Error: {{.Err}}"]
 other = "错误：{{.Err}}"
@@ -34,17 +37,23 @@ other = "从源码提取待翻译的文字（T、TC、FormatPlural），合并�
 ["Extract translatable texts from source code into TOML translation files"]
 other = "从源码提取待翻译的文字，写进 TOML 翻译文件"
 
-["For each consumer with a dead letter topic, all of them by default, show on every partition of\nits dead letter topic the cursor, the last handled position, and how many dead letters are\npending after it. The application is created but not booted."]
-other = "列出有死信 topic 的消费者（默认全部）在死信 topic 每个分区上的游标（处理到的位置）\n和之后待处理的死信条数。\n只创建应用，不执行 Boot。"
+["For each consumer group with a dead letter topic, all of them by default, show on every\npartition of the topic how many dead letters are pending and when the oldest of them was\nwritten: the retention of the dead letter topic counts from then.\nThe application is created but not booted."]
+other = "对每个有死信 topic 的消费组（默认所有），列出死信 topic 每个分区上待处理的死信条数，\n以及其中最早一条写进死信 topic 的时间：死信 topic 的保留时间从这时算起。\n只创建应用，不 Boot。"
 
-["For each consumer, all of them by default, show the committed position and the lag,\nthe messages after it not handled yet, on every partition of its topics and retry topics.\nThe application is created but not booted."]
-other = "列出消费者（默认全部）在它的 topic 和重试 topic 每个分区上提交的位置和积压，\n积压是这个位置之后还没处理的消息数。\n只创建应用，不执行 Boot。"
+["For each consumer group, all of them by default, show on every partition of the topics it\nsubscribes to the committed offset, the next message to read, and the lag, the messages not\nhandled yet. Pending dead letters are in queue dead-letter list.\nThe application is created but not booted."]
+other = "对每个消费组（默认所有），列出它订阅的 topic 每个分区上已提交的位置（下一条要读的消息）\n和积压（还没处理的消息条数）。待处理的死信用 queue dead-letter list 查看。\n只创建应用，不 Boot。"
 
 ["For each target database, show the number of the last applied migration (VERSION),\nthe largest number in the files (LATEST) and the pending numbers. It only reads the databases."]
 other = "列出每个目标库最后执行的迁移的序号（VERSION）、迁移文件里最大的序号（LATEST）和待执行的序号。\n只读数据库，不做改动。"
 
+["For the named consumer groups, or with --all every one in the queue section, set the start\noffset on every partition they subscribe to: the earliest message still kept, or with\nauto_offset_reset latest the end at this moment; one of the two is required. The dead letter\ngroup of a group is created with it, at the earliest dead letter. Partitions that already\nhave an offset, and Kafka groups that are running, are left as they are, so it can run on\nevery deployment. Every group is tried; the command fails if the backend refused one or a\ntopic is missing.\nWith --print-sql nothing is changed: the SQL for database connections is printed for a DBA\nto run, the offsets are worked out when it runs; other connections are skipped.\nThe application is created but not booted."]
+other = "给给了 group_id 的消费组，或者用 --all 给 queue 段里的所有消费组，在它订阅的每个分区上定下起始位置：\n还保留着的最早一条，auto_offset_reset 是 latest 时是这一刻的末尾；group_id 和 --all 必须给一个。\n消费组的死信消费组一起建，从最早一条死信开始。已经有位置的分区、正在运行的 Kafka 消费组保持不变，\n所以每次部署都可以执行。每个消费组都会去建；后端拒绝了其中任何一个或者缺 topic 时命令失败。\n加 --print-sql 时什么都不改：打印数据库连接上要执行的 SQL，交给 DBA 执行，位置在执行时才算；\n其他连接跳过。\n只创建应用，不 Boot。"
+
 ["Generate the autocompletion script for the specified shell"]
 other = "生成指定 shell 的自动补全脚本"
+
+["Handle pending dead letters again with the consumer group's handler"]
+other = "用消费组的处理函数重新处理待处理的死信"
 
 ["Inspect the configuration"]
 other = "检查配置"
@@ -61,20 +70,17 @@ other = "租户无效或缺失"
 ["List and create topics"]
 other = "列出和创建 topic"
 
-["List and run the consumers and show their lag"]
-other = "列出、运行消费者，查看积压"
-
 ["List and run the modules' jobs"]
 other = "列出和执行模块的任务"
 
-["List the consumers and the topics they use"]
-other = "列出消费者和它们用到的 topic"
+["List the consumer groups and the topics they use"]
+other = "列出消费组和它们用到的 topic"
 
-["List the consumers that modules return from Consumers, sorted by name: the connection,\nthe topics they subscribe to, the retry topics with their delays and the dead letter topic.\nIt does not read the backend. The application is created but not booted."]
-other = "按名字列出模块的 Consumers 返回的消费者：连接、订阅的 topic、重试 topic 和延迟、死信 topic。\n不读后端。只创建应用，不执行 Boot。"
+["List the consumer groups in the queue section, all of them by default: the connection, the\ntopics they subscribe to, what happens when the attempts are used up, and the dead letter\ntopic and dead letter group. Together with queue topic list it is everything an operator\nhas to create and grant access to. It does not read the backend.\nThe application is created but not booted."]
+other = "列出 queue 段里的消费组（默认所有）：所在的连接、订阅的 topic、处理次数用完后怎么办、死信 topic 和死信消费组。\n和 queue topic list 一起就是运维要建的、要给权限的全部东西。不读后端。\n只创建应用，不 Boot。"
 
-["List the declared topics and their status in the backend"]
-other = "列出声明的 topic 和它们在后端里的状态"
+["List the declared topics and how they are in the backend"]
+other = "列出声明的 topic 和它们在后端里的实际情况"
 
 ["List the jobs of all modules"]
 other = "列出所有模块的任务"
@@ -91,8 +97,11 @@ other = "按注册顺序列出模块"
 ["List the registered routes and their modules"]
 other = "列出路由和注册它们的模块"
 
-["List the topics declared in queue.topics, sorted by name: the connection, the role\n(topic, retry or dead_letter), the consumer a retry or dead letter topic belongs to,\nthe partitions and retention in the config, and the status in the backend: ok, missing,\nor the partitions in the backend when they differ from the config.\nThe application is created but not booted."]
-other = "按名字列出 queue.topics 里声明的 topic：连接、角色（topic、retry 或 dead_letter）、\n重试 topic 和死信 topic 所属的消费者、配置的分区数和保留时间，以及在后端里的状态：\nok、missing，分区数和配置不一致时是后端里的分区数。\n只创建应用，不执行 Boot。"
+["List the topics declared in the queue section, all of them by default: the connection, the\npartitions and retention in the config, the actual ones in the backend, and the status: ok,\nmissing, partitions_mismatch or retention_mismatch. A mismatch does not stop sending or\nconsuming, so only a missing topic makes the command fail.\nThe application is created but not booted."]
+other = "列出 queue 段里声明的 topic（默认所有）：所在的连接、配置的分区数和保留时间、后端里实际的，\n以及状态：ok、missing、partitions_mismatch 或 retention_mismatch。\n不一致不影响收发，所以只有缺 topic 时命令失败。\n只创建应用，不 Boot。"
+
+["List, create and run consumer groups and show their lag"]
+other = "列出、创建、运行消费组，查看积压"
 
 ["Load and validate the configuration, print the effective configuration with secrets masked"]
 other = "加载并校验配置，打印生效的配置（敏感值打码）"
@@ -106,11 +115,8 @@ other = "管理界面翻译"
 ["Mark pending dead letters as handled without handling them"]
 other = "不处理，直接把待处理的死信标为已处理"
 
-["Move pending dead letters back to the consumer's first retry topic"]
-other = "把待处理的死信写回消费者的第一个重试 topic"
-
-["Move the cursor past the pending dead letters of the consumer, all of them or the first --limit\nin order of partition and position, without handling them. They stay in the dead letter topic\nuntil its retention deletes them and show --position can still read them.\nThe application is created but not booted."]
-other = "把游标移过消费者待处理的死信，不处理它们：全部，或者按分区和位置的顺序取前 --limit 条。\n这些死信留在死信 topic 里，直到过了保留时间被删除，show --position 还能读到。\n只创建应用，不执行 Boot。"
+["Move the cursor past the pending dead letters of the consumer group, all of them or the first\n--limit in order of partition and offset, without calling the handler. They stay in the dead\nletter topic until its retention deletes them, and show --partition --offset can still read them.\nThe application is created but not booted."]
+other = "不调用处理函数，只把游标移过消费组待处理的死信（全部，或者按分区、位置的顺序取前 --limit 条）。\n死信留在死信 topic 里，直到过了保留时间被删除，show --partition --offset 仍然能看到。\n只创建应用，不 Boot。"
 
 ["Print the application and drugox versions"]
 other = "打印应用和 drugox 的版本"
@@ -121,62 +127,71 @@ other = "执行一次任务"
 ["Run and inspect the database migrations"]
 other = "执行和查看数据库迁移"
 
+["Run consumers until stopped"]
+other = "运行消费者，直到被停止"
+
 ["Run the SQL migrations in Options.Migrations, the project's migrations directory with one subdirectory\nper database group, on every target database of the group (see the mmigrate package).\nThe application is created but not booted: modules' Boot may need the tables the migrations create."]
 other = "执行 Options.Migrations 里的 SQL 迁移：它是项目的 migrations 目录，每个数据库分组一个子目录，\n迁移在这个分组的每个目标库上执行（见 mmigrate 包）。\n只创建应用，不执行 Boot：模块的 Boot 可能要用迁移建的表。"
 
-["Run the consumers and inspect the queue"]
-other = "运行消费者，查看队列"
+["Run the consumers and manage the topics and consumer groups of the queue"]
+other = "运行消费者，管理队列的 topic 和消费组"
 
-["Run the consumers that modules return from Consumers, inspect the topics and the lag\nof the queue section (see the mqueue package), and handle the consumers' dead letters."]
-other = "运行模块的 Consumers 返回的消费者，查看 queue 段的 topic 和积压（见 mqueue 包），\n处理消费者的死信。"
+["Set the start offsets of consumer groups that have none"]
+other = "给还没有起始位置的消费组定下起始位置"
 
-["Run the consumers until stopped"]
-other = "运行消费者，直到被停止"
+["Show how many dead letters each consumer group has pending"]
+other = "列出每个消费组待处理的死信条数"
 
-["Show how many dead letters each consumer has pending"]
-other = "列出各消费者待处理的死信条数"
-
-["Show the consumers' lag on each partition"]
-other = "列出消费者在各分区上的积压"
+["Show the lag of the consumer groups on each partition"]
+other = "列出消费组在各分区上的积压"
 
 ["Show the migration status of each target database"]
 other = "列出每个目标库的迁移状态"
 
-["Show the pending dead letters of a consumer, or one dead letter"]
-other = "查看消费者待处理的死信，或者某一条死信"
+["Show the oldest pending dead letters of the consumer group in order of partition and offset,\nat most --limit of them (0 for all): the partition and offset on the dead letter topic, when it\nwas written there, the headers mqueue added (the original topic, partition, offset and time,\nthe consumer group, the attempts, the last error and the tenant), the key, the headers of the\nmessage and the value (base64 when it is not UTF-8). With --offset, show that dead letter of\nthe one --partition, handled or not.\nThe application is created but not booted."]
+other = "按分区、位置的顺序列出消费组最早的待处理死信，最多 --limit 条（0 表示全部）：在死信 topic 上的分区和位置、\n写进死信 topic 的时间、mqueue 加的 header（原消息的 topic、分区、位置和时间，消费组，处理次数，\n最后一次的错误，租户）、key、消息的 header 和内容（不是 UTF-8 时写成 base64）。\n加 --offset 时查看给的那一个 --partition 上这个位置的死信，处理过的也能看。\n只创建应用，不 Boot。"
 
-["Show the pending dead letters of the consumer in order of partition and position, at most\n--limit of them (0 for all): where and when it was dead lettered, the original topic, partition,\nposition and time, the attempts, the last error, the tenant, the key, the headers and the value\n(base64 when it is not UTF-8). With --position, show that dead letter of the one --partition,\nhandled or not. The application is created but not booted."]
-other = "按分区和位置的顺序显示消费者待处理的死信，最多 --limit 条（0 表示全部）：\n每条有它在死信 topic 里的位置和进死信的时间，原来的 topic、分区、位置和时间，\n处理次数、最后一次的错误、租户、key、header 和内容（不是 UTF-8 时写成 base64）。\n加 --position 时显示 --partition 指定的那个分区上这个位置的死信，不管处理过没有。\n只创建应用，不执行 Boot。"
+["Show the pending dead letters of a consumer group, or one dead letter"]
+other = "查看消费组待处理的死信，或者某一条死信"
 
-["Show, replay and skip the consumers' dead letters"]
-other = "查看、重新处理、跳过消费者的死信"
+["Show, replay and skip the dead letters of consumer groups"]
+other = "查看、重新处理、跳过消费组的死信"
 
 ["Start the HTTP server"]
 other = "启动 HTTP 服务"
 
-["Write the pending dead letters of the consumer, all of them or the first --limit in order of\npartition and position, to its first retry topic and move the cursor past them. The running\nconsumer handles them like any retry: once after that retry's delay, then through the remaining\nretries, and back to the dead letter topic if they still fail. Headers, tenant, original topic\nand position are kept and the attempts go on counting. A consumer without a retry topic cannot\nreplay: the dead letters go back only to topics of that consumer, never to the original topic\nthat other consumers read too. Dead letters that arrive while it runs wait for the next replay.\nThe application is created but not booted."]
-other = "把消费者待处理的死信写到它的第一个重试 topic，并把游标移过它们：\n全部，或者按分区和位置的顺序取前 --limit 条。\n运行中的消费者像处理其他重试一样处理它们：过了这一档的延迟处理一次，\n再走完剩下的重试档位，还失败就回到死信 topic。\nheader、租户、原来的 topic 和位置都保留，处理次数接着累计。\n没有重试 topic 的消费者不能重新处理：死信只写回这个消费者自己的 topic，\n不会写回原来的 topic，那里还有别的消费者在读。\n执行期间新进来的死信等下一次 replay。\n只创建应用，不执行 Boot。"
+["Work with the queue section (see the mqueue package): list and create its topics and\nconsumer groups, show the lag, run the consumers that modules register, and handle dead letters.\nTopics and consumer groups are given by name; add --connection when a name is on several\nconnections. To deploy: migrate up, queue topic create --all, queue consumer create --all,\nthen start serve and queue consumer run."]
+other = "使用 queue 段（见 mqueue 包）：列出和建 topic、消费组，查看积压，运行模块注册的消费者，处理死信。\ntopic 和消费组按名字给；名字在几个连接上都有时加 --connection。\n部署的顺序：migrate up、queue topic create --all、queue consumer create --all，\n然后启动 serve 和 queue consumer run。"
 
 ["app: --all and --limit cannot be used together"]
 other = "--all 和 --limit 不能同时使用"
 
-["app: --all and consumer names cannot be used together"]
-other = "--all 和消费者名不能同时使用"
+["app: --all and group ids cannot be used together"]
+other = "--all 和 group_id 不能同时给"
 
 ["app: --all and topic names cannot be used together"]
 other = "--all 和 topic 名不能同时使用"
 
-["app: --connection and --partitions describe one topic, give exactly one topic name"]
-other = "--connection 和 --partitions 说明的是一个 topic，只能写一个 topic 名"
+["app: --limit must not be negative"]
+other = "--limit 不能为负数"
 
-["app: --partitions must be at least 1"]
-other = "--partitions 至少是 1"
+["app: --offset must not be negative"]
+other = "--offset 不能为负数"
 
-["app: --position needs exactly one --partition"]
-other = "--position 要和恰好一个 --partition 一起使用"
+["app: --offset needs exactly one --partition"]
+other = "--offset 需要正好一个 --partition"
 
-["app: connection \"{{.Connection}}\" is not in queue.connections"]
-other = "queue.connections 里没有连接“{{.Connection}}”"
+["app: connection \"{{.Connection}}\" is not in the queue section"]
+other = "queue 段里没有连接 \"{{.Connection}}\""
+
+["app: consumer group \"{{.Name}}\" is not in the queue section"]
+other = "queue 段里没有消费组 \"{{.Name}}\""
+
+["app: consumer group \"{{.Name}}\" is not on connection {{.Connection}}"]
+other = "连接 {{.Connection}} 上没有消费组 \"{{.Name}}\""
+
+["app: consumer group \"{{.Name}}\" is on several connections ({{.Connections}}), say which one with --connection"]
+other = "消费组 \"{{.Name}}\" 在几个连接上都有（{{.Connections}}），用 --connection 指明是哪一个"
 
 ["app: invalid language \"{{.Lang}}\": {{.Err}}"]
 other = "语言 \"{{.Lang}}\" 无效：{{.Err}}"
@@ -184,14 +199,8 @@ other = "语言 \"{{.Lang}}\" 无效：{{.Err}}"
 ["app: migrate: the database section is not configured"]
 other = "没有配置 database 段，不能执行迁移"
 
-["app: no consumers registered, modules return them from Consumers"]
-other = "没有注册消费者，消费者由模块的 Consumers 返回"
-
-["app: queue.topics.{{.Name}}.connection is {{.Want}}, not {{.Got}}"]
-other = "queue.topics.{{.Name}}.connection 是 {{.Want}}，不是 {{.Got}}"
-
-["app: queue.topics.{{.Name}}.partitions is {{.Want}}, not {{.Got}}"]
-other = "queue.topics.{{.Name}}.partitions 是 {{.Want}}，不是 {{.Got}}"
+["app: no consumer groups configured, there is nothing to run"]
+other = "没有配置消费组，没有可以运行的"
 
 ["app: say how many dead letters to replay with --all or a positive --limit"]
 other = "用 --all 或大于 0 的 --limit 写明要重新处理多少条死信"
@@ -199,8 +208,11 @@ other = "用 --all 或大于 0 的 --limit 写明要重新处理多少条死信"
 ["app: say how many dead letters to skip with --all or a positive --limit"]
 other = "用 --all 或大于 0 的 --limit 写明要跳过多少条死信"
 
-["app: say which consumers to run with their names or --all"]
-other = "用消费者名或 --all 写明要运行哪些消费者"
+["app: say which consumer groups to create with their group ids or --all"]
+other = "用 group_id 或 --all 说明要建哪些消费组"
+
+["app: say which consumer groups to run with their group ids or --all"]
+other = "用 group_id 或 --all 说明要运行哪些消费组"
 
 ["app: say which topics to create with their names or --all"]
 other = "用 topic 名或 --all 写明要建哪些 topic"
@@ -208,26 +220,40 @@ other = "用 topic 名或 --all 写明要建哪些 topic"
 ["app: the queue section is not configured"]
 other = "没有配置 queue 段"
 
-["app: topic \"{{.Name}}\" is not declared in queue.topics, give --partitions to create it before it is declared"]
-other = "topic“{{.Name}}”没有在 queue.topics 里声明，要先建再声明时用 --partitions 写明分区数"
+["app: topic \"{{.Name}}\" is declared on several connections ({{.Connections}}), say which one with --connection"]
+other = "topic \"{{.Name}}\" 在几个连接上都有声明（{{.Connections}}），用 --connection 指明是哪一个"
 
-["app: topic \"{{.Name}}\" is not declared in queue.topics, say which connection to create it on with --connection"]
-other = "topic“{{.Name}}”没有在 queue.topics 里声明，用 --connection 写明建在哪个连接上"
+["app: topic \"{{.Name}}\" is not declared in the queue section"]
+other = "queue 段里没有声明 topic \"{{.Name}}\""
+
+["app: topic \"{{.Name}}\" is not declared on connection {{.Connection}}"]
+other = "连接 {{.Connection}} 上没有声明 topic \"{{.Name}}\""
 
 ["app: unknown job \"{{.Name}}\", the job name is <module>:<job>, run job list to see the jobs"]
 other = "没有任务 \"{{.Name}}\"，任务名是 <module>:<job>，用 job list 查看有哪些任务"
 
+["app: {{.Count}} topics are missing in the backend, create them with queue topic create"]
+one = "后端里缺 {{.Count}} 个 topic，用 queue topic create 建出来"
+other = "后端里缺 {{.Count}} 个 topic，用 queue topic create 建出来"
+
 ["config file"]
 other = "配置文件"
 
-["connection of the one topic named"]
-other = "写了名字的那个 topic 所在的连接"
+["consumer group {{.GroupID}} on connection {{.Connection}}: no start offsets to set, its partitions have them or it is running"]
+other = "连接 {{.Connection}} 上的消费组 {{.GroupID}} 没有要定的起始位置：分区都已经有了，或者消费组正在运行"
+
+["create all consumer groups"]
+other = "建所有消费组"
 
 ["create all declared topics that do not exist"]
 other = "建出所有声明了、还不存在的 topic"
 
-["created topic {{.Name}} on connection {{.Connection}}, partitions: {{.Partitions}}"]
-other = "已在连接 {{.Connection}} 上建出 topic {{.Name}}，分区数：{{.Partitions}}"
+["created consumer group {{.GroupID}} on connection {{.Connection}}: start offsets set on {{.Count}} partitions"]
+one = "已在连接 {{.Connection}} 上建消费组 {{.GroupID}}：在 {{.Count}} 个分区上定下了起始位置"
+other = "已在连接 {{.Connection}} 上建消费组 {{.GroupID}}：在 {{.Count}} 个分区上定下了起始位置"
+
+["created topic {{.Name}} on connection {{.Connection}}"]
+other = "已在连接 {{.Connection}} 上建 topic {{.Name}}"
 
 ["directory that contains the modules"]
 other = "模块所在的目录"
@@ -247,14 +273,14 @@ other = "最多处理这么多条待处理的死信"
 ["handle only these partitions of the dead letter topic"]
 other = "只处理死信 topic 的这些分区"
 
-["its retry topic"]
-other = "它的重试 topic"
+["interrupted: the remaining dead letters of {{.GroupID}} are still pending"]
+other = "已中断：{{.GroupID}} 剩下的死信仍然待处理"
 
-["no consumers registered"]
-other = "没有注册消费者"
+["no consumer groups configured"]
+other = "没有配置消费组"
 
-["no consumers with a dead letter topic"]
-other = "没有带死信 topic 的消费者"
+["no consumer groups with a dead letter topic"]
+other = "没有带死信 topic 的消费组"
 
 ["no jobs registered"]
 other = "没有注册任务"
@@ -268,8 +294,8 @@ other = "没有注册迁移"
 ["no modules registered"]
 other = "没有注册模块"
 
-["no pending dead letters of {{.Consumer}}"]
-other = "{{.Consumer}} 没有待处理的死信"
+["no pending dead letters of {{.GroupID}}"]
+other = "{{.GroupID}} 没有待处理的死信"
 
 ["no target languages: add languages to lang.languages or use --lang"]
 other = "没有目标语言：在 lang.languages 里加上语言，或者用 --lang 指定"
@@ -283,21 +309,24 @@ other = "只处理这个连接上的目标库"
 ["only the targets of this database group"]
 other = "只处理这个数据库分组的目标库"
 
+["only this connection of the queue section"]
+other = "只看 queue 段里的这个连接"
+
 ["only this database, one of a connection's db_names"]
 other = "只处理这个库，它是某个连接的 db_names 之一"
 
-["partitions of the one topic named"]
-other = "写了名字的那个 topic 的分区数"
+["print the SQL for database connections instead of running it"]
+other = "打印数据库连接上要执行的 SQL，不执行"
 
 ["remove entries no longer used in code"]
 other = "删除代码里不再使用的条目"
 
-["replayed {{.Count}} dead letters of {{.Consumer}} to {{.Topic}}"]
-one = "已把 {{.Consumer}} 的 {{.Count}} 条死信写到 {{.Topic}} 重新处理"
-other = "已把 {{.Consumer}} 的 {{.Count}} 条死信写到 {{.Topic}} 重新处理"
+["replayed {{.Count}} dead letters of {{.GroupID}}"]
+one = "已重新处理 {{.GroupID}} 的 {{.Count}} 条死信"
+other = "已重新处理 {{.GroupID}} 的 {{.Count}} 条死信"
 
-["run all consumers"]
-other = "运行所有消费者"
+["run the consumers of all consumer groups"]
+other = "运行所有消费组的消费者"
 
 ["show at most this many pending dead letters, 0 for all"]
 other = "最多显示这么多条待处理的死信，0 表示全部"
@@ -305,27 +334,24 @@ other = "最多显示这么多条待处理的死信，0 表示全部"
 ["show only these partitions of the dead letter topic"]
 other = "只显示死信 topic 的这些分区"
 
-["show the dead letter at this position of the one --partition"]
-other = "显示 --partition 指定的那个分区上这个位置的死信"
+["show the dead letter at this offset of the one --partition"]
+other = "查看给的那一个 --partition 上这个位置的死信"
 
 ["showing {{.Shown}} of {{.Pending}} pending dead letters, use --limit to see more"]
 other = "待处理的死信共 {{.Pending}} 条，显示了 {{.Shown}} 条，用 --limit 查看更多"
 
-["skipped {{.Count}} dead letters of {{.Consumer}}"]
-one = "已跳过 {{.Consumer}} 的 {{.Count}} 条死信"
-other = "已跳过 {{.Consumer}} 的 {{.Count}} 条死信"
+["skipped connection {{.Connection}}: driver {{.Driver}} has no SQL to print"]
+other = "已跳过连接 {{.Connection}}：驱动 {{.Driver}} 没有 SQL 可以打印"
 
-["skipped: {{.Err}}"]
-other = "已跳过：{{.Err}}"
+["skipped {{.Count}} dead letters of {{.GroupID}}"]
+one = "已跳过 {{.GroupID}} 的 {{.Count}} 条死信"
+other = "已跳过 {{.GroupID}} 的 {{.Count}} 条死信"
 
 ["target languages (default: lang.languages without the source language)"]
 other = "目标语言（默认是 lang.languages 里除源语言外的语言）"
 
-["topic {{.Name}} already exists on connection {{.Connection}}, partitions: {{.Partitions}}"]
-other = "topic {{.Name}} 在连接 {{.Connection}} 上已经存在，分区数：{{.Partitions}}"
-
-["topic {{.Name}} is not declared in queue.topics: declare it with connection {{.Connection}} and partitions {{.Partitions}} before the application uses it"]
-other = "topic {{.Name}} 没有在 queue.topics 里声明：应用使用它之前，按连接 {{.Connection}}、分区数 {{.Partitions}} 声明它"
+["topic {{.Name}} already exists on connection {{.Connection}}"]
+other = "连接 {{.Connection}} 上已经有 topic {{.Name}}"
 
 ["warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"

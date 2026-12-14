@@ -185,7 +185,7 @@ A module is a self-contained piece of business functionality, declared with a `M
 | `Shutdown func(ctx) error` | Releases the resources acquired in `Boot` at shutdown. Called in reverse registration order, and only for modules whose `Boot` succeeded |
 | `Commands func(a) []*cobra.Command` | The module's own subcommands, attached to the root command; see [Module commands](#module-commands) |
 | `Jobs func(a) []mjob.Job` | The module's jobs, which run to completion and are run by the system scheduler through `job run`; see [Module jobs](#module-jobs) |
-| `Consumers func(a) []mqueue.Consumer` | The module's message queue consumers, run by `queue consumer run` in a long-running process; see [Module consumers](#module-consumers) |
+| `Consumers func(a)` | Registers handlers for the module's consumer groups, run by `queue consumer run` in a long-running process; see [Module consumers](#module-consumers) |
 
 Modules are listed explicitly in `Options.Modules` and passed to `Main`; there is no auto-discovery. If one module depends on another, list it in `Requires` and register it first. Modules do not carry database migrations; migrations belong to the project, see [Database migrations](#database-migrations).
 
@@ -324,7 +324,7 @@ Jobs: func(a *app.App) []mjob.Job {
 
 ### Module consumers
 
-`Consumers` returns the module's message queue consumers (the `Consumer` of [mqueue](../mqueue/README.en.md)). Messages are sent with `a.Queue`, and the consumers run in the long-running `queue consumer run` process:
+`Consumers` registers handlers for the module's consumer groups (`Connection.MustConsumer` of [mqueue](../mqueue/README.en.md)). Messages are sent with a producer of `a.Queue`, and consumers run in the long-running `queue consumer run` process:
 
 ```go
 func Module() app.Module {
@@ -332,26 +332,23 @@ func Module() app.Module {
 	return app.Module{
 		Name: "order",
 		Boot: func(ctx context.Context, a *app.App) error {
-			svc = newService(a.DB.MustDefault(), a.Queue.MustTopic("order_created")) // the topic to send to
+			q := a.Queue.MustConnection("main")
+			svc = newService(a.DB.MustDefault(), q.MustProducer("order")) // the producer used for sending
 			return nil
 		},
-		Consumers: func(a *app.App) []mqueue.Consumer {
-			return []mqueue.Consumer{{
-				Name:   "order_send_email", // unique in the whole application, without the module name
-				Topics: []string{"order_created"},
-				Handler: func(ctx context.Context, msg mqueue.Message) error {
-					return svc.sendEmail(ctx, msg) // booted by now; a message may be handled more than once, so it must be safe to repeat
-				},
-			}}
+		Consumers: func(a *app.App) {
+			a.Queue.MustConnection("main").MustConsumer("order.mail", func(ctx context.Context, msg mqueue.TopicMessage) error {
+				return svc.sendEmail(ctx, msg) // booted by the time it runs; a message can be handled more than once, so it must be safe to repeat
+			})
 		},
 	}
 }
 ```
 
-- A consumer's settings (timeouts, retries, dead letters) go in `queue.consumers.<consumer name>` in the configuration. The consumers registered in code and those in the configuration must match one to one; one more or one fewer makes `New` fail. For the configuration see [mqueue](../mqueue/README.en.md#config).
-- `New` calls `Consumers` when it creates the queue, after logging, the database and the other components are created and before `Boot`; when a `Handler` runs, `a` is booted. The `queue` section is required when any module returns consumers.
-- Consumer names are unique in the whole application, and `New` fails when two modules use the same name. The name is also the consumer group ID; do not change it after going live.
-- `serve` does not run consumers: the HTTP server and the consumers are deployed and scaled apart, and the consumers run with `queue consumer run`; see [queue commands](#queue-commands).
+- Code only gives the `group_id` and the handler; the topics subscribed to, timeouts, retries and dead letters are in `queue[<connection>].consumers` of the config, see [mqueue](../mqueue/README.en.md#config).
+- The consumer groups of the config and the ones registered in code match one to one: a `group_id` not in the config, or a group registered twice, makes `New` return `app: module <module>: ...`; a group in the config that no module registers also makes `New` fail.
+- `New` calls `Consumers` while creating the queue, when logging, databases and the other components exist but nothing is booted yet; by the time a handler runs, `a` is booted. A `queue` section is required when a module sets `Consumers`.
+- `serve` does not run consumers: the HTTP service and the consumers are deployed and scaled separately, consumers run with `queue consumer run`, see [queue commands](#queue-commands).
 
 ## Database migrations
 
@@ -399,7 +396,7 @@ func main() {
 
 | Phase | What it does |
 | --- | --- |
-| `New` | Read config → check top-level section names → decode and validate all sections at once → create mlog → create mlang and load translations → create mdb, mredis, and mcache as needed → collect the modules' consumers and create mqueue if configured → wire up routes |
+| `New` | Read config → check top-level section names → decode and validate all sections at once → create mlog → create mlang and load translations → create mdb, mredis, and mcache as needed → create mqueue as needed, call the modules' `Consumers` to register consumers, check that every consumer group of the config is registered → wire up routes |
 | `Boot` | Ping the database and Redis → call each module's `Boot` in registration order → call each module's `Routes` in registration order |
 | `Run` | Start the HTTP server on `http.addr`, blocking until ctx is canceled or the server fails |
 | `Shutdown` | Gracefully shut down the HTTP server → call each module's `Shutdown` in reverse order → close queue → cache → redis → database → log |
@@ -427,7 +424,7 @@ return a.Run(ctx)
 - All components are usable after `New` and before `Boot`.
 - After the logger is created, `slog`'s default logger is set to the `app` channel (mhttpx uses the default logger to record 5xx errors).
 - If it fails midway, the components already created are closed and the returned `*App` is nil, so you do not need to call `Shutdown`.
-- Creating the mdb and mredis clients does not connect to the servers; an unreachable server is only found by the ping in `Boot`. Creating the queue does not check the topics in the backend either; `queue consumer run` checks them before running the consumers.
+- Creating the mdb and mredis clients does not connect to the servers; an unreachable server is only found by the ping in `Boot`. Creating the queue does not connect to the backend or check topics either; `queue consumer run` checks them before running the consumers.
 
 ### Boot
 
@@ -473,7 +470,7 @@ tenant: { ... }               # mtenant.Config; tenant middleware is mounted onl
 database: { ... }             # mdb.Config
 redis: { ... }                # mredis.Config
 cache: { ... }                # mcache.Config; redis must be configured when the redis driver is used
-queue: { ... }                # mqueue.Config; required when a module returns consumers
+queue: [ ... ]                # mqueue.Config, a list of connections; required when a module sets Consumers
 article: { ... }              # the module's own config section; the section name is the module name
 ```
 
@@ -487,7 +484,7 @@ article: { ... }              # the module's own config section; the section nam
 | `database` | `a.DB` is nil, and `/readyz` does not check the database | [mdb](../mdb/README.en.md#configuration) |
 | `redis` | `a.Redis` is nil, and `/readyz` does not check Redis | mredis package |
 | `cache` | `a.Cache` is nil | [mcache](../mcache/README.en.md#configuration) |
-| `queue` | `a.Queue` is nil; an error if a module returns consumers | [mqueue](../mqueue/README.en.md#config) |
+| `queue` | `a.Queue` is nil; an error if a module sets `Consumers` | [mqueue](../mqueue/README.en.md#config) |
 
 A section with no values (such as `tenant: {}`) counts as not configured.
 
@@ -620,7 +617,7 @@ Available Commands:
   lang        Manage interface translations
   migrate     Run and inspect the database migrations
   module      Inspect the registered modules
-  queue       Run the consumers and inspect the queue
+  queue       Run the consumers and manage the topics and consumer groups of the queue
   route       Inspect the registered routes
   serve       Start the HTTP server
   version     Print the application and drugox versions
@@ -642,15 +639,16 @@ Flags:
 | `job run <module>:<job>` | Runs a job once, for the system scheduler to call | Yes, without starting HTTP |
 | `migrate status` | Lists the migration status of each target database | Yes, without `Boot` |
 | `migrate up` | Applies the pending migrations | Yes, without `Boot` |
-| `queue topic list` | Lists the declared topics and their status in the backend | Yes, without `Boot` |
+| `queue topic list` | Lists the declared topics, comparing the config with the actual values in the backend | Yes, without `Boot` |
 | `queue topic create` | Creates the named topics, or with `--all` every declared topic that does not exist | Yes, without `Boot` |
-| `queue consumer list` | Lists the consumers and the topics they use | Yes, without `Boot` |
-| `queue consumer lag` | Lists the consumers' lag on each partition | Yes, without `Boot` |
+| `queue consumer list` | Lists the consumer groups of the config | Yes, without `Boot` |
+| `queue consumer create` | Sets the start offsets of consumer groups, leaving existing ones alone | Yes, without `Boot` |
+| `queue consumer lag` | Lists the consumer groups' lag on each partition | Yes, without `Boot` |
 | `queue consumer run` | Runs the consumers and stops gracefully on SIGINT or SIGTERM | Yes, without starting HTTP |
-| `queue dead-letter list` | Lists how many dead letters each consumer has pending | Yes, without `Boot` |
+| `queue dead-letter list` | Lists how many dead letters each consumer group has pending | Yes, without `Boot` |
 | `queue dead-letter show` | Shows dead letters | Yes, without `Boot` |
-| `queue dead-letter replay` | Moves dead letters back to the consumer's first retry topic to handle them again | Yes, without `Boot` |
-| `queue dead-letter skip` | Marks dead letters as handled without handling them | Yes, without `Boot` |
+| `queue dead-letter replay` | Handles dead letters again with the group's handler in this process | Yes, without starting HTTP |
+| `queue dead-letter skip` | Only moves the dead letter cursor, without handling them | Yes, without `Boot` |
 | `version` | Prints the application, drugox, and Go versions | No |
 | Module commands | See [Module commands](#module-commands) | Yes, without starting HTTP |
 
@@ -667,9 +665,9 @@ A value that is not a supported language is skipped without an error. Unlike dru
 
 ```text
 $ DRUGOX_LANG=zh-CN ./shop queue consumer run
-错误：用消费者名或 --all 写明要运行哪些消费者
+错误：用 group_id 或 --all 说明要运行哪些消费组
 $ DRUGOX_LANG=en ./shop queue consumer run
-Error: app: say which consumers to run with their names or --all
+Error: app: say which consumer groups to run with their group ids or --all
 ```
 
 Not translated, the same in every language:
@@ -830,137 +828,126 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=de
 
 ### queue commands
 
-The `queue` subcommands work on the [queue](../mqueue/README.en.md) of the configuration's `queue` section and fail when there is no `queue` section. `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer lag` and the `queue dead-letter` subcommands only run `New`, without `Boot`; `queue consumer run`, like `job run`, runs `New` and `Boot` (without starting HTTP) and `Shutdown` at the end. When deploying, run `migrate up` → `queue topic create --all` → `serve` and `queue consumer run`, in that order.
+The `queue` subcommands work on the [queue](../mqueue/README.en.md) of the config's `queue` section and fail when there is none. `queue consumer run` and `queue dead-letter replay` call handlers, so like `job run` they `New` and `Boot` (without starting HTTP) and `Shutdown` at the end; the other subcommands only `New`, without `Boot`. Deploy in the order `migrate up` → `queue topic create --all` → `queue consumer create --all` → `serve` and `queue consumer run`.
 
-`queue topic list` lists the topics declared in `queue.topics`, sorted by name, with their status in the backend:
+- Commands that change the backend or run consumers (`topic create`, `consumer create`, `consumer run`) require names or `--all`, not both, and leaving out the names never means all of them; read-only commands list everything when no name is given.
+- Names are looked up in the config: if only one connection has the name, that is the one; if several do, pick one with `--connection` or the command fails. Without names, `--connection` limits the command to that connection.
+- Empty table cells are `-`, so columns can be split on whitespace.
+
+`queue topic list [topic...]` lists the declared topics, comparing what the config requires with the actual values in the backend:
 
 ```text
 $ go run ./cmd/shop queue topic list
-NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
-order_created         default     topic        -           12          168h       ok
-order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
-order_mail_retry_10s  default     retry        order_mail  3           24h        missing
+NAME                 CONNECTION  PARTITIONS  RETENTION  ACTUAL_PARTITIONS  ACTUAL_RETENTION  STATUS
+order.created        main        6          168h       6                  168h              ok
+order.inventory.dlq  main        3          720h       -                  -                 missing
+audit.log            events      1          forever    3                  forever           partitions_mismatch
 ```
 
 | Column | Content |
 | --- | --- |
-| `ROLE` | `topic` for a business topic, `retry` for a retry topic, `dead_letter` for a dead letter topic |
-| `CONSUMER` | The consumer a retry or dead letter topic belongs to; `-` for business topics |
-| `PARTITIONS`, `RETENTION` | The partitions and retention in the configuration; a retention of 0 shows as `forever` |
-| `STATUS` | `ok`; `missing` when the backend does not have it; `mismatch: <partitions in the backend> partitions` when the partitions differ from the configuration |
+| `PARTITIONS`, `RETENTION` | The partitions and retention of the config, a retention of 0 is `forever` |
+| `ACTUAL_PARTITIONS`, `ACTUAL_RETENTION` | The actual values in the backend; `-` when the topic does not exist, `unknown` when the retention cannot be read (such as without DescribeConfigs permission on Kafka); the database backend deletes expired messages by the config, so its actual retention is `-` |
+| `STATUS` | `ok`, `missing`, `partitions_mismatch`, `retention_mismatch`, several joined with commas |
 
-`queue topic create (--all | topic...)` creates topics in the backend. It changes the backend, so the topics to create must be spelled out: give topic names, or use `--all` to create every topic declared in `queue.topics` that does not exist in the backend yet. One of the two is required and they cannot be combined, like `queue consumer run`.
+The exit code is non-zero only on `missing`: differences are only marked and do not affect sending or consuming.
 
-```bash
-queue topic create --all                                                # create every declared topic that does not exist yet; run this one on deployment
-queue topic create order_created                                        # create only this one, with the connection and partitions in the config
-queue topic create order_created --partitions 12                        # the same, with the partitions spelled out; fails when they differ from the config
-queue topic create order_refunded --connection default --partitions 6   # a topic not in the config yet: say the connection and partitions, add it to the config afterwards
-```
-
-| The topic | Result |
-| --- | --- |
-| In the config, not in the backend | Created as configured. `--connection` and `--partitions`, when given, must equal the config; otherwise the command fails and creates nothing |
-| Not in the config | `--partitions` is required; `--connection` can be left out when `queue.connections` has only one connection. A name alone is an error, so a mistyped name does not create a stray topic |
-| Already in the backend, same partitions | Left as it is; when it was named, a `topic ... already exists ...` line is printed |
-| Already in the backend, other partitions | The existing topic is not changed and the command exits non-zero |
-
-`--connection` and `--partitions` describe the one topic named, so they go with exactly one topic name. Commands handed to ops or a DBA carry both, so the command itself says what it creates; when the config and the command disagree the command fails instead of creating a topic that does not match the config.
-
-After creating declared topics the command prints a line for each one, then lists the topics it worked on like `queue topic list`, and exits non-zero if one of them still does not match the configuration, such as an existing topic with other partitions. Existing topics are left as they are, so `--all` can run on every deployment:
+`queue topic create (--all | topic...)` creates the topics that do not exist in the backend yet, with the partitions and retention of the config, and leaves existing ones alone, so `--all` can run on every deployment:
 
 ```text
 $ go run ./cmd/shop queue topic create --all
-created topic order_mail_retry_10s on connection default, partitions: 3
-NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
-order_created         default     topic        -           12          168h       ok
-order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
-order_mail_retry_10s  default     retry        order_mail  3           24h        ok
+created topic order.inventory.dlq on connection main
 ```
 
-For a topic that is not in the config yet the command only prints the result, with a reminder on stderr to add it to `queue.topics`: the application reads and writes declared topics only, and `queue topic list` lists declared topics only, so this command's own output is what tells whether it was created; running it again prints `already exists`. The retention in the config is not needed: both drivers create a topic from its name and partitions alone.
+- There is no switch for whether creating is allowed; that is up to the backend's permissions. When the backend refuses one, the others are still created and the command fails at the end.
+- `--print-sql` creates nothing and prints the SQL to run on database connections, for a DBA to run; Kafka connections are skipped with `skipped connection <connection>: driver kafka has no SQL to print` on stderr.
+- Database connections need their tables created by a migration first, see [mqueue/database](../mqueue/database/doc.go).
 
-```text
-$ go run ./cmd/shop queue topic create order_refunded --connection default --partitions 6
-created topic order_refunded on connection default, partitions: 6
-topic order_refunded is not declared in queue.topics: declare it with connection default and partitions 6 before the application uses it
-```
-
-The database driver needs its tables first, created by a migration; see [mqueue](../mqueue/README.en.md#the-database-driver). The kafka driver does not create topics by default; operators create them with Kafka's tools, and tests and local development can turn on `create_topics` on the connection; see [mqueue](../mqueue/README.en.md#the-kafka-driver). Connections whose driver does not create topics (kafka without `create_topics`) are skipped with a `skipped: ...` line on stderr, which is not a failure, and their topics are still checked afterwards: the command exits non-zero if ops have not created them yet or their partitions differ. So a project that uses both database and kafka still runs `queue topic create --all` on deployment: it creates the database topics and checks the Kafka ones. Creating a topic that is not in the config on such a connection fails.
-
-`queue consumer list` lists the consumers that modules register, sorted by name, with the topics they use; it does not read the backend:
+`queue consumer list [group_id...]` lists the consumer groups of the config without reading the backend. Together with `queue topic list` this is everything operations has to create:
 
 ```text
 $ go run ./cmd/shop queue consumer list
-NAME        CONNECTION  TOPICS         RETRY                     DEAD_LETTER
-order_mail  default     order_created  10s:order_mail_retry_10s  order_mail_dlq
+GROUP_ID          CONNECTION  TOPICS         ON_EXHAUSTED  DEAD_LETTER_TOPIC    DEAD_LETTER_GROUP_ID
+order.inventory   main        order.created  dead_letter   order.inventory.dlq  order.inventory.dead-letter
+order.statistics  main        order.created  drop          -                    -
 ```
 
-`TOPICS` holds the subscribed topics, separated by commas; `RETRY` holds the retry topics in config order as `<delay>:<retry topic>`; `-` means no retry or no dead letter topic.
+`TOPICS` are the topics subscribed to, separated by commas.
 
-`queue consumer lag [consumer...]` lists the lag of the consumers, all of them by default, on every partition of the topics they subscribe to and of their retry topics. `COMMITTED` is the committed position, `-` when nothing has been committed yet; `LAG` is the number of messages after it not handled yet:
+`queue consumer create (--all | group_id...)` sets the start offset of consumer groups on every partition they subscribe to: the earliest message still kept with `auto_offset_reset: earliest`, the end at this moment with `latest`. The dead letter group is created with it, at the earliest dead letter. Partitions that already have an offset are left alone, and so are running Kafka groups (their partitions already have offsets from the running members), so it can run on every deployment:
 
 ```text
-$ go run ./cmd/shop queue consumer lag order_mail
-CONSUMER    TOPIC                 PARTITION  COMMITTED  LAG
-order_mail  order_created         0          1523       0
-order_mail  order_created         1          -          12
-order_mail  order_mail_retry_10s  0          -          0
+$ go run ./cmd/shop queue consumer create --all
+created consumer group order.inventory on connection main: start offsets set on 9 partitions
+consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
 
-`queue consumer run (--all | consumer...)` runs the named consumers, or all of them with `--all`, until SIGINT or SIGTERM, and logs on the `queue` channel:
+`--print-sql` works as for `topic create`. Create the groups before starting, so groups with `latest` do not miss the messages sent before they start.
+
+`queue consumer lag [group_id...]` lists the lag of consumer groups on every partition of the topics they subscribe to. `COMMITTED` is the committed offset (the next one to read), `-` when nothing was committed yet; `LAG` is the number of messages after it not handled yet:
+
+```text
+$ go run ./cmd/shop queue consumer lag order.inventory
+GROUP_ID         CONNECTION  TOPIC          PARTITION  COMMITTED  LAG
+order.inventory  main        order.created  0          1523       0
+order.inventory  main        order.created  1          -          12
+```
+
+`queue consumer run (--all | group_id...)` runs the consumers of the named consumer groups, or all of them with `--all`, until SIGINT or SIGTERM, logging to the `queue` channel:
 
 ```text
 $ go run ./cmd/shop queue consumer run --all
-time=... level=INFO msg="consumer started" channel=queue consumer=order_mail
-time=... level=INFO msg="consumer group rebalanced" channel=queue queue_connection=default member=8546875f890d52d2 assigned="[order_created/0 order_created/1 order_mail_retry_10s/0]" revoked=[] consumer=order_mail
+time=... level=INFO msg="consumer started" channel=queue connection=main group_id=order.inventory topics=[order.created]
 ```
 
-- Either consumer names or `--all` is required, and not both: with neither it fails, so a forgotten name never turns into running all consumers. This matches the `--all` of `queue dead-letter replay` and `skip`.
-- It is a long-running process deployed apart from `serve`, such as its own container or systemd service; several instances of the same consumer share its partitions.
-- Before running, it checks the topics the consumers use and fails without handling any message if one is missing or its partitions differ from the configuration.
-- On a signal it stops reading new messages, finishes and commits the messages being handled (at most `handle_timeout`), then runs `Shutdown`; a second signal during the graceful stop exits at once.
-- It fails when no module returns consumers, and returns `mqueue.ErrConsumerNotFound` for an unknown consumer name.
+- It is a long-running process deployed apart from `serve`, such as its own container or systemd service; instances of the same group share the partitions.
+- Before running, it checks that the topics subscribed to and the dead letter topics exist, and runs nothing if one is missing.
+- On a signal it stops reading new messages, waits for the messages being handled, commits them and then shuts down; another signal meanwhile exits at once.
+- It fails when no consumer groups are configured; an unknown `group_id` returns an error wrapping `mqueue.ErrGroupNotFound`.
 
-The `queue dead-letter` subcommands show and handle the consumers' dead letters. Each consumer with a dead letter topic has a cursor on it: the dead letters before it are handled (replayed or skipped), the ones after it are pending. Handled dead letters are not deleted; they expire by the dead letter topic's `retention`, see [mqueue](../mqueue/README.en.md#dead-letters).
+The `queue dead-letter` subcommands show and handle dead letters. Every consumer group with `on_exhausted: dead_letter` has its own dead letter topic and dead letter group, and the offset the dead letter group commits is a cursor: dead letters before it are done (replayed or skipped), the ones after it are pending. Done dead letters are not deleted; they expire by the retention of the dead letter topic, see [mqueue](../mqueue/README.en.md#dead-letters).
 
-`queue dead-letter list [consumer...]` lists the cursors of the consumers with a dead letter topic, all of them by default, on each partition of their dead letter topic. `HANDLED` is the last handled position, `-` before any was handled; `PENDING` is how many are pending:
+`queue dead-letter list [group_id...]` lists, for consumer groups (by default all that use dead letters), the pending dead letters on every partition of the dead letter topic and the time of the oldest one:
 
 ```text
 $ go run ./cmd/shop queue dead-letter list
-CONSUMER    TOPIC           PARTITION  HANDLED  PENDING
-order_mail  order_mail_dlq  0          1        0
-order_mail  order_mail_dlq  1          -        3
+GROUP_ID         CONNECTION  TOPIC                PARTITION  PENDING  OLDEST_PENDING
+order.inventory  main        order.inventory.dlq  0          3        2026-12-15T10:18:14.628+08:00
+order.inventory  main        order.inventory.dlq  1          0        -
 ```
 
-`queue dead-letter show <consumer>` shows the pending dead letters in order of partition and position, at most 10 by default (`--limit`, 0 for all), and `--partition` picks partitions; with a single `--partition`, `--position` shows the dead letter at that position, handled or not. Content that is not UTF-8 is written as `base64:...`:
+`queue dead-letter show <group_id>` shows pending dead letters in order of partition and offset, at most 10 by default (`--limit`, 0 for all); `--partition` shows only those partitions. With a single `--partition`, `--offset` shows the one dead letter at that offset, done ones too. Content that is not UTF-8 is written as `base64:...`:
 
 ```text
-$ go run ./cmd/shop queue dead-letter show order_mail --limit 1
-order_mail_dlq partition 1 position 0
-  time:     2026-12-12T15:24:48.410+08:00
-  origin:   order_created partition 1 position 1523 at 2026-12-12T15:24:43.292+08:00
-  attempts: 2
-  error:    smtp: mailbox unavailable
-  tenant:   shop_1
-  key:      order:1001
-  header:   trace_id: 4bf92f3577b34da6
-  value:    {"id":1001}
+$ go run ./cmd/shop queue dead-letter show order.inventory --limit 1
+order.inventory.dlq partition 0 offset 0
+  time:             2026-12-15T10:18:14.628+08:00
+  mqueue.topic:     order.created
+  mqueue.partition: 1
+  mqueue.offset:    1523
+  mqueue.time:      2026-12-15T10:18:14.623+08:00
+  mqueue.group_id:  order.inventory
+  mqueue.attempts:  5
+  mqueue.error:     stock: warehouse unavailable
+  x-tenant-id:      shop_1
+  key:              A1001
+  header:           trace-id: 4bf92f3577b34da6
+  value:            {"id":"A1001"}
 showing 1 of 3 pending dead letters, use --limit to see more
 ```
 
-`queue dead-letter replay <consumer>` writes pending dead letters to the consumer's first retry topic; the running consumer handles them again after that retry's delay, through the remaining retries if they fail, and back to the dead letter topic in the end. A consumer without a retry topic cannot replay. `queue dead-letter skip <consumer>` only marks dead letters as handled. Both need `--all` or `--limit n` (the first n in order of partition and position), `--partition` picks partitions, and they print how many were handled on each partition and the position reached:
+`queue dead-letter replay <group_id>` hands pending dead letters in order to the group's handler in the command's own process, moving the cursor past each one that succeeds, and stops with an error at the first failure; it writes to no topic, so other groups subscribed to the same topic do not get the message again. `queue dead-letter skip <group_id>` handles nothing and only moves the cursor. Both require `--all` or `--limit n` (the first n in order of partition and offset), `--partition` limits them to those partitions, and they print the count per partition and the next pending offset:
 
 ```text
-$ go run ./cmd/shop queue dead-letter replay order_mail --limit 2
-replayed 2 dead letters of order_mail to order_mail_retry_10s
-PARTITION  COUNT  HANDLED
-1          2      1
+$ go run ./cmd/shop queue dead-letter replay order.inventory --limit 2
+replayed 2 dead letters of order.inventory
+PARTITION  COUNT  NEXT_OFFSET
+0          2      2
 ```
 
-- The cursor moves after each batch of 100. SIGINT or SIGTERM aborts the run: the batch being written does not move the cursor and waits for the next run with the rest, as do dead letters that arrive meanwhile.
-- They only run `New`, without `Boot`, and can be used while the consumers run.
-- They return `mqueue.ErrConsumerNotFound` for an unknown consumer, `mqueue.ErrNoDeadLetterTopic` for a consumer without a dead letter topic, and `mqueue.ErrDeadLetterNotFound` when there is no dead letter at `--position`.
+- `replay` boots the application, the handlers are the same as in `queue consumer run`; `skip` only does `New`. Both can run while consumers are running.
+- On SIGINT or SIGTERM they stop: dead letters the cursor moved past are done, the one being handled finishes first, and the rest stay pending.
+- A `drop` group returns an error wrapping `mqueue.ErrNoDeadLetter`, a missing dead letter at `--offset` an error wrapping `mqueue.ErrDeadLetterNotFound`, and `replay` stopping at a failing dead letter returns a `*mqueue.DeadLetterError`.
 
 ### lang extract
 
@@ -1005,7 +992,8 @@ app blank-imports the drivers that ship with the framework, so you can write the
 | `mcache/memory` | `cache.bins.<name>.driver: memory` |
 | `mcache/redis` | `cache.bins.<name>.driver: redis` |
 | `mcache/null` | `cache.bins.<name>.driver: null` |
-| `mqueue/database` | `queue.connections.<name>.driver: database` |
+| `mqueue/database` | `queue[<connection>].connection.driver: database` |
+| `mqueue/kafka` | `queue[<connection>].connection.driver: kafka` |
 
 Other database drivers need cgo or extra dependencies; when you use them, blank-import them yourself in `main.go`:
 
@@ -1059,7 +1047,7 @@ Errors that modules return from `Boot` and `Shutdown` are wrapped as `app: boot 
 | Name | Description |
 | --- | --- |
 | `Main(opts)` | Runs the root command; on error prints the error and exits with status 1 |
-| `Command(opts) *cobra.Command` | The root command: `serve`, `lang extract`, `config check`, `module list`, `route list`, `job list`, `job run`, `migrate status`, `migrate up`, `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer lag`, `queue consumer run`, `version`, and the modules' commands |
+| `Command(opts) *cobra.Command` | The root command: `serve`, `lang extract`, `config check`, `module list`, `route list`, `job list`, `job run`, `migrate status`, `migrate up`, `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer create`, `queue consumer lag`, `queue consumer run`, `queue dead-letter list`, `show`, `replay`, `skip`, `version`, and the modules' commands |
 | `New(opts) (*App, error)` | Reads config, creates components on demand, wires up routes, and returns an `App` that has not been `Boot`ed |
 | `Options` | Arguments of `Main`, `Command` and `New`: `ConfigFile`, `EnvFile` (in `Command`, the defaults of `--config` and `--env-file`), `Modules`, `Migrations`, `LookupEnv` |
 | `App` | The application kernel: `Name`, `Env`, `Config`, `Log`, `Lang`, `DB`, `Redis`, `Cache`, `Queue`, `Router`, `Modules` |

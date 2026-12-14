@@ -13,7 +13,7 @@ cp .env.example .env    # 本地环境变量，按需修改
 docker compose up       # 启动 MySQL 9.7、Redis 8.8、Kafka 4.3、应用和消费者
 ```
 
-应用启动前，migrate 服务先执行还没执行的数据库迁移（`go run ./cmd/app migrate up`），再建配置里还没有的 topic（`go run ./cmd/app queue topic create --all`）；应用用 air 热重载运行：修改 `.go`、`.yaml`、`.toml` 文件后自动重新编译、重启。consumer 服务运行所有模块的消费者（`queue consumer run --all`），不热重载，改了代码后 `docker compose restart consumer`。第一次启动要下载依赖、编译，需要等一会儿。也可以 `make up` 后台启动（等到都健康后返回），`make logs` 看日志，`make down` 停止（MySQL 的数据卷保留，Kafka 的数据清空）。
+应用启动前，migrate 服务先执行还没执行的数据库迁移（`go run ./cmd/app migrate up`），再建配置里还没有的 topic（`queue topic create --all`）和消费组（`queue consumer create --all`）；应用用 air 热重载运行：修改 `.go`、`.yaml`、`.toml` 文件后自动重新编译、重启。consumer 服务运行所有消费组（`queue consumer run --all`），不热重载，改了代码后 `docker compose restart consumer`。第一次启动要下载依赖、编译，需要等一会儿。也可以 `make up` 后台启动（等到都健康后返回），`make logs` 看日志，`make down` 停止（MySQL 的数据卷保留，Kafka 的数据清空）。
 
 宿主机端口默认是应用 8080、MySQL 13306、Redis 16379、Kafka 19092。端口被占用时在 `.env` 里设置 `APP_PORT`、`MYSQL_PORT`、`REDIS_PORT`、`KAFKA_PORT`，见 `.env.example`。
 
@@ -40,14 +40,14 @@ docker compose exec app go run ./cmd/app article get 1                  # 按 ID
 
 ### 消息队列
 
-队列有两个连接：`kafka` 和 `mysql`（database 驱动，消息存在 MySQL 的 `mqueue_` 表里），每个 topic 在配置里写明用哪个，见 `config/config.yaml` 的 `queue` 段。两个示例各用一个：
+队列有两个连接：`events`（Kafka）和 `main`（database 驱动，消息存在 MySQL 的 `mqueue_` 表里），各自的 topic、生产者和消费组见 `config/config.yaml` 的 `queue` 段。两个示例各用一个：
 
 ```bash
-# webhook（Kafka）：请求体原样写进 topic webhook_received，响应 202 和写到的分区、位置
-curl -X POST http://localhost:8080/webhooks/github -d '{"action":"opened"}'   # {"partition":2,"position":"0"}
-curl -X POST http://localhost:8080/webhooks/github -d 'a=1'                   # 也是 202；消费者发现不是 JSON，直接进死信
+# webhook（events 连接，Kafka）：请求体原样发送到 topic webhook.received，响应 202 和写到的分区、offset
+curl -X POST http://localhost:8080/webhooks/github -d '{"action":"opened"}'   # {"partition":2,"offset":0}
+curl -X POST http://localhost:8080/webhooks/github -d 'a=1'                   # 也是 202；消费组 webhook.process 发现不是 JSON，不重试，直接进死信
 
-# mail（MySQL）：校验后写进 topic mail_send，消费者 mail_deliver 发送（示例只记日志）
+# mail（main 连接，MySQL）：校验后发送到 topic mail.send，消费组 mail.deliver 发送（示例只记日志）
 curl -X POST http://localhost:8080/mails -H 'Content-Type: application/json' \
   -d '{"to":"gopher@example.com","subject":"Hello","body":"Hi"}'             # 202
 docker compose logs consumer                                                  # webhook processed、mail sent、message moved to dead letter topic
@@ -57,12 +57,12 @@ docker compose logs consumer                                                  # 
 
 ```bash
 docker compose exec consumer /tmp/consumer queue topic list              # topic 和它们在 Kafka、MySQL 里的状态
-docker compose exec consumer /tmp/consumer queue consumer lag            # 各消费者在每个分区上的积压
-docker compose exec consumer /tmp/consumer queue dead-letter list        # 各消费者还没处理的死信
-docker compose exec consumer /tmp/consumer queue dead-letter show webhook_process
+docker compose exec consumer /tmp/consumer queue consumer lag            # 各消费组在每个分区上的积压
+docker compose exec consumer /tmp/consumer queue dead-letter list        # 各消费组还没处理的死信
+docker compose exec consumer /tmp/consumer queue dead-letter show webhook.process
 ```
 
-`/mails` 只是演示，没有鉴权，不要原样部署到公网。加 topic 和消费者、处理函数要遵守的规则、死信怎么处理，见 [AGENTS.md](AGENTS.md) 的「消息队列」。
+`/mails` 只是演示，没有鉴权，不要原样部署到公网。加 topic 和消费组、处理函数要遵守的规则、死信怎么处理，见 [AGENTS.md](AGENTS.md) 的「消息队列」。
 
 ### 在宿主机运行
 
@@ -70,11 +70,12 @@ docker compose exec consumer /tmp/consumer queue dead-letter show webhook_proces
 
 ```bash
 docker compose up -d --wait mysql redis kafka
-# 把 .env 里的 DB_DEFAULT_DSN、REDIS_ADDR、KAFKA_BROKERS 改成 127.0.0.1:13306、127.0.0.1:16379、127.0.0.1:19092（见 .env.example 的注释）
+# 把 .env 里的 DB_DEFAULT_DSN、REDIS_ADDR、KAFKA_BOOTSTRAP_SERVERS 改成 127.0.0.1:13306、127.0.0.1:16379、127.0.0.1:19092（见 .env.example 的注释）
 go run ./cmd/app migrate up                 # 执行数据库迁移
 go run ./cmd/app queue topic create --all   # 建 topic
+go run ./cmd/app queue consumer create --all  # 建消费组
 make run                                    # 热重载运行 HTTP 服务，第一次会把 air 安装到 ./bin
-make consumer                               # 另开一个终端运行消费者
+make consumer                               # 另开一个终端运行消费组
 ```
 
 ## 表结构
@@ -103,7 +104,7 @@ make check              # 提交前检查：格式 + vet + lint + 单元测试
 
 ```bash
 make build
-./bin/drugox-plus migrate up && ./bin/drugox-plus queue topic create --all
+./bin/drugox-plus migrate up && ./bin/drugox-plus queue topic create --all && ./bin/drugox-plus queue consumer create --all
 ./bin/drugox-plus serve                      # 一个进程
 ./bin/drugox-plus queue consumer run --all   # 另一个进程
 ```
@@ -116,7 +117,7 @@ cat > prod.env <<'ENV'
 APP_ENV=prod
 DB_DEFAULT_DSN=user:password@tcp(db-host:3306)/drugox_plus?parseTime=true&loc=Local&charset=utf8mb4
 REDIS_ADDR=redis-host:6379
-KAFKA_BROKERS=kafka-1:9092,kafka-2:9092,kafka-3:9092
+KAFKA_BOOTSTRAP_SERVERS=kafka-1:9092,kafka-2:9092,kafka-3:9092
 ENV
 docker run -d -p 8080:8080 --env-file prod.env drugox-plus
 docker run -d --env-file prod.env --stop-timeout 40 drugox-plus queue consumer run --all
@@ -124,12 +125,14 @@ docker run -d --env-file prod.env --stop-timeout 40 drugox-plus queue consumer r
 
 镜像里没有 `.env`，配置里引用的环境变量用 `docker run -e`、`--env-file` 或编排工具传入。消费者收到 SIGTERM 后处理完手上的消息再退出，最多 30 秒（`handle_timeout`），停止等待时间要比它长。
 
-迁移和队列的表、topic 都要在应用之前准备好。第一次部署和每次发布新版本前，用同一个镜像执行一次 `migrate up` 和 `queue topic create --all`，成功后再启动或更新应用和消费者：
+迁移和队列的表、topic、消费组都要在应用之前准备好。第一次部署和每次发布新版本前，用同一个镜像按顺序执行一次 `migrate up`、`queue topic create --all`、`queue consumer create --all`，成功后再启动或更新应用和消费者：
 
 ```bash
 docker run --rm --env-file prod.env drugox-plus migrate up
 docker run --rm --env-file prod.env drugox-plus queue topic create --all
+docker run --rm --env-file prod.env drugox-plus queue consumer create --all
 ```
 
-- 生产环境的 Kafka topic 由运维按 `config/config.yaml` 里的分区数建好，不设 `KAFKA_CREATE_TOPICS`。`queue topic create --all` 建出 MySQL 上的 topic，跳过 kafka 连接（stderr 打印一行 `skipped: ...`），再检查所有 topic：Kafka 上的 topic 缺了或分区数不对时退出码非零，这时先让运维建好再发布。
-- `migrate up` 不加锁，几个进程同时执行会互相冲突：这两步在发布流程里单独执行一次，不要写进每个副本的启动命令。
+- topic 和消费组可以由这两个命令建，也可以由运维照 `queue topic list`、`queue consumer list` 的表建好、给好权限，能不能建由后端的权限决定。已经有的不动，所以 Kafka 账号没有建 topic 的权限也能执行，只在 topic 不存在时失败，这时先让运维建好再发布；分区数、保留时间和配置不一致时只是标出来。MySQL 上要交给 DBA 执行时加 `--print-sql`，只打印 SQL。
+- 生产环境的 Kafka 一般要认证：把 `config/config.yaml` 里 `events` 连接的 `security_protocol` 改成 `SASL_SSL`，再加上 `sasl_mechanism`、`sasl_username`、`sasl_password`（值用环境变量传入）。
+- `migrate up` 不加锁，几个进程同时执行会互相冲突：这三步在发布流程里单独执行一次，不要写进每个副本的启动命令。

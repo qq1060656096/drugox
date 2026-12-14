@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`book` 是项目唯一的示例模块。HTTP 和命令行批量提交图书，`book_importer` 在独立进程里逐条校验、按 ISBN 去重并入库。图书存在 `runtime/app.db`，消息和消费进度存在 `runtime/queue.db`。无需 MySQL、Redis 或 Kafka。开发约定见 [AGENTS.md](AGENTS.md)。
+`book` 是项目唯一的示例模块。HTTP 和命令行批量提交图书，消费组 `book.importer` 在独立进程里逐条校验、按 ISBN 去重并入库。图书存在 `runtime/app.db`，消息和消费进度存在 `runtime/queue.db`。无需 MySQL、Redis 或 Kafka。开发约定见 [AGENTS.md](AGENTS.md)。
 
 ## 本地运行
 
@@ -14,7 +14,7 @@ make migrate
 make run
 ```
 
-`make migrate` 确保 `runtime/` 存在，执行 `default` 和 `queue` 的迁移，再创建 topic。重复运行不会清空数据。`make run` 启动支持热重载的 HTTP 服务，默认监听 `:8080`。`serve` 不消费消息，先不要启动消费者。
+`make migrate` 确保 `runtime/` 存在，执行 `default` 和 `queue` 的迁移，再创建 topic 和消费组。重复运行不会清空数据。`make run` 启动支持热重载的 HTTP 服务，默认监听 `:8080`。`serve` 不消费消息，先不要启动消费者。
 
 ## 从积压到入库
 
@@ -30,7 +30,7 @@ curl -sS http://localhost:8080/books
 go run ./cmd/app queue consumer lag
 ```
 
-接口返回 `202 {"accepted":3}`，表示三条消息已写入 `book_import`，**不代表三本书已入库**。在空库上首次运行时，图书列表仍为空，`book_importer` 的总积压为 3。
+接口返回 `202 {"accepted":3}`，表示三条消息已写入 `book.import`，**不代表三本书已入库**。在空库上首次运行时，图书列表仍为空，`book.importer` 的总积压为 3。
 
 在单独的终端运行消费者（Ctrl-C 停止，改代码后需重启）：
 
@@ -43,7 +43,7 @@ make consumer
 ```bash
 go run ./cmd/app book list
 go run ./cmd/app book get 1
-go run ./cmd/app queue dead-letter show book_importer --limit 10
+go run ./cmd/app queue dead-letter show book.importer --limit 10
 ```
 
 首次运行只会新增一本 `Clean Code`，无效 ISBN 对应一条死信。已有数据时请把 `1` 换成列表里的实际 ID。可以用文件或标准输入代替 HTTP，输入格式相同：
@@ -63,9 +63,9 @@ printf '%s\n' '[{"isbn":"9780131103627","title":"The C Programming Language"}]' 
 | `PUT /books/{id}` | 用 `{"title":"New title"}` 修改书名，ISBN 不可修改 |
 | `DELETE /books/{id}` | 删除后返回 204，该 ISBN 此后可以重新导入 |
 
-- 生产者先去掉 ISBN 中的空格和连字符，以此为 key，每本书一条消息，整批同步调用一次 `Publish`。发送失败时不能假定没有写入；可重发，重复 ISBN 不会覆盖现有书名。
-- 消费者检查 ISBN-13 的前缀和校验位，书名去掉首尾空白后应为 1～200 个字符。消息解码或校验失败直接进入 `book_importer_dlq`，不影响同批其他书。
-- 数据库写入失败会按配置原地尝试，再转到 `book_importer_retry_10s` 延迟重试，最终失败进入死信。错误的书号应改正后重新提交，原样重放不会修正数据。
+- 生产者 `book` 先去掉 ISBN 中的空格和连字符，以此为 key，每本书一条消息，整批同步调用一次 `Send`。发送失败时不能假定没有写入；可重发，重复 ISBN 不会覆盖现有书名。
+- 消费者检查 ISBN-13 的前缀和校验位，书名去掉首尾空白后应为 1～200 个字符。消息解码或校验失败不重试，直接进入 `book.importer.dlq`，不影响同批其他书。
+- 数据库写入失败时原地重试，一共处理 5 次，间隔从 1 秒起每次翻倍，还失败就进入死信。`queue dead-letter replay book.importer` 在当前进程里用同一个处理函数重新处理死信，适合排除故障后补做；错误的书号应改正后重新提交，再用 `queue dead-letter skip` 跳过原来的死信，原样重放不会修正数据。
 
 ## 添加模块和测试
 
@@ -79,18 +79,23 @@ printf '%s\n' '[{"isbn":"9780131103627","title":"The C Programming Language"}]' 
 
 ```bash
 make build
-./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create --all
+./bin/drugox-queue migrate up
+./bin/drugox-queue queue topic create --all
+./bin/drugox-queue queue consumer create --all
 ./bin/drugox-queue serve                      # 一个进程
 ./bin/drugox-queue queue consumer run --all   # 另一个进程
 ```
 
-也可以构建生产镜像。迁移、创建 topic、HTTP 服务和消费者都挂同一个可写持久卷到 `/app/runtime`，保存两个库及其 WAL 文件：
+前三步只从一个地方执行，不要写进每个进程的启动命令。
+
+也可以构建生产镜像。迁移、创建 topic 和消费组、HTTP 服务和消费者都挂同一个可写持久卷到 `/app/runtime`，保存两个库及其 WAL 文件：
 
 ```bash
 make docker-build
 docker volume create drugox-queue-runtime
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue migrate up
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create --all
+docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer create --all
 docker run -d -p 8080:8080 -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue
 docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run --all
 ```

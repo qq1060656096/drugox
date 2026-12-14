@@ -13,14 +13,14 @@ func TestQueueReceiptsAndFailures(t *testing.T) {
 	second := biz.Mail{Subject: "second"}
 	receipt, err := q.Publish(ctx, first)
 	require.NoError(t, err)
-	require.Equal(t, biz.Receipt{Position: "0"}, receipt)
+	require.Equal(t, biz.Receipt{Offset: 0}, receipt)
 	q.Fail = true
 	_, err = q.Publish(ctx, second)
 	require.ErrorIs(t, err, ErrQueue)
 	q.Fail = false
 	receipt, err = q.Publish(ctx, second)
 	require.NoError(t, err)
-	require.Equal(t, biz.Receipt{Position: "1"}, receipt)
+	require.Equal(t, biz.Receipt{Offset: 1}, receipt)
 	got := q.Mails()
 	require.Equal(t, []biz.Mail{first, second}, got)
 	got[0] = second

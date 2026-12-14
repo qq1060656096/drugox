@@ -1,11 +1,10 @@
 // Package biztest 提供 biz.MailQueue 和 biz.Mailer 的内存实现，给 biz、service、entry 的单元测试用，
-// 不要在正式代码里引用。真正发送到 MySQL 上的队列由 data 包的单元测试（假的 topic）和 cmd/app 的集成测试覆盖。
+// 不要在正式代码里引用。真正发送到 MySQL 上的队列由 data 包的单元测试（假的生产者）和 cmd/app 的集成测试覆盖。
 package biztest
 
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 
 	"github.com/qq1060656096/drugox/profiles/plus/internal/module/mail/biz"
@@ -36,7 +35,7 @@ func (q *Queue) Publish(_ context.Context, m biz.Mail) (biz.Receipt, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.mails = append(q.mails, m)
-	return biz.Receipt{Partition: 0, Position: strconv.Itoa(len(q.mails) - 1)}, nil
+	return biz.Receipt{Partition: 0, Offset: int64(len(q.mails) - 1)}, nil
 }
 
 // Mails 返回写进队列的邮件，按写入的顺序。

@@ -17,7 +17,7 @@ import (
 )
 
 // 一个分区读出来、还没交给 Claim.Next 的记录达到 pauseAt 条时暂停拉取这个分区，降到 resumeAt 条时恢复，
-// 处理得慢或者在等重试的延迟时不会把整个分区读进内存。
+// 处理得慢或者在等重试的间隔时不会把整个分区读进内存。
 const (
 	pauseAt  = 100
 	resumeAt = 50
@@ -26,24 +26,28 @@ const (
 // pollRecords 是一次 poll 最多取的记录数。
 const pollRecords = 1000
 
-// maxHeartbeatInterval 是消费组心跳间隔的上限，同 franz-go 的默认值；session_timeout 短时取它的三分之一。
+// maxHeartbeatInterval 是消费组心跳间隔的上限，同 Kafka 客户端的默认值；session_timeout 短时取它的三分之一。
 const maxHeartbeatInterval = 3 * time.Second
 
-// Consume 以消费组 opts.Group 订阅 opts.Topics，用 franz-go 的消费组协议（默认 cooperative-sticky 分配）。
+// Consume 实现 mqueue.Conn：以消费组 opts.GroupID 的一个成员订阅 opts.Topics，用 Kafka 自己的消费组协议
+// （franz-go 默认的 cooperative-sticky 分配），位置就是 Kafka 的 offset，不自动提交。
 //
 // 打开 BlockRebalanceOnPoll：poll 到的记录分到各分区的 Claim 后才允许 rebalance，分区被收回时不会再把旧记录交给新的 Claim。
 // 收回分区的回调里取消 fn 的 ctx 并等它返回，fn 返回前做的最后一次提交还在消费组里，提交得上；
-// 等回调返回后分区才交给别的成员。
+// 等回调返回后分区才交给别的成员，最多等 opts.RebalanceTimeout，过了 broker 会把这个成员踢出消费组。
+//
+// broker 暂时不通时 franz-go 一直重连；broker 明确拒绝（没有权限、session_timeout 超出 broker 允许的范围）时返回错误。
 func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueue.ClaimFunc) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	g := &group{ctx: ctx, cancel: cancel, fn: fn, claims: make(map[topicPartition]*claim), logger: c.logger}
+	g := &group{ctx: ctx, cancel: cancel, fn: fn, claims: make(map[topicPartition]*claim),
+		logger: c.logger.With(slog.String("group_id", opts.GroupID))}
 	reset := kgo.NewOffset().AtStart()
-	if opts.Start == mqueue.StartLatest {
+	if opts.AutoOffsetReset == mqueue.OffsetLatest {
 		reset = kgo.NewOffset().AtEnd()
 	}
 	kopts := append(slices.Clone(c.base),
-		kgo.ConsumerGroup(opts.Group),
+		kgo.ConsumerGroup(opts.GroupID),
 		kgo.ConsumeTopics(opts.Topics...),
 		kgo.ConsumeResetOffset(reset),
 		kgo.DisableAutoCommit(),
@@ -56,6 +60,9 @@ func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueu
 		kopts = append(kopts,
 			kgo.SessionTimeout(opts.SessionTimeout),
 			kgo.HeartbeatInterval(min(maxHeartbeatInterval, opts.SessionTimeout/3)))
+	}
+	if opts.RebalanceTimeout > 0 {
+		kopts = append(kopts, kgo.RebalanceTimeout(opts.RebalanceTimeout))
 	}
 	cl, err := kgo.NewClient(kopts...)
 	if err != nil {
@@ -112,7 +119,7 @@ func (g *group) fail(err error) {
 	g.cancel()
 }
 
-// checkErrors 处理 poll 返回的错误：不能重试的（如没有权限、session_timeout 超出 broker 允许的范围）返回，停止消费；
+// checkErrors 处理 poll 返回的错误：再试也没用的（如没有权限、session_timeout 超出 broker 允许的范围）返回，停止消费；
 // 别的记日志，franz-go 会自己重试。
 func (g *group) checkErrors(fs kgo.Fetches) error {
 	var fatal error
@@ -120,6 +127,9 @@ func (g *group) checkErrors(fs kgo.Fetches) error {
 		var ke *kerr.Error
 		if errors.As(err, &ke) && !ke.Retriable {
 			fatal = cmp.Or(fatal, err)
+			return
+		}
+		if errors.Is(err, context.Canceled) {
 			return
 		}
 		g.logger.Warn("kafka fetch failed", slog.String("topic", topic), slog.Int("partition", int(partition)), slog.Any("error", err))
@@ -265,13 +275,13 @@ func (c *claim) partitions() map[string][]int32 {
 	return map[string][]int32{c.tp.topic: {c.tp.partition}}
 }
 
-// Topic 返回 topic 名。
+// Topic 实现 mqueue.Claim。
 func (c *claim) Topic() string { return c.tp.topic }
 
-// Partition 返回分区号。
+// Partition 实现 mqueue.Claim。
 func (c *claim) Partition() int { return int(c.tp.partition) }
 
-// Next 返回下一条记录，没有时等到有新记录或 ctx 结束。ctx 已经结束时不再返回缓冲着的记录。
+// Next 实现 mqueue.Claim：返回下一条记录，没有时等到有新记录或 ctx 结束。ctx 已经结束时不再返回缓冲着的记录。
 func (c *claim) Next(ctx context.Context) (mqueue.Record, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -297,14 +307,10 @@ func (c *claim) Next(ctx context.Context) (mqueue.Record, error) {
 	}
 }
 
-// Commit 以消费组成员的身份同步提交 offset（position 加 1）。分区已经交给别的成员时 broker 会拒绝。
-func (c *claim) Commit(ctx context.Context, position string) error {
-	off, err := parseOffset(position)
-	if err != nil {
-		return err
-	}
+// Commit 实现 mqueue.Claim：以消费组成员的身份同步提交 offset next。分区已经交给别的成员时 broker 会拒绝。
+func (c *claim) Commit(ctx context.Context, next int64) error {
 	var cerr error
-	c.g.cl.CommitOffsetsSync(ctx, map[string]map[int32]kgo.EpochOffset{c.tp.topic: {c.tp.partition: {Epoch: -1, Offset: off + 1}}},
+	c.g.cl.CommitOffsetsSync(ctx, map[string]map[int32]kgo.EpochOffset{c.tp.topic: {c.tp.partition: {Epoch: -1, Offset: next}}},
 		func(_ *kgo.Client, _ *kmsg.OffsetCommitRequest, resp *kmsg.OffsetCommitResponse, err error) {
 			if err != nil {
 				cerr = err

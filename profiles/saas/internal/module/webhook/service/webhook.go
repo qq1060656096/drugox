@@ -29,8 +29,8 @@ type ReceiveInput struct {
 type ReceiveOutput struct {
 	// Partition 是写到的分区。
 	Partition int `json:"partition"`
-	// Position 是在分区里的位置，和 queue dead-letter show 等命令里的位置一样。
-	Position string `json:"position"`
+	// Offset 是在分区里的位置，和 queue consumer lag 等命令里的 offset 一样。
+	Offset int64 `json:"offset"`
 }
 
 // ProcessInput 是从队列里取出的一个事件。
@@ -60,7 +60,7 @@ func (s *WebhookService) Receive(ctx context.Context, in ReceiveInput) (ReceiveO
 	if err != nil {
 		return ReceiveOutput{}, err
 	}
-	return ReceiveOutput{Partition: r.Partition, Position: r.Position}, nil
+	return ReceiveOutput{Partition: r.Partition, Offset: r.Offset}, nil
 }
 
 // Process 处理队列里的一个事件。内容不是合法的 JSON 时返回 biz.ErrInvalidBody。

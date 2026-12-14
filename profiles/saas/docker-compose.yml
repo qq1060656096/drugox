@@ -1,6 +1,6 @@
 # 开发环境：MySQL（平台库和两个示例租户库）、Redis、Kafka、数据库迁移、热重载的应用和消息队列的消费者。
 # 第一次启动前 cp .env.example .env；启动 docker compose up（或 make up 后台启动），停止 make down。
-# 应用启动前 migrate 服务先执行数据库迁移、建 topic，应用用 air 热重载运行，修改源码后自动重新编译、重启；
+# 应用启动前 migrate 服务先执行数据库迁移、建 topic 和消费组，应用用 air 热重载运行，修改源码后自动重新编译、重启；
 # 消费者不热重载，改了代码后 docker compose restart consumer。
 # 宿主机端口默认 8080、13306、16379、19092，可以用 APP_PORT、MYSQL_PORT、REDIS_PORT、KAFKA_PORT 覆盖（写在 .env 里），见 .env.example。
 
@@ -49,7 +49,7 @@ services:
 
   # 单节点的 Kafka（KRaft 模式，broker 和 controller 在一个进程里），只给开发用。
   # 容器之间用 kafka:9092，宿主机上用 127.0.0.1:19092（KAFKA_PORT）。数据不挂 volume，make down 后清空，
-  # 下次启动时 migrate 服务重新建 topic
+  # 下次启动时 migrate 服务重新建 topic 和消费组
   kafka:
     image: apache/kafka:4.3.0
     environment:
@@ -66,6 +66,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0   # 消费者加入消费组时不等 3 秒
+      # 没有成员的消费组的位置保留 30 天（默认 7 天）：不短于死信 topic 的保留时间，死信消费组的游标才不会被清掉
+      KAFKA_OFFSETS_RETENTION_MINUTES: 43200
       KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
     ports:
       - "${KAFKA_PORT:-19092}:19092"
@@ -76,15 +78,15 @@ services:
       retries: 30
       start_period: 15s
 
-  # 数据库迁移和建 topic：执行 migrate up（按序号执行 migrations/ 里还没执行的迁移：default/ 在平台库上执行，
-  # 包括建队列的表；business/ 在每个租户库上各执行一遍），
-  # 再执行 queue topic create --all（建出配置里还没有的 topic：mysql 连接上的建在库里，kafka 连接上的因为 .env 里
-  # KAFKA_CREATE_TOPICS=true 建在 Kafka 里），执行完退出。已经执行过的迁移、已有的 topic 不会重复建，
-  # 每次启动都执行一遍也没关系；新增迁移、topic 后 make migrate 或重启 compose。
+  # 部署的前三步，按顺序执行完退出：migrate up（按序号执行 migrations/ 里还没执行的迁移：default/ 在平台库上执行，
+  # 包括建队列的表；business/ 在每个租户库上各执行一遍）、queue topic create --all（建出配置里还没有的 topic：
+  # main 连接上的建在平台库里，events 连接上的建在 Kafka 里）、queue consumer create --all（给还没有位置的消费组
+  # 按 auto_offset_reset 定下起始位置）。已经执行过的迁移、已有的 topic 和消费组都不动，每次启动都执行一遍也没关系；
+  # 新增迁移、topic、消费组后 make migrate 或重启 compose。
   # 第一次启动要下载依赖、编译，app、consumer 和它共用 go 的缓存。
   migrate:
     <<: *dev
-    command: ["sh", "-c", "go run ./cmd/app migrate up && go run ./cmd/app queue topic create --all"]
+    command: ["sh", "-c", "go build -o /tmp/app ./cmd/app && /tmp/app migrate up && /tmp/app queue topic create --all && /tmp/app queue consumer create --all"]
     depends_on:
       mysql:
         condition: service_healthy

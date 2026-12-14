@@ -1,8 +1,7 @@
 package mqueue
 
 // murmur2 是 Kafka Java 客户端默认分区器用的哈希（org.apache.kafka.common.utils.Utils.murmur2），
-// 按 int32 解释时结果和它一致。所有后端都用它按 key 选分区，换后端后同一个 key 仍在同一个分区，
-// 和其他语言用默认分区器写入同一个 Kafka topic 的程序也一致。
+// 按 int32 解释时结果和它一致。
 func murmur2(data []byte) uint32 {
 	const (
 		seed uint32 = 0x9747b28c
@@ -39,8 +38,11 @@ func murmur2(data []byte) uint32 {
 	return h
 }
 
-// keyPartition 返回 key 在 partitions 个分区里的分区号，算法同 Kafka 默认分区器：
-// toPositive(murmur2(key)) % partitions。
-func keyPartition(key string, partitions int) int {
+// KeyPartition 返回 key 在 partitions 个分区里的分区号，算法同 Kafka 默认的分区器：
+// toPositive(murmur2(key)) % partitions。partitions 是后端里实际的分区数，必须大于 0。
+//
+// 所有后端都用它给有 key 的消息定分区：分区数不变时同一个 key 永远进同一个分区，
+// 和其他语言用默认分区器写同一个 Kafka topic 的程序也一致。给驱动用，业务代码用不到。
+func KeyPartition(key string, partitions int) int {
 	return int(murmur2([]byte(key))&0x7fffffff) % partitions
 }

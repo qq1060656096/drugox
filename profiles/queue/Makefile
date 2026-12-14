@@ -27,15 +27,16 @@ run:
 	@test -x $(AIR) || GOBIN=$(BIN) go install github.com/air-verse/air@$(AIR_VERSION)
 	$(AIR) -c .air.toml
 
-## consumer: Run all queue consumers until Ctrl-C, in another terminal (no hot reload; restart after changing code)
+## consumer: Run the consumers of all consumer groups until Ctrl-C, in another terminal (no hot reload; restart after changing code)
 consumer:
 	go run ./cmd/app queue consumer run --all
 
-## migrate: Create runtime/, apply application and queue migrations, and create the configured topics
+## migrate: Create runtime/, apply application and queue migrations, then create the configured topics and consumer groups
 migrate:
 	@mkdir -p runtime
 	go run ./cmd/app migrate up
 	go run ./cmd/app queue topic create --all
+	go run ./cmd/app queue consumer create --all
 
 ## migrate-status: Show the migration status of both SQLite databases
 migrate-status:

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -21,30 +20,36 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
-// releaseTimeout 是停止时释放分区锁、退出消费组的超时，这时 Consume 的 ctx 已经结束。
-const releaseTimeout = 10 * time.Second
+const (
+	// releaseTimeout 是停止时释放分区锁、退出消费组的超时，这时 Consume 的 ctx 已经结束。
+	releaseTimeout = 10 * time.Second
+	// maxClaimRetry 是等别的成员交出分区时，多久看一次分区锁放了没有；续期的间隔更短时用续期的间隔。
+	maxClaimRetry = time.Second
+)
 
 // 消费组的工作方式：
 //
-//   - 每次 Consume 是一个成员，在 mqueue_members 里一行，每个心跳间隔续期一次，过期（进程挂了）的成员由别的成员删除。
+//   - 每次 Consume 是一个成员，在 mqueue_members 里一行，每隔 session_timeout 的三分之一续期一次，处理函数运行时照样续期；
+//     过期（进程挂了）的成员由别的成员删除。
 //   - 每个成员按同样的规则（assign）计算整个消费组的分配，只认领分给自己的分区，所以不需要选主。
 //   - 分区由 mqueue_claims 里的锁保证同一时间只有一个成员处理：成员计算出新分配时，交出去的分区先停止处理再释放锁，
-//     新分到的分区等锁释放或过期后才开始处理。锁随心跳续期，提交位置时检查锁还是自己的，防止被判过期后还在提交。
+//     新分到的分区等锁释放或过期后才开始处理。锁随成员一起续期，提交位置时检查锁还是自己的，防止被判过期后还在提交。
 //   - 过期时间（毫秒）用 clock：SQLite 上是本机时钟，其他数据库上是数据库的时钟，各机器的时钟有偏差也不影响。
 //   - 不靠 UPDATE 影响的行数判断行在不在：MySQL 默认返回改变了的行数，同一毫秒里续期两次时第二次是 0，
 //     这时再查一次。
 
 // member 是消费组里的一个成员，即一次 Consume 调用。owned 和 lastRenew 只在 Consume 的 goroutine 里使用。
 type member struct {
-	c         *conn
-	group     string
-	id        string
-	client    string
-	topics    []string // 排好序
-	start     mqueue.Start
-	session   time.Duration
-	heartbeat time.Duration
-	fn        mqueue.ClaimFunc
+	c          *conn
+	group      string
+	id         string
+	client     string
+	topics     []string // 排好序
+	reset      mqueue.OffsetReset
+	session    time.Duration
+	heartbeat  time.Duration // 续期、重新计算分配的间隔：session 的三分之一
+	claimRetry time.Duration // 等分区锁时重试的间隔
+	fn         mqueue.ClaimFunc
 
 	owned     map[topicPartition]*partitionRun // 分到的分区，包括还在等锁的
 	lastRenew time.Time                        // 最后一次续期成功的时间
@@ -59,32 +64,51 @@ type partitionRun struct {
 	stopping bool          // 已经取消（不再分给自己或锁被抢走），等它结束
 }
 
-// Consume 以消费组 opts.Group 的一个新成员加入，按心跳间隔续期、重新计算分配，直到 ctx 结束或某个分区的 fn 出错。
-// 返回前停止所有分区、释放锁、退出消费组。
+// Consume 实现 mqueue.Conn：以消费组 opts.GroupID 的一个新成员加入，每隔 session_timeout 的三分之一续期、重新计算分配，
+// 直到 ctx 结束或某个分区的 fn 出错。返回前停止所有分区、释放锁、退出消费组。订阅的 topic 不存在、
+// 队列的表没建时返回错误；之后数据库暂时不通只记日志，下次续期再试。
 func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueue.ClaimFunc) error {
 	if len(opts.Topics) == 0 {
 		return errors.New("no topics to consume")
 	}
+	if opts.SessionTimeout <= 0 {
+		return errors.New("session timeout must be positive")
+	}
+	if err := c.ready(ctx); err != nil {
+		return err
+	}
+	if err := c.requireTopics(ctx, opts.Topics); err != nil {
+		return err
+	}
+	heartbeat := max(opts.SessionTimeout/3, time.Millisecond)
 	m := &member{
-		c:         c,
-		group:     opts.Group,
-		id:        newMemberID(),
-		client:    clientName(),
-		topics:    slices.Sorted(slices.Values(opts.Topics)),
-		start:     opts.Start,
-		session:   opts.SessionTimeout,
-		heartbeat: max(min(c.opts.HeartbeatInterval, opts.SessionTimeout/3), time.Millisecond),
-		fn:        fn,
-		owned:     make(map[topicPartition]*partitionRun),
-		failed:    make(chan error, 1),
+		c:          c,
+		group:      opts.GroupID,
+		id:         newMemberID(),
+		client:     clientName(),
+		topics:     slices.Sorted(slices.Values(opts.Topics)),
+		reset:      opts.AutoOffsetReset,
+		session:    opts.SessionTimeout,
+		heartbeat:  heartbeat,
+		claimRetry: min(heartbeat, maxClaimRetry),
+		fn:         fn,
+		owned:      make(map[topicPartition]*partitionRun),
+		failed:     make(chan error, 1),
 	}
 	c.watch.start()
 	defer c.watch.stop()
-	if err := m.join(ctx); err != nil {
+	for {
+		err := m.join(ctx)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil // 还没加入就停止了
 		}
-		return fmt.Errorf("join consumer group %s: %w", m.group, err)
+		c.logger.LogAttrs(ctx, slog.LevelWarn, "join consumer group failed, retrying", mlog.Err(err))
+		if !sleep(ctx, m.heartbeat) {
+			return nil
+		}
 	}
 	defer m.leave(ctx)
 
@@ -115,7 +139,7 @@ func clientName() string {
 	return host + ":" + strconv.Itoa(os.Getpid())
 }
 
-// join 插入成员行。
+// join 插入成员行。订阅的 topic 用空格分隔：名字里没有空白。
 func (m *member) join(ctx context.Context) error {
 	if err := m.c.clock.sync(ctx, m.c.db); err != nil {
 		return err
@@ -123,7 +147,7 @@ func (m *member) join(ctx context.Context) error {
 	local := time.Now()
 	err := m.c.db.WithContext(ctx).Exec(
 		"INSERT INTO mqueue_members (group_id, member_id, client, topics, expires_at) VALUES (?, ?, ?, ?, ?)",
-		m.group, m.id, m.client, strings.Join(m.topics, ","), m.c.clock.now().Add(m.session).UnixMilli(),
+		m.group, m.id, m.client, strings.Join(m.topics, " "), m.c.clock.now().Add(m.session).UnixMilli(),
 	).Error
 	if err != nil {
 		return err
@@ -132,7 +156,7 @@ func (m *member) join(ctx context.Context) error {
 	return nil
 }
 
-// leave 停止所有分区，等它们释放锁，再删除成员行。
+// leave 停止所有分区，等它们的 fn 返回、释放锁，再删除成员行。
 func (m *member) leave(ctx context.Context) {
 	for _, r := range m.owned {
 		r.cancel()
@@ -153,7 +177,7 @@ func (m *member) leave(ctx context.Context) {
 }
 
 // sync 续期，再按最新的成员重新计算分配，停止交出去的分区、开始处理新分到的分区。
-// 数据库出错时记日志，下个心跳再试；连续 session_timeout 续期失败时停止所有分区，因为别的成员已经认为它挂了。
+// 数据库出错时记日志，下次续期再试；连续 session_timeout 续期失败时停止所有分区，因为别的成员已经认为它挂了。
 func (m *member) sync(ctx context.Context) {
 	m.reap()
 	if err := m.renew(ctx); err != nil {
@@ -255,7 +279,7 @@ func (m *member) assignment(ctx context.Context) (map[topicPartition]bool, error
 	members := make([]memberTopics, len(rows))
 	all := make(map[string]bool)
 	for i, r := range rows {
-		members[i] = memberTopics{ID: r.MemberID, Topics: strings.Split(r.Topics, ",")}
+		members[i] = memberTopics{ID: r.MemberID, Topics: strings.Fields(r.Topics)}
 		for _, t := range members[i].Topics {
 			all[t] = true
 		}
@@ -294,12 +318,12 @@ func (m *member) rebalance(ctx context.Context, target map[topicPartition]bool) 
 	if len(added) > 0 || len(revoked) > 0 {
 		slices.Sort(added)
 		slices.Sort(revoked)
-		m.c.logger.LogAttrs(ctx, slog.LevelInfo, "consumer group rebalanced",
+		m.c.logger.LogAttrs(ctx, slog.LevelInfo, "consumer group rebalanced", slog.String("group_id", m.group),
 			slog.String("member", m.id), slog.Any("assigned", added), slog.Any("revoked", revoked))
 	}
 }
 
-// runPartition 等拿到分区锁后处理这个分区，ctx 结束（分区交出去或停止消费）后释放锁。
+// runPartition 等拿到分区锁后处理这个分区，ctx 结束（分区交出去或停止消费）、fn 返回后才释放锁。
 func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partitionRun) {
 	defer close(r.done)
 	defer r.cancel()
@@ -312,7 +336,7 @@ func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partiti
 		if ok {
 			break
 		}
-		if !sleep(ctx, m.heartbeat) {
+		if !sleep(ctx, m.claimRetry) {
 			return
 		}
 	}
@@ -322,10 +346,10 @@ func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partiti
 	cl, err := m.newClaim(ctx, tp)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "read committed position failed",
+			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "read committed offset failed",
 				slog.String("topic", tp.Topic), slog.Int("partition", tp.Part), mlog.Err(err))
 		}
-		return // 释放锁，下个心跳重新分配
+		return // 释放锁，下次续期重新分配
 	}
 	if err := m.fn(ctx, cl); err != nil {
 		select {
@@ -336,7 +360,7 @@ func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partiti
 }
 
 // tryClaim 尝试拿分区锁：先删掉过期的锁，没有锁时插入自己的，再看锁是不是自己的。锁本来就是自己的时
-// 也算拿到，它随心跳续期。不看 INSERT 影响的行数：MySQL 上它和连接参数 clientFoundRows 有关。
+// 也算拿到，它随成员一起续期。不看 INSERT 影响的行数：MySQL 上它和连接参数 clientFoundRows 有关。
 func (m *member) tryClaim(ctx context.Context, tp topicPartition) (bool, error) {
 	now := m.c.clock.now()
 	db := m.c.db.WithContext(ctx)
@@ -384,8 +408,9 @@ type memberTopics struct {
 }
 
 // assign 计算整个消费组的分配，返回成员 ID → 分区。和 Kafka 的 RoundRobinAssignor 一样：
-// 成员按 ID 排序，所有被订阅的分区按 topic、分区号排序，依次分给下一个订阅了这个 topic 的成员。
-// 所有成员用同样的输入算出同样的结果。partitions 是 topic → 分区数，没有的 topic 当作 0 个分区。
+// 成员按 ID 排序，所有被订阅的分区按 topic、分区号排序，依次分给下一个订阅了这个 topic 的成员，
+// 所以各成员分到的分区数最多差一个。所有成员用同样的输入算出同样的结果。
+// partitions 是 topic → 分区数，没有的 topic 当作 0 个分区。
 func assign(members []memberTopics, partitions map[string]int) map[string][]topicPartition {
 	out := make(map[string][]topicPartition, len(members))
 	if len(members) == 0 {

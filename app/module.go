@@ -12,7 +12,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/mjob"
-	"github.com/qq1060656096/drugox/mqueue"
 )
 
 var (
@@ -57,11 +56,14 @@ type Module struct {
 	// 执行。任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有
 	// 初始化，只能在任务的 Run 里使用 a；执行时 a 已经 New 并 Boot（不启动 HTTP），任务结束后 Shutdown。
 	Jobs func(a *App) []mjob.Job
-	// Consumers 返回模块的消费者（mqueue.Consumer）。消费者名在整个应用里唯一，
-	// 不带模块名，运行参数写在配置的 queue.consumers.<消费者名> 里，由 queue consumer run 命令在常驻进程里运行。
-	// New 创建队列时调用它，这时日志、数据库等组件已经创建，还没有 Boot；Handler 执行时 a 已经 Boot。
-	// 有模块返回消费者时必须配 queue 段。
-	Consumers func(a *App) []mqueue.Consumer
+	// Consumers 注册模块的消费者：给配置里的消费组挂上处理函数，
+	// 如 a.Queue.MustConnection("main").MustConsumer("order.inventory", reserveStock)。
+	// 订阅哪些 topic、失败了怎么办都写在配置的 queue 段里，代码只给 group_id 和处理函数（mqueue.Handler）。
+	// 配置里的每个消费组都要有模块注册，注册的 group_id 也都要在配置里，多一个、少一个 New 都返回错误。
+	// 消费者由 queue consumer run 命令在常驻进程里运行，serve 不运行。
+	// New 创建队列后调用它，这时日志、数据库等组件已经创建，还没有 Boot；处理函数执行时 a 已经 Boot。
+	// 有模块设置了 Consumers 时必须配 queue 段。
+	Consumers func(a *App)
 }
 
 // validateModules 检查模块名合法、不重复、不和核心配置段重名，Requires 里的模块都已注册在前面，所有错误一次返回。

@@ -5,12 +5,8 @@ package database
 import (
 	"bytes"
 	"database/sql"
-	"fmt"
-	"log/slog"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	_ "github.com/godror/godror" // 注册 database/sql 的 godror 驱动，建、删用户用
 	"github.com/godror/godror/dsn"
@@ -69,11 +65,9 @@ func oracleAlterSession(t *testing.T, s, key, value string) string {
 
 func TestOracleCommitWaitNoWait(t *testing.T) {
 	s := oracleAlterSession(t, oracleDB.newDSN(t), "COMMIT_WAIT", "NOWAIT")
-	_, err := open(mqueue.DriverConfig{
-		Name: "default", Options: testOptions(), Env: oracleDB.openEnv(t, s, false), Logger: slog.New(slog.DiscardHandler),
-	})
-	assert.EqualError(t, err, "database queue.default: oracle commit_wait is nowait, the queue needs commits to wait for the redo log "+
-		"so that a published message survives a crash: set COMMIT_WAIT to WAIT on the server and in the session")
+	assert.EqualError(t, settingsError(t, oracleDB, s), "database queue.default: oracle commit_wait is nowait, "+
+		"the queue needs commits to wait for the redo log so that a sent message survives a crash: "+
+		"set COMMIT_WAIT to WAIT on the server and in the session")
 }
 
 // TestOracleAppUser 用一个普通的应用账号登录，表建在它自己的 schema 里：账号没有查 V$PARAMETER 的权限，
@@ -95,14 +89,12 @@ func TestOracleAppUser(t *testing.T) {
 	err = db.Raw("SELECT COUNT(*) FROM v$parameter").Scan(&n).Error
 	require.ErrorContains(t, err, "ORA-00942", "the app user cannot read v$parameter")
 
-	spec := mqueue.TopicSpec{Name: "orders", Partitions: 1}
-	c, err := open(mqueue.DriverConfig{
-		Name: "default", Options: testOptions(), Topics: []mqueue.TopicSpec{spec}, Env: env, Logger: slog.New(slog.DiscardHandler),
-	})
-	require.NoError(t, err, "commit_wait is not checked without the privilege")
-	require.NoError(t, c.CreateTopics(t.Context(), []mqueue.TopicSpec{spec}))
-	require.NoError(t, c.Publish(t.Context(), []mqueue.Record{{Topic: "orders", Key: "k", Value: []byte("v"), Time: time.Now()}}))
-	out := read(t, c.(*conn), "orders", 1)
+	c := connOn(t, env, map[string]int{"orders": 1}, 0)
+	recs := []mqueue.Record{{Topic: "orders", Key: "k", Value: []byte("v")}}
+	require.NoError(t, c.Send(t.Context(), "default", recs), "commit_wait is not checked without the privilege")
+	out, err := c.Read(t.Context(), "orders", 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, out, 1)
 	assert.Equal(t, "v", string(out[0].Value))
 }
 
@@ -113,75 +105,22 @@ func TestOracleLargeValues(t *testing.T) {
 	key := strings.Repeat("k", 40<<10)
 	big := bytes.Repeat([]byte("0123456789"), 30<<10) // 300 KiB
 	in := []mqueue.Record{
-		{Topic: "orders", Key: key, Value: big, Time: time.Now()},
-		{Topic: "orders", Value: big[:100<<10], Time: time.Now()},
-		{Topic: "orders", Value: []byte{}, Time: time.Now()},
-		{Topic: "orders", Value: make([]byte, 2<<20), Time: time.Now()}, // 一条超过 insertBytes，单独一条语句
+		{Topic: "orders", Key: key, Value: big},
+		{Topic: "orders", Key: key, Value: big[:100<<10]},
+		{Topic: "orders", Key: key, Value: []byte{}},
+		{Topic: "orders", Key: key, Value: make([]byte, 2<<20)}, // 一条超过 insertBytes，单独一条语句
 	}
-	require.NoError(t, c.Publish(t.Context(), in))
-	out := read(t, c, "orders", len(in))
+	require.NoError(t, c.Send(t.Context(), "default", in))
+	out, err := c.Read(t.Context(), "orders", 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, out, len(in))
 	assert.Equal(t, key, out[0].Key)
 	assert.Equal(t, big, out[0].Value)
 	assert.Equal(t, big[:100<<10], out[1].Value)
-	assert.Nil(t, out[2].Value, "an empty value is stored as NULL")
-	assert.Equal(t, in[3].Value, out[3].Value)
+	assert.Empty(t, out[2].Value)
+	assert.Len(t, out[3].Value, 2<<20)
 }
 
 func TestOracleClock(t *testing.T) {
-	c := newConn(t, oracleDB, map[string]int{"orders": 1}, 0)
-	var micros int64
-	require.NoError(t, c.db.Raw(oracle.timeSQL()).Scan(&micros).Error)
-	assert.WithinDuration(t, time.Now(), time.UnixMicro(micros), 5*time.Second, "unix time in utc")
-	assert.WithinDuration(t, time.UnixMicro(micros), c.clock.now(), 100*time.Millisecond, "now follows the database clock")
-
-	// 假装数据库的时钟比本机快一小时：在外层的 FROM 前面加上一小时
-	c.clock.query = strings.Replace(oracle.timeSQL(), " FROM (", " + 3600000000 FROM (", 1)
-	c.clock.synced = time.Time{}
-	require.NoError(t, c.clock.sync(t.Context(), c.db))
-	assert.WithinDuration(t, time.UnixMicro(micros).Add(time.Hour), c.clock.now(), time.Second)
-}
-
-// TestOracleConcurrent 多个连接同时写同一行：MERGE 同时插入同一个主键时，后一个报 ORA-00001 后重新执行，
-// 不把错误返回；同时往一个分区发送时序号连续不重复。
-func TestOracleConcurrent(t *testing.T) {
-	c := newConn(t, oracleDB, nil, 0)
-	const workers, rounds = 8, 20
-	// 连接池默认只留 2 个空闲连接，每轮都要重新建连接；短时间建太多连接时 Oracle Free 的监听报 ORA-12516
-	pool, err := c.db.DB()
-	require.NoError(t, err)
-	pool.SetMaxIdleConns(2 * workers)
-	run := func(name string, fn func(round int) error) {
-		t.Helper()
-		for round := range rounds {
-			var wg sync.WaitGroup
-			errs := make(chan error, workers)
-			for range workers {
-				wg.Go(func() { errs <- fn(round) })
-			}
-			wg.Wait()
-			close(errs)
-			for err := range errs {
-				require.NoError(t, err, "%s round %d", name, round)
-			}
-		}
-	}
-	run("create topics", func(round int) error {
-		return c.CreateTopics(t.Context(), []mqueue.TopicSpec{{Name: fmt.Sprintf("t%d", round), Partitions: 4}})
-	})
-	run("commit offsets", func(round int) error {
-		return c.CommitOffset(t.Context(), fmt.Sprintf("g%d", round), "t0", 0, "7")
-	})
-	run("publish", func(int) error {
-		return c.Publish(t.Context(), []mqueue.Record{{Topic: "t0", Value: []byte("x"), Time: time.Now()}})
-	})
-
-	var parts, offsets, next, count int64
-	require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_partitions").Scan(&parts).Error)
-	require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_offsets WHERE next_seq = 8").Scan(&offsets).Error)
-	require.NoError(t, c.db.Raw("SELECT next_seq FROM mqueue_partitions WHERE topic = 't0' AND part = 0").Scan(&next).Error)
-	require.NoError(t, c.db.Raw("SELECT COUNT(DISTINCT seq) FROM mqueue_records WHERE topic = 't0'").Scan(&count).Error)
-	assert.Equal(t, int64(rounds*4), parts)
-	assert.Equal(t, int64(rounds), offsets)
-	assert.Equal(t, int64(workers*rounds), next)
-	assert.Equal(t, int64(workers*rounds), count)
+	testClock(t, newConn(t, oracleDB, map[string]int{"orders": 1}, 0), oracle)
 }

@@ -33,7 +33,7 @@ lang:
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
 # 数据库：分组 → 连接，每个连接一个连接池。
-# 本项目是单库，只有 default 分组的 default 连接，代码里用 a.DB.MustDefault() 取；队列的 mysql 连接也存在这个库里。
+# 本项目是单库，只有 default 分组的 default 连接，代码里用 a.DB.MustDefault() 取；队列的 main 连接也存在这个库里。
 database:
   default:
     default:
@@ -80,44 +80,76 @@ cache:
       max_entries: 10000        # 最多保存的条数，0 表示不限
 
 # 消息队列，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue
-# 两个连接各有一个示例：webhook 模块走 kafka（量大的外部接入），mail 模块走 mysql（量小，不想为它依赖 Kafka）。
-# 每个 topic 写明在哪个连接上；一个消费者订阅的 topic、它的重试 topic、死信 topic 要在同一个连接上。
+# queue 段是连接的列表，一个连接是一个后端，各有一个示例模块：events 连接是 Kafka，webhook 模块用它（量大的外部接入）；
+# main 连接把消息存在 MySQL 里，mail 模块用它（量小，不想为它依赖 Kafka）。代码里总是先取连接：
+# a.Queue.MustConnection("<连接名>")，再在连接上取生产者、注册消费组。换后端只改 connection 块，代码不动。
+# 每一项都必填，没有默认值；写错、多写、少写都启动失败，错误一次报全。启动时不连后端。
 queue:
-  connections:
-    kafka:
-      driver: kafka             # cmd/app/main.go 空导入了 mqueue/kafka
-      brokers: "${KAFKA_BROKERS}"  # broker 地址，多个用逗号分隔，值在 .env 里
-      client_id: drugox-plus    # 发给 broker 的客户端 ID，出现在 broker 的日志和监控里
-      # 为 true 时 queue topic create 按下面的分区数建 Kafka 的 topic（副本数、保留时间用 broker 的默认值），
-      # 只给开发和测试用；生产环境的 topic 由运维建，不设 KAFKA_CREATE_TOPICS
-      create_topics: "${KAFKA_CREATE_TOPICS:-false}"
-    mysql:
-      driver: database          # 存在数据库里
-      group: default            # database 段的分组：和业务表同一个库，表由 migrations/default/ 里模块是 mqueue 的迁移建
-  # 所有 topic 都在这里声明（消费者的重试 topic、死信 topic 也是）。
-  # partitions 是分区数，同一个 key 的消息在同一个分区里按顺序处理；retention 是保留时间：
-  # mysql 上过期的消息按分区从前往后删，kafka 上不用这一项，由建 topic 时的 retention.ms 决定
-  topics:
-    webhook_received:          {connection: kafka, partitions: 3, retention: 168h}  # webhook 模块收到的请求
-    webhook_process_retry_10s: {connection: kafka, partitions: 3, retention: 24h}   # webhook_process 的重试：10 秒后再处理一次
-    webhook_process_dlq:       {connection: kafka, partitions: 3, retention: 720h}  # webhook_process 的死信：留 30 天排查
-    mail_send:                 {connection: mysql, partitions: 3, retention: 168h}  # mail 模块待发送的邮件
-    mail_deliver_retry_1m:     {connection: mysql, partitions: 3, retention: 24h}   # mail_deliver 的重试：1 分钟后再发一次
-    mail_deliver_dlq:          {connection: mysql, partitions: 3, retention: 720h}  # mail_deliver 的死信
-  # 消费者：名字和代码里的 mqueue.Consumer.Name 一一对应，多一个少一个都启动失败。名字也是消费组 ID，上线后不要改
-  consumers:
-    default:                    # 所有消费者的默认配置，6 项都要写
-      start: earliest           # 新消费组从还保留着的最早一条开始读
-      session_timeout: 45s      # 进程挂掉多久后它的分区交给别的进程；Kafka 要在 broker 允许的范围内（默认 6 秒到 30 分钟）
-      handle_timeout: 30s       # 处理一条消息的超时；Kafka 要小于 rebalance 超时（60 秒）
-      attempts: 3               # 原地处理几次
-      backoff: 1s               # 原地重试的间隔，每次翻倍
-      commit_interval: 1s       # 多久提交一次处理到的位置
-    webhook_process:
-      retry:                    # 原地处理都失败后转到重试 topic，按档位依次处理
-        - {delay: 10s, topic: webhook_process_retry_10s}
-      dead_letter_topic: webhook_process_dlq  # 最后还失败、或者处理函数返回 mqueue.Permanent 时进死信
-    mail_deliver:
-      retry:
-        - {delay: 1m, topic: mail_deliver_retry_1m}
-      dead_letter_topic: mail_deliver_dlq
+  - name: events                    # 连接名：按用途起名，代码、命令行（--connection）、日志里用它指这个后端
+    connection:                     # 后端和它自己的参数，名字同 Kafka 客户端的配置（点换成下划线）
+      driver: kafka
+      bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"  # broker 地址，多个用逗号分隔，值在 .env 里
+      client_id: drugox-plus        # 发给 broker 的客户端 ID，出现在 broker 的日志和配额里
+      security_protocol: PLAINTEXT  # 接入方式：PLAINTEXT、SSL、SASL_PLAINTEXT 或 SASL_SSL
+      # 生产环境用 SASL_SSL 时改上面一项，再取消下面三行的注释；接入方式不是 SASL 的时候这三项不可以写
+      # sasl_mechanism: SCRAM-SHA-256       # PLAIN、SCRAM-SHA-256 或 SCRAM-SHA-512
+      # sasl_username: "${KAFKA_USERNAME}"
+      # sasl_password: "${KAFKA_PASSWORD}"
+    # 这个连接上程序读写的所有 topic，死信 topic 也在这里。topic 名就是 Kafka 里的名字，
+    # queue topic create --all 按这里的分区数和保留时间在 Kafka 里建出还没有的 topic
+    topics:
+      - name: webhook.received      # webhook 模块收到的请求
+        partitions: 3               # 分区数：同一个 key 的消息在同一个分区里按顺序处理
+        retention: 168h             # 保留时间，建 topic 时写进 retention.ms；0 表示永久保留
+      - name: webhook.process.dlq   # 消费组 webhook.process 的死信：留 30 天排查
+        partitions: 1
+        retention: 720h
+    producers:
+      - name: webhook               # 生产者名，代码里用它取生产者
+        delivery_timeout: 10s       # 一次发送最多等多久；HTTP 请求在等它返回，不要太长
+        acks: all                   # 等所有同步副本确认：all 或 1
+        enable_idempotence: true    # broker 对客户端自己重发的请求去重，要求 acks 是 all
+        compression_type: zstd      # 压缩方式：none、gzip、snappy、lz4 或 zstd
+    # 消费组：每个 group_id 都要有模块在代码里注册处理函数，多一个少一个都启动失败
+    consumers:
+      - group_id: webhook.process   # 消费组 ID，就是 Kafka 的消费组；上线后不要改，改名相当于换成一个新的消费组
+        topics: [webhook.received]  # 订阅的 topic
+        auto_offset_reset: earliest # 还没有位置的分区从哪开始：earliest 从还保留着的最早一条，latest 从最新
+        session_timeout: 45s        # 进程挂掉多久后它的分区交给别的进程；要在 broker 允许的范围内（默认 6 秒到 30 分钟）
+        auto_commit_interval: 1s    # 多久提交一次处理到的位置，0 表示每条立即提交
+        handle_timeout: 30s         # 处理一条消息的超时，处理函数的 ctx 带着这个截止时间
+        attempts: 5                 # 一条消息一共处理几次：失败后原地重试，这个分区停在这条上等
+        backoff: 1s                 # 两次之间等多久，每次翻倍、最长 1 小时：1s、2s、4s、8s
+        # 次数用完后：dead_letter 进死信，drop 记一条 error 日志后丢掉。处理函数返回 mqueue.Permanent 时不再重试，直接这样处理
+        on_exhausted: dead_letter
+        dead_letter_topic: webhook.process.dlq              # 死信写进哪个 topic，上面 topics 里要声明
+        dead_letter_group_id: webhook.process.dead-letter   # 死信消费组：它在死信 topic 上提交的位置就是死信处理到哪里
+  - name: main
+    connection:
+      driver: database              # 消息存在数据库里，表由 migrations/default/ 里模块是 mqueue 的迁移建
+      database_group: default       # 用 database 段的哪个分组：和业务表同一个库
+      database_connection: default  # 用这个分组里的哪个库
+      poll_interval: 200ms          # 多久看一次有没有新消息，别的进程发送的消息最多晚这么久被读到
+    # queue topic create --all 在库里建出还没有的 topic
+    topics:
+      - name: mail.send             # mail 模块待发送的邮件
+        partitions: 3
+        retention: 168h             # 运行着消费者的进程每分钟按分区从前往后删掉过期的消息，不管有没有被消费
+      - name: mail.deliver.dlq      # 消费组 mail.deliver 的死信
+        partitions: 1
+        retention: 720h
+    producers:
+      - name: mail
+        delivery_timeout: 5s        # 数据库连接上的生产者只有 name 和这一项
+    consumers:
+      - group_id: mail.deliver
+        topics: [mail.send]
+        auto_offset_reset: earliest
+        session_timeout: 45s
+        auto_commit_interval: 1s
+        handle_timeout: 30s
+        attempts: 5
+        backoff: 10s                # 邮件服务暂时不可用时多等一会：10s、20s、40s、80s
+        on_exhausted: dead_letter
+        dead_letter_topic: mail.deliver.dlq
+        dead_letter_group_id: mail.deliver.dead-letter

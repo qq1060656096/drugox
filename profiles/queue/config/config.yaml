@@ -40,35 +40,45 @@ database:
       driver: sqlite
       dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000"
       max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
-  queue:                        # 分组名，queue.connections 的 group 引用它；迁移放在 migrations/queue/
+  queue:                        # 队列库的分组名，queue 段的 database_group 引用它；迁移放在 migrations/queue/
     default:
       driver: sqlite
       # WAL 让读不挡写；busy_timeout 让两个进程写同一个文件时排队等待；synchronous=FULL 保证断电不丢已发送的消息。
       # 三项都是队列要求的，打开连接时检查
       dsn: "runtime/queue.db?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL"
+      max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
 
-# 消息队列，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue
+# 消息队列：一个连接一项，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue
+# 每一项都必填，没写或拼错都启动失败。
 queue:
-  connections:
-    default:
-      driver: database          # 存在数据库里
-      group: queue              # database 段的分组
-  # 所有 topic 都在这里声明（消费者的重试 topic、死信 topic 也是），make migrate 用 queue topic create --all 在库里建出来。
-  # partitions 是分区数，同一个 key 的消息在同一个分区里按顺序处理；retention 是保留时间，过期的消息按分区从前往后删
-  topics:
-    book_import:             {connection: default, partitions: 3, retention: 168h}  # 每本书一条消息，以 ISBN 为 key
-    book_importer_retry_10s: {connection: default, partitions: 3, retention: 24h}   # 写入失败时延迟 10 秒再试
-    book_importer_dlq:       {connection: default, partitions: 3, retention: 720h}  # 无效数据和最终失败的消息保留 30 天
-  # 消费者：名字和代码里的 mqueue.Consumer.Name 一一对应，多一个少一个都启动失败。名字也是消费组 ID，上线后不要改
-  consumers:
-    default:                    # 所有消费者的默认配置，6 项都要写
-      start: earliest           # 新消费组从还保留着的最早一条开始读
-      session_timeout: 45s      # 进程挂掉多久后它的分区交给别的进程
-      handle_timeout: 30s       # 处理一条消息的超时
-      attempts: 3               # 原地处理几次
-      backoff: 1s               # 原地重试的间隔，每次翻倍
-      commit_interval: 1s       # 多久提交一次处理到的位置
-    book_importer:
-      retry:                    # 原地处理都失败后转到重试 topic，按档位依次处理
-        - {delay: 10s, topic: book_importer_retry_10s}
-      dead_letter_topic: book_importer_dlq  # 最后还失败、或者处理函数返回 mqueue.Permanent 时进死信
+  - name: main                              # 连接名：按用途起名，代码、命令行、日志里用它指这个后端
+    connection:                             # 后端和它自己的参数
+      driver: database                      # 消息存在数据库里
+      database_group: queue                 # 用 database 段的哪个分组
+      database_connection: default          # 用这个分组里的哪个库
+      poll_interval: 200ms                  # 多久看一次有没有新消息，别的进程发送的消息最多晚这么久被读到
+    # 这个连接上程序读写的所有 topic，死信 topic 也在这里；make migrate 用 queue topic create --all 在库里建出来。
+    # topic 名只用字母、数字、'.'、'_'、'-'，就是库里的名字
+    topics:
+      - name: book.import                   # 每本书一条消息，以 ISBN 为 key
+        partitions: 3                       # 分区数：同一个 key 的消息在同一个分区里按顺序处理
+        retention: 168h                     # 保留时间：过期的消息按分区从前往后删
+      - name: book.importer.dlq             # book.importer 的死信：无效数据和次数用完的消息
+        partitions: 1
+        retention: 720h                     # 死信保留 30 天
+    producers:
+      - name: book                          # 生产者名，代码里用它取生产者
+        delivery_timeout: 5s                # 一次发送最多等多久
+    # 消费组：每个 group_id 都要有模块在代码里注册处理函数，多一个少一个都启动失败
+    consumers:
+      - group_id: book.importer             # 消费组 ID，代码里用它建消费者；上线后不要改，改名相当于换成一个新的消费组
+        topics: [book.import]               # 订阅的 topic
+        auto_offset_reset: earliest         # 新消费组从还保留着的最早一条开始读
+        session_timeout: 45s                # 进程挂掉多久后它的分区交给别的进程
+        auto_commit_interval: 1s            # 多久提交一次处理到的位置
+        handle_timeout: 30s                 # 处理一条消息的超时
+        attempts: 5                         # 一条消息一共处理几次，写库失败时原地重试
+        backoff: 1s                         # 两次之间等多久，每次翻倍：1s、2s、4s、8s
+        on_exhausted: dead_letter           # 次数用完后：dead_letter 进死信，drop 丢弃；处理函数返回 mqueue.Permanent 时不再重试，直接这样处理
+        dead_letter_topic: book.importer.dlq              # on_exhausted 是 dead_letter 时必填，上面 topics 里要声明
+        dead_letter_group_id: book.importer.dead-letter   # 死信消费组：记录死信处理到哪里

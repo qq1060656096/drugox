@@ -1,11 +1,10 @@
 // Package biztest 提供 biz.EventQueue 的内存实现，给 biz、service、entry 的单元测试用，不要在正式代码里引用。
-// 真正发送到 Kafka 由 data 包的单元测试（假的 topic）和 cmd/app 的集成测试覆盖。
+// 真正发送到 Kafka 由 data 包的单元测试（假的生产者）和 cmd/app 的集成测试覆盖。
 package biztest
 
 import (
 	"context"
 	"errors"
-	"strconv"
 	"sync"
 
 	"github.com/qq1060656096/drugox/profiles/plus/internal/module/webhook/biz"
@@ -33,7 +32,7 @@ func (q *Queue) Publish(_ context.Context, ev biz.Event) (biz.Receipt, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.events = append(q.events, ev)
-	return biz.Receipt{Partition: 0, Position: strconv.Itoa(len(q.events) - 1)}, nil
+	return biz.Receipt{Partition: 0, Offset: int64(len(q.events) - 1)}, nil
 }
 
 // Events 返回发送过的事件，按发送的顺序。

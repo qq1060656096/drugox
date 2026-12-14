@@ -47,8 +47,9 @@ type App struct {
 	Redis *mredis.Manager
 	// Cache 是缓存管理器，没配 cache 段时为 nil。
 	Cache *mcache.Manager
-	// Queue 是消息队列，没配 queue 段时为 nil。模块用它发送消息：a.Queue.MustTopic("<topic>").PublishJSON(...)；
-	// 消费者由模块的 Consumers 返回，queue consumer run 命令运行它们。
+	// Queue 是消息队列，没配 queue 段时为 nil。总是先取连接：q := a.Queue.MustConnection("main")，
+	// 再用 q.MustProducer("<生产者>").Send(ctx, "<topic>", mqueue.Message{...}) 发送消息；
+	// 消费者由模块在 Consumers 里注册，queue consumer run 命令运行它们。
 	Queue *mqueue.Manager
 	// Router 是给模块注册路由用的路由，已经挂好公共中间件（配了 tenant 段时还有租户中间件）。
 	// Boot 时每个模块的 Routes 会拿到它的一个独立分组。

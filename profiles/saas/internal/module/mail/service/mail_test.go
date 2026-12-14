@@ -54,7 +54,7 @@ func TestSend(t *testing.T) {
 				require.ErrorIs(t, err, tt.wantErr)
 			default:
 				require.NoError(t, err)
-				assert.Equal(t, SendOutput{Partition: 0, Position: "0"}, out)
+				assert.Equal(t, SendOutput{Partition: 0, Offset: 0}, out)
 				assert.Equal(t, []biz.Mail{{To: tt.in.To, Subject: tt.in.Subject, Body: tt.in.Body}}, q.Mails())
 			}
 		})
@@ -69,9 +69,9 @@ func TestDeliver(t *testing.T) {
 		fields  []string
 		wantErr error
 	}{
-		{name: "ok", in: DeliverInput{ID: "mail_send-0-0", To: "gopher@example.com", Subject: "Hello", Body: "Hi"}},
-		{name: "invalid address", in: DeliverInput{ID: "mail_send-0-1", To: "gopher", Subject: "Hello"}, fields: []string{"to"}},
-		{name: "mailer fails", in: DeliverInput{ID: "mail_send-0-2", To: "gopher@example.com", Subject: "Hello"}, fail: true, wantErr: biztest.ErrMailer},
+		{name: "ok", in: DeliverInput{ID: "mail.send-0-0", To: "gopher@example.com", Subject: "Hello", Body: "Hi"}},
+		{name: "invalid address", in: DeliverInput{ID: "mail.send-0-1", To: "gopher", Subject: "Hello"}, fields: []string{"to"}},
+		{name: "mailer fails", in: DeliverInput{ID: "mail.send-0-2", To: "gopher@example.com", Subject: "Hello"}, fail: true, wantErr: biztest.ErrMailer},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

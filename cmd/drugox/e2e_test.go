@@ -61,7 +61,7 @@ func TestE2E(t *testing.T) {
 				// 按 make migrate 的顺序初始化所有分组，再用生成的新模块写入并读回。
 				setup := [][]string{{"migrate", "up"}}
 				if p.Name == "queue" {
-					setup = append(setup, []string{"queue", "topic", "create", "--all"})
+					setup = append(setup, []string{"queue", "topic", "create", "--all"}, []string{"queue", "consumer", "create", "--all"})
 				}
 				setup = append(setup, []string{"order_item", "create", "--title", "First"}, []string{"order_item", "get", "1"})
 				serve(t, dir, setup...)

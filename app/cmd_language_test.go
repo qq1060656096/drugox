@@ -50,10 +50,10 @@ func TestCommandLanguage(t *testing.T) {
 		out, _, err := execute(t, testContext(t), nil, "queue", "consumer", "run", "--help")
 		require.NoError(t, err)
 		for _, want := range []string{
-			"消费者名和 --all 必须写一个。\n",
-			"用法：\n  " + name + " queue consumer run (--all | consumer...) [flags]\n",
+			"group_id 和 --all 必须给一个。\n",
+			"用法：\n  " + name + " queue consumer run (--all | group_id...) [flags]\n",
 			"示例：\n  queue consumer run --all\n", // 示例是命令，不翻译
-			"      --all    运行所有消费者\n",
+			"      --all                 运行所有消费组的消费者\n",
 			"全局参数：\n",
 		} {
 			assert.Contains(t, out, want)
@@ -78,12 +78,12 @@ func TestCommandLanguage(t *testing.T) {
 			args []string
 			want string
 		}{
-			{[]string{"queue", "consumer", "run"}, "用消费者名或 --all 写明要运行哪些消费者"},
-			{[]string{"queue", "consumer", "run", "--all", "order_mail"}, "--all 和消费者名不能同时使用"},
-			{[]string{"queue", "dead-letter", "replay", "order_mail"}, "用 --all 或大于 0 的 --limit 写明要重新处理多少条死信"},
-			{[]string{"queue", "dead-letter", "skip", "order_mail"}, "用 --all 或大于 0 的 --limit 写明要跳过多少条死信"},
-			{[]string{"queue", "dead-letter", "skip", "order_mail", "--all", "--limit", "2"}, "--all 和 --limit 不能同时使用"},
-			{[]string{"queue", "dead-letter", "show", "order_mail", "--position", "3"}, "--position 要和恰好一个 --partition 一起使用"},
+			{[]string{"queue", "consumer", "run"}, "用 group_id 或 --all 说明要运行哪些消费组"},
+			{[]string{"queue", "consumer", "run", "--all", "order.inventory"}, "--all 和 group_id 不能同时给"},
+			{[]string{"queue", "dead-letter", "replay", "order.inventory"}, "用 --all 或大于 0 的 --limit 写明要重新处理多少条死信"},
+			{[]string{"queue", "dead-letter", "skip", "order.inventory"}, "用 --all 或大于 0 的 --limit 写明要跳过多少条死信"},
+			{[]string{"queue", "dead-letter", "skip", "order.inventory", "--all", "--limit", "2"}, "--all 和 --limit 不能同时使用"},
+			{[]string{"queue", "dead-letter", "show", "order.inventory", "--offset", "3"}, "--offset 需要正好一个 --partition"},
 			{[]string{"job", "run", "user:missing"}, `没有任务 "user:missing"，任务名是 <module>:<job>，用 job list 查看有哪些任务`},
 			{[]string{"job", "run"}, name + " job run 需要 1 个参数，实际 0 个"},
 			{[]string{"serve", "extra"}, `"` + name + ` serve" 的未知命令 "extra"`},
@@ -108,9 +108,9 @@ func TestCommandLanguage(t *testing.T) {
 
 	t.Run("plural summaries", func(t *testing.T) {
 		lctx := cliContext()
-		assert.Equal(t, "已跳过 order_mail 的 1 条死信", mlang.FormatPlural(lctx, 1,
-			"skipped {{.Count}} dead letter of {{.Consumer}}",
-			"skipped {{.Count}} dead letters of {{.Consumer}}", map[string]any{"Consumer": "order_mail"}))
+		assert.Equal(t, "已跳过 order.inventory 的 1 条死信", mlang.FormatPlural(lctx, 1,
+			"skipped {{.Count}} dead letter of {{.GroupID}}",
+			"skipped {{.Count}} dead letters of {{.GroupID}}", map[string]any{"GroupID": "order.inventory"}))
 	})
 
 	t.Run("module commands follow the application language", func(t *testing.T) {

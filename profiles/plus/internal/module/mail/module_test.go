@@ -2,7 +2,6 @@ package mail
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -17,25 +16,24 @@ import (
 	"github.com/qq1060656096/drugox/profiles/plus/internal/module/mail/service"
 )
 
-// captureTopic 像 *mqueue.Topic 一样把内容编码成 JSON，记下最后一条消息。
-type captureTopic struct{ msg mqueue.Message }
+// captureProducer 像 *mqueue.Producer 一样发送，记下最后一条消息，按处理函数收到的样子返回。
+type captureProducer struct{ msg mqueue.TopicMessage }
 
-func (c *captureTopic) PublishJSON(_ context.Context, key string, v any) (mqueue.PublishResult, error) {
-	b, err := json.Marshal(v)
-	c.msg = mqueue.Message{Key: key, Value: b, Topic: topicSend, Partition: 2, Position: "5"}
-	return mqueue.PublishResult{Partition: 2, Position: "5"}, err
+func (c *captureProducer) Send(_ context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error) {
+	c.msg = mqueue.TopicMessage{Message: msgs[len(msgs)-1], Topic: topic, Partition: 2, Offset: 5, Attempt: 1}
+	return []mqueue.SendResult{{Partition: 2, Offset: 5}}, nil
 }
 
-// TestMessageFormat 检查 data 包写进队列的消息，entry 包的消费者能原样读回来：
+// TestMessageFormat 检查 data 包写进队列的消息，entry 包的处理函数能原样读回来：
 // 消息的格式由两个包分别实现，改了一边忘了另一边时这里会失败。
 func TestMessageFormat(t *testing.T) {
-	topic, mailer := &captureTopic{}, &biztest.Mailer{}
-	svc := service.NewMailService(biz.NewMailUsecase(data.NewMailQueue(topic), mailer))
+	producer, mailer := &captureProducer{}, &biztest.Mailer{}
+	svc := service.NewMailService(biz.NewMailUsecase(data.NewMailQueue(producer, topicSend), mailer))
 
 	_, err := svc.Send(context.Background(), service.SendInput{To: "gopher@example.com", Subject: "Hello", Body: "Hi"})
 	require.NoError(t, err)
 	q := entry.NewQueue(func() *service.MailService { return svc })
-	require.NoError(t, q.Deliver(context.Background(), topic.msg))
+	require.NoError(t, q.Deliver(context.Background(), producer.msg))
 
-	assert.Equal(t, []biz.Mail{{ID: "mail_send-2-5", To: "gopher@example.com", Subject: "Hello", Body: "Hi"}}, mailer.Sent())
+	assert.Equal(t, []biz.Mail{{ID: "mail.send-2-5", To: "gopher@example.com", Subject: "Hello", Body: "Hi"}}, mailer.Sent())
 }
