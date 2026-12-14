@@ -841,14 +841,15 @@ order_mail  order_created         1          -          12
 order_mail  order_mail_retry_10s  0          -          0
 ```
 
-`queue consumer run [consumer...]` runs the consumers, all of them by default, until SIGINT or SIGTERM, and logs on the `queue` channel:
+`queue consumer run (--all | consumer...)` runs the named consumers, or all of them with `--all`, until SIGINT or SIGTERM, and logs on the `queue` channel:
 
 ```text
-$ go run ./cmd/shop queue consumer run
+$ go run ./cmd/shop queue consumer run --all
 time=... level=INFO msg="consumer started" channel=queue consumer=order_mail
 time=... level=INFO msg="consumer group rebalanced" channel=queue queue_connection=default member=8546875f890d52d2 assigned="[order_created/0 order_created/1 order_mail_retry_10s/0]" revoked=[] consumer=order_mail
 ```
 
+- Either consumer names or `--all` is required, and not both: with neither it fails, so a forgotten name never turns into running all consumers. This matches the `--all` of `queue dead-letter replay` and `skip`.
 - It is a long-running process deployed apart from `serve`, such as its own container or systemd service; several instances of the same consumer share its partitions.
 - Before running, it checks the topics the consumers use and fails without handling any message if one is missing or its partitions differ from the configuration.
 - On a signal it stops reading new messages, finishes and commits the messages being handled (at most `handle_timeout`), then runs `Shutdown`; a second signal during the graceful stop exits at once.

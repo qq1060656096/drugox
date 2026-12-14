@@ -56,7 +56,7 @@ func Main(opts Options) {
 //	queue topic create   创建应用（不 Boot），建出不存在的 topic
 //	queue consumer list  创建应用（不 Boot），列出消费者和它们用到的 topic
 //	queue consumer lag   创建应用（不 Boot），列出消费者在各分区上的积压
-//	queue consumer run   启动应用（不启动 HTTP），运行消费者，收到 SIGINT、SIGTERM 后平滑停止
+//	queue consumer run   启动应用（不启动 HTTP），运行写了名字的消费者或所有消费者（--all），收到 SIGINT、SIGTERM 后平滑停止
 //	version              打印应用和 drugox 的版本
 //
 // 模块的 Commands 返回的命令也挂到根命令下，和内置命令重名时 panic；模块的 Jobs 返回的任务名不合法

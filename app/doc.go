@@ -131,7 +131,7 @@
 //	queue topic create                        建出不存在的 topic 再列出来（跳过不建 topic 的连接，如没开 create_topics 的 kafka），建完还有不一致的 topic 时返回非零
 //	queue consumer list                       列出消费者（名字、连接、订阅的 topic、重试 topic、死信 topic）；不读后端
 //	queue consumer lag [消费者...]            列出消费者（默认所有）在各分区上已提交的位置和积压
-//	queue consumer run [消费者...]            New → Boot 后运行消费者（默认所有），收到 SIGINT、SIGTERM 后
+//	queue consumer run (--all | 消费者...)    New → Boot 后运行写了名字的消费者，--all 运行所有，两者必须写一个；收到 SIGINT、SIGTERM 后
 //	                                          处理完正在处理的消息再 Shutdown；先检查用到的 topic
 //	queue dead-letter list [消费者...]        列出有死信 topic 的消费者（默认所有）在死信各分区上处理到的位置和还没处理的条数
 //	queue dead-letter show <消费者> [--partition] [--limit] [--position]

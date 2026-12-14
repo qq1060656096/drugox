@@ -22,7 +22,7 @@ import (
 var errQueueNotConfigured = errors.New("app: the queue section is not configured")
 
 // queueCommand 返回 queue 命令及其子命令：topic list 列出 topic，topic create 建 topic，
-// consumer list 列出消费者，consumer lag 查看积压，consumer run 运行消费者，dead-letter 查看、处理死信（见 deadLetterCommand）。
+// consumer list 列出消费者，consumer lag 查看积压，consumer run 运行消费者（写消费者名或 --all），dead-letter 查看、处理死信（见 deadLetterCommand）。
 // a 是 consumer run 用的 App，和模块的命令、任务共用，执行时才初始化；其他子命令只 New 不 Boot，各自创建 App。
 func queueCommand(opts *Options, a *App) *cobra.Command {
 	cmd := &cobra.Command{
@@ -125,17 +125,27 @@ func queueCommand(opts *Options, a *App) *cobra.Command {
 				return writeLags(cmd.OutOrStdout(), rows)
 			})
 		},
-	}, &cobra.Command{
-		Use:   "run [consumer...]",
+	})
+	// run 是常驻进程，要运行哪些消费者必须写明：写消费者名，或者用 --all 运行所有，和 dead-letter replay、skip 的 --all 一样
+	var runAll bool
+	run := &cobra.Command{
+		Use:   "run (--all | consumer...)",
 		Short: "Run the consumers until stopped",
-		Long: "Boot the application without starting HTTP and run the consumers, all of them by default,\n" +
-			"until SIGINT or SIGTERM. Run it as a long-running process next to serve, such as its own\n" +
-			"container or service; more instances share the partitions of each consumer.\n" +
+		Long: "Boot the application without starting HTTP and run the named consumers, or all of them\n" +
+			"with --all, until SIGINT or SIGTERM; one of the two is required. Run it as a long-running\n" +
+			"process next to serve, such as its own container or service; more instances share the\n" +
+			"partitions of each consumer.\n" +
 			"It first checks the consumers' topics and fails if one is missing or has other partitions.\n" +
 			"On a signal it stops reading, finishes and commits the messages being handled (at most\n" +
 			"handle_timeout), then shuts down; a second signal exits at once.",
-		Example: "  queue consumer run\n  queue consumer run order_send_email order_stats",
+		Example: "  queue consumer run --all\n  queue consumer run order_send_email order_stats",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case runAll && len(args) > 0:
+				return errors.New("app: --all and consumer names cannot be used together")
+			case !runAll && len(args) == 0:
+				return errors.New("app: say which consumers to run with their names or --all")
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			context.AfterFunc(ctx, stop) // 平滑停止期间再收到信号时按默认行为直接退出
@@ -147,10 +157,12 @@ func queueCommand(opts *Options, a *App) *cobra.Command {
 				case len(a.Queue.Consumers()) == 0:
 					return errors.New("app: no consumers registered, modules return them from Consumers")
 				}
-				return a.Queue.Run(cmd.Context(), args...)
+				return a.Queue.Run(cmd.Context(), args...) // --all 时 args 为空，Run 运行所有消费者
 			})
 		},
-	})
+	}
+	run.Flags().BoolVar(&runAll, "all", false, "run all consumers")
+	consumer.AddCommand(run)
 	cmd.AddCommand(topic, consumer, deadLetterCommand(opts))
 	return cmd
 }

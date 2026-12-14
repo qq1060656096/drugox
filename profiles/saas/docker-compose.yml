@@ -111,7 +111,7 @@ services:
   # 处理完手上的消息再退出（最多 handle_timeout，30 秒）；不热重载，改了代码后 docker compose restart consumer
   consumer:
     <<: *dev
-    command: ["sh", "-c", "go build -o /tmp/consumer ./cmd/app && exec /tmp/consumer queue consumer run"]
+    command: ["sh", "-c", "go build -o /tmp/consumer ./cmd/app && exec /tmp/consumer queue consumer run --all"]
     stop_grace_period: 40s
     depends_on:
       migrate:

@@ -27,9 +27,9 @@ run:
 	@test -x $(AIR) || GOBIN=$(BIN) go install github.com/air-verse/air@$(AIR_VERSION)
 	$(AIR) -c .air.toml
 
-## consumer: Run the queue consumers until Ctrl-C, in another terminal (no hot reload; restart after changing code)
+## consumer: Run all queue consumers until Ctrl-C, in another terminal (no hot reload; restart after changing code)
 consumer:
-	go run ./cmd/app queue consumer run
+	go run ./cmd/app queue consumer run --all
 
 ## migrate: Create runtime/, apply application and queue migrations, and create the configured topics
 migrate:

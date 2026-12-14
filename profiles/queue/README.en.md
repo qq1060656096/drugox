@@ -80,8 +80,8 @@ Build on the target platform and run from the project root:
 ```bash
 make build
 ./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create
-./bin/drugox-queue serve                  # one process
-./bin/drugox-queue queue consumer run     # another process
+./bin/drugox-queue serve                      # one process
+./bin/drugox-queue queue consumer run --all   # another process
 ```
 
 Alternatively, build a production image. Mount the same writable persistent volume at `/app/runtime` for migrations, topic creation, the HTTP server, and the consumer to preserve both databases and their WAL files:
@@ -92,7 +92,7 @@ docker volume create drugox-queue-runtime
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue migrate up
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create
 docker run -d -p 8080:8080 -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue
-docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run
+docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run --all
 ```
 
 The image has no `.env`. Pass environment variables with `docker run -e` or your orchestrator. Run both containers on the same host and keep the volume off network file systems such as NFS.

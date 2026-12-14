@@ -43,9 +43,9 @@ run:
 	@test -x $(AIR) || GOBIN=$(BIN) go install github.com/air-verse/air@$(AIR_VERSION)
 	$(AIR) -c .air.toml
 
-## consumer: Run the queue consumers on the host without hot reload (Ctrl-C to stop)
+## consumer: Run all queue consumers on the host without hot reload (Ctrl-C to stop)
 consumer:
-	go run ./cmd/app queue consumer run
+	go run ./cmd/app queue consumer run --all
 
 ## migrate: Apply the pending database migrations and create the topics (docker compose)
 migrate:

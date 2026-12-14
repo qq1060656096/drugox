@@ -13,7 +13,7 @@ cp .env.example .env    # local environment variables, edit as needed
 docker compose up       # start MySQL 9.7, Redis 8.8, Kafka 4.3, the app, and the consumers
 ```
 
-On its first start (with an empty volume), MySQL creates the platform database `drugox_saas` and two example tenant databases, `tenant_1` and `tenant_2` (`docker/mysql/01-tenants.sql`), for the tenant IDs `1` and `2`. Before the app starts, the migrate service applies the pending database migrations (`go run ./cmd/app migrate up`: the queue tables in the platform database, the article table in each tenant database) and then creates the configured topics that do not exist yet (`go run ./cmd/app queue topic create`). The app runs with air for hot reload: after you change a `.go`, `.yaml`, or `.toml` file, it is rebuilt and restarted automatically. The consumer service runs the consumers of all modules (`queue consumer run`) without hot reload; after changing the code, run `docker compose restart consumer`. The first start downloads dependencies and compiles, so it takes a while. You can also start everything in the background with `make up` (it returns once all services are healthy), follow the logs with `make logs`, and stop with `make down` (the MySQL volume is kept, the Kafka data is cleared).
+On its first start (with an empty volume), MySQL creates the platform database `drugox_saas` and two example tenant databases, `tenant_1` and `tenant_2` (`docker/mysql/01-tenants.sql`), for the tenant IDs `1` and `2`. Before the app starts, the migrate service applies the pending database migrations (`go run ./cmd/app migrate up`: the queue tables in the platform database, the article table in each tenant database) and then creates the configured topics that do not exist yet (`go run ./cmd/app queue topic create`). The app runs with air for hot reload: after you change a `.go`, `.yaml`, or `.toml` file, it is rebuilt and restarted automatically. The consumer service runs the consumers of all modules (`queue consumer run --all`) without hot reload; after changing the code, run `docker compose restart consumer`. The first start downloads dependencies and compiles, so it takes a while. You can also start everything in the background with `make up` (it returns once all services are healthy), follow the logs with `make logs`, and stop with `make down` (the MySQL volume is kept, the Kafka data is cleared).
 
 The default host ports are 8080 for the app, 13306 for MySQL, 16379 for Redis, and 19092 for Kafka. If a port is taken, set `APP_PORT`, `MYSQL_PORT`, `REDIS_PORT`, or `KAFKA_PORT` in `.env`; see `.env.example`.
 
@@ -110,8 +110,8 @@ Build an executable and run it from the project root (config files are looked up
 ```bash
 make build
 ./bin/drugox-saas migrate up && ./bin/drugox-saas queue topic create
-./bin/drugox-saas serve                  # one process
-./bin/drugox-saas queue consumer run     # another process
+./bin/drugox-saas serve                      # one process
+./bin/drugox-saas queue consumer run --all   # another process
 ```
 
 Build and run the production image (it contains only the executable, `config/`, and the project-level `translations/`, and runs as a non-root user). The HTTP server and the consumers use the same image, in separate containers:
@@ -126,7 +126,7 @@ REDIS_ADDR=redis-host:6379
 KAFKA_BROKERS=kafka-1:9092,kafka-2:9092,kafka-3:9092
 ENV
 docker run -d -p 8080:8080 --env-file prod.env drugox-saas
-docker run -d --env-file prod.env --stop-timeout 40 drugox-saas queue consumer run
+docker run -d --env-file prod.env --stop-timeout 40 drugox-saas queue consumer run --all
 ```
 
 The image has no `.env`. Pass the environment variables referenced in the config with `docker run -e`, `--env-file`, or your orchestrator. On SIGTERM the consumers finish the messages in hand before exiting, which takes at most 30 seconds (`handle_timeout`), so give them a longer stop timeout.

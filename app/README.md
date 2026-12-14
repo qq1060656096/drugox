@@ -841,14 +841,15 @@ order_mail  order_created         1          -          12
 order_mail  order_mail_retry_10s  0          -          0
 ```
 
-`queue consumer run [消费者...]` 运行消费者（默认所有），一直运行到收到 SIGINT、SIGTERM，日志写进 `queue` 通道：
+`queue consumer run (--all | 消费者...)` 运行写了名字的消费者，`--all` 运行所有消费者，一直运行到收到 SIGINT、SIGTERM，日志写进 `queue` 通道：
 
 ```text
-$ go run ./cmd/shop queue consumer run
+$ go run ./cmd/shop queue consumer run --all
 time=... level=INFO msg="consumer started" channel=queue consumer=order_mail
 time=... level=INFO msg="consumer group rebalanced" channel=queue queue_connection=default member=8546875f890d52d2 assigned="[order_created/0 order_created/1 order_mail_retry_10s/0]" revoked=[] consumer=order_mail
 ```
 
+- 消费者名和 `--all` 必须写一个，不能同时写：都不写时返回错误，漏写名字不会变成运行所有消费者。和 `queue dead-letter replay`、`skip` 的 `--all` 是同一个做法。
 - 它是常驻进程，和 `serve` 分开部署，比如单独的容器或 systemd 服务；同一个消费者跑多个实例时分摊分区。
 - 运行前先检查消费者用到的 topic，缺了或分区数和配置不一致时返回错误，不处理消息。
 - 收到信号后不再读新消息，正在处理的消息处理完（最多 `handle_timeout`）、提交后再 `Shutdown`；平滑停止期间再收到信号时直接退出。

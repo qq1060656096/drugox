@@ -296,7 +296,7 @@ func TestQueue(t *testing.T) {
 	_, err := a.Queue.MustTopic("mail_send").Publish(mtenant.WithID(t.Context(), other), msg)
 	require.NoError(t, err)
 
-	// 和 queue consumer run 一样运行所有消费者，等积压处理完、两个消费者的死信里各有一条后停止
+	// 和 queue consumer run --all 一样运行所有消费者，等积压处理完、两个消费者的死信里各有一条后停止
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- a.Queue.Run(ctx) }()

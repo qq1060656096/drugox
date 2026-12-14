@@ -172,7 +172,7 @@ func TestQueueCommands(t *testing.T) {
 	assert.Empty(t, errOut)
 
 	// topic 没建时消费者不启动
-	_, _, err = run(t, testContext(t), "queue", "consumer", "run")
+	_, _, err = run(t, testContext(t), "queue", "consumer", "run", "--all")
 	require.ErrorIs(t, err, mqueue.ErrTopicMismatch)
 
 	out, _, err = run(t, testContext(t), "queue", "topic", "create")
@@ -205,11 +205,11 @@ func TestQueueCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `order_mail  orders                \d          -          3\n`, out, "three messages wait on one partition")
 
-	// 运行消费者，处理完 3 条后停止
+	// 用 --all 运行所有消费者，处理完 3 条后停止（按名字运行的见 TestDeadLetterCommands）
 	ctx, cancel := context.WithCancel(testContext(t))
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := run(t, ctx, "queue", "consumer", "run", "order_mail")
+		_, _, err := run(t, ctx, "queue", "consumer", "run", "--all")
 		done <- err
 	}()
 	var got []string
@@ -251,7 +251,7 @@ func TestModuleListConsumers(t *testing.T) {
 func TestQueueCommandErrors(t *testing.T) {
 	t.Run("queue section not configured", func(t *testing.T) {
 		cfg, _ := writeConfig(t, baseConfig(t))
-		for _, args := range [][]string{{"topic", "list"}, {"topic", "create"}, {"consumer", "list"}, {"consumer", "lag"}, {"consumer", "run"}} {
+		for _, args := range [][]string{{"topic", "list"}, {"topic", "create"}, {"consumer", "list"}, {"consumer", "lag"}, {"consumer", "run", "--all"}} {
 			_, _, err := executeOptions(t, testContext(t), Options{ConfigFile: cfg}, append([]string{"queue"}, args...)...)
 			assert.ErrorIs(t, err, errQueueNotConfigured, args)
 		}
@@ -272,8 +272,17 @@ func TestQueueCommandErrors(t *testing.T) {
 			assert.Equal(t, "no consumers registered\n", errOut, sub)
 		}
 
-		_, _, err := executeOptions(t, testContext(t), opts, "queue", "consumer", "run")
+		_, _, err := executeOptions(t, testContext(t), opts, "queue", "consumer", "run", "--all")
 		assert.EqualError(t, err, "app: no consumers registered, modules return them from Consumers")
+	})
+
+	t.Run("run needs consumer names or --all", func(t *testing.T) {
+		// 参数不对时不创建应用，所以配置文件不存在也是参数的错误
+		opts := Options{ConfigFile: filepath.Join(t.TempDir(), "missing.yaml")}
+		_, _, err := executeOptions(t, testContext(t), opts, "queue", "consumer", "run")
+		assert.EqualError(t, err, "app: say which consumers to run with their names or --all")
+		_, _, err = executeOptions(t, testContext(t), opts, "queue", "consumer", "run", "--all", "order_mail")
+		assert.EqualError(t, err, "app: --all and consumer names cannot be used together")
 	})
 
 	t.Run("no topics declared", func(t *testing.T) {

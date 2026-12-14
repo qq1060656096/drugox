@@ -80,8 +80,8 @@ printf '%s\n' '[{"isbn":"9780131103627","title":"The C Programming Language"}]' 
 ```bash
 make build
 ./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create
-./bin/drugox-queue serve                  # 一个进程
-./bin/drugox-queue queue consumer run     # 另一个进程
+./bin/drugox-queue serve                      # 一个进程
+./bin/drugox-queue queue consumer run --all   # 另一个进程
 ```
 
 也可以构建生产镜像。迁移、创建 topic、HTTP 服务和消费者都挂同一个可写持久卷到 `/app/runtime`，保存两个库及其 WAL 文件：
@@ -92,7 +92,7 @@ docker volume create drugox-queue-runtime
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue migrate up
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create
 docker run -d -p 8080:8080 -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue
-docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run
+docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run --all
 ```
 
 镜像里没有 `.env`，配置里引用的环境变量用 `docker run -e` 或编排工具传入。两个容器要在同一台机器上运行，持久卷不要放在 NFS 等网络文件系统上。

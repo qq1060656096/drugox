@@ -33,7 +33,7 @@ queue topic list            # 列出配置里的 topic 和它们在后端里的�
 queue topic create          # 建出还没有的 topic：mysql 上的建在库里；kafka 上的在开了 create_topics 时建，没开时跳过、只检查
 queue consumer list         # 列出模块注册的消费者和它们用到的 topic
 queue consumer lag          # 各消费者在每个分区上的积压
-queue consumer run          # 运行消费者（默认所有），收到 SIGINT、SIGTERM 后处理完手上的消息再退出
+queue consumer run --all    # 运行所有消费者，只运行一部分时把 --all 换成消费者名；收到 SIGINT、SIGTERM 后处理完手上的消息再退出
 queue dead-letter list      # 各消费者还没处理的死信条数
 queue dead-letter show      # 查看死信，如 queue dead-letter show mail_deliver --limit 20
 queue dead-letter replay    # 重新处理死信，如 queue dead-letter replay mail_deliver --limit 1

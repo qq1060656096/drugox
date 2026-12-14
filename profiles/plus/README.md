@@ -13,7 +13,7 @@ cp .env.example .env    # 本地环境变量，按需修改
 docker compose up       # 启动 MySQL 9.7、Redis 8.8、Kafka 4.3、应用和消费者
 ```
 
-应用启动前，migrate 服务先执行还没执行的数据库迁移（`go run ./cmd/app migrate up`），再建配置里还没有的 topic（`go run ./cmd/app queue topic create`）；应用用 air 热重载运行：修改 `.go`、`.yaml`、`.toml` 文件后自动重新编译、重启。consumer 服务运行所有模块的消费者（`queue consumer run`），不热重载，改了代码后 `docker compose restart consumer`。第一次启动要下载依赖、编译，需要等一会儿。也可以 `make up` 后台启动（等到都健康后返回），`make logs` 看日志，`make down` 停止（MySQL 的数据卷保留，Kafka 的数据清空）。
+应用启动前，migrate 服务先执行还没执行的数据库迁移（`go run ./cmd/app migrate up`），再建配置里还没有的 topic（`go run ./cmd/app queue topic create`）；应用用 air 热重载运行：修改 `.go`、`.yaml`、`.toml` 文件后自动重新编译、重启。consumer 服务运行所有模块的消费者（`queue consumer run --all`），不热重载，改了代码后 `docker compose restart consumer`。第一次启动要下载依赖、编译，需要等一会儿。也可以 `make up` 后台启动（等到都健康后返回），`make logs` 看日志，`make down` 停止（MySQL 的数据卷保留，Kafka 的数据清空）。
 
 宿主机端口默认是应用 8080、MySQL 13306、Redis 16379、Kafka 19092。端口被占用时在 `.env` 里设置 `APP_PORT`、`MYSQL_PORT`、`REDIS_PORT`、`KAFKA_PORT`，见 `.env.example`。
 
@@ -104,8 +104,8 @@ make check              # 提交前检查：格式 + vet + lint + 单元测试
 ```bash
 make build
 ./bin/drugox-plus migrate up && ./bin/drugox-plus queue topic create
-./bin/drugox-plus serve                  # 一个进程
-./bin/drugox-plus queue consumer run     # 另一个进程
+./bin/drugox-plus serve                      # 一个进程
+./bin/drugox-plus queue consumer run --all   # 另一个进程
 ```
 
 构建生产镜像并运行（镜像里只有可执行文件、`config/` 和项目级 `translations/`，以非 root 用户运行）。HTTP 服务和消费者用同一个镜像，分别跑在不同的容器里：
@@ -119,7 +119,7 @@ REDIS_ADDR=redis-host:6379
 KAFKA_BROKERS=kafka-1:9092,kafka-2:9092,kafka-3:9092
 ENV
 docker run -d -p 8080:8080 --env-file prod.env drugox-plus
-docker run -d --env-file prod.env --stop-timeout 40 drugox-plus queue consumer run
+docker run -d --env-file prod.env --stop-timeout 40 drugox-plus queue consumer run --all
 ```
 
 镜像里没有 `.env`，配置里引用的环境变量用 `docker run -e`、`--env-file` 或编排工具传入。消费者收到 SIGTERM 后处理完手上的消息再退出，最多 30 秒（`handle_timeout`），停止等待时间要比它长。
