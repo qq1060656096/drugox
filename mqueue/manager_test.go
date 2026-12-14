@@ -197,6 +197,98 @@ func TestManagerLookups(t *testing.T) {
 	assert.NoError(t, m.Close(), "close twice")
 }
 
+func TestCreateTopicsByName(t *testing.T) {
+	m, err := mqueue.New(storeConfig(t), mqueue.Env{}, []mqueue.Consumer{sendEmail()})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, m.Close()) })
+
+	err = m.CreateTopics(t.Context(), "orders", "payments")
+	require.ErrorIs(t, err, mqueue.ErrTopicNotFound, "a topic that is not declared")
+	assert.ErrorIs(t, m.CheckTopics(t.Context(), "orders"), mqueue.ErrTopicMismatch, "nothing is created on error")
+
+	require.NoError(t, m.CreateTopics(t.Context(), "orders"))
+	assert.NoError(t, m.CheckTopics(t.Context(), "orders"))
+	assert.ErrorIs(t, m.CheckTopics(t.Context(), "retry"), mqueue.ErrTopicMismatch, "only the named topic is created")
+	require.NoError(t, m.CreateTopics(t.Context(), "orders", "retry"), "existing topics are skipped")
+	assert.NoError(t, m.CheckTopics(t.Context(), "orders", "retry"))
+}
+
+func TestCreateTopic(t *testing.T) {
+	cfg := storeConfig(t)
+	// spare、broken 没有被 topic 用到，Manager 不创建它们的 Conn；broken 少了 store，创建会失败
+	cfg.Connections["spare"] = mqueue.ConnectionConfig{Driver: mqueuetest.MemoryDriver, Options: map[string]any{"store": t.Name() + "_spare"}}
+	cfg.Connections["broken"] = mqueue.ConnectionConfig{Driver: mqueuetest.MemoryDriver}
+	m, err := mqueue.New(cfg, mqueue.Env{}, []mqueue.Consumer{sendEmail()})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"broken", "default", "spare"}, m.Connections())
+	t.Cleanup(func() { assert.NoError(t, m.Close()) })
+	conn, err := m.Conn("default")
+	require.NoError(t, err)
+	status := func(t *testing.T, name string) mqueue.TopicStatus {
+		t.Helper()
+		sts, err := conn.Topics(t.Context(), []string{name})
+		require.NoError(t, err)
+		return sts[0]
+	}
+
+	t.Run("topic that is not declared", func(t *testing.T) {
+		created, err := m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "payments", Partitions: 6})
+		require.NoError(t, err)
+		assert.True(t, created)
+		assert.Equal(t, mqueue.TopicStatus{Name: "payments", Exists: true, Partitions: 6}, status(t, "payments"))
+
+		created, err = m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "payments", Partitions: 6})
+		require.NoError(t, err, "create again")
+		assert.False(t, created, "the topic already exists")
+
+		_, err = m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "payments", Partitions: 3})
+		assert.ErrorContains(t, err, "mqueue: topic payments already has 6 partitions on connection default, not 3")
+		assert.Equal(t, 6, status(t, "payments").Partitions, "existing topics are not changed")
+	})
+
+	t.Run("declared topic", func(t *testing.T) {
+		_, err := m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "orders", Partitions: 6})
+		require.ErrorIs(t, err, mqueue.ErrTopicMismatch)
+		assert.ErrorContains(t, err, "topic orders is declared on connection default with 2 partitions")
+		_, err = m.CreateTopic(t.Context(), "other", mqueue.TopicSpec{Name: "orders", Partitions: 2})
+		require.ErrorIs(t, err, mqueue.ErrTopicMismatch, "another connection")
+		assert.False(t, status(t, "orders").Exists, "nothing is created on error")
+
+		created, err := m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "orders", Partitions: 2})
+		require.NoError(t, err)
+		assert.True(t, created)
+		assert.NoError(t, m.CheckTopics(t.Context(), "orders"))
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		_, err := m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "Payments", Partitions: 1})
+		assert.ErrorContains(t, err, `mqueue: invalid topic name "Payments"`)
+		_, err = m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: strings.Repeat("a", 250), Partitions: 1})
+		assert.ErrorContains(t, err, "at most 249 characters")
+		_, err = m.CreateTopic(t.Context(), "default", mqueue.TopicSpec{Name: "refunds"})
+		assert.ErrorContains(t, err, "mqueue: topic refunds: partitions must be at least 1")
+		_, err = m.CreateTopic(t.Context(), "missing", mqueue.TopicSpec{Name: "refunds", Partitions: 1})
+		assert.ErrorIs(t, err, mqueue.ErrConnNotFound)
+		assert.False(t, status(t, "refunds").Exists)
+	})
+
+	t.Run("connection that no declared topic uses", func(t *testing.T) {
+		_, err := m.Conn("spare")
+		require.ErrorIs(t, err, mqueue.ErrConnNotFound, "the manager has not opened it")
+
+		created, err := m.CreateTopic(t.Context(), "spare", mqueue.TopicSpec{Name: "refunds", Partitions: 3})
+		require.NoError(t, err)
+		assert.True(t, created)
+		created, err = m.CreateTopic(t.Context(), "spare", mqueue.TopicSpec{Name: "refunds", Partitions: 3})
+		require.NoError(t, err, "the topic is in the backend of the connection")
+		assert.False(t, created)
+		assert.False(t, status(t, "refunds").Exists, "not on the default connection")
+
+		_, err = m.CreateTopic(t.Context(), "broken", mqueue.TopicSpec{Name: "refunds", Partitions: 3})
+		assert.EqualError(t, err, "mqueue: open connection broken: store is required")
+	})
+}
+
 func TestPublishErrors(t *testing.T) {
 	m, err := mqueue.New(storeConfig(t), mqueue.Env{}, []mqueue.Consumer{sendEmail()})
 	require.NoError(t, err)

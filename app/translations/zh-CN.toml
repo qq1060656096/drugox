@@ -16,11 +16,11 @@ other = "启动应用（不启动 HTTP），运行写了名字的消费者，或
 ["Boot the application without starting HTTP, run the job once and shut down.\nThe job is named by its full name <module>:<job>, as job list shows it.\nUse it from crontab or a Kubernetes CronJob. The exit code is non-zero if the job fails.\nSIGINT and SIGTERM cancel the job's context; the job should return soon after."]
 other = "启动应用（不启动 HTTP），执行一次任务，然后关闭。\n任务用完整的名字 <module>:<job> 指定，和 job list 显示的一样。\n给 crontab、Kubernetes CronJob 调用，任务失败时退出码非零。\n收到 SIGINT、SIGTERM 时取消任务的 context，任务应该尽快返回。"
 
-["Create the declared topics that do not exist"]
-other = "建出声明了但还不存在的 topic"
+["Create the named topics, or with --all every topic declared in queue.topics, that do not\nexist in the backend; one of the two is required. Declared topics get the partitions in the\nconfig. Existing topics are left as they are, so it can run on every deployment. It prints\nwhat it created, lists the topics like queue topic list, and fails if one of them still does\nnot match the config, such as an existing topic with other partitions.\n--connection and --partitions describe the one topic named. For a declared topic they must\nequal the config, so the command says exactly what it creates. A topic that is not declared\nyet is created as they say, before it is added to queue.topics: --partitions is required,\n--connection too when queue.connections has more than one connection.\nConnections whose driver does not create topics, such as kafka without create_topics, are\nskipped with a note on stderr: create their topics with the backend's own tools, the check\nafterwards still fails if they are missing or have other partitions. The database driver\nneeds its tables: add the migration and run migrate up."]
+other = "建出写了名字的 topic，或者用 --all 建出 queue.topics 里声明的所有 topic 中后端里还没有的；\n名字和 --all 必须写一个。声明过的 topic 按配置的分区数建。已经存在的保持不变，所以每次部署都可以执行。\n它会打印这次建了哪些，再像 queue topic list 一样列出这些 topic；还有和配置不一致的\n（如已有的 topic 分区数不同）时返回错误。\n--connection 和 --partitions 说明写了名字的那一个 topic。声明过的 topic，它们必须和配置一致，\n这样命令本身就写明了要建什么。还没声明的 topic 按它们建，建完再加进 queue.topics：\n--partitions 必须写，queue.connections 里不止一个连接时 --connection 也必须写。\n驱动不负责建 topic 的连接（如没开 create_topics 的 kafka）会跳过，并在 stderr 提示：\n它们的 topic 用后端自己的工具建，之后的检查在它们缺失或分区数不同时仍然失败。\n数据库驱动需要先有它的表：加上迁移并执行 migrate up。"
 
-["Create the topics declared in queue.topics that do not exist in the backend, with the\npartitions in the config, then list the topics like queue topic list. Existing topics are left\nas they are, so it can run on every deployment; it fails if a topic still does not match\nthe config, such as an existing topic with other partitions.\nConnections whose driver does not create topics, such as kafka without create_topics, are\nskipped with a note on stderr: create their topics with the backend's own tools, the check\nafterwards still fails if they are missing or have other partitions. The database driver\nneeds its tables: add the migration and run migrate up."]
-other = "按配置的分区数建出 queue.topics 里声明了、后端里还不存在的 topic，\n然后和 queue topic list 一样列出 topic。已有的 topic 不动，所以每次部署都可以执行；\n建完后还有 topic 和配置不一致（比如已有的 topic 分区数不同）时报错。\n驱动不建 topic 的连接（比如没开 create_topics 的 kafka）会跳过，并在标准错误里提示：\n这些 topic 用后端自己的工具建，之后的检查里它们不存在或分区数不一致时照样报错。\ndatabase 驱动要先有它的表：加上迁移并执行 migrate up。"
+["Create topics in the backend"]
+other = "在后端里建 topic"
 
 ["Each consumer with a dead_letter_topic keeps a cursor on it, the committed position of the\nconsumer group <consumer>.dead_letter: the dead letters up to the cursor are handled (replayed\nor skipped), the ones after it are pending. replay and skip move the cursor; the dead letters\nstay in the topic until its retention deletes them."]
 other = "配了 dead_letter_topic 的消费者在死信 topic 上各有一个游标，\n即消费组 <consumer>.dead_letter 提交的位置：游标之前的死信处理过了（重新处理或跳过），\n之后的待处理。replay 和 skip 移动游标；死信留在 topic 里，直到过了保留时间被删除。"
@@ -58,8 +58,8 @@ other = "查看注册的路由"
 ["Invalid or missing tenant"]
 other = "租户无效或缺失"
 
-["List and create the declared topics"]
-other = "列出和创建声明的 topic"
+["List and create topics"]
+other = "列出和创建 topic"
 
 ["List and run the consumers and show their lag"]
 other = "列出、运行消费者，查看积压"
@@ -163,8 +163,20 @@ other = "--all 和 --limit 不能同时使用"
 ["app: --all and consumer names cannot be used together"]
 other = "--all 和消费者名不能同时使用"
 
+["app: --all and topic names cannot be used together"]
+other = "--all 和 topic 名不能同时使用"
+
+["app: --connection and --partitions describe one topic, give exactly one topic name"]
+other = "--connection 和 --partitions 说明的是一个 topic，只能写一个 topic 名"
+
+["app: --partitions must be at least 1"]
+other = "--partitions 至少是 1"
+
 ["app: --position needs exactly one --partition"]
 other = "--position 要和恰好一个 --partition 一起使用"
+
+["app: connection \"{{.Connection}}\" is not in queue.connections"]
+other = "queue.connections 里没有连接“{{.Connection}}”"
 
 ["app: invalid language \"{{.Lang}}\": {{.Err}}"]
 other = "语言 \"{{.Lang}}\" 无效：{{.Err}}"
@@ -175,6 +187,12 @@ other = "没有配置 database 段，不能执行迁移"
 ["app: no consumers registered, modules return them from Consumers"]
 other = "没有注册消费者，消费者由模块的 Consumers 返回"
 
+["app: queue.topics.{{.Name}}.connection is {{.Want}}, not {{.Got}}"]
+other = "queue.topics.{{.Name}}.connection 是 {{.Want}}，不是 {{.Got}}"
+
+["app: queue.topics.{{.Name}}.partitions is {{.Want}}, not {{.Got}}"]
+other = "queue.topics.{{.Name}}.partitions 是 {{.Want}}，不是 {{.Got}}"
+
 ["app: say how many dead letters to replay with --all or a positive --limit"]
 other = "用 --all 或大于 0 的 --limit 写明要重新处理多少条死信"
 
@@ -184,14 +202,32 @@ other = "用 --all 或大于 0 的 --limit 写明要跳过多少条死信"
 ["app: say which consumers to run with their names or --all"]
 other = "用消费者名或 --all 写明要运行哪些消费者"
 
+["app: say which topics to create with their names or --all"]
+other = "用 topic 名或 --all 写明要建哪些 topic"
+
 ["app: the queue section is not configured"]
 other = "没有配置 queue 段"
+
+["app: topic \"{{.Name}}\" is not declared in queue.topics, give --partitions to create it before it is declared"]
+other = "topic“{{.Name}}”没有在 queue.topics 里声明，要先建再声明时用 --partitions 写明分区数"
+
+["app: topic \"{{.Name}}\" is not declared in queue.topics, say which connection to create it on with --connection"]
+other = "topic“{{.Name}}”没有在 queue.topics 里声明，用 --connection 写明建在哪个连接上"
 
 ["app: unknown job \"{{.Name}}\", the job name is <module>:<job>, run job list to see the jobs"]
 other = "没有任务 \"{{.Name}}\"，任务名是 <module>:<job>，用 job list 查看有哪些任务"
 
 ["config file"]
 other = "配置文件"
+
+["connection of the one topic named"]
+other = "写了名字的那个 topic 所在的连接"
+
+["create all declared topics that do not exist"]
+other = "建出所有声明了、还不存在的 topic"
+
+["created topic {{.Name}} on connection {{.Connection}}, partitions: {{.Partitions}}"]
+other = "已在连接 {{.Connection}} 上建出 topic {{.Name}}，分区数：{{.Partitions}}"
 
 ["directory that contains the modules"]
 other = "模块所在的目录"
@@ -250,6 +286,9 @@ other = "只处理这个数据库分组的目标库"
 ["only this database, one of a connection's db_names"]
 other = "只处理这个库，它是某个连接的 db_names 之一"
 
+["partitions of the one topic named"]
+other = "写了名字的那个 topic 的分区数"
+
 ["remove entries no longer used in code"]
 other = "删除代码里不再使用的条目"
 
@@ -281,6 +320,12 @@ other = "已跳过：{{.Err}}"
 
 ["target languages (default: lang.languages without the source language)"]
 other = "目标语言（默认是 lang.languages 里除源语言外的语言）"
+
+["topic {{.Name}} already exists on connection {{.Connection}}, partitions: {{.Partitions}}"]
+other = "topic {{.Name}} 在连接 {{.Connection}} 上已经存在，分区数：{{.Partitions}}"
+
+["topic {{.Name}} is not declared in queue.topics: declare it with connection {{.Connection}} and partitions {{.Partitions}} before the application uses it"]
+other = "topic {{.Name}} 没有在 queue.topics 里声明：应用使用它之前，按连接 {{.Connection}}、分区数 {{.Partitions}} 声明它"
 
 ["warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"

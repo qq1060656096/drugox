@@ -106,12 +106,17 @@ func (c Config) Validate() error {
 	return errors.Join(append(errs, c.validateConsumers()...)...)
 }
 
+// validTopicName 报告 name 是不是合法的 topic 名：匹配 nameRE，不超过 maxTopicName 个字符。
+func validTopicName(name string) bool {
+	return nameRE.MatchString(name) && len(name) <= maxTopicName
+}
+
 // validateTopic 校验一个 topic 的配置。
 func (c Config) validateTopic(name string) []error {
 	path := "queue.topics." + name
 	tc := c.Topics[name]
 	var errs []error
-	if !nameRE.MatchString(name) || len(name) > maxTopicName {
+	if !validTopicName(name) {
 		errs = append(errs, fmt.Errorf("%s: invalid topic name, must match [a-z][a-z0-9_]* and be at most %d characters", path, maxTopicName))
 	}
 	switch _, ok := c.Connections[tc.Connection]; {

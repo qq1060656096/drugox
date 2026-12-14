@@ -48,7 +48,7 @@
 //
 //   - plus：standard 加上消息队列，配了两个连接：kafka（Kafka）和 mysql（database 驱动，消息存在 default 库里），
 //     各有一个示例模块：webhook 走 Kafka，mail 走 MySQL。样板模块仍是不用队列的 article，原因同 queue。
-//     docker compose 多了 kafka 和 consumer 服务，migrate 服务在迁移后执行 queue topic create。
+//     docker compose 多了 kafka 和 consumer 服务，migrate 服务在迁移后执行 queue topic create --all。
 //
 //   - saas：plus 加上多租户，每个租户一个库。default 分组是平台库（队列的表也在这里），business 分组是租户库，
 //     按请求头 x-tenant-id 识别租户（required）。租户 ID 到库名的映射和切库在 internal/infra/tenantdb，

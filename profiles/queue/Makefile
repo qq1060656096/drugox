@@ -35,7 +35,7 @@ consumer:
 migrate:
 	@mkdir -p runtime
 	go run ./cmd/app migrate up
-	go run ./cmd/app queue topic create
+	go run ./cmd/app queue topic create --all
 
 ## migrate-status: Show the migration status of both SQLite databases
 migrate-status:

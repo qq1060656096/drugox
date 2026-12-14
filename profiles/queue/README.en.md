@@ -79,7 +79,7 @@ Build on the target platform and run from the project root:
 
 ```bash
 make build
-./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create
+./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create --all
 ./bin/drugox-queue serve                      # one process
 ./bin/drugox-queue queue consumer run --all   # another process
 ```
@@ -90,7 +90,7 @@ Alternatively, build a production image. Mount the same writable persistent volu
 make docker-build
 docker volume create drugox-queue-runtime
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue migrate up
-docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create
+docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create --all
 docker run -d -p 8080:8080 -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue
 docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run --all
 ```

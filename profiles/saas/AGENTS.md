@@ -30,7 +30,7 @@ job list                    # 按模块注册顺序列出所有模块的任务�
 job run <名字>              # 先用 job list 查看已注册的任务，再按名字执行一次（不启动 HTTP）；给 crontab、K8s CronJob 调用，失败时退出码非零
 migrate up                  # 执行还没执行的迁移（平台库和每个租户库）；--group business --database tenant_3 只执行一个库；migrate status 看状态
 queue topic list            # 列出配置里的 topic 和它们在后端里的状态（ok、missing、分区数不一致）
-queue topic create          # 建出还没有的 topic：mysql 上的建在库里；kafka 上的在开了 create_topics 时建，没开时跳过、只检查
+queue topic create --all    # 建出还没有的 topic：mysql 上的建在库里；kafka 上的在开了 create_topics 时建，没开时跳过、只检查；只建一部分时把 --all 换成 topic 名
 queue consumer list         # 列出模块注册的消费者和它们用到的 topic
 queue consumer lag          # 各消费者在每个分区上的积压
 queue consumer run --all    # 运行所有消费者，只运行一部分时把 --all 换成消费者名；收到 SIGINT、SIGTERM 后处理完手上的消息再退出
@@ -188,7 +188,7 @@ entry（HTTP、命令行等入口） → service（应用层：输入输出、�
 
 1. 在 `queue.topics` 里声明 topic：`connection`（`kafka` 或 `mysql`）、`partitions`（分区数）、`retention`（保留时间，Kafka 上不用，由建 topic 时的 `retention.ms` 决定）。消费者的重试 topic、死信 topic 也要声明，并且和消费者订阅的 topic 在同一个连接上。topic 名只用小写字母、数字、下划线，就是后端里的名字。
 2. 在 `queue.consumers` 里加消费者：名字和代码里的 `mqueue.Consumer.Name` 一致，写上 `dead_letter_topic`（`""` 表示不要死信、最后还失败的消息丢弃），需要时写 `retry`（每档 `{delay, topic}`）；没写的项用 `default` 的值。代码里注册的消费者和配置一一对应，多一个少一个都启动失败。
-3. `make migrate`：`queue topic create` 建出新的 topic（Kafka 上的靠 `.env` 里的 `KAFKA_CREATE_TOPICS=true`，只在开发环境这样做）。
+3. `make migrate`：`queue topic create --all` 建出新的 topic（Kafka 上的靠 `.env` 里的 `KAFKA_CREATE_TOPICS=true`，只在开发环境这样做）。
 4. 发送：在 data 层实现 biz 里定义的发送接口，用 `Publish(ctx, msgs...)`（一次可以多条）或 `PublishJSON(ctx, key, v)`；模块的 `Boot` 里用 `a.Queue.MustTopic("<topic>")` 取 topic 交给它。消息的格式（key 用什么、内容怎么编码）由 data 层决定，见 `webhook/data`、`mail/data`。
 5. 消费：在 `entry/queue.go` 里写处理函数，把消息解码成 service 的输入，调用 service，把错误转成队列能理解的形式：重试也不会成功的（解不出来、通不过校验、业务上不合法）返回 `mqueue.Permanent(err)`，直接进死信；其他错误原样返回，按配置重试。模块的 `Consumers` 返回 `[]mqueue.Consumer{{Name, Topics, Handler}}`：它在 `app.New` 创建队列时调用，这时还没有 `Boot`，所以交给 entry 的是取 service 的函数，见 `webhook/module.go`。
 6. 发送和消费两边按同一个格式读写消息，改格式时两边一起改；写一个像 `mail/module_test.go` 这样的测试，检查 data 写的消息 entry 能读回来。
@@ -219,8 +219,8 @@ go run ./cmd/app queue dead-letter skip webhook_process --partition 2 --limit 1 
 
 ### 部署
 
-- 发布顺序：`migrate up` → `queue topic create` → `serve` 和 `queue consumer run`。前两步只从一个地方执行，不要写进每个进程的启动命令。
-- 生产环境的 Kafka topic 由运维按配置的分区数建好（副本数、保留时间按需要设），不设 `KAFKA_CREATE_TOPICS`：`queue topic create` 建出 MySQL 上的 topic，跳过 kafka 连接（stderr 打印一行 `skipped: ...`），再检查所有 topic，Kafka 上缺了或分区数不对时退出码非零。
+- 发布顺序：`migrate up` → `queue topic create --all` → `serve` 和 `queue consumer run`。前两步只从一个地方执行，不要写进每个进程的启动命令。
+- 生产环境的 Kafka topic 由运维按配置的分区数建好（副本数、保留时间按需要设），不设 `KAFKA_CREATE_TOPICS`：`queue topic create --all` 建出 MySQL 上的 topic，跳过 kafka 连接（stderr 打印一行 `skipped: ...`），再检查所有 topic，Kafka 上缺了或分区数不对时退出码非零。
 - `serve` 不运行消费者，`queue consumer run` 是单独的常驻进程（单独的容器或 systemd 服务），可以跑多个实例分摊分区：Kafka 上是消费组的成员，MySQL 上靠库里的成员表和分区锁。
 - 停止 `queue consumer run` 时发 SIGTERM，它会处理完手上的消息、提交后再退出，最多等 `handle_timeout`；容器编排里的停止等待时间要比它长（compose 里是 40 秒）。
 - 进程直接挂掉时，它持有的分区要等 `session_timeout` 过后才会被别的实例接手。
@@ -288,7 +288,7 @@ err := r.db.Use(ctx, func(tx *gorm.DB) error {
 - 需要 MySQL、Redis 的测试文件第一行写 `//go:build integration`，从环境变量 `DRUGOX_TEST_MYSQL_DSN`（不带库名）、`DRUGOX_TEST_REDIS_ADDR` 取连接信息，没设置就 `t.Skip`。
 - 集成测试自己建随机名字的库、执行迁移建表（data 层直接用 mmigrate，`cmd/app` 执行 `migrate up` 命令），在 `t.Cleanup` 里删除；写 Redis 时用随机的 key 前缀并在结束时删除，不要 FLUSHDB、FLUSHALL。参考 `internal/module/article/data/article_integration_test.go` 和 `cmd/app/main_integration_test.go`。
 - 租户库的名字由租户 ID 决定（`tenantdb.Database`），测试用随机的租户 ID。测试和开发环境用同一个 MySQL，不能用配置里的 `tenant_1`、`tenant_2`：`cmd/app` 的集成测试把配置文件复制到临时目录，把 `db_names` 那一行换成测试的租户库，改了这一行要同步改测试。
-- 要用 Kafka 的集成测试在测试进程里起一个 kfake（`github.com/twmb/franz-go/pkg/kfake`，franz-go 自带的假 Kafka），每个测试一个，不连真的 Kafka，topic 和消费组互不影响；`cmd/app/main_integration_test.go` 把它的地址传给 `KAFKA_BROKERS`，再执行 `queue topic create` 建 topic。
+- 要用 Kafka 的集成测试在测试进程里起一个 kfake（`github.com/twmb/franz-go/pkg/kfake`，franz-go 自带的假 Kafka），每个测试一个，不连真的 Kafka，topic 和消费组互不影响；`cmd/app/main_integration_test.go` 把它的地址传给 `KAFKA_BROKERS`，再执行 `queue topic create --all` 建 topic。
 - `make test-integration` 会启动 compose 里的 MySQL 和 Redis 并设置这两个环境变量；改过宿主机端口时传入 `make test-integration MYSQL_PORT=... REDIS_PORT=...`。
 
 ## 更新翻译

@@ -53,7 +53,7 @@ queue:
     default:
       driver: database          # 存在数据库里
       group: queue              # database 段的分组
-  # 所有 topic 都在这里声明（消费者的重试 topic、死信 topic 也是），make migrate 用 queue topic create 在库里建出来。
+  # 所有 topic 都在这里声明（消费者的重试 topic、死信 topic 也是），make migrate 用 queue topic create --all 在库里建出来。
   # partitions 是分区数，同一个 key 的消息在同一个分区里按顺序处理；retention 是保留时间，过期的消息按分区从前往后删
   topics:
     book_import:             {connection: default, partitions: 3, retention: 168h}  # 每本书一条消息，以 ISBN 为 key

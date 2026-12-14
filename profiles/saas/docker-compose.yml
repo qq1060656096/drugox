@@ -78,13 +78,13 @@ services:
 
   # 数据库迁移和建 topic：执行 migrate up（按序号执行 migrations/ 里还没执行的迁移：default/ 在平台库上执行，
   # 包括建队列的表；business/ 在每个租户库上各执行一遍），
-  # 再执行 queue topic create（建出配置里还没有的 topic：mysql 连接上的建在库里，kafka 连接上的因为 .env 里
+  # 再执行 queue topic create --all（建出配置里还没有的 topic：mysql 连接上的建在库里，kafka 连接上的因为 .env 里
   # KAFKA_CREATE_TOPICS=true 建在 Kafka 里），执行完退出。已经执行过的迁移、已有的 topic 不会重复建，
   # 每次启动都执行一遍也没关系；新增迁移、topic 后 make migrate 或重启 compose。
   # 第一次启动要下载依赖、编译，app、consumer 和它共用 go 的缓存。
   migrate:
     <<: *dev
-    command: ["sh", "-c", "go run ./cmd/app migrate up && go run ./cmd/app queue topic create"]
+    command: ["sh", "-c", "go run ./cmd/app migrate up && go run ./cmd/app queue topic create --all"]
     depends_on:
       mysql:
         condition: service_healthy

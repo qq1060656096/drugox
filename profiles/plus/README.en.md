@@ -13,7 +13,7 @@ cp .env.example .env    # local environment variables, edit as needed
 docker compose up       # start MySQL 9.7, Redis 8.8, Kafka 4.3, the app, and the consumers
 ```
 
-Before the app starts, the migrate service applies the pending database migrations (`go run ./cmd/app migrate up`) and then creates the configured topics that do not exist yet (`go run ./cmd/app queue topic create`). The app runs with air for hot reload: after you change a `.go`, `.yaml`, or `.toml` file, it is rebuilt and restarted automatically. The consumer service runs the consumers of all modules (`queue consumer run --all`) without hot reload; after changing the code, run `docker compose restart consumer`. The first start downloads dependencies and compiles, so it takes a while. You can also start everything in the background with `make up` (it returns once all services are healthy), follow the logs with `make logs`, and stop with `make down` (the MySQL volume is kept, the Kafka data is cleared).
+Before the app starts, the migrate service applies the pending database migrations (`go run ./cmd/app migrate up`) and then creates the configured topics that do not exist yet (`go run ./cmd/app queue topic create --all`). The app runs with air for hot reload: after you change a `.go`, `.yaml`, or `.toml` file, it is rebuilt and restarted automatically. The consumer service runs the consumers of all modules (`queue consumer run --all`) without hot reload; after changing the code, run `docker compose restart consumer`. The first start downloads dependencies and compiles, so it takes a while. You can also start everything in the background with `make up` (it returns once all services are healthy), follow the logs with `make logs`, and stop with `make down` (the MySQL volume is kept, the Kafka data is cleared).
 
 The default host ports are 8080 for the app, 13306 for MySQL, 16379 for Redis, and 19092 for Kafka. If a port is taken, set `APP_PORT`, `MYSQL_PORT`, `REDIS_PORT`, or `KAFKA_PORT` in `.env`; see `.env.example`.
 
@@ -71,10 +71,10 @@ Requires Go 1.27 or later. MySQL, Redis, and Kafka still run in compose; the app
 ```bash
 docker compose up -d --wait mysql redis kafka
 # change DB_DEFAULT_DSN, REDIS_ADDR, and KAFKA_BROKERS in .env to 127.0.0.1:13306, 127.0.0.1:16379, and 127.0.0.1:19092 (see the comments in .env.example)
-go run ./cmd/app migrate up           # apply the database migrations
-go run ./cmd/app queue topic create   # create the topics
-make run                              # run the HTTP server with hot reload; the first run installs air into ./bin
-make consumer                         # run the consumers in another terminal
+go run ./cmd/app migrate up                 # apply the database migrations
+go run ./cmd/app queue topic create --all   # create the topics
+make run                                    # run the HTTP server with hot reload; the first run installs air into ./bin
+make consumer                               # run the consumers in another terminal
 ```
 
 ## Schema
@@ -103,7 +103,7 @@ Build an executable and run it from the project root (config files are looked up
 
 ```bash
 make build
-./bin/drugox-plus migrate up && ./bin/drugox-plus queue topic create
+./bin/drugox-plus migrate up && ./bin/drugox-plus queue topic create --all
 ./bin/drugox-plus serve                      # one process
 ./bin/drugox-plus queue consumer run --all   # another process
 ```
@@ -124,12 +124,12 @@ docker run -d --env-file prod.env --stop-timeout 40 drugox-plus queue consumer r
 
 The image has no `.env`. Pass the environment variables referenced in the config with `docker run -e`, `--env-file`, or your orchestrator. On SIGTERM the consumers finish the messages in hand before exiting, which takes at most 30 seconds (`handle_timeout`), so give them a longer stop timeout.
 
-The migrations and the queue's tables and topics must be ready before the app. Before the first deployment and before each release, run `migrate up` and `queue topic create` once with the same image, and start or update the app and the consumers after they succeed:
+The migrations and the queue's tables and topics must be ready before the app. Before the first deployment and before each release, run `migrate up` and `queue topic create --all` once with the same image, and start or update the app and the consumers after they succeed:
 
 ```bash
 docker run --rm --env-file prod.env drugox-plus migrate up
-docker run --rm --env-file prod.env drugox-plus queue topic create
+docker run --rm --env-file prod.env drugox-plus queue topic create --all
 ```
 
-- In production, ops create the Kafka topics with the partition counts in `config/config.yaml`, and `KAFKA_CREATE_TOPICS` is not set. `queue topic create` creates the MySQL topics, skips the kafka connection (with a `skipped: ...` line on stderr), and then checks all topics: it exits non-zero if a Kafka topic is missing or has other partitions, in which case have ops create it before releasing.
+- In production, ops create the Kafka topics with the partition counts in `config/config.yaml`, and `KAFKA_CREATE_TOPICS` is not set. `queue topic create --all` creates the MySQL topics, skips the kafka connection (with a `skipped: ...` line on stderr), and then checks all topics: it exits non-zero if a Kafka topic is missing or has other partitions, in which case have ops create it before releasing.
 - `migrate up` takes no lock, so several processes running it at once conflict: run these two steps once as part of the release, not in every replica's start command.

@@ -131,7 +131,7 @@ func startApp(t *testing.T) *testApp {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create"}} {
+	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create", "--all"}} {
 		cmd := app.Command(options()) // 和 main.go 注册的模块、迁移一致
 		cmd.SetArgs(append(args, "--config", configFile, "--env-file", envFile))
 		cmd.SetOut(io.Discard)

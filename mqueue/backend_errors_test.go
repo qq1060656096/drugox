@@ -52,8 +52,12 @@ func TestBackendErrors(t *testing.T) {
 	_, err := m.Topics(ctx)
 	require.ErrorIs(t, err, bad.err)
 	require.ErrorIs(t, m.CreateTopics(ctx), bad.err)
+	_, err = m.CreateTopic(ctx, "default", TopicSpec{Name: "payments", Partitions: 1})
+	require.ErrorIs(t, err, bad.err, "describe the topic")
 	require.ErrorIs(t, m.closeAll(), bad.err)
 	bad.fault = "lag"
+	_, err = m.CreateTopic(ctx, "default", TopicSpec{Name: "payments", Partitions: 1})
+	require.ErrorIs(t, err, bad.err, "create the topic")
 	_, err = m.Lag(ctx, name)
 	require.ErrorIs(t, err, bad.err)
 	_, err = m.SkipDeadLetters(ctx, name, DeadLetterFilter{})

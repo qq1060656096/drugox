@@ -53,7 +53,7 @@ func TestApp(t *testing.T) {
 		return out.String()
 	}
 	run("migrate", "up")
-	run("queue", "topic", "create")
+	run("queue", "topic", "create", "--all")
 	require.FileExists(t, "runtime/app.db")
 	require.FileExists(t, "runtime/queue.db")
 

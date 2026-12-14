@@ -643,7 +643,7 @@ Flags:
 | `migrate status` | Lists the migration status of each target database | Yes, without `Boot` |
 | `migrate up` | Applies the pending migrations | Yes, without `Boot` |
 | `queue topic list` | Lists the declared topics and their status in the backend | Yes, without `Boot` |
-| `queue topic create` | Creates the declared topics that do not exist | Yes, without `Boot` |
+| `queue topic create` | Creates the named topics, or with `--all` every declared topic that does not exist | Yes, without `Boot` |
 | `queue consumer list` | Lists the consumers and the topics they use | Yes, without `Boot` |
 | `queue consumer lag` | Lists the consumers' lag on each partition | Yes, without `Boot` |
 | `queue consumer run` | Runs the consumers and stops gracefully on SIGINT or SIGTERM | Yes, without starting HTTP |
@@ -830,7 +830,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=de
 
 ### queue commands
 
-The `queue` subcommands work on the [queue](../mqueue/README.en.md) of the configuration's `queue` section and fail when there is no `queue` section. `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer lag` and the `queue dead-letter` subcommands only run `New`, without `Boot`; `queue consumer run`, like `job run`, runs `New` and `Boot` (without starting HTTP) and `Shutdown` at the end. When deploying, run `migrate up` → `queue topic create` → `serve` and `queue consumer run`, in that order.
+The `queue` subcommands work on the [queue](../mqueue/README.en.md) of the configuration's `queue` section and fail when there is no `queue` section. `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer lag` and the `queue dead-letter` subcommands only run `New`, without `Boot`; `queue consumer run`, like `job run`, runs `New` and `Boot` (without starting HTTP) and `Shutdown` at the end. When deploying, run `migrate up` → `queue topic create --all` → `serve` and `queue consumer run`, in that order.
 
 `queue topic list` lists the topics declared in `queue.topics`, sorted by name, with their status in the backend:
 
@@ -849,7 +849,44 @@ order_mail_retry_10s  default     retry        order_mail  3           24h      
 | `PARTITIONS`, `RETENTION` | The partitions and retention in the configuration; a retention of 0 shows as `forever` |
 | `STATUS` | `ok`; `missing` when the backend does not have it; `mismatch: <partitions in the backend> partitions` when the partitions differ from the configuration |
 
-`queue topic create` creates the topics that do not exist, then lists the topics like `queue topic list`. Existing topics are left as they are, so it can run on every deployment; it exits non-zero if a topic still does not match the configuration afterwards, such as an existing topic with other partitions. The database driver needs its tables first, created by a migration; see [mqueue](../mqueue/README.en.md#the-database-driver). The kafka driver does not create topics by default; operators create them with Kafka's tools, and tests and local development can turn on `create_topics` on the connection; see [mqueue](../mqueue/README.en.md#the-kafka-driver). Connections whose driver does not create topics (kafka without `create_topics`) are skipped with a `skipped: ...` line on stderr, which is not a failure, and their topics are still checked afterwards: the command exits non-zero if ops have not created them yet or their partitions differ. So a project that uses both database and kafka still runs `queue topic create` on deployment: it creates the database topics and checks the Kafka ones.
+`queue topic create (--all | topic...)` creates topics in the backend. It changes the backend, so the topics to create must be spelled out: give topic names, or use `--all` to create every topic declared in `queue.topics` that does not exist in the backend yet. One of the two is required and they cannot be combined, like `queue consumer run`.
+
+```bash
+queue topic create --all                                                # create every declared topic that does not exist yet; run this one on deployment
+queue topic create order_created                                        # create only this one, with the connection and partitions in the config
+queue topic create order_created --partitions 12                        # the same, with the partitions spelled out; fails when they differ from the config
+queue topic create order_refunded --connection default --partitions 6   # a topic not in the config yet: say the connection and partitions, add it to the config afterwards
+```
+
+| The topic | Result |
+| --- | --- |
+| In the config, not in the backend | Created as configured. `--connection` and `--partitions`, when given, must equal the config; otherwise the command fails and creates nothing |
+| Not in the config | `--partitions` is required; `--connection` can be left out when `queue.connections` has only one connection. A name alone is an error, so a mistyped name does not create a stray topic |
+| Already in the backend, same partitions | Left as it is; when it was named, a `topic ... already exists ...` line is printed |
+| Already in the backend, other partitions | The existing topic is not changed and the command exits non-zero |
+
+`--connection` and `--partitions` describe the one topic named, so they go with exactly one topic name. Commands handed to ops or a DBA carry both, so the command itself says what it creates; when the config and the command disagree the command fails instead of creating a topic that does not match the config.
+
+After creating declared topics the command prints a line for each one, then lists the topics it worked on like `queue topic list`, and exits non-zero if one of them still does not match the configuration, such as an existing topic with other partitions. Existing topics are left as they are, so `--all` can run on every deployment:
+
+```text
+$ go run ./cmd/shop queue topic create --all
+created topic order_mail_retry_10s on connection default, partitions: 3
+NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
+order_created         default     topic        -           12          168h       ok
+order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
+order_mail_retry_10s  default     retry        order_mail  3           24h        ok
+```
+
+For a topic that is not in the config yet the command only prints the result, with a reminder on stderr to add it to `queue.topics`: the application reads and writes declared topics only, and `queue topic list` lists declared topics only, so this command's own output is what tells whether it was created; running it again prints `already exists`. The retention in the config is not needed: both drivers create a topic from its name and partitions alone.
+
+```text
+$ go run ./cmd/shop queue topic create order_refunded --connection default --partitions 6
+created topic order_refunded on connection default, partitions: 6
+topic order_refunded is not declared in queue.topics: declare it with connection default and partitions 6 before the application uses it
+```
+
+The database driver needs its tables first, created by a migration; see [mqueue](../mqueue/README.en.md#the-database-driver). The kafka driver does not create topics by default; operators create them with Kafka's tools, and tests and local development can turn on `create_topics` on the connection; see [mqueue](../mqueue/README.en.md#the-kafka-driver). Connections whose driver does not create topics (kafka without `create_topics`) are skipped with a `skipped: ...` line on stderr, which is not a failure, and their topics are still checked afterwards: the command exits non-zero if ops have not created them yet or their partitions differ. So a project that uses both database and kafka still runs `queue topic create --all` on deployment: it creates the database topics and checks the Kafka ones. Creating a topic that is not in the config on such a connection fails.
 
 `queue consumer list` lists the consumers that modules register, sorted by name, with the topics they use; it does not read the backend:
 

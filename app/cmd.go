@@ -76,7 +76,7 @@ func cliContext() context.Context {
 //	migrate status       创建应用（不 Boot），列出每个目标库的迁移状态
 //	migrate up           创建应用（不 Boot），执行所有还没执行的迁移
 //	queue topic list     创建应用（不 Boot），列出声明的 topic 和它们在后端里的状态
-//	queue topic create   创建应用（不 Boot），建出不存在的 topic
+//	queue topic create   创建应用（不 Boot），建出写了名字的 topic，或者所有声明了、还不存在的 topic（--all）
 //	queue consumer list  创建应用（不 Boot），列出消费者和它们用到的 topic
 //	queue consumer lag   创建应用（不 Boot），列出消费者在各分区上的积压
 //	queue consumer run   启动应用（不启动 HTTP），运行写了名字的消费者或所有消费者（--all），收到 SIGINT、SIGTERM 后平滑停止

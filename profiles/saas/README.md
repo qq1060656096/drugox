@@ -13,7 +13,7 @@ cp .env.example .env    # 本地环境变量，按需修改
 docker compose up       # 启动 MySQL 9.7、Redis 8.8、Kafka 4.3、应用和消费者
 ```
 
-MySQL 第一次启动（数据卷为空）时建平台库 `drugox_saas` 和两个示例租户库 `tenant_1`、`tenant_2`（`docker/mysql/01-tenants.sql`），租户 ID 分别是 `1`、`2`。应用启动前，migrate 服务先执行还没执行的数据库迁移（`go run ./cmd/app migrate up`：平台库建队列的表，每个租户库建文章表），再建配置里还没有的 topic（`go run ./cmd/app queue topic create`）；应用用 air 热重载运行：修改 `.go`、`.yaml`、`.toml` 文件后自动重新编译、重启。consumer 服务运行所有模块的消费者（`queue consumer run --all`），不热重载，改了代码后 `docker compose restart consumer`。第一次启动要下载依赖、编译，需要等一会儿。也可以 `make up` 后台启动（等到都健康后返回），`make logs` 看日志，`make down` 停止（MySQL 的数据卷保留，Kafka 的数据清空）。
+MySQL 第一次启动（数据卷为空）时建平台库 `drugox_saas` 和两个示例租户库 `tenant_1`、`tenant_2`（`docker/mysql/01-tenants.sql`），租户 ID 分别是 `1`、`2`。应用启动前，migrate 服务先执行还没执行的数据库迁移（`go run ./cmd/app migrate up`：平台库建队列的表，每个租户库建文章表），再建配置里还没有的 topic（`go run ./cmd/app queue topic create --all`）；应用用 air 热重载运行：修改 `.go`、`.yaml`、`.toml` 文件后自动重新编译、重启。consumer 服务运行所有模块的消费者（`queue consumer run --all`），不热重载，改了代码后 `docker compose restart consumer`。第一次启动要下载依赖、编译，需要等一会儿。也可以 `make up` 后台启动（等到都健康后返回），`make logs` 看日志，`make down` 停止（MySQL 的数据卷保留，Kafka 的数据清空）。
 
 宿主机端口默认是应用 8080、MySQL 13306、Redis 16379、Kafka 19092。端口被占用时在 `.env` 里设置 `APP_PORT`、`MYSQL_PORT`、`REDIS_PORT`、`KAFKA_PORT`，见 `.env.example`。
 
@@ -77,10 +77,10 @@ docker compose exec consumer /tmp/consumer queue dead-letter show webhook_proces
 docker compose up -d --wait mysql redis kafka
 # 把 .env 里的 DB_DEFAULT_DSN、DB_CLUSTER1_DSN、REDIS_ADDR、KAFKA_BROKERS 改成 127.0.0.1:13306、127.0.0.1:13306、
 # 127.0.0.1:16379、127.0.0.1:19092（见 .env.example 的注释）
-go run ./cmd/app migrate up           # 执行数据库迁移（平台库和每个租户库）
-go run ./cmd/app queue topic create   # 建 topic
-make run                              # 热重载运行 HTTP 服务，第一次会把 air 安装到 ./bin
-make consumer                         # 另开一个终端运行消费者
+go run ./cmd/app migrate up                 # 执行数据库迁移（平台库和每个租户库）
+go run ./cmd/app queue topic create --all   # 建 topic
+make run                                    # 热重载运行 HTTP 服务，第一次会把 air 安装到 ./bin
+make consumer                               # 另开一个终端运行消费者
 ```
 
 ## 表结构
@@ -109,7 +109,7 @@ make check              # 提交前检查：格式 + vet + lint + 单元测试
 
 ```bash
 make build
-./bin/drugox-saas migrate up && ./bin/drugox-saas queue topic create
+./bin/drugox-saas migrate up && ./bin/drugox-saas queue topic create --all
 ./bin/drugox-saas serve                      # 一个进程
 ./bin/drugox-saas queue consumer run --all   # 另一个进程
 ```
@@ -131,12 +131,12 @@ docker run -d --env-file prod.env --stop-timeout 40 drugox-saas queue consumer r
 
 镜像里没有 `.env`，配置里引用的环境变量用 `docker run -e`、`--env-file` 或编排工具传入。消费者收到 SIGTERM 后处理完手上的消息再退出，最多 30 秒（`handle_timeout`），停止等待时间要比它长。
 
-迁移和队列的表、topic 都要在应用之前准备好。第一次部署和每次发布新版本前，用同一个镜像执行一次 `migrate up`（平台库和 `db_names` 里的每个租户库）和 `queue topic create`，成功后再启动或更新应用和消费者。租户库要先建好、写进 `config/config.yaml` 的 `db_names`，见 [AGENTS.md](AGENTS.md) 的「多租户」：
+迁移和队列的表、topic 都要在应用之前准备好。第一次部署和每次发布新版本前，用同一个镜像执行一次 `migrate up`（平台库和 `db_names` 里的每个租户库）和 `queue topic create --all`，成功后再启动或更新应用和消费者。租户库要先建好、写进 `config/config.yaml` 的 `db_names`，见 [AGENTS.md](AGENTS.md) 的「多租户」：
 
 ```bash
 docker run --rm --env-file prod.env drugox-saas migrate up
-docker run --rm --env-file prod.env drugox-saas queue topic create
+docker run --rm --env-file prod.env drugox-saas queue topic create --all
 ```
 
-- 生产环境的 Kafka topic 由运维按 `config/config.yaml` 里的分区数建好，不设 `KAFKA_CREATE_TOPICS`。`queue topic create` 建出 MySQL 上的 topic，跳过 kafka 连接（stderr 打印一行 `skipped: ...`），再检查所有 topic：Kafka 上的 topic 缺了或分区数不对时退出码非零，这时先让运维建好再发布。
+- 生产环境的 Kafka topic 由运维按 `config/config.yaml` 里的分区数建好，不设 `KAFKA_CREATE_TOPICS`。`queue topic create --all` 建出 MySQL 上的 topic，跳过 kafka 连接（stderr 打印一行 `skipped: ...`），再检查所有 topic：Kafka 上的 topic 缺了或分区数不对时退出码非零，这时先让运维建好再发布。
 - `migrate up` 不加锁，几个进程同时执行会互相冲突：这两步在发布流程里单独执行一次，不要写进每个副本的启动命令。

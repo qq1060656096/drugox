@@ -128,7 +128,11 @@
 //	migrate up     [--group] [--conn] [--database]
 //	                                          按顺序执行还没执行的迁移，出错就停；不加锁，只从一个地方执行
 //	queue topic list                          列出声明的 topic 和它们在后端里的状态
-//	queue topic create                        建出不存在的 topic 再列出来（跳过不建 topic 的连接，如没开 create_topics 的 kafka），建完还有不一致的 topic 时返回非零
+//	queue topic create (--all | topic...) [--connection] [--partitions]
+//	                                          建出写了名字的 topic，--all 建出所有声明了、还不存在的，两者必须写一个；再把它们列出来
+//	                                          （跳过不建 topic 的连接，如没开 create_topics 的 kafka），还有不一致的 topic 时返回非零。
+//	                                          --connection、--partitions 说明写了名字的那一个 topic：声明过的必须和配置一致，
+//	                                          没声明过的按它们建，建完再加进配置
 //	queue consumer list                       列出消费者（名字、连接、订阅的 topic、重试 topic、死信 topic）；不读后端
 //	queue consumer lag [消费者...]            列出消费者（默认所有）在各分区上已提交的位置和积压
 //	queue consumer run (--all | 消费者...)    New → Boot 后运行写了名字的消费者，--all 运行所有，两者必须写一个；收到 SIGINT、SIGTERM 后

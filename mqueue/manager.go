@@ -84,6 +84,7 @@ type ConsumerInfo struct {
 // Manager 管理队列的连接、topic 和消费者，可以并发使用。
 type Manager struct {
 	cfg    Config
+	env    Env
 	logger *slog.Logger
 
 	conns     map[string]Conn   // 连接名 → Conn，只包含被 topic 用到的连接
@@ -141,6 +142,7 @@ func New(cfg Config, env Env, consumers []Consumer, opts ...Option) (*Manager, e
 	}
 	m := &Manager{
 		cfg:       cfg,
+		env:       env,
 		logger:    o.logger,
 		conns:     make(map[string]Conn),
 		topics:    make(map[string]*Topic, len(cfg.Topics)),
@@ -172,17 +174,9 @@ func New(cfg Config, env Env, consumers []Consumer, opts ...Option) (*Manager, e
 		byConn[tc.Connection] = append(byConn[tc.Connection], TopicSpec{Name: name, Partitions: tc.Partitions, Retention: *tc.Retention})
 	}
 	for _, name := range slices.Sorted(maps.Keys(byConn)) {
-		cc := cfg.Connections[name]
-		f, _ := lookupDriver(cc.Driver) // Validate 已经保证驱动已注册
-		conn, err := f(DriverConfig{
-			Name:    name,
-			Options: cc.Options,
-			Topics:  byConn[name],
-			Env:     env,
-			Logger:  m.logger.With(slog.String("queue_connection", name)),
-		})
+		conn, err := m.open(name, byConn[name])
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("mqueue: open connection %s: %w", name, err), m.closeAll())
+			return nil, errors.Join(err, m.closeAll())
 		}
 		m.conns[name] = conn
 		m.connNames = append(m.connNames, name)
@@ -191,6 +185,23 @@ func New(cfg Config, env Env, consumers []Consumer, opts ...Option) (*Manager, e
 		m.topics[name] = &Topic{name: name, partitions: tc.Partitions, conn: m.conns[tc.Connection]}
 	}
 	return m, nil
+}
+
+// open 用连接 name 的驱动创建 Conn，topics 是声明在它上面的 topic。name 必须在配置里。
+func (m *Manager) open(name string, topics []TopicSpec) (Conn, error) {
+	cc := m.cfg.Connections[name]
+	f, _ := lookupDriver(cc.Driver) // Validate 已经保证驱动已注册
+	conn, err := f(DriverConfig{
+		Name:    name,
+		Options: cc.Options,
+		Topics:  topics,
+		Env:     m.env,
+		Logger:  m.logger.With(slog.String("queue_connection", name)),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mqueue: open connection %s: %w", name, err)
+	}
+	return conn, nil
 }
 
 // bindConsumers 把代码里注册的消费者和配置对上：名字合法且不重复，每个消费者都有配置、每段配置都有消费者，
@@ -274,6 +285,11 @@ func (m *Manager) Conn(name string) (Conn, error) {
 		return nil, fmt.Errorf("%w: %s", ErrConnNotFound, name)
 	}
 	return c, nil
+}
+
+// Connections 返回配置里所有连接的名字，排好序，包括没有被 topic 用到、没有创建 Conn 的连接。
+func (m *Manager) Connections() []string {
+	return slices.Sorted(maps.Keys(m.cfg.Connections))
 }
 
 // Consumers 返回排好序的消费者名。
@@ -375,12 +391,19 @@ func (m *Manager) statuses(ctx context.Context, names []string) (map[string]Topi
 	return out, nil
 }
 
-// CreateTopics 在各个连接上建出还不存在的 topic，已经存在的跳过，可以重复调用。
-// 驱动不负责建 topic（如 Kafka）时，返回的错误包装 ErrUnsupported；各连接的错误一次返回。
-func (m *Manager) CreateTopics(ctx context.Context) error {
+// CreateTopics 在各个连接上建出还不存在的 topic，已经存在的跳过（分区数不一致时也不改，由 CheckTopics 报告），
+// 可以重复调用。names 是要建的 topic，为空时是所有声明的 topic；names 里有没声明的 topic 时返回 ErrTopicNotFound，
+// 什么都不建。驱动不负责建 topic（如 Kafka）时，返回的错误包装 ErrUnsupported；各连接的错误一次返回。
+func (m *Manager) CreateTopics(ctx context.Context, names ...string) error {
+	if len(names) == 0 {
+		names = slices.Sorted(maps.Keys(m.cfg.Topics))
+	}
 	byConn := make(map[string][]TopicSpec)
-	for _, name := range slices.Sorted(maps.Keys(m.cfg.Topics)) {
-		tc := m.cfg.Topics[name]
+	for _, name := range names {
+		tc, ok := m.cfg.Topics[name]
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrTopicNotFound, name)
+		}
 		byConn[tc.Connection] = append(byConn[tc.Connection], TopicSpec{Name: name, Partitions: tc.Partitions, Retention: *tc.Retention})
 	}
 	var errs []error
@@ -390,6 +413,54 @@ func (m *Manager) CreateTopics(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// CreateTopic 在连接 conn 上按 spec 的名字和分区数建一个 topic，不要求它在配置里声明：给先建 topic、
+// 后补配置的流程用（queue topic create --connection --partitions）。返回 topic 是不是这次建的：
+// 已经存在、分区数和 spec 一致时什么都不做，返回 false；已经存在而分区数不一致时不改它，返回错误。
+//
+// 名字或分区数不合法时返回错误。topic 在配置里声明了时，conn 和分区数必须和配置一致，否则返回包装
+// ErrTopicMismatch 的错误：不建出和配置对不上的 topic。conn 是配置里的任何一个连接，没有这个连接时返回
+// ErrConnNotFound；它还没有被声明的 topic 用到、没有创建 Conn 时，临时创建一个，用完关闭。
+// 驱动不负责建 topic 时，返回的错误包装 ErrUnsupported。
+func (m *Manager) CreateTopic(ctx context.Context, conn string, spec TopicSpec) (created bool, err error) {
+	if !validTopicName(spec.Name) {
+		return false, fmt.Errorf("mqueue: invalid topic name %q, must match [a-z][a-z0-9_]* and be at most %d characters", spec.Name, maxTopicName)
+	}
+	if spec.Partitions < 1 {
+		return false, fmt.Errorf("mqueue: topic %s: partitions must be at least 1", spec.Name)
+	}
+	if tc, ok := m.cfg.Topics[spec.Name]; ok && (tc.Connection != conn || tc.Partitions != spec.Partitions) {
+		return false, fmt.Errorf("%w: topic %s is declared on connection %s with %d partitions", ErrTopicMismatch, spec.Name, tc.Connection, tc.Partitions)
+	}
+	c, ok := m.conns[conn]
+	if !ok {
+		if _, ok := m.cfg.Connections[conn]; !ok {
+			return false, fmt.Errorf("%w: %s", ErrConnNotFound, conn)
+		}
+		if c, err = m.open(conn, []TopicSpec{spec}); err != nil {
+			return false, err
+		}
+		defer func() { err = errors.Join(err, c.Close()) }()
+	}
+	sts, err := c.Topics(ctx, []string{spec.Name})
+	if err != nil {
+		return false, fmt.Errorf("mqueue: describe topic %s on connection %s: %w", spec.Name, conn, err)
+	}
+	for _, st := range sts {
+		switch {
+		case st.Name != spec.Name || !st.Exists:
+		case st.Partitions != spec.Partitions:
+			return false, fmt.Errorf("mqueue: topic %s already has %d partitions on connection %s, not %d: existing topics are not changed",
+				spec.Name, st.Partitions, conn, spec.Partitions)
+		default:
+			return false, nil
+		}
+	}
+	if err := c.CreateTopics(ctx, []TopicSpec{spec}); err != nil {
+		return false, fmt.Errorf("mqueue: create topic %s on connection %s: %w", spec.Name, conn, err)
+	}
+	return true, nil
 }
 
 // Lag 返回消费者 name 在它订阅的 topic 和重试 topic 上的积压，按 topic、分区排序。

@@ -36,7 +36,7 @@ job list                    # 按模块注册顺序列出所有模块的任务�
 job run <名字>              # 启动应用（不启动 HTTP），执行一次任务；给 crontab、K8s CronJob 调用，失败时退出码非零
 migrate up                  # 执行还没执行的迁移（make migrate 调用的就是它）；migrate status 看状态
 queue topic list            # 列出配置里的 topic 和它们在库里的状态（ok、missing、分区数不一致）
-queue topic create          # 建出库里还没有的 topic，已有的不动，可以每次部署都执行
+queue topic create --all    # 建出库里还没有的 topic，已有的不动，可以每次部署都执行；只建一部分时把 --all 换成 topic 名
 queue consumer list         # 列出模块注册的消费者和它们用到的 topic
 queue consumer lag          # 各消费者在每个分区上的积压
 queue consumer run --all    # 运行所有消费者，只运行一部分时把 --all 换成消费者名；收到 SIGINT、SIGTERM 后处理完手上的消息再退出
@@ -112,7 +112,7 @@ runtime/queue.db                队列的 SQLite 库文件（不提交），还�
 
 1. 在 `config/config.yaml` 的 `queue.topics` 里声明 topic：`connection`（`default`）、`partitions`（分区数）、`retention`（保留时间）。消费者的重试 topic、死信 topic 也要在这里声明。topic 名只用小写字母、数字、下划线，就是库里的名字。
 2. 在 `queue.consumers` 里加消费者：名字和代码里的 `mqueue.Consumer.Name` 一致，写上 `dead_letter_topic`（`""` 表示不要死信、最后还失败的消息丢弃），需要时写 `retry`（每档 `{delay, topic}`）；没写的项用 `default` 的值。代码里注册的消费者和配置一一对应，多一个少一个都启动失败。
-3. `make migrate`：`queue topic create` 在库里建出新的 topic。
+3. `make migrate`：`queue topic create --all` 在库里建出新的 topic。
 4. 发送：模块的 `Boot` 里用 `a.Queue.MustTopic("<topic>")` 取 topic，交给 data 层的发送器；发送用 `Publish(ctx, msgs...)`（一次可以多条）或 `PublishJSON(ctx, key, v)`，返回写到的分区和位置。
 5. 消费：模块的 `Consumers` 返回 `[]mqueue.Consumer{{Name, Topics, Handler}}`。`Consumers` 在 `app.New` 创建队列时调用，这时还没有 `Boot`，只能取日志这类已经创建好的组件；处理函数执行时应用已经 `Boot`。
 6. 重新启动 `make run` 和 `make consumer`。
@@ -142,7 +142,7 @@ go run ./cmd/app queue dead-letter skip book_importer --partition 2 --limit 1   
 
 ### 部署
 
-- 发布顺序：`migrate up` → `queue topic create` → `serve` 和 `queue consumer run`。前两步只从一个地方执行，不要写进每个进程的启动命令。
+- 发布顺序：`migrate up` → `queue topic create --all` → `serve` 和 `queue consumer run`。前两步只从一个地方执行，不要写进每个进程的启动命令。
 - `serve` 不运行消费者，`queue consumer run` 是单独的常驻进程（单独的容器或 systemd 服务），两个进程都要在同一台机器上，库文件所在的 `runtime/` 挂同一个 volume，不要放在 NFS 等网络文件系统上。
 - 停止 `queue consumer run` 时发 SIGTERM，它会处理完手上的消息、提交后再退出，最多等 `handle_timeout`；容器编排里的停止等待时间要比它长。
 - 进程直接挂掉时，它持有的分区要等 `session_timeout` 过后才会被重新运行的实例接手。

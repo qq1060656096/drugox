@@ -89,7 +89,7 @@
 //	drugox migrate new mqueue create_mqueue_tables --group queue --driver mysql
 //	# 生成 migrations/queue/<序号>_<日期>_create_mqueue_tables.mqueue.mysql.sql，写入建表 SQL
 //
-// 表建好后，用 queue topic create（Manager.CreateTopics）建 topic。表没建时 Topics、CreateTopics 返回错误，提示先加迁移。
+// 表建好后，用 queue topic create --all（Manager.CreateTopics）建 topic。表没建时 Topics、CreateTopics 返回错误，提示先加迁移。
 // 以后表结构变了，在 Schema 之外另给新增的迁移，已经执行过的迁移不改。
 //
 //	mqueue_partitions  每个 topic 的每个分区一行，next_seq 是下一条记录的序号

@@ -643,7 +643,7 @@ Flags:
 | `migrate status` | 列出每个目标库的迁移状态 | 是，不 `Boot` |
 | `migrate up` | 执行还没执行的迁移 | 是，不 `Boot` |
 | `queue topic list` | 列出声明的 topic 和它们在后端里的状态 | 是，不 `Boot` |
-| `queue topic create` | 建出不存在的 topic | 是，不 `Boot` |
+| `queue topic create` | 建出写了名字的 topic，或者用 `--all` 建出所有声明了、还不存在的 topic | 是，不 `Boot` |
 | `queue consumer list` | 列出消费者和它们用到的 topic | 是，不 `Boot` |
 | `queue consumer lag` | 列出消费者在各分区上的积压 | 是，不 `Boot` |
 | `queue consumer run` | 运行消费者，收到 SIGINT、SIGTERM 后平滑停止 | 是，不启动 HTTP |
@@ -830,7 +830,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=de
 
 ### queue 命令
 
-`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误。`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag` 和 `queue dead-letter` 的子命令只 `New`、不 `Boot`；`queue consumer run` 和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`。部署时按 `migrate up` → `queue topic create` → `serve`、`queue consumer run` 的顺序执行。
+`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误。`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag` 和 `queue dead-letter` 的子命令只 `New`、不 `Boot`；`queue consumer run` 和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`。部署时按 `migrate up` → `queue topic create --all` → `serve`、`queue consumer run` 的顺序执行。
 
 `queue topic list` 按名字列出 `queue.topics` 里声明的 topic 和它们在后端里的状态：
 
@@ -849,7 +849,44 @@ order_mail_retry_10s  default     retry        order_mail  3           24h      
 | `PARTITIONS`、`RETENTION` | 配置里的分区数和保留时间，保留时间为 0 写 `forever` |
 | `STATUS` | `ok`；后端里没有时写 `missing`；分区数和配置不一致时写 `mismatch: <后端里的分区数> partitions` |
 
-`queue topic create` 建出不存在的 topic，再像 `queue topic list` 一样列出来。已经存在的 topic 不动，可以每次部署都执行；建完还有 topic 和配置不一致（比如已有的 topic 分区数不同）时退出码非零。database 驱动要先用迁移建好表，见 [mqueue](../mqueue/README.md#database-驱动)；kafka 驱动默认不建 topic，由运维用 Kafka 的工具建；测试和本地开发可以在连接上打开 `create_topics`，见 [mqueue](../mqueue/README.md#kafka-驱动)。驱动不建 topic 的连接（没开 `create_topics` 的 kafka）跳过，在 stderr 打印一行 `skipped: ...`，不算失败，之后照样检查它的 topic：运维还没建、分区数不对时退出码非零。所以一个项目同时用 database 和 kafka 时，部署时照样执行 `queue topic create`：建出数据库上的 topic，检查 Kafka 上的。
+`queue topic create (--all | topic...)` 在后端里建 topic。建 topic 会改后端，所以要建哪些必须写明：写 topic 名，或者用 `--all` 建出 `queue.topics` 里声明的所有 topic 中后端里还没有的；两者必须写一个，不能都写，和 `queue consumer run` 一样。
+
+```bash
+queue topic create --all                                                # 建出所有声明了、后端里还没有的 topic，部署时执行这一条
+queue topic create order_created                                        # 只建这一个，按配置的连接和分区数
+queue topic create order_created --partitions 12                        # 同上，把分区数写明，和配置不一致时报错
+queue topic create order_refunded --connection default --partitions 6   # 配置里还没有的 topic：写明连接和分区数，建完再加进配置
+```
+
+| topic 的情况 | 结果 |
+| --- | --- |
+| 配置里有，后端里没有 | 按配置建。写了 `--connection`、`--partitions` 时必须和配置一致，否则报错，什么都不建 |
+| 配置里没有 | 必须写 `--partitions`；`queue.connections` 里只有一个连接时 `--connection` 可以不写。只写名字时报错，免得名字写错了建出多余的 topic |
+| 后端里已经有，分区数相同 | 不动；写了名字时打印一行 `topic ... already exists ...` |
+| 后端里已经有，分区数不同 | 不改已有的 topic，退出码非零 |
+
+`--connection`、`--partitions` 说明的是写了名字的那一个 topic，只能和一个 topic 名一起用。给运维、DBA 的命令把它们都写上，命令本身就说明了要建什么；配置和命令对不上时命令失败，不会建出和配置不一致的 topic。
+
+建出声明过的 topic 后，每个打印一行，再把这次涉及的 topic 像 `queue topic list` 一样列出来；其中还有和配置不一致的（比如已有的 topic 分区数不同）时退出码非零。已经存在的 topic 不动，所以 `--all` 可以每次部署都执行：
+
+```text
+$ go run ./cmd/shop queue topic create --all
+created topic order_mail_retry_10s on connection default, partitions: 3
+NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
+order_created         default     topic        -           12          168h       ok
+order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
+order_mail_retry_10s  default     retry        order_mail  3           24h        ok
+```
+
+配置里还没有的 topic 建完只打印结果，并在 stderr 提醒把它加进 `queue.topics`：应用只读写声明了的 topic，`queue topic list` 也只列声明了的，所以它建没建好看这条命令自己的输出，重复执行时打印 `already exists`。它用不到配置里的保留时间，两个驱动建 topic 时都只用名字和分区数。
+
+```text
+$ go run ./cmd/shop queue topic create order_refunded --connection default --partitions 6
+created topic order_refunded on connection default, partitions: 6
+topic order_refunded is not declared in queue.topics: declare it with connection default and partitions 6 before the application uses it
+```
+
+database 驱动要先用迁移建好表，见 [mqueue](../mqueue/README.md#database-驱动)；kafka 驱动默认不建 topic，由运维用 Kafka 的工具建；测试和本地开发可以在连接上打开 `create_topics`，见 [mqueue](../mqueue/README.md#kafka-驱动)。驱动不建 topic 的连接（没开 `create_topics` 的 kafka）跳过，在 stderr 打印一行 `skipped: ...`，不算失败，之后照样检查它的 topic：运维还没建、分区数不对时退出码非零。所以一个项目同时用 database 和 kafka 时，部署时照样执行 `queue topic create --all`：建出数据库上的 topic，检查 Kafka 上的。在这样的连接上建配置里还没有的 topic 时直接报错。
 
 `queue consumer list` 按名字列出模块注册的消费者和它们用到的 topic，不读后端：
 

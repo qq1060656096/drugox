@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -28,7 +29,7 @@ func queueNotConfigured(lctx context.Context) error {
 	return clilang.WrapError(mlang.T(lctx, "app: the queue section is not configured"), errQueueNotConfigured)
 }
 
-// queueCommand 返回 queue 命令及其子命令：topic list 列出 topic，topic create 建 topic，
+// queueCommand 返回 queue 命令及其子命令：topic list 列出 topic，topic create 建 topic（写 topic 名或 --all），
 // consumer list 列出消费者，consumer lag 查看积压，consumer run 运行消费者（写消费者名或 --all），dead-letter 查看、处理死信（见 deadLetterCommand）。
 // a 是 consumer run 用的 App，和模块的命令、任务共用，执行时才初始化；其他子命令只 New 不 Boot，各自创建 App。
 // 帮助、提示和命令自己的错误信息用 lctx 翻译；表格的表头和内容是给脚本解析的，不翻译。
@@ -42,7 +43,7 @@ func queueCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
 	// topic、consumer 和 job、module、route 一样只是分组，本身不执行
 	topic := &cobra.Command{
 		Use:   "topic",
-		Short: mlang.T(lctx, "List and create the declared topics"),
+		Short: mlang.T(lctx, "List and create topics"),
 	}
 	topic.AddCommand(&cobra.Command{
 		Use:   "list",
@@ -58,30 +59,53 @@ func queueCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
 				return listTopics(lctx, cmd, m)
 			})
 		},
-	}, &cobra.Command{
-		Use:   "create",
-		Short: mlang.T(lctx, "Create the declared topics that do not exist"),
-		Long: mlang.T(lctx, "Create the topics declared in queue.topics that do not exist in the backend, with the\n"+
-			"partitions in the config, then list the topics like queue topic list. Existing topics are left\n"+
-			"as they are, so it can run on every deployment; it fails if a topic still does not match\n"+
-			"the config, such as an existing topic with other partitions.\n"+
+	})
+
+	// 建 topic 会改后端，要建哪些必须写明：写 topic 名，或者用 --all 建所有声明了的，和 consumer run 的 --all 一样
+	var createAll bool
+	var createConn string
+	var createPartitions int
+	create := &cobra.Command{
+		Use:   "create (--all | topic...)",
+		Short: mlang.T(lctx, "Create topics in the backend"),
+		Long: mlang.T(lctx, "Create the named topics, or with --all every topic declared in queue.topics, that do not\n"+
+			"exist in the backend; one of the two is required. Declared topics get the partitions in the\n"+
+			"config. Existing topics are left as they are, so it can run on every deployment. It prints\n"+
+			"what it created, lists the topics like queue topic list, and fails if one of them still does\n"+
+			"not match the config, such as an existing topic with other partitions.\n"+
+			"--connection and --partitions describe the one topic named. For a declared topic they must\n"+
+			"equal the config, so the command says exactly what it creates. A topic that is not declared\n"+
+			"yet is created as they say, before it is added to queue.topics: --partitions is required,\n"+
+			"--connection too when queue.connections has more than one connection.\n"+
 			"Connections whose driver does not create topics, such as kafka without create_topics, are\n"+
 			"skipped with a note on stderr: create their topics with the backend's own tools, the check\n"+
 			"afterwards still fails if they are missing or have other partitions. The database driver\n"+
 			"needs its tables: add the migration and run migrate up."),
-		Args: clilang.NoArgs(lctx),
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Example: "  queue topic create --all\n" +
+			"  queue topic create order_created\n" +
+			"  queue topic create order_created --partitions 6\n" +
+			"  queue topic create order_created --connection kafka --partitions 6",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case createAll && len(args) > 0:
+				return errors.New(mlang.T(lctx, "app: --all and topic names cannot be used together"))
+			case !createAll && len(args) == 0:
+				return errors.New(mlang.T(lctx, "app: say which topics to create with their names or --all"))
+			case (createConn != "" || cmd.Flags().Changed("partitions")) && len(args) != 1:
+				return errors.New(mlang.T(lctx, "app: --connection and --partitions describe one topic, give exactly one topic name"))
+			case cmd.Flags().Changed("partitions") && createPartitions < 1:
+				return errors.New(mlang.T(lctx, "app: --partitions must be at least 1"))
+			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				if err := createTopics(lctx, cmd, m); err != nil {
-					return err
-				}
-				if err := listTopics(lctx, cmd, m); err != nil {
-					return err
-				}
-				return m.CheckTopics(cmd.Context())
+				return createTopics(lctx, cmd, m, args, createConn, createPartitions)
 			})
 		},
-	})
+	}
+	create.Flags().BoolVar(&createAll, "all", false, mlang.T(lctx, "create all declared topics that do not exist"))
+	create.Flags().StringVar(&createConn, "connection", "", mlang.T(lctx, "connection of the one topic named"))
+	create.Flags().IntVar(&createPartitions, "partitions", 0, mlang.T(lctx, "partitions of the one topic named"))
+	topic.AddCommand(create)
+
 	consumer := &cobra.Command{
 		Use:   "consumer",
 		Short: mlang.T(lctx, "List and run the consumers and show their lag"),
@@ -193,11 +217,82 @@ func withQueue(lctx context.Context, cmd *cobra.Command, opts *Options, fn func(
 	return fn(a.Queue)
 }
 
-// createTopics 在各个连接上建出还不存在的 topic。驱动不负责建 topic 的连接（如没开 create_topics 的 kafka）
-// 不算失败：在 stderr 提示跳过了，它们的 topic 由运维建，调用方接下来用 CheckTopics 检查在不在、分区数对不对。
-// 其他连接的错误照样返回。
-func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager) error {
-	err := m.CreateTopics(cmd.Context())
+// createTopics 实现 queue topic create。names 为空（--all）时建所有声明了、后端里还没有的 topic，否则只建 names 里的。
+// conn、partitions 是 --connection、--partitions（没写时是零值），只和一个名字一起用：topic 声明过时它们必须和配置一致；
+// 没声明过时按它们建，见 createUndeclaredTopic。
+//
+// 声明过的 topic 建完后打印这次建了哪些（写了名字而它已经存在时也说明），再把这些 topic 像 topic list 一样列出来，
+// 最后用 CheckTopics 检查它们在不在、分区数对不对：写了名字时只检查写了的，别的 topic 还没建不算失败。
+func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, conn string, partitions int) error {
+	ctx, out := cmd.Context(), cmd.OutOrStdout()
+	before, err := m.Topics(ctx)
+	if err != nil {
+		return err
+	}
+	declared := make(map[string]mqueue.TopicInfo, len(before))
+	for _, t := range before {
+		declared[t.Name] = t
+	}
+	all := len(names) == 0
+	if all && len(before) == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no topics declared"))
+		return nil
+	}
+	if all {
+		for _, t := range before {
+			names = append(names, t.Name)
+		}
+	}
+	names = unique(names)
+
+	for _, name := range names {
+		if _, ok := declared[name]; ok {
+			continue
+		}
+		// 没声明的 topic 要写明分区数才建：只写名字时多半是名字写错了
+		if partitions == 0 {
+			return errors.New(mlang.T(lctx, `app: topic "{{.Name}}" is not declared in queue.topics, give --partitions to create it before it is declared`,
+				map[string]any{"Name": name}))
+		}
+		return createUndeclaredTopic(lctx, cmd, m, name, conn, partitions) // 写了 --partitions 时只有一个名字
+	}
+	if t := declared[names[0]]; conn != "" && conn != t.Connection {
+		return errors.New(mlang.T(lctx, "app: queue.topics.{{.Name}}.connection is {{.Want}}, not {{.Got}}",
+			map[string]any{"Name": t.Name, "Want": t.Connection, "Got": conn}))
+	} else if partitions != 0 && partitions != t.Partitions {
+		return errors.New(mlang.T(lctx, "app: queue.topics.{{.Name}}.partitions is {{.Want}}, not {{.Got}}",
+			map[string]any{"Name": t.Name, "Want": t.Partitions, "Got": partitions}))
+	}
+
+	if err := createDeclaredTopics(lctx, cmd, m, names); err != nil {
+		return err
+	}
+	after, err := m.Topics(ctx)
+	if err != nil {
+		return err
+	}
+	var rows []mqueue.TopicInfo
+	for _, t := range after {
+		if !slices.Contains(names, t.Name) {
+			continue
+		}
+		rows = append(rows, t)
+		data := map[string]any{"Name": t.Name, "Connection": t.Connection, "Partitions": t.Status.Partitions}
+		switch existed := declared[t.Name].Status.Exists; {
+		case !existed && t.Status.Exists:
+			fmt.Fprintln(out, mlang.T(lctx, "created topic {{.Name}} on connection {{.Connection}}, partitions: {{.Partitions}}", data))
+		case existed && !all:
+			fmt.Fprintln(out, mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}, partitions: {{.Partitions}}", data))
+		}
+	}
+	return errors.Join(writeTopics(out, rows), m.CheckTopics(ctx, names...))
+}
+
+// createDeclaredTopics 在各个连接上建出 names 里还不存在的 topic，names 都是声明过的。驱动不负责建 topic 的连接
+// （如没开 create_topics 的 kafka）不算失败：在 stderr 提示跳过了，它们的 topic 由运维建，调用方接下来用 CheckTopics
+// 检查在不在、分区数对不对。其他连接的错误照样返回。
+func createDeclaredTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string) error {
+	err := m.CreateTopics(cmd.Context(), names...)
 	if err == nil {
 		return nil
 	}
@@ -214,6 +309,47 @@ func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager) e
 		failed = append(failed, e)
 	}
 	return errors.Join(failed...)
+}
+
+// createUndeclaredTopic 按 --connection、--partitions 建一个配置里还没有声明的 topic name：先建 topic、后补配置。
+// conn 没写时，配置里只有一个连接就用它，否则要求写明。建完（或者它已经存在）后打印结果，
+// 并在 stderr 提醒把它按同样的连接和分区数加进 queue.topics：应用只用声明了的 topic，topic list 也只列它们。
+// 驱动不负责建 topic 时直接返回错误：只建这一个 topic，没有别的可做。
+func createUndeclaredTopic(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, name, conn string, partitions int) error {
+	if conn == "" {
+		conns := m.Connections()
+		if len(conns) != 1 {
+			return errors.New(mlang.T(lctx, `app: topic "{{.Name}}" is not declared in queue.topics, say which connection to create it on with --connection`,
+				map[string]any{"Name": name}))
+		}
+		conn = conns[0]
+	}
+	created, err := m.CreateTopic(cmd.Context(), conn, mqueue.TopicSpec{Name: name, Partitions: partitions})
+	switch {
+	case errors.Is(err, mqueue.ErrConnNotFound):
+		return clilang.WrapError(mlang.T(lctx, `app: connection "{{.Connection}}" is not in queue.connections`, map[string]any{"Connection": conn}), err)
+	case err != nil:
+		return err
+	}
+	data := map[string]any{"Name": name, "Connection": conn, "Partitions": partitions}
+	if created {
+		fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "created topic {{.Name}} on connection {{.Connection}}, partitions: {{.Partitions}}", data))
+	} else {
+		fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}, partitions: {{.Partitions}}", data))
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "topic {{.Name}} is not declared in queue.topics: declare it with connection {{.Connection}} and partitions {{.Partitions}} before the application uses it", data))
+	return nil
+}
+
+// unique 返回去掉重复项的 names，保持第一次出现的顺序。
+func unique(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // listTopics 查询所有声明的 topic，写成表格，见 writeTopics。没有声明 topic 时只提示。

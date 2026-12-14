@@ -118,7 +118,7 @@ err = m.Run(ctx)
 
 topic 名小写字母开头，只包含小写字母、数字、下划线，最长 249 个字符，就是后端里的实际名字。消费者订阅的 topic、重试 topic、死信 topic 都要在这里声明。
 
-topic 不自动创建：Kafka 的 topic 由运维建（测试和本地开发可以在连接上打开 `create_topics`，也用这个命令建）；数据库的 topic 用 `queue topic create` 命令建（`Manager.CreateTopics`）。
+topic 不自动创建：Kafka 的 topic 由运维建（测试和本地开发可以在连接上打开 `create_topics`，也用这个命令建）；数据库的 topic 用 `queue topic create` 命令建（`Manager.CreateTopics`）：`--all` 建出所有声明了、还不存在的，也可以只建写了名字的。要先建 topic、后补配置时，用 `--connection`、`--partitions` 写明连接和分区数（`Manager.CreateTopic`），见 [app](../app/README.md#queue-命令)。
 
 ### consumers
 
@@ -383,7 +383,7 @@ database:
 drugox migrate new mqueue create_mqueue_tables --group queue --driver mysql
 ```
 
-表建好后用 `Manager.CreateTopics`（`queue topic create`）建 topic。表没建时会报错提示先加迁移。
+表建好后用 `Manager.CreateTopics`（`queue topic create --all`）建 topic。表没建时会报错提示先加迁移。
 
 | 表 | 内容 |
 | --- | --- |
@@ -441,7 +441,7 @@ PLAIN 把密码原样发给 broker，要和 `tls` 一起用。
 | 事情 | 说明 |
 | --- | --- |
 | 去重 | 发送和处理的重复都由业务处理，处理函数要幂等 |
-| 自动建 topic | Kafka 由运维建（测试时可以打开 `create_topics`），数据库用 `queue topic create` |
+| 自动建 topic | Kafka 由运维建（测试时可以打开 `create_topics`），数据库用 `queue topic create --all` |
 | topic 前缀 | 配置里的名字就是实际名字，多个环境用不同的连接或库 |
 | 业务延迟消息 | 只有重试 topic 有延迟 |
 | 优先级 | 不同优先级用不同的 topic 和消费者 |
@@ -476,7 +476,9 @@ PLAIN 把密码原样发给 broker，要和 `tls` 一起用。
 | `(*Manager) Topic(name)`、`MustTopic(name)` | 取用来发送的 topic |
 | `(*Manager) Run(ctx, names...)` | 运行消费者，`names` 为空时运行全部 |
 | `(*Manager) CheckTopics(ctx, names...)` | 检查 topic 存在、分区数一致 |
-| `(*Manager) Topics(ctx)`、`CreateTopics(ctx)` | 列出、创建 topic |
+| `(*Manager) Topics(ctx)`、`CreateTopics(ctx, names...)` | 列出声明的 topic；建出还不存在的，`names` 为空时是所有声明的 topic |
+| `(*Manager) CreateTopic(ctx, conn, spec)` | 在一个连接上按名字和分区数建一个 topic，可以是配置里还没有声明的；声明过的必须和配置一致 |
+| `(*Manager) Connections()` | 配置里所有连接的名字 |
 | `(*Manager) Lag(ctx, consumer)` | 消费者在各分区上的积压 |
 | `(*Manager) DeadLetterLag(ctx, consumer)`、`DeadLetters(ctx, consumer, filter)`、`DeadLetter(ctx, consumer, partition, position)` | 还没处理的死信条数、还没处理的死信、按位置查一条死信 |
 | `(*Manager) ReplayDeadLetters(ctx, consumer, filter)`、`SkipDeadLetters(ctx, consumer, filter)` | 重新处理、跳过还没处理的死信 |

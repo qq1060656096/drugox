@@ -118,7 +118,7 @@ Only connections used by some topic are created.
 
 Topic names start with a lowercase letter, contain only lowercase letters, digits and underscores, are at most 249 characters, and are the actual names in the backend. Every topic a consumer subscribes to, and every retry and dead letter topic, must be declared here.
 
-Topics are never created automatically: ops create Kafka topics (for tests and local development, turn on `create_topics` on the connection and use the same command), and database topics are created with the `queue topic create` command (`Manager.CreateTopics`).
+Topics are never created automatically: ops create Kafka topics (for tests and local development, turn on `create_topics` on the connection and use the same command), and database topics are created with the `queue topic create` command (`Manager.CreateTopics`): `--all` creates every declared topic that does not exist yet, and topic names create only those. To create a topic first and add it to the config afterwards, say its connection and partitions with `--connection` and `--partitions` (`Manager.CreateTopic`); see [app](../app/README.en.md#queue-commands).
 
 ### consumers
 
@@ -383,7 +383,7 @@ The session's `COMMIT_WAIT` must not be `NOWAIT`, or a database crash may lose m
 drugox migrate new mqueue create_mqueue_tables --group queue --driver mysql
 ```
 
-Once the tables exist, create topics with `Manager.CreateTopics` (`queue topic create`). If the tables are missing, an error says to add the migration first.
+Once the tables exist, create topics with `Manager.CreateTopics` (`queue topic create --all`). If the tables are missing, an error says to add the migration first.
 
 | Table | Content |
 | --- | --- |
@@ -441,7 +441,7 @@ PLAIN sends the password to the broker as is, so use it together with `tls`.
 | Thing | Notes |
 | --- | --- |
 | Deduplication | Duplicates from publishing and processing are the business's job; handlers must be idempotent |
-| Creating topics automatically | Ops create Kafka topics (tests can turn on `create_topics`); databases use `queue topic create` |
+| Creating topics automatically | Ops create Kafka topics (tests can turn on `create_topics`); databases use `queue topic create --all` |
 | Topic prefixes | The name in the config is the actual name; use different connections or databases per environment |
 | Delayed business messages | Only retry topics have a delay |
 | Priorities | Use separate topics and consumers per priority |
@@ -476,7 +476,9 @@ Config errors (`Config.Validate`) are all returned at once, each with its config
 | `(*Manager) Topic(name)`, `MustTopic(name)` | Gets a topic to publish to |
 | `(*Manager) Run(ctx, names...)` | Runs consumers, all of them when `names` is empty |
 | `(*Manager) CheckTopics(ctx, names...)` | Checks that topics exist and partition counts match |
-| `(*Manager) Topics(ctx)`, `CreateTopics(ctx)` | Lists and creates topics |
+| `(*Manager) Topics(ctx)`, `CreateTopics(ctx, names...)` | Lists the declared topics; creates the ones that do not exist, all declared topics when `names` is empty |
+| `(*Manager) CreateTopic(ctx, conn, spec)` | Creates one topic on a connection from its name and partitions, declared in the config or not; a declared one must match the config |
+| `(*Manager) Connections()` | The names of all connections in the config |
 | `(*Manager) Lag(ctx, consumer)` | A consumer's lag on each partition |
 | `(*Manager) DeadLetterLag(ctx, consumer)`, `DeadLetters(ctx, consumer, filter)`, `DeadLetter(ctx, consumer, partition, position)` | Pending dead letter counts, the pending dead letters, one dead letter by position |
 | `(*Manager) ReplayDeadLetters(ctx, consumer, filter)`, `SkipDeadLetters(ctx, consumer, filter)` | Replays or skips pending dead letters |

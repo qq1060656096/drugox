@@ -16,9 +16,10 @@ var errQueueTest = errors.New("queue operation failed")
 
 type failingQueueConn struct {
 	mqueue.Conn
-	fault  string
-	topics []mqueue.TopicSpec
-	reads  int
+	fault   string
+	topics  []mqueue.TopicSpec
+	reads   int
+	created bool // 调用过 CreateTopics
 }
 
 func init() {
@@ -27,13 +28,14 @@ func init() {
 	})
 }
 func (c *failingQueueConn) CreateTopics(context.Context, []mqueue.TopicSpec) error {
+	c.created = true
 	if c.fault == "create" {
 		return errQueueTest
 	}
 	return nil
 }
 func (c *failingQueueConn) Topics(_ context.Context, names []string) ([]mqueue.TopicStatus, error) {
-	if c.fault == "list" {
+	if c.fault == "list" || c.fault == "list_after_create" && c.created {
 		return nil, errQueueTest
 	}
 	var rows []mqueue.TopicStatus
@@ -76,8 +78,15 @@ func TestQueueCommandBackendFailures(t *testing.T) {
 	for _, tc := range []struct {
 		fault string
 		args  []string
-	}{{"create", []string{"topic", "create"}}, {"list", []string{"topic", "create"}}, {"close", []string{"topic", "list"}}, {"lag", []string{"dead-letter", "show", "order_mail"}}} {
-		t.Run(tc.fault, func(t *testing.T) {
+	}{
+		{"create", []string{"topic", "create", "--all"}},
+		{"list", []string{"topic", "create", "--all"}},
+		{"list_after_create", []string{"topic", "create", "--all"}},
+		{"create", []string{"topic", "create", "payments", "--partitions", "1"}},
+		{"close", []string{"topic", "list"}},
+		{"lag", []string{"dead-letter", "show", "order_mail"}},
+	} {
+		t.Run(tc.fault+" "+strings.Join(tc.args, " "), func(t *testing.T) {
 			_, _, err := executeOptions(t, t.Context(), options(t, tc.fault), append([]string{"queue"}, tc.args...)...)
 			require.ErrorIs(t, err, errQueueTest)
 		})

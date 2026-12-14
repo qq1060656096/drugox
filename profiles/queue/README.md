@@ -79,7 +79,7 @@ printf '%s\n' '[{"isbn":"9780131103627","title":"The C Programming Language"}]' 
 
 ```bash
 make build
-./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create
+./bin/drugox-queue migrate up && ./bin/drugox-queue queue topic create --all
 ./bin/drugox-queue serve                      # 一个进程
 ./bin/drugox-queue queue consumer run --all   # 另一个进程
 ```
@@ -90,7 +90,7 @@ make build
 make docker-build
 docker volume create drugox-queue-runtime
 docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue migrate up
-docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create
+docker run --rm -v drugox-queue-runtime:/app/runtime drugox-queue queue topic create --all
 docker run -d -p 8080:8080 -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue
 docker run -d -e APP_ENV=prod -v drugox-queue-runtime:/app/runtime drugox-queue queue consumer run --all
 ```

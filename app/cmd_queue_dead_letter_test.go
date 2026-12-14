@@ -79,7 +79,7 @@ func TestDeadLetterCommands(t *testing.T) {
 	}
 	_, _, err := executeOptions(t, testContext(t), opts, "migrate", "up")
 	require.NoError(t, err)
-	_, _, err = executeOptions(t, testContext(t), opts, "queue", "topic", "create")
+	_, _, err = executeOptions(t, testContext(t), opts, "queue", "topic", "create", "--all")
 	require.NoError(t, err)
 
 	out, errOut, err := run(t, "list")
@@ -237,7 +237,7 @@ func TestDeadLetterCommandErrors(t *testing.T) {
 	_, _, err := executeOptions(t, testContext(t), opts, "migrate", "up")
 	require.NoError(t, err)
 	assert.ErrorIs(t, run("show", "audit"), mqueue.ErrTopicMismatch, "topics not created")
-	_, _, err = executeOptions(t, testContext(t), opts, "queue", "topic", "create")
+	_, _, err = executeOptions(t, testContext(t), opts, "queue", "topic", "create", "--all")
 	require.NoError(t, err)
 
 	assert.ErrorIs(t, run("show", "nope"), mqueue.ErrConsumerNotFound)
