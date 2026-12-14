@@ -185,7 +185,7 @@ time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http me
 | `Shutdown func(ctx) error` | 关闭时释放 `Boot` 里申请的资源，按注册顺序的倒序调用，只调用 `Boot` 成功的模块 |
 | `Commands func(a) []*cobra.Command` | 模块自己的子命令，挂到根命令下，见[模块命令](#模块命令) |
 | `Jobs func(a) []mjob.Job` | 模块的任务，跑完就结束，由系统定时任务调用 `job run` 执行，见[模块任务](#模块任务) |
-| `Consumers func(a) []mqueue.Consumer` | 模块的消息队列消费者，由 `queue consumer run` 在常驻进程里运行，见[模块消费者](#模块消费者) |
+| `Consumers func(a)` | 给模块的消费组注册处理函数，由 `queue consumer run` 在常驻进程里运行，见[模块消费者](#模块消费者) |
 
 模块显式写在 `Options.Modules` 里传给 `Main`，不做自动发现。一个模块依赖另一个模块时，在 `Requires` 里写上它，并把它注册在前面。模块不带数据库迁移，迁移是项目级的，见[数据库迁移](#数据库迁移)。
 
@@ -324,7 +324,7 @@ Jobs: func(a *app.App) []mjob.Job {
 
 ### 模块消费者
 
-`Consumers` 返回模块的消息队列消费者（[mqueue](../mqueue/README.md) 的 `Consumer`）。发送消息用 `a.Queue`，消费者在 `queue consumer run` 常驻进程里运行：
+`Consumers` 给模块的消费组注册处理函数（[mqueue](../mqueue/README.md) 的 `Connection.MustConsumer`）。发送消息用 `a.Queue` 上的生产者，消费者在 `queue consumer run` 常驻进程里运行：
 
 ```go
 func Module() app.Module {
@@ -332,25 +332,22 @@ func Module() app.Module {
 	return app.Module{
 		Name: "order",
 		Boot: func(ctx context.Context, a *app.App) error {
-			svc = newService(a.DB.MustDefault(), a.Queue.MustTopic("order_created")) // 发送用的 topic
+			q := a.Queue.MustConnection("main")
+			svc = newService(a.DB.MustDefault(), q.MustProducer("order")) // 发送用的生产者
 			return nil
 		},
-		Consumers: func(a *app.App) []mqueue.Consumer {
-			return []mqueue.Consumer{{
-				Name:   "order_send_email", // 在整个应用里唯一，不带模块名
-				Topics: []string{"order_created"},
-				Handler: func(ctx context.Context, msg mqueue.Message) error {
-					return svc.sendEmail(ctx, msg) // 执行时已经 Boot；同一条消息可能处理多次，必须能重复执行
-				},
-			}}
+		Consumers: func(a *app.App) {
+			a.Queue.MustConnection("main").MustConsumer("order.mail", func(ctx context.Context, msg mqueue.TopicMessage) error {
+				return svc.sendEmail(ctx, msg) // 执行时已经 Boot；同一条消息可能处理多次，必须能重复执行
+			})
 		},
 	}
 }
 ```
 
-- 消费者的运行参数（超时、重试、死信）写在配置的 `queue.consumers.<消费者名>` 里。代码里注册的消费者和配置里的一一对应，多一个少一个 `New` 都报错，配置的写法见 [mqueue](../mqueue/README.md#配置)。
-- `New` 创建队列时调用 `Consumers`，这时日志、数据库等组件已经创建，还没有 `Boot`；`Handler` 执行时 `a` 已经 `Boot`。有模块返回消费者时必须配 `queue` 段。
-- 消费者名在整个应用里唯一，两个模块用了同一个名字时 `New` 报错。消费者名同时是消费组 ID，上线后不要改。
+- 代码只给 `group_id` 和处理函数，订阅的 topic、超时、重试、死信都写在配置的 `queue[<连接>].consumers` 里，配置的写法见 [mqueue](../mqueue/README.md#配置)。
+- 配置里的消费组和代码里注册的一一对应：配置里没有的 `group_id`、同一个消费组注册两次，`New` 返回 `app: module <模块>: ...`；配置里有而没有模块注册的，`New` 也报错。
+- `New` 创建队列时调用 `Consumers`，这时日志、数据库等组件已经创建，还没有 `Boot`；处理函数执行时 `a` 已经 `Boot`。有模块设了 `Consumers` 时必须配 `queue` 段。
 - `serve` 不运行消费者：HTTP 服务和消费者分开部署、分开扩容，消费者用 `queue consumer run` 运行，见 [queue 命令](#queue-命令)。
 
 ## 数据库迁移
@@ -399,7 +396,7 @@ func main() {
 
 | 阶段 | 做什么 |
 | --- | --- |
-| `New` | 读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog → 创建 mlang 并加载翻译 → 按需创建 mdb、mredis、mcache → 收集模块的消费者，按需创建 mqueue → 装配路由 |
+| `New` | 读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog → 创建 mlang 并加载翻译 → 按需创建 mdb、mredis、mcache → 按需创建 mqueue，调用模块的 `Consumers` 注册消费者，检查配置里的消费组都注册了 → 装配路由 |
 | `Boot` | Ping 数据库和 Redis → 按注册顺序调用模块 `Boot` → 按注册顺序调用模块 `Routes` |
 | `Run` | 在 `http.addr` 上启动 HTTP 服务，阻塞到 ctx 取消或服务出错 |
 | `Shutdown` | 优雅关闭 HTTP 服务 → 倒序调用模块 `Shutdown` → 关闭 queue → cache → redis → database → log |
@@ -427,7 +424,7 @@ return a.Run(ctx)
 - `New` 之后、`Boot` 之前就可以使用所有组件。
 - 日志创建后，`slog` 的默认 logger 被设为 `app` 通道（mhttpx 记录 5xx 用的是默认 logger）。
 - 中途失败时关闭已经创建的组件，返回的 `*App` 为 nil，不用再调用 `Shutdown`。
-- 创建 mdb、mredis 的客户端不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不检查后端里的 topic，`queue consumer run` 运行消费者前才检查。
+- 创建 mdb、mredis 的客户端不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
 
 ### Boot
 
@@ -473,7 +470,7 @@ tenant: { ... }               # mtenant.Config；配了才挂租户中间件
 database: { ... }             # mdb.Config
 redis: { ... }                # mredis.Config
 cache: { ... }                # mcache.Config；用到 redis 驱动时必须配 redis
-queue: { ... }                # mqueue.Config；有模块返回消费者时必须配
+queue: [ ... ]                # mqueue.Config，连接的列表；有模块设了 Consumers 时必须配
 article: { ... }              # 模块自己的配置段，段名是模块名
 ```
 
@@ -487,7 +484,7 @@ article: { ... }              # 模块自己的配置段，段名是模块名
 | `database` | `a.DB` 为 nil，`/readyz` 不检查数据库 | [mdb](../mdb/README.md#配置) |
 | `redis` | `a.Redis` 为 nil，`/readyz` 不检查 Redis | mredis 包 |
 | `cache` | `a.Cache` 为 nil | [mcache](../mcache/README.md#配置) |
-| `queue` | `a.Queue` 为 nil；有模块返回消费者时报错 | [mqueue](../mqueue/README.md#配置) |
+| `queue` | `a.Queue` 为 nil；有模块设了 `Consumers` 时报错 | [mqueue](../mqueue/README.md#配置) |
 
 没有任何值的段（如 `tenant: {}`）视为没配。
 
@@ -620,7 +617,7 @@ Available Commands:
   lang        Manage interface translations
   migrate     Run and inspect the database migrations
   module      Inspect the registered modules
-  queue       Run the consumers and inspect the queue
+  queue       Run the consumers and manage the topics and consumer groups of the queue
   route       Inspect the registered routes
   serve       Start the HTTP server
   version     Print the application and drugox versions
@@ -642,15 +639,16 @@ Flags:
 | `job run <模块名>:<任务名>` | 执行一次任务，给系统定时任务调用 | 是，不启动 HTTP |
 | `migrate status` | 列出每个目标库的迁移状态 | 是，不 `Boot` |
 | `migrate up` | 执行还没执行的迁移 | 是，不 `Boot` |
-| `queue topic list` | 列出声明的 topic 和它们在后端里的状态 | 是，不 `Boot` |
+| `queue topic list` | 列出声明的 topic，对照配置和后端里的实际值 | 是，不 `Boot` |
 | `queue topic create` | 建出写了名字的 topic，或者用 `--all` 建出所有声明了、还不存在的 topic | 是，不 `Boot` |
-| `queue consumer list` | 列出消费者和它们用到的 topic | 是，不 `Boot` |
-| `queue consumer lag` | 列出消费者在各分区上的积压 | 是，不 `Boot` |
+| `queue consumer list` | 列出配置里的消费组 | 是，不 `Boot` |
+| `queue consumer create` | 给消费组定下起始位置，已有的不动 | 是，不 `Boot` |
+| `queue consumer lag` | 列出消费组在各分区上的积压 | 是，不 `Boot` |
 | `queue consumer run` | 运行消费者，收到 SIGINT、SIGTERM 后平滑停止 | 是，不启动 HTTP |
-| `queue dead-letter list` | 列出各消费者还没处理的死信条数 | 是，不 `Boot` |
+| `queue dead-letter list` | 列出各消费组待处理的死信条数 | 是，不 `Boot` |
 | `queue dead-letter show` | 查看死信 | 是，不 `Boot` |
-| `queue dead-letter replay` | 把死信写回消费者的第一个重试 topic 重新处理 | 是，不 `Boot` |
-| `queue dead-letter skip` | 不处理，把死信标为已处理 | 是，不 `Boot` |
+| `queue dead-letter replay` | 在当前进程里用消费组的处理函数重新处理死信 | 是，不启动 HTTP |
+| `queue dead-letter skip` | 不处理，只移动死信的游标 | 是，不 `Boot` |
 | `version` | 打印应用、drugox 和 Go 的版本 | 否 |
 | 模块的命令 | 见[模块命令](#模块命令) | 是，不启动 HTTP |
 
@@ -667,9 +665,9 @@ Flags:
 
 ```text
 $ DRUGOX_LANG=zh-CN ./shop queue consumer run
-错误：用消费者名或 --all 写明要运行哪些消费者
+错误：用 group_id 或 --all 说明要运行哪些消费组
 $ DRUGOX_LANG=en ./shop queue consumer run
-Error: app: say which consumers to run with their names or --all
+Error: app: say which consumer groups to run with their group ids or --all
 ```
 
 不翻译的部分，在哪种语言下都一样：
@@ -830,137 +828,126 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=de
 
 ### queue 命令
 
-`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误。`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag` 和 `queue dead-letter` 的子命令只 `New`、不 `Boot`；`queue consumer run` 和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`。部署时按 `migrate up` → `queue topic create --all` → `serve`、`queue consumer run` 的顺序执行。
+`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误。`queue consumer run` 和 `queue dead-letter replay` 要调用处理函数，和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`；其余子命令只 `New`、不 `Boot`。部署时按 `migrate up` → `queue topic create --all` → `queue consumer create --all` → `serve`、`queue consumer run` 的顺序执行。
 
-`queue topic list` 按名字列出 `queue.topics` 里声明的 topic 和它们在后端里的状态：
+- 会改动后端或运行消费者的命令（`topic create`、`consumer create`、`consumer run`）必须写名字或 `--all`，不能都写，漏写名字不会变成全部；只读的命令不写名字时列出全部。
+- 名字按配置找：只有一个连接上有就是它；几个连接上都有时用 `--connection` 指明，否则报错。`--connection` 不写名字时只看这个连接。
+- 表格空的格子写 `-`，可以按空白分列。
+
+`queue topic list [topic...]` 列出声明的 topic，对照配置的要求和后端里的实际值：
 
 ```text
 $ go run ./cmd/shop queue topic list
-NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
-order_created         default     topic        -           12          168h       ok
-order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
-order_mail_retry_10s  default     retry        order_mail  3           24h        missing
+NAME                 CONNECTION  PARTITIONS  RETENTION  ACTUAL_PARTITIONS  ACTUAL_RETENTION  STATUS
+order.created        main        6          168h       6                  168h              ok
+order.inventory.dlq  main        3          720h       -                  -                 missing
+audit.log            events      1          forever    3                  forever           partitions_mismatch
 ```
 
 | 列 | 内容 |
 | --- | --- |
-| `ROLE` | `topic` 是业务 topic，`retry` 是重试 topic，`dead_letter` 是死信 topic |
-| `CONSUMER` | 重试 topic、死信 topic 所属的消费者，业务 topic 写 `-` |
 | `PARTITIONS`、`RETENTION` | 配置里的分区数和保留时间，保留时间为 0 写 `forever` |
-| `STATUS` | `ok`；后端里没有时写 `missing`；分区数和配置不一致时写 `mismatch: <后端里的分区数> partitions` |
+| `ACTUAL_PARTITIONS`、`ACTUAL_RETENTION` | 后端里的实际值；不存在时写 `-`，读不到保留时间（如 Kafka 上没有 DescribeConfigs 权限）写 `unknown`；数据库后端按配置删除过期的消息，实际保留时间写 `-` |
+| `STATUS` | `ok`、`missing`、`partitions_mismatch`、`retention_mismatch`，几项不一致时用逗号连起来 |
 
-`queue topic create (--all | topic...)` 在后端里建 topic。建 topic 会改后端，所以要建哪些必须写明：写 topic 名，或者用 `--all` 建出 `queue.topics` 里声明的所有 topic 中后端里还没有的；两者必须写一个，不能都写，和 `queue consumer run` 一样。
+只有 `missing` 时退出码非零：不一致只是标出来，不影响收发。
 
-```bash
-queue topic create --all                                                # 建出所有声明了、后端里还没有的 topic，部署时执行这一条
-queue topic create order_created                                        # 只建这一个，按配置的连接和分区数
-queue topic create order_created --partitions 12                        # 同上，把分区数写明，和配置不一致时报错
-queue topic create order_refunded --connection default --partitions 6   # 配置里还没有的 topic：写明连接和分区数，建完再加进配置
-```
-
-| topic 的情况 | 结果 |
-| --- | --- |
-| 配置里有，后端里没有 | 按配置建。写了 `--connection`、`--partitions` 时必须和配置一致，否则报错，什么都不建 |
-| 配置里没有 | 必须写 `--partitions`；`queue.connections` 里只有一个连接时 `--connection` 可以不写。只写名字时报错，免得名字写错了建出多余的 topic |
-| 后端里已经有，分区数相同 | 不动；写了名字时打印一行 `topic ... already exists ...` |
-| 后端里已经有，分区数不同 | 不改已有的 topic，退出码非零 |
-
-`--connection`、`--partitions` 说明的是写了名字的那一个 topic，只能和一个 topic 名一起用。给运维、DBA 的命令把它们都写上，命令本身就说明了要建什么；配置和命令对不上时命令失败，不会建出和配置不一致的 topic。
-
-建出声明过的 topic 后，每个打印一行，再把这次涉及的 topic 像 `queue topic list` 一样列出来；其中还有和配置不一致的（比如已有的 topic 分区数不同）时退出码非零。已经存在的 topic 不动，所以 `--all` 可以每次部署都执行：
+`queue topic create (--all | topic...)` 在后端里建出还不存在的 topic，按配置的分区数和保留时间，已有的不动，所以 `--all` 可以每次部署都执行：
 
 ```text
 $ go run ./cmd/shop queue topic create --all
-created topic order_mail_retry_10s on connection default, partitions: 3
-NAME                  CONNECTION  ROLE         CONSUMER    PARTITIONS  RETENTION  STATUS
-order_created         default     topic        -           12          168h       ok
-order_mail_dlq        default     dead_letter  order_mail  3           720h       ok
-order_mail_retry_10s  default     retry        order_mail  3           24h        ok
+created topic order.inventory.dlq on connection main
 ```
 
-配置里还没有的 topic 建完只打印结果，并在 stderr 提醒把它加进 `queue.topics`：应用只读写声明了的 topic，`queue topic list` 也只列声明了的，所以它建没建好看这条命令自己的输出，重复执行时打印 `already exists`。它用不到配置里的保留时间，两个驱动建 topic 时都只用名字和分区数。
+- 没有“允不允许建”的开关，能不能建由后端的权限决定。后端拒绝时接着建别的，最后命令失败。
+- `--print-sql` 什么都不建，打印数据库连接上要执行的 SQL，交给 DBA 执行；Kafka 连接跳过，在标准错误打印 `skipped connection <连接>: driver kafka has no SQL to print`。
+- 数据库连接要先用迁移建好表，见 [mqueue/database](../mqueue/database/doc.go)。
 
-```text
-$ go run ./cmd/shop queue topic create order_refunded --connection default --partitions 6
-created topic order_refunded on connection default, partitions: 6
-topic order_refunded is not declared in queue.topics: declare it with connection default and partitions 6 before the application uses it
-```
-
-database 驱动要先用迁移建好表，见 [mqueue](../mqueue/README.md#database-驱动)；kafka 驱动默认不建 topic，由运维用 Kafka 的工具建；测试和本地开发可以在连接上打开 `create_topics`，见 [mqueue](../mqueue/README.md#kafka-驱动)。驱动不建 topic 的连接（没开 `create_topics` 的 kafka）跳过，在 stderr 打印一行 `skipped: ...`，不算失败，之后照样检查它的 topic：运维还没建、分区数不对时退出码非零。所以一个项目同时用 database 和 kafka 时，部署时照样执行 `queue topic create --all`：建出数据库上的 topic，检查 Kafka 上的。在这样的连接上建配置里还没有的 topic 时直接报错。
-
-`queue consumer list` 按名字列出模块注册的消费者和它们用到的 topic，不读后端：
+`queue consumer list [group_id...]` 列出配置里的消费组，不读后端。它和 `queue topic list` 一起就是运维要建的全部东西：
 
 ```text
 $ go run ./cmd/shop queue consumer list
-NAME        CONNECTION  TOPICS         RETRY                     DEAD_LETTER
-order_mail  default     order_created  10s:order_mail_retry_10s  order_mail_dlq
+GROUP_ID          CONNECTION  TOPICS         ON_EXHAUSTED  DEAD_LETTER_TOPIC    DEAD_LETTER_GROUP_ID
+order.inventory   main        order.created  dead_letter   order.inventory.dlq  order.inventory.dead-letter
+order.statistics  main        order.created  drop          -                    -
 ```
 
-`TOPICS` 是订阅的 topic，多个用逗号分隔；`RETRY` 按配置的顺序写成 `<延迟>:<重试 topic>`；没有重试、没有死信时写 `-`。
+`TOPICS` 是订阅的 topic，多个用逗号分隔。
 
-`queue consumer lag [消费者...]` 列出消费者（默认所有）在订阅的 topic 和重试 topic 各分区上的积压。`COMMITTED` 是已提交的位置，还没提交过写 `-`；`LAG` 是之后还没处理的消息条数：
+`queue consumer create (--all | group_id...)` 给消费组在它订阅的每个分区上定下起始位置：`auto_offset_reset` 是 `earliest` 时是还保留着的最早一条，`latest` 时是这一刻的末尾。死信消费组一起建，从最早一条死信开始。已经有位置的分区不动，正在运行的 Kafka 消费组也不动（它的分区已经由运行中的成员定了），所以可以每次部署都执行：
 
 ```text
-$ go run ./cmd/shop queue consumer lag order_mail
-CONSUMER    TOPIC                 PARTITION  COMMITTED  LAG
-order_mail  order_created         0          1523       0
-order_mail  order_created         1          -          12
-order_mail  order_mail_retry_10s  0          -          0
+$ go run ./cmd/shop queue consumer create --all
+created consumer group order.inventory on connection main: start offsets set on 9 partitions
+consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
 
-`queue consumer run (--all | 消费者...)` 运行写了名字的消费者，`--all` 运行所有消费者，一直运行到收到 SIGINT、SIGTERM，日志写进 `queue` 通道：
+`--print-sql` 和 `topic create` 一样。部署时先建消费组再启动，用 `latest` 的消费组才不会漏掉启动前那段时间的消息。
+
+`queue consumer lag [group_id...]` 列出消费组在订阅的 topic 各分区上的积压。`COMMITTED` 是已提交的位置（下一条要读的），还没提交过写 `-`；`LAG` 是之后还没处理的条数：
+
+```text
+$ go run ./cmd/shop queue consumer lag order.inventory
+GROUP_ID         CONNECTION  TOPIC          PARTITION  COMMITTED  LAG
+order.inventory  main        order.created  0          1523       0
+order.inventory  main        order.created  1          -          12
+```
+
+`queue consumer run (--all | group_id...)` 运行写了名字的消费组的消费者，`--all` 运行全部，一直运行到收到 SIGINT、SIGTERM，日志写进 `queue` 通道：
 
 ```text
 $ go run ./cmd/shop queue consumer run --all
-time=... level=INFO msg="consumer started" channel=queue consumer=order_mail
-time=... level=INFO msg="consumer group rebalanced" channel=queue queue_connection=default member=8546875f890d52d2 assigned="[order_created/0 order_created/1 order_mail_retry_10s/0]" revoked=[] consumer=order_mail
+time=... level=INFO msg="consumer started" channel=queue connection=main group_id=order.inventory topics=[order.created]
 ```
 
-- 消费者名和 `--all` 必须写一个，不能同时写：都不写时返回错误，漏写名字不会变成运行所有消费者。和 `queue dead-letter replay`、`skip` 的 `--all` 是同一个做法。
-- 它是常驻进程，和 `serve` 分开部署，比如单独的容器或 systemd 服务；同一个消费者跑多个实例时分摊分区。
-- 运行前先检查消费者用到的 topic，缺了或分区数和配置不一致时返回错误，不处理消息。
-- 收到信号后不再读新消息，正在处理的消息处理完（最多 `handle_timeout`）、提交后再 `Shutdown`；平滑停止期间再收到信号时直接退出。
-- 没有模块返回消费者时返回错误；消费者名不存在时返回 `mqueue.ErrConsumerNotFound`。
+- 它是常驻进程，和 `serve` 分开部署，比如单独的容器或 systemd 服务；同一个消费组跑多个实例时分摊分区。
+- 运行前先检查订阅的 topic 和死信 topic 都存在，缺一个就什么都不运行。
+- 收到信号后不再读新消息，等正在处理的消息处理完、提交后再 `Shutdown`；这期间再收到信号时直接退出。
+- 没配消费组时返回错误；`group_id` 不存在时返回包装 `mqueue.ErrGroupNotFound` 的错误。
 
-`queue dead-letter` 的子命令查看、处理消费者的死信。每个有死信 topic 的消费者在死信 topic 上有一个游标：之前的死信处理过（重新处理或跳过），之后的还没处理。处理过的死信不删除，按死信 topic 的 `retention` 过期，见 [mqueue](../mqueue/README.md#死信)。
+`queue dead-letter` 的子命令查看、处理死信。每个 `on_exhausted: dead_letter` 的消费组有专用的死信 topic 和死信消费组，死信消费组提交的位置是游标：之前的处理过（重新处理或跳过），之后的待处理。处理过的死信不删除，按死信 topic 的保留时间过期，见 [mqueue](../mqueue/README.md#死信)。
 
-`queue dead-letter list [消费者...]` 列出有死信 topic 的消费者（默认所有）在死信 topic 各分区上的游标。`HANDLED` 是处理到的位置，还没处理过写 `-`；`PENDING` 是还没处理的条数：
+`queue dead-letter list [group_id...]` 列出消费组（默认所有进死信的）在死信 topic 各分区上待处理的条数和最早一条的时间：
 
 ```text
 $ go run ./cmd/shop queue dead-letter list
-CONSUMER    TOPIC           PARTITION  HANDLED  PENDING
-order_mail  order_mail_dlq  0          1        0
-order_mail  order_mail_dlq  1          -        3
+GROUP_ID         CONNECTION  TOPIC                PARTITION  PENDING  OLDEST_PENDING
+order.inventory  main        order.inventory.dlq  0          3        2026-12-15T10:18:14.628+08:00
+order.inventory  main        order.inventory.dlq  1          0        -
 ```
 
-`queue dead-letter show <消费者>` 按分区、位置的顺序查看还没处理的死信，默认最多 10 条（`--limit`，0 表示全部），`--partition` 只看这些分区；`--partition` 只写一个时可以用 `--position` 查看这个位置的一条，处理过的也能查。不是 UTF-8 的内容写成 `base64:...`：
+`queue dead-letter show <group_id>` 按分区、位置的顺序查看待处理的死信，默认最多 10 条（`--limit`，0 表示全部），`--partition` 只看这些分区；`--partition` 只写一个时可以用 `--offset` 查看这个位置的一条，处理过的也能看。不是 UTF-8 的内容写成 `base64:...`：
 
 ```text
-$ go run ./cmd/shop queue dead-letter show order_mail --limit 1
-order_mail_dlq partition 1 position 0
-  time:     2026-12-12T15:24:48.410+08:00
-  origin:   order_created partition 1 position 1523 at 2026-12-12T15:24:43.292+08:00
-  attempts: 2
-  error:    smtp: mailbox unavailable
-  tenant:   shop_1
-  key:      order:1001
-  header:   trace_id: 4bf92f3577b34da6
-  value:    {"id":1001}
+$ go run ./cmd/shop queue dead-letter show order.inventory --limit 1
+order.inventory.dlq partition 0 offset 0
+  time:             2026-12-15T10:18:14.628+08:00
+  mqueue.topic:     order.created
+  mqueue.partition: 1
+  mqueue.offset:    1523
+  mqueue.time:      2026-12-15T10:18:14.623+08:00
+  mqueue.group_id:  order.inventory
+  mqueue.attempts:  5
+  mqueue.error:     stock: warehouse unavailable
+  x-tenant-id:      shop_1
+  key:              A1001
+  header:           trace-id: 4bf92f3577b34da6
+  value:            {"id":"A1001"}
 showing 1 of 3 pending dead letters, use --limit to see more
 ```
 
-`queue dead-letter replay <消费者>` 把还没处理的死信写到消费者的第一个重试 topic，运行中的消费者过了这一档的延迟后重新处理，还失败时按重试的流程走，最后再进死信；没有重试 topic 的消费者不能重新处理。`queue dead-letter skip <消费者>` 不处理，只把死信标为已处理。两个命令都要写 `--all` 或 `--limit n`（按分区、位置的顺序取前 n 条），`--partition` 只处理这些分区，输出每个分区处理的条数和处理到的位置：
+`queue dead-letter replay <group_id>` 在命令自己的进程里按顺序把待处理的死信交给这个消费组的处理函数，成功一条游标移过一条，遇到失败就停，返回错误；不往任何 topic 写，订阅同一个 topic 的别的消费组不会再收到。`queue dead-letter skip <group_id>` 不处理，只把游标移过去。两个命令都要写 `--all` 或 `--limit n`（按分区、位置的顺序取前 n 条），`--partition` 只处理这些分区，输出每个分区处理的条数和下一条待处理的位置：
 
 ```text
-$ go run ./cmd/shop queue dead-letter replay order_mail --limit 2
-replayed 2 dead letters of order_mail to order_mail_retry_10s
-PARTITION  COUNT  HANDLED
-1          2      1
+$ go run ./cmd/shop queue dead-letter replay order.inventory --limit 2
+replayed 2 dead letters of order.inventory
+PARTITION  COUNT  NEXT_OFFSET
+0          2      2
 ```
 
-- 每写完一批（100 条）移动一次游标。收到 SIGINT、SIGTERM 时中止：正在写的这批不移动游标，和没处理的一起留到下次。处理过程中新进来的死信也留到下一次。
-- 只 `New`、不 `Boot`，消费者运行时也可以执行。
-- 消费者不存在时返回 `mqueue.ErrConsumerNotFound`，没有死信 topic 时返回 `mqueue.ErrNoDeadLetterTopic`，`--position` 的死信不存在时返回 `mqueue.ErrDeadLetterNotFound`。
+- `replay` 要 `Boot` 应用，处理函数和 `queue consumer run` 里的一样；`skip` 只 `New`。消费者运行时也可以执行。
+- 收到 SIGINT、SIGTERM 时停下：已经移过游标的算处理完，正在处理的那条处理完才停，剩下的仍然待处理。
+- 消费组是 `drop` 的返回包装 `mqueue.ErrNoDeadLetter` 的错误，`--offset` 的死信不存在时返回包装 `mqueue.ErrDeadLetterNotFound` 的错误，`replay` 停在一条失败的死信上时返回 `*mqueue.DeadLetterError`。
 
 ### lang extract
 
@@ -1005,7 +992,8 @@ app 空导入了框架自带的这些驱动，配置里可以直接写对应的 
 | `mcache/memory` | `cache.bins.<名>.driver: memory` |
 | `mcache/redis` | `cache.bins.<名>.driver: redis` |
 | `mcache/null` | `cache.bins.<名>.driver: null` |
-| `mqueue/database` | `queue.connections.<名>.driver: database` |
+| `mqueue/database` | `queue[<连接>].connection.driver: database` |
+| `mqueue/kafka` | `queue[<连接>].connection.driver: kafka` |
 
 其他数据库驱动需要 cgo 或额外的依赖，用到时在 `main.go` 里自己空导入：
 
@@ -1059,7 +1047,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | 名称 | 说明 |
 | --- | --- |
 | `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
-| `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run`、`version` 和模块的命令 |
+| `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
 | `New(opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
 | `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Migrations`、`LookupEnv` |
 | `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |

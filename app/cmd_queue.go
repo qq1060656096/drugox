@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -29,173 +30,260 @@ func queueNotConfigured(lctx context.Context) error {
 	return clilang.WrapError(mlang.T(lctx, "app: the queue section is not configured"), errQueueNotConfigured)
 }
 
-// queueCommand 返回 queue 命令及其子命令：topic list 列出 topic，topic create 建 topic（写 topic 名或 --all），
-// consumer list 列出消费者，consumer lag 查看积压，consumer run 运行消费者（写消费者名或 --all），dead-letter 查看、处理死信（见 deadLetterCommand）。
-// a 是 consumer run 用的 App，和模块的命令、任务共用，执行时才初始化；其他子命令只 New 不 Boot，各自创建 App。
+// queueCommand 返回 queue 命令及其子命令：topic list、topic create 查看和建 topic，consumer list、consumer create、
+// consumer lag 查看消费组、给消费组定下起始位置、查看积压，consumer run 运行消费者，dead-letter 查看、处理死信
+// （见 deadLetterCommand）。
+//
+// topic、消费组都按名字给，名字在几个连接上都有时用 --connection 指明。会改动东西或运行消费者的命令
+// （topic create、consumer create、consumer run）必须给名字或 --all；只读的命令不给名字时列出全部。
+// a 是 consumer run 和 dead-letter replay 用的 App，和模块的命令、任务共用，执行时才初始化并 Boot；
+// 其他子命令只 New 不 Boot，各自创建 App。
 // 帮助、提示和命令自己的错误信息用 lctx 翻译；表格的表头和内容是给脚本解析的，不翻译。
 func queueCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "queue",
-		Short: mlang.T(lctx, "Run the consumers and inspect the queue"),
-		Long: mlang.T(lctx, "Run the consumers that modules return from Consumers, inspect the topics and the lag\n"+
-			"of the queue section (see the mqueue package), and handle the consumers' dead letters."),
+		Short: mlang.T(lctx, "Run the consumers and manage the topics and consumer groups of the queue"),
+		Long: mlang.T(lctx, "Work with the queue section (see the mqueue package): list and create its topics and\n"+
+			"consumer groups, show the lag, run the consumers that modules register, and handle dead letters.\n"+
+			"Topics and consumer groups are given by name; add --connection when a name is on several\n"+
+			"connections. To deploy: migrate up, queue topic create --all, queue consumer create --all,\n"+
+			"then start serve and queue consumer run."),
 	}
 	// topic、consumer 和 job、module、route 一样只是分组，本身不执行
 	topic := &cobra.Command{
 		Use:   "topic",
 		Short: mlang.T(lctx, "List and create topics"),
 	}
-	topic.AddCommand(&cobra.Command{
-		Use:   "list",
-		Short: mlang.T(lctx, "List the declared topics and their status in the backend"),
-		Long: mlang.T(lctx, "List the topics declared in queue.topics, sorted by name: the connection, the role\n"+
-			"(topic, retry or dead_letter), the consumer a retry or dead letter topic belongs to,\n"+
-			"the partitions and retention in the config, and the status in the backend: ok, missing,\n"+
-			"or the partitions in the backend when they differ from the config.\n"+
-			"The application is created but not booted."),
-		Args: clilang.NoArgs(lctx),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				return listTopics(lctx, cmd, m)
-			})
-		},
-	})
-
-	// 建 topic 会改后端，要建哪些必须写明：写 topic 名，或者用 --all 建所有声明了的，和 consumer run 的 --all 一样
-	var createAll bool
-	var createConn string
-	var createPartitions int
-	create := &cobra.Command{
-		Use:   "create (--all | topic...)",
-		Short: mlang.T(lctx, "Create topics in the backend"),
-		Long: mlang.T(lctx, "Create the named topics, or with --all every topic declared in queue.topics, that do not\n"+
-			"exist in the backend; one of the two is required. Declared topics get the partitions in the\n"+
-			"config. Existing topics are left as they are, so it can run on every deployment. It prints\n"+
-			"what it created, lists the topics like queue topic list, and fails if one of them still does\n"+
-			"not match the config, such as an existing topic with other partitions.\n"+
-			"--connection and --partitions describe the one topic named. For a declared topic they must\n"+
-			"equal the config, so the command says exactly what it creates. A topic that is not declared\n"+
-			"yet is created as they say, before it is added to queue.topics: --partitions is required,\n"+
-			"--connection too when queue.connections has more than one connection.\n"+
-			"Connections whose driver does not create topics, such as kafka without create_topics, are\n"+
-			"skipped with a note on stderr: create their topics with the backend's own tools, the check\n"+
-			"afterwards still fails if they are missing or have other partitions. The database driver\n"+
-			"needs its tables: add the migration and run migrate up."),
-		Example: "  queue topic create --all\n" +
-			"  queue topic create order_created\n" +
-			"  queue topic create order_created --partitions 6\n" +
-			"  queue topic create order_created --connection kafka --partitions 6",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			switch {
-			case createAll && len(args) > 0:
-				return errors.New(mlang.T(lctx, "app: --all and topic names cannot be used together"))
-			case !createAll && len(args) == 0:
-				return errors.New(mlang.T(lctx, "app: say which topics to create with their names or --all"))
-			case (createConn != "" || cmd.Flags().Changed("partitions")) && len(args) != 1:
-				return errors.New(mlang.T(lctx, "app: --connection and --partitions describe one topic, give exactly one topic name"))
-			case cmd.Flags().Changed("partitions") && createPartitions < 1:
-				return errors.New(mlang.T(lctx, "app: --partitions must be at least 1"))
-			}
-			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				return createTopics(lctx, cmd, m, args, createConn, createPartitions)
-			})
-		},
-	}
-	create.Flags().BoolVar(&createAll, "all", false, mlang.T(lctx, "create all declared topics that do not exist"))
-	create.Flags().StringVar(&createConn, "connection", "", mlang.T(lctx, "connection of the one topic named"))
-	create.Flags().IntVar(&createPartitions, "partitions", 0, mlang.T(lctx, "partitions of the one topic named"))
-	topic.AddCommand(create)
-
+	topic.AddCommand(topicListCommand(lctx, opts), topicCreateCommand(lctx, opts))
 	consumer := &cobra.Command{
 		Use:   "consumer",
-		Short: mlang.T(lctx, "List and run the consumers and show their lag"),
+		Short: mlang.T(lctx, "List, create and run consumer groups and show their lag"),
 	}
-	consumer.AddCommand(&cobra.Command{
-		Use:   "list",
-		Short: mlang.T(lctx, "List the consumers and the topics they use"),
-		Long: mlang.T(lctx, "List the consumers that modules return from Consumers, sorted by name: the connection,\n"+
-			"the topics they subscribe to, the retry topics with their delays and the dead letter topic.\n"+
-			"It does not read the backend. The application is created but not booted."),
-		Args: clilang.NoArgs(lctx),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				infos := m.ConsumerInfos()
-				if len(infos) == 0 {
-					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumers registered"))
-					return nil
-				}
-				return writeConsumers(cmd.OutOrStdout(), infos)
-			})
-		},
-	}, &cobra.Command{
-		Use:   "lag [consumer...]",
-		Short: mlang.T(lctx, "Show the consumers' lag on each partition"),
-		Long: mlang.T(lctx, "For each consumer, all of them by default, show the committed position and the lag,\n"+
-			"the messages after it not handled yet, on every partition of its topics and retry topics.\n"+
+	consumer.AddCommand(consumerListCommand(lctx, opts), consumerCreateCommand(lctx, opts),
+		consumerLagCommand(lctx, opts), consumerRunCommand(lctx, opts, a))
+	cmd.AddCommand(topic, consumer, deadLetterCommand(lctx, opts, a))
+	return cmd
+}
+
+// connectionFlag 给 cmd 加上 --connection。
+func connectionFlag(lctx context.Context, cmd *cobra.Command, value *string) {
+	cmd.Flags().StringVar(value, "connection", "", mlang.T(lctx, "only this connection of the queue section"))
+}
+
+// topicListCommand 返回 queue topic list。
+func topicListCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "list [topic...]",
+		Short: mlang.T(lctx, "List the declared topics and how they are in the backend"),
+		Long: mlang.T(lctx, "List the topics declared in the queue section, all of them by default: the connection, the\n"+
+			"partitions and retention in the config, the actual ones in the backend, and the status: ok,\n"+
+			"missing, partitions_mismatch or retention_mismatch. A mismatch does not stop sending or\n"+
+			"consuming, so only a missing topic makes the command fail.\n"+
 			"The application is created but not booted."),
-		Example: "  queue consumer lag\n  queue consumer lag order_send_email",
+		Example: "  queue topic list\n  queue topic list order.created --connection main",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				names := args
-				if len(names) == 0 {
-					names = m.Consumers()
-				}
-				if len(names) == 0 {
-					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumers registered"))
-					return nil
-				}
-				var rows []consumerLag
-				for _, name := range names {
-					lags, err := m.Lag(cmd.Context(), name)
-					if err != nil {
-						return err
-					}
-					for _, l := range lags {
-						rows = append(rows, consumerLag{name, l})
-					}
-				}
-				return writeLags(cmd.OutOrStdout(), rows)
+				return listTopics(lctx, cmd, m, args, conn)
 			})
 		},
-	})
-	// run 是常驻进程，要运行哪些消费者必须写明：写消费者名，或者用 --all 运行所有，和 dead-letter replay、skip 的 --all 一样
-	var runAll bool
-	run := &cobra.Command{
-		Use:   "run (--all | consumer...)",
-		Short: mlang.T(lctx, "Run the consumers until stopped"),
-		Long: mlang.T(lctx, "Boot the application without starting HTTP and run the named consumers, or all of them\n"+
-			"with --all, until SIGINT or SIGTERM; one of the two is required. Run it as a long-running\n"+
-			"process next to serve, such as its own container or service; more instances share the\n"+
-			"partitions of each consumer.\n"+
-			"It first checks the consumers' topics and fails if one is missing or has other partitions.\n"+
-			"On a signal it stops reading, finishes and commits the messages being handled (at most\n"+
-			"handle_timeout), then shuts down; a second signal exits at once."),
-		Example: "  queue consumer run --all\n  queue consumer run order_send_email order_stats",
+	}
+	connectionFlag(lctx, cmd, &conn)
+	return cmd
+}
+
+// topicCreateCommand 返回 queue topic create。建 topic 会改后端，要建哪些必须写明：给 topic 名，或者 --all。
+func topicCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var all, printSQL bool
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "create (--all | topic...)",
+		Short: mlang.T(lctx, "Create the declared topics that do not exist in the backend"),
+		Long: mlang.T(lctx, "Create the named topics, or with --all every topic declared in the queue section, with the\n"+
+			"partitions and retention in the config; one of the two is required. Existing topics are left\n"+
+			"as they are, even with other partitions or retention, so it can run on every deployment.\n"+
+			"Every topic is tried; the command fails if the backend refused one, such as an account that\n"+
+			"may not create topics. Database connections need their tables: run migrate up first.\n"+
+			"With --print-sql nothing is created: the SQL for database connections is printed for a DBA\n"+
+			"to run, other connections are skipped.\n"+
+			"The application is created but not booted."),
+		Example: "  queue topic create --all\n" +
+			"  queue topic create order.created order.inventory.dlq\n" +
+			"  queue topic create --all --connection main --print-sql",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			switch {
-			case runAll && len(args) > 0:
-				return errors.New(mlang.T(lctx, "app: --all and consumer names cannot be used together"))
-			case !runAll && len(args) == 0:
-				return errors.New(mlang.T(lctx, "app: say which consumers to run with their names or --all"))
+			case all && len(args) > 0:
+				return errors.New(mlang.T(lctx, "app: --all and topic names cannot be used together"))
+			case !all && len(args) == 0:
+				return errors.New(mlang.T(lctx, "app: say which topics to create with their names or --all"))
+			}
+			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
+				return createTopics(lctx, cmd, m, args, conn, printSQL)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "create all declared topics that do not exist"))
+	cmd.Flags().BoolVar(&printSQL, "print-sql", false, mlang.T(lctx, "print the SQL for database connections instead of running it"))
+	connectionFlag(lctx, cmd, &conn)
+	return cmd
+}
+
+// consumerListCommand 返回 queue consumer list。
+func consumerListCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "list [group_id...]",
+		Short: mlang.T(lctx, "List the consumer groups and the topics they use"),
+		Long: mlang.T(lctx, "List the consumer groups in the queue section, all of them by default: the connection, the\n"+
+			"topics they subscribe to, what happens when the attempts are used up, and the dead letter\n"+
+			"topic and dead letter group. Together with queue topic list it is everything an operator\n"+
+			"has to create and grant access to. It does not read the backend.\n"+
+			"The application is created but not booted."),
+		Example: "  queue consumer list\n  queue consumer list --connection main",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
+				groups, err := pickGroups(lctx, m, args, conn)
+				if err != nil {
+					return err
+				}
+				if len(groups) == 0 {
+					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
+					return nil
+				}
+				return writeGroups(cmd.OutOrStdout(), groups)
+			})
+		},
+	}
+	connectionFlag(lctx, cmd, &conn)
+	return cmd
+}
+
+// consumerCreateCommand 返回 queue consumer create。它会改后端，要建哪些必须写明：给 group_id，或者 --all。
+func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var all, printSQL bool
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "create (--all | group_id...)",
+		Short: mlang.T(lctx, "Set the start offsets of consumer groups that have none"),
+		Long: mlang.T(lctx, "For the named consumer groups, or with --all every one in the queue section, set the start\n"+
+			"offset on every partition they subscribe to: the earliest message still kept, or with\n"+
+			"auto_offset_reset latest the end at this moment; one of the two is required. The dead letter\n"+
+			"group of a group is created with it, at the earliest dead letter. Partitions that already\n"+
+			"have an offset, and Kafka groups that are running, are left as they are, so it can run on\n"+
+			"every deployment. Every group is tried; the command fails if the backend refused one or a\n"+
+			"topic is missing.\n"+
+			"With --print-sql nothing is changed: the SQL for database connections is printed for a DBA\n"+
+			"to run, the offsets are worked out when it runs; other connections are skipped.\n"+
+			"The application is created but not booted."),
+		Example: "  queue consumer create --all\n" +
+			"  queue consumer create order.inventory\n" +
+			"  queue consumer create --all --print-sql",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case all && len(args) > 0:
+				return errors.New(mlang.T(lctx, "app: --all and group ids cannot be used together"))
+			case !all && len(args) == 0:
+				return errors.New(mlang.T(lctx, "app: say which consumer groups to create with their group ids or --all"))
+			}
+			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
+				return createGroups(lctx, cmd, m, args, conn, printSQL)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "create all consumer groups"))
+	cmd.Flags().BoolVar(&printSQL, "print-sql", false, mlang.T(lctx, "print the SQL for database connections instead of running it"))
+	connectionFlag(lctx, cmd, &conn)
+	return cmd
+}
+
+// consumerLagCommand 返回 queue consumer lag。
+func consumerLagCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "lag [group_id...]",
+		Short: mlang.T(lctx, "Show the lag of the consumer groups on each partition"),
+		Long: mlang.T(lctx, "For each consumer group, all of them by default, show on every partition of the topics it\n"+
+			"subscribes to the committed offset, the next message to read, and the lag, the messages not\n"+
+			"handled yet. Pending dead letters are in queue dead-letter list.\n"+
+			"The application is created but not booted."),
+		Example: "  queue consumer lag\n  queue consumer lag order.inventory",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
+				groups, err := pickGroups(lctx, m, args, conn)
+				if err != nil {
+					return err
+				}
+				if len(groups) == 0 {
+					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
+					return nil
+				}
+				var rows []groupLag
+				var errs []error
+				for _, g := range groups {
+					lags, err := g.conn.Lag(cmd.Context(), g.item.GroupID)
+					if err != nil {
+						errs = append(errs, err)
+						continue
+					}
+					for _, l := range lags {
+						rows = append(rows, groupLag{g.item, l})
+					}
+				}
+				return errors.Join(append([]error{writeLags(cmd.OutOrStdout(), rows)}, errs...)...)
+			})
+		},
+	}
+	connectionFlag(lctx, cmd, &conn)
+	return cmd
+}
+
+// consumerRunCommand 返回 queue consumer run。它是常驻进程，要运行哪些消费组必须写明：给 group_id，或者 --all。
+func consumerRunCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
+	var all bool
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "run (--all | group_id...)",
+		Short: mlang.T(lctx, "Run consumers until stopped"),
+		Long: mlang.T(lctx, "Boot the application without starting HTTP and run the consumers of the named consumer\n"+
+			"groups, or of all of them with --all, until SIGINT or SIGTERM; one of the two is required.\n"+
+			"Run it as a long-running process next to serve, such as its own container or service;\n"+
+			"more instances share the partitions of each group.\n"+
+			"It first checks that the topics and dead letter topics of these groups exist and runs\n"+
+			"nothing if one is missing. On a signal it stops reading, waits for the messages being\n"+
+			"handled, commits them, then shuts down; a second signal exits at once."),
+		Example: "  queue consumer run --all\n  queue consumer run order.inventory order.statistics",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch {
+			case all && len(args) > 0:
+				return errors.New(mlang.T(lctx, "app: --all and group ids cannot be used together"))
+			case !all && len(args) == 0:
+				return errors.New(mlang.T(lctx, "app: say which consumer groups to run with their group ids or --all"))
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			context.AfterFunc(ctx, stop) // 平滑停止期间再收到信号时按默认行为直接退出
 			cmd.SetContext(ctx)
 			return withApp(cmd, a, *opts, func() error {
-				switch {
-				case a.Queue == nil:
+				if a.Queue == nil {
 					return queueNotConfigured(lctx)
-				case len(a.Queue.Consumers()) == 0:
-					return errors.New(mlang.T(lctx, "app: no consumers registered, modules return them from Consumers"))
 				}
-				return a.Queue.Run(cmd.Context(), args...) // --all 时 args 为空，Run 运行所有消费者
+				groups, err := pickGroups(lctx, a.Queue, args, conn)
+				if err != nil {
+					return err
+				}
+				if len(groups) == 0 {
+					return errors.New(mlang.T(lctx, "app: no consumer groups configured, there is nothing to run"))
+				}
+				consumers := make([]*mqueue.Consumer, len(groups))
+				for i, g := range groups {
+					consumers[i] = registeredConsumer(g)
+				}
+				return a.Queue.Run(cmd.Context(), consumers...)
 			})
 		},
 	}
-	run.Flags().BoolVar(&runAll, "all", false, mlang.T(lctx, "run all consumers"))
-	consumer.AddCommand(run)
-	cmd.AddCommand(topic, consumer, deadLetterCommand(lctx, opts))
+	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "run the consumers of all consumer groups"))
+	connectionFlag(lctx, cmd, &conn)
 	return cmd
 }
 
@@ -217,127 +305,128 @@ func withQueue(lctx context.Context, cmd *cobra.Command, opts *Options, fn func(
 	return fn(a.Queue)
 }
 
-// createTopics 实现 queue topic create。names 为空（--all）时建所有声明了、后端里还没有的 topic，否则只建 names 里的。
-// conn、partitions 是 --connection、--partitions（没写时是零值），只和一个名字一起用：topic 声明过时它们必须和配置一致；
-// 没声明过时按它们建，见 createUndeclaredTopic。
-//
-// 声明过的 topic 建完后打印这次建了哪些（写了名字而它已经存在时也说明），再把这些 topic 像 topic list 一样列出来，
-// 最后用 CheckTopics 检查它们在不在、分区数对不对：写了名字时只检查写了的，别的 topic 还没建不算失败。
-func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, conn string, partitions int) error {
-	ctx, out := cmd.Context(), cmd.OutOrStdout()
-	before, err := m.Topics(ctx)
-	if err != nil {
-		return err
-	}
-	declared := make(map[string]mqueue.TopicInfo, len(before))
-	for _, t := range before {
-		declared[t.Name] = t
-	}
-	all := len(names) == 0
-	if all && len(before) == 0 {
-		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no topics declared"))
-		return nil
-	}
-	if all {
-		for _, t := range before {
-			names = append(names, t.Name)
-		}
-	}
-	names = unique(names)
-
-	for _, name := range names {
-		if _, ok := declared[name]; ok {
-			continue
-		}
-		// 没声明的 topic 要写明分区数才建：只写名字时多半是名字写错了
-		if partitions == 0 {
-			return errors.New(mlang.T(lctx, `app: topic "{{.Name}}" is not declared in queue.topics, give --partitions to create it before it is declared`,
-				map[string]any{"Name": name}))
-		}
-		return createUndeclaredTopic(lctx, cmd, m, name, conn, partitions) // 写了 --partitions 时只有一个名字
-	}
-	if t := declared[names[0]]; conn != "" && conn != t.Connection {
-		return errors.New(mlang.T(lctx, "app: queue.topics.{{.Name}}.connection is {{.Want}}, not {{.Got}}",
-			map[string]any{"Name": t.Name, "Want": t.Connection, "Got": conn}))
-	} else if partitions != 0 && partitions != t.Partitions {
-		return errors.New(mlang.T(lctx, "app: queue.topics.{{.Name}}.partitions is {{.Want}}, not {{.Got}}",
-			map[string]any{"Name": t.Name, "Want": t.Partitions, "Got": partitions}))
-	}
-
-	if err := createDeclaredTopics(lctx, cmd, m, names); err != nil {
-		return err
-	}
-	after, err := m.Topics(ctx)
-	if err != nil {
-		return err
-	}
-	var rows []mqueue.TopicInfo
-	for _, t := range after {
-		if !slices.Contains(names, t.Name) {
-			continue
-		}
-		rows = append(rows, t)
-		data := map[string]any{"Name": t.Name, "Connection": t.Connection, "Partitions": t.Status.Partitions}
-		switch existed := declared[t.Name].Status.Exists; {
-		case !existed && t.Status.Exists:
-			fmt.Fprintln(out, mlang.T(lctx, "created topic {{.Name}} on connection {{.Connection}}, partitions: {{.Partitions}}", data))
-		case existed && !all:
-			fmt.Fprintln(out, mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}, partitions: {{.Partitions}}", data))
-		}
-	}
-	return errors.Join(writeTopics(out, rows), m.CheckTopics(ctx, names...))
+// queueTarget 是命令行里选中的、某个连接上的一个 topic 或消费组。
+type queueTarget[T any] struct {
+	conn *mqueue.Connection
+	item T
 }
 
-// createDeclaredTopics 在各个连接上建出 names 里还不存在的 topic，names 都是声明过的。驱动不负责建 topic 的连接
-// （如没开 create_topics 的 kafka）不算失败：在 stderr 提示跳过了，它们的 topic 由运维建，调用方接下来用 CheckTopics
-// 检查在不在、分区数对不对。其他连接的错误照样返回。
-func createDeclaredTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string) error {
-	err := m.CreateTopics(cmd.Context(), names...)
-	if err == nil {
-		return nil
-	}
-	errs := []error{err}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok { // CreateTopics 用 errors.Join 返回各连接的错误
-		errs = joined.Unwrap()
-	}
-	var failed []error
-	for _, e := range errs {
-		if errors.Is(e, mqueue.ErrUnsupported) {
-			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "skipped: {{.Err}}", map[string]any{"Err": e}))
-			continue
-		}
-		failed = append(failed, e)
-	}
-	return errors.Join(failed...)
+// pickTexts 是 pick 按名字找不到唯一的一个时的错误信息，已经翻译。
+type pickTexts struct {
+	notFound     func(name string) string        // 哪个连接上都没有这个名字
+	notOnConn    func(name, conn string) string  // --connection 指明的连接上没有这个名字
+	onSeveral    func(name, conns string) string // 几个连接上都有这个名字，没有用 --connection 指明
+	noConnection func(conn string) string        // 配置里没有 --connection 指明的连接
 }
 
-// createUndeclaredTopic 按 --connection、--partitions 建一个配置里还没有声明的 topic name：先建 topic、后补配置。
-// conn 没写时，配置里只有一个连接就用它，否则要求写明。建完（或者它已经存在）后打印结果，
-// 并在 stderr 提醒把它按同样的连接和分区数加进 queue.topics：应用只用声明了的 topic，topic list 也只列它们。
-// 驱动不负责建 topic 时直接返回错误：只建这一个 topic，没有别的可做。
-func createUndeclaredTopic(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, name, conn string, partitions int) error {
-	if conn == "" {
-		conns := m.Connections()
-		if len(conns) != 1 {
-			return errors.New(mlang.T(lctx, `app: topic "{{.Name}}" is not declared in queue.topics, say which connection to create it on with --connection`,
-				map[string]any{"Name": name}))
+// pick 按名字在各连接上找 topic 或消费组，list 返回一个连接上的全部，nameOf 返回其中一项的名字。
+// names 为空时返回全部（connName 不为空时只有那个连接上的），按配置的顺序。否则每个名字找出一项：
+// 只有一个连接上有就是它；几个连接上都有时要用 connName 指明；哪里都没有、指明的连接上没有都是错误，所有错误一次返回。
+func pick[T any](m *mqueue.Manager, names []string, connName string,
+	list func(*mqueue.Connection) []T, nameOf func(T) string, texts pickTexts) ([]queueTarget[T], error) {
+	conns := m.Connections()
+	if connName != "" {
+		c, err := m.Connection(connName)
+		if err != nil {
+			return nil, clilang.WrapError(texts.noConnection(connName), err)
 		}
-		conn = conns[0]
+		if len(names) == 0 {
+			conns = []*mqueue.Connection{c}
+		}
 	}
-	created, err := m.CreateTopic(cmd.Context(), conn, mqueue.TopicSpec{Name: name, Partitions: partitions})
-	switch {
-	case errors.Is(err, mqueue.ErrConnNotFound):
-		return clilang.WrapError(mlang.T(lctx, `app: connection "{{.Connection}}" is not in queue.connections`, map[string]any{"Connection": conn}), err)
-	case err != nil:
-		return err
+	var out []queueTarget[T]
+	if len(names) == 0 {
+		for _, c := range conns {
+			for _, item := range list(c) {
+				out = append(out, queueTarget[T]{c, item})
+			}
+		}
+		return out, nil
 	}
-	data := map[string]any{"Name": name, "Connection": conn, "Partitions": partitions}
-	if created {
-		fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "created topic {{.Name}} on connection {{.Connection}}, partitions: {{.Partitions}}", data))
-	} else {
-		fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}, partitions: {{.Partitions}}", data))
+	var errs []error
+	for _, name := range unique(names) {
+		var found []queueTarget[T]
+		for _, c := range conns {
+			for _, item := range list(c) {
+				if nameOf(item) == name {
+					found = append(found, queueTarget[T]{c, item})
+				}
+			}
+		}
+		on := slices.IndexFunc(found, func(t queueTarget[T]) bool { return t.conn.Name() == connName })
+		switch {
+		case len(found) == 0:
+			errs = append(errs, errors.New(texts.notFound(name)))
+		case connName != "" && on < 0:
+			errs = append(errs, errors.New(texts.notOnConn(name, connName)))
+		case connName != "":
+			out = append(out, found[on])
+		case len(found) > 1:
+			names := make([]string, len(found))
+			for i, t := range found {
+				names[i] = t.conn.Name()
+			}
+			errs = append(errs, errors.New(texts.onSeveral(name, strings.Join(names, ", "))))
+		default:
+			out = append(out, found[0])
+		}
 	}
-	fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "topic {{.Name}} is not declared in queue.topics: declare it with connection {{.Connection}} and partitions {{.Partitions}} before the application uses it", data))
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return out, nil
+}
+
+// noConnectionText 返回配置里没有连接 conn 时的错误信息。
+func noConnectionText(lctx context.Context) func(conn string) string {
+	return func(conn string) string {
+		return mlang.T(lctx, `app: connection "{{.Connection}}" is not in the queue section`, map[string]any{"Connection": conn})
+	}
+}
+
+// pickTopics 按 pick 的规则找出命令行里给的 topic。
+func pickTopics(lctx context.Context, m *mqueue.Manager, names []string, connName string) ([]queueTarget[mqueue.TopicSpec], error) {
+	return pick(m, names, connName, (*mqueue.Connection).TopicSpecs, func(t mqueue.TopicSpec) string { return t.Name }, pickTexts{
+		notFound: func(name string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is not declared in the queue section`, map[string]any{"Name": name})
+		},
+		notOnConn: func(name, conn string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is not declared on connection {{.Connection}}`,
+				map[string]any{"Name": name, "Connection": conn})
+		},
+		onSeveral: func(name, conns string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is declared on several connections ({{.Connections}}), say which one with --connection`,
+				map[string]any{"Name": name, "Connections": conns})
+		},
+		noConnection: noConnectionText(lctx),
+	})
+}
+
+// pickGroups 按 pick 的规则找出命令行里给的消费组。
+func pickGroups(lctx context.Context, m *mqueue.Manager, names []string, connName string) ([]queueTarget[mqueue.GroupInfo], error) {
+	return pick(m, names, connName, (*mqueue.Connection).Groups, func(g mqueue.GroupInfo) string { return g.GroupID }, pickTexts{
+		notFound: func(name string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is not in the queue section`, map[string]any{"Name": name})
+		},
+		notOnConn: func(name, conn string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is not on connection {{.Connection}}`,
+				map[string]any{"Name": name, "Connection": conn})
+		},
+		onSeveral: func(name, conns string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is on several connections ({{.Connections}}), say which one with --connection`,
+				map[string]any{"Name": name, "Connections": conns})
+		},
+		noConnection: noConnectionText(lctx),
+	})
+}
+
+// registeredConsumer 返回消费组 g 注册的消费者。New 已经对照过配置（mqueue.Manager.CheckConsumers），每个消费组都有。
+func registeredConsumer(g queueTarget[mqueue.GroupInfo]) *mqueue.Consumer {
+	for _, c := range g.conn.Consumers() {
+		if c.GroupID() == g.item.GroupID {
+			return c
+		}
+	}
 	return nil
 }
 
@@ -352,39 +441,187 @@ func unique(names []string) []string {
 	return out
 }
 
-// listTopics 查询所有声明的 topic，写成表格，见 writeTopics。没有声明 topic 时只提示。
-func listTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager) error {
-	topics, err := m.Topics(cmd.Context())
+// connectionsOf 返回 targets 所在的连接，去掉重复的，保持第一次出现的顺序。
+func connectionsOf[T any](targets []queueTarget[T]) []*mqueue.Connection {
+	var conns []*mqueue.Connection
+	for _, t := range targets {
+		if !slices.Contains(conns, t.conn) {
+			conns = append(conns, t.conn)
+		}
+	}
+	return conns
+}
+
+// listTopics 实现 queue topic list：查出选中的 topic 在后端里的实际情况，写成表格。后端里缺 topic 时在表格之后返回错误；
+// 某个连接查不了时照样列出别的连接上的，再返回它的错误。
+func listTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string) error {
+	targets, err := pickTopics(lctx, m, names, connName)
 	if err != nil {
 		return err
 	}
-	if len(topics) == 0 {
+	if len(targets) == 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no topics declared"))
 		return nil
 	}
-	return writeTopics(cmd.OutOrStdout(), topics)
+	var errs []error
+	infos := make(map[*mqueue.Connection]map[string]mqueue.TopicInfo)
+	for _, c := range connectionsOf(targets) {
+		all, err := c.Topics(cmd.Context())
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		infos[c] = make(map[string]mqueue.TopicInfo, len(all))
+		for _, info := range all {
+			infos[c][info.Name] = info
+		}
+	}
+	var rows []mqueue.TopicInfo
+	missing := 0
+	for _, t := range targets {
+		info, ok := infos[t.conn][t.item.Name]
+		if !ok {
+			continue
+		}
+		rows = append(rows, info)
+		if !info.Status.Exists {
+			missing++
+		}
+	}
+	if err := writeTopics(cmd.OutOrStdout(), rows); err != nil {
+		errs = append(errs, err)
+	}
+	if missing > 0 {
+		errs = append(errs, errors.New(mlang.FormatPlural(lctx, missing,
+			"app: {{.Count}} topic is missing in the backend, create it with queue topic create",
+			"app: {{.Count}} topics are missing in the backend, create them with queue topic create")))
+	}
+	return errors.Join(errs...)
 }
 
-// writeTopics 把 topic 按名字写成对齐的表格：名字、连接、用途、所属的消费者、配置的分区数和保留时间、后端里的状态。
-// 业务 topic 没有所属的消费者，写 "-"；保留时间为 0 写 forever。状态是 ok、missing，或者分区数不一致时的
-// mismatch: <后端里的分区数> partitions。
+// createTopics 实现 queue topic create：逐个建出选中的 topic 里还不存在的，每个打印一行结果；全部试完后返回失败的那些的错误。
+// printSQL 为 true 时不建，只打印数据库连接上要执行的 SQL。
+func createTopics(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string, printSQL bool) error {
+	targets, err := pickTopics(lctx, m, names, connName)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no topics declared"))
+		return nil
+	}
+	if printSQL {
+		return writeSQL(lctx, cmd, targets, func(t queueTarget[mqueue.TopicSpec]) ([]string, error) {
+			return t.conn.CreateTopicSQL(t.item.Name)
+		})
+	}
+	var errs []error
+	for _, t := range targets {
+		created, err := t.conn.CreateTopic(cmd.Context(), t.item.Name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		data := map[string]any{"Name": t.item.Name, "Connection": t.conn.Name()}
+		if created {
+			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "created topic {{.Name}} on connection {{.Connection}}", data))
+		} else {
+			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}", data))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// createGroups 实现 queue consumer create：逐个给选中的消费组（和它们的死信消费组）定下起始位置，每个打印一行结果；
+// 全部试完后返回失败的那些的错误。printSQL 为 true 时不改后端，只打印数据库连接上要执行的 SQL。
+func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string, printSQL bool) error {
+	targets, err := pickGroups(lctx, m, names, connName)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
+		return nil
+	}
+	if printSQL {
+		return writeSQL(lctx, cmd, targets, func(t queueTarget[mqueue.GroupInfo]) ([]string, error) {
+			return t.conn.CreateGroupSQL(t.item.GroupID)
+		})
+	}
+	var errs []error
+	for _, t := range targets {
+		n, err := t.conn.CreateGroup(cmd.Context(), t.item.GroupID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		data := map[string]any{"GroupID": t.item.GroupID, "Connection": t.conn.Name()}
+		if n == 0 {
+			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx,
+				"consumer group {{.GroupID}} on connection {{.Connection}}: no start offsets to set, its partitions have them or it is running", data))
+			continue
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), mlang.FormatPlural(lctx, n,
+			"created consumer group {{.GroupID}} on connection {{.Connection}}: start offset set on {{.Count}} partition",
+			"created consumer group {{.GroupID}} on connection {{.Connection}}: start offsets set on {{.Count}} partitions", data))
+	}
+	return errors.Join(errs...)
+}
+
+// writeSQL 实现 --print-sql：把 sql 给每个 target 返回的语句一行一条打印出来，以分号结尾，不执行。
+// 没有 SQL 可以打印的连接（如 Kafka）在 stderr 提示一次后跳过。
+func writeSQL[T any](lctx context.Context, cmd *cobra.Command, targets []queueTarget[T], sql func(queueTarget[T]) ([]string, error)) error {
+	var errs []error
+	var skipped []*mqueue.Connection
+	for _, t := range targets {
+		stmts, err := sql(t)
+		switch {
+		case errors.Is(err, mqueue.ErrUnsupported):
+			if !slices.Contains(skipped, t.conn) {
+				skipped = append(skipped, t.conn)
+				fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "skipped connection {{.Connection}}: driver {{.Driver}} has no SQL to print",
+					map[string]any{"Connection": t.conn.Name(), "Driver": t.conn.Driver()}))
+			}
+		case err != nil:
+			errs = append(errs, err)
+		default:
+			for _, s := range stmts {
+				fmt.Fprintln(cmd.OutOrStdout(), strings.TrimRight(strings.TrimSpace(s), ";")+";")
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// writeTopics 把 topic 写成对齐的表格：名字、连接、配置的分区数和保留时间、后端里实际的分区数和保留时间、状态。
+// 保留时间为 0 写 forever。后端里没有这个 topic 时实际值写 "-"；保留时间读不到时写 unknown，后端不单独保存时写 "-"，
+// 这两种都不算不一致。状态是 ok、missing、partitions_mismatch、retention_mismatch，两项都不一致时用逗号连起来。
 func writeTopics(w io.Writer, topics []mqueue.TopicInfo) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tCONNECTION\tROLE\tCONSUMER\tPARTITIONS\tRETENTION\tSTATUS")
+	fmt.Fprintln(tw, "NAME\tCONNECTION\tPARTITIONS\tRETENTION\tACTUAL_PARTITIONS\tACTUAL_RETENTION\tSTATUS")
 	for _, t := range topics {
-		status := "ok"
-		switch {
-		case !t.Status.Exists:
-			status = "missing"
-		case t.Status.Partitions != t.Partitions:
-			status = fmt.Sprintf("mismatch: %d partitions", t.Status.Partitions)
+		partitions, actual := "-", "-"
+		var status []string
+		if !t.Status.Exists {
+			status = append(status, "missing")
+		} else {
+			partitions = strconv.Itoa(t.Status.Partitions)
+			if t.Status.Partitions != t.Partitions {
+				status = append(status, "partitions_mismatch")
+			}
+			switch r := t.Status.Retention; {
+			case r == mqueue.RetentionUnknown:
+				actual = "unknown"
+			case r == mqueue.RetentionByConfig:
+			default:
+				actual = retention(r)
+				if r != t.Retention {
+					status = append(status, "retention_mismatch")
+				}
+			}
 		}
-		consumer := t.Consumer
-		if consumer == "" {
-			consumer = "-"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\n",
-			t.Name, t.Connection, t.Role, consumer, t.Partitions, retention(t.Retention), status)
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", t.Name, t.Connection, t.Partitions, retention(t.Retention),
+			partitions, actual, cmp.Or(strings.Join(status, ","), "ok"))
 	}
 	return tw.Flush()
 }
@@ -409,39 +646,36 @@ func shortDuration(d time.Duration) string {
 	return s
 }
 
-// writeConsumers 把消费者写成对齐的表格：名字、连接、订阅的 topic、重试和死信 topic。
-// 多个 topic 用逗号分隔；重试按配置的顺序写成 <延迟>:<topic>；没有重试、没有死信时写 "-"。
-func writeConsumers(w io.Writer, infos []mqueue.ConsumerInfo) error {
+// writeGroups 把消费组写成对齐的表格：group_id、连接、订阅的 topic、次数用完后怎么办、死信 topic、死信消费组。
+// 多个 topic 用逗号分隔；没有死信时写 "-"。
+func writeGroups(w io.Writer, groups []queueTarget[mqueue.GroupInfo]) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tCONNECTION\tTOPICS\tRETRY\tDEAD_LETTER")
-	for _, c := range infos {
-		retry := make([]string, len(c.Retry))
-		for i, r := range c.Retry {
-			retry[i] = shortDuration(r.Delay) + ":" + r.Topic
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.Name, c.Connection, strings.Join(c.Topics, ","),
-			cmp.Or(strings.Join(retry, ","), "-"), cmp.Or(c.DeadLetterTopic, "-"))
+	fmt.Fprintln(tw, "GROUP_ID\tCONNECTION\tTOPICS\tON_EXHAUSTED\tDEAD_LETTER_TOPIC\tDEAD_LETTER_GROUP_ID")
+	for _, g := range groups {
+		info := g.item
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", info.GroupID, info.Connection, strings.Join(info.Topics, ","),
+			info.OnExhausted, cmp.Or(info.DeadLetterTopic, "-"), cmp.Or(info.DeadLetterGroupID, "-"))
 	}
 	return tw.Flush()
 }
 
-// consumerLag 是一个消费者在一个分区上的积压。
-type consumerLag struct {
-	consumer string
+// groupLag 是一个消费组在一个分区上的积压。
+type groupLag struct {
+	group mqueue.GroupInfo
 	mqueue.PartitionLag
 }
 
-// writeLags 把积压按消费者、topic、分区写成对齐的表格：消费者、topic、分区、已提交的位置和积压条数。
-// 还没有提交过的位置写 "-"。
-func writeLags(w io.Writer, rows []consumerLag) error {
+// writeLags 把积压写成对齐的表格：group_id、连接、topic、分区、已提交的位置（下一条要读的 offset）和积压条数。
+// 还没有提交过位置时写 "-"。
+func writeLags(w io.Writer, rows []groupLag) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CONSUMER\tTOPIC\tPARTITION\tCOMMITTED\tLAG")
+	fmt.Fprintln(tw, "GROUP_ID\tCONNECTION\tTOPIC\tPARTITION\tCOMMITTED\tLAG")
 	for _, r := range rows {
-		committed := r.Committed
-		if committed == "" {
-			committed = "-"
+		committed := "-"
+		if r.Committed >= 0 {
+			committed = strconv.FormatInt(r.Committed, 10)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\n", r.consumer, r.Topic, r.Partition, committed, r.Lag)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%d\n", r.group.GroupID, r.group.Connection, r.Topic, r.Partition, committed, r.Lag)
 	}
 	return tw.Flush()
 }

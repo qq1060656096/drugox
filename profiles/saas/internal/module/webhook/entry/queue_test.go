@@ -18,7 +18,7 @@ func TestQueueProcess(t *testing.T) {
 	tests := []struct {
 		name      string
 		value     string
-		permanent bool // 返回 mqueue.Permanent：跳过重试直接进死信
+		permanent bool // 返回 mqueue.Permanent：不再重试，直接进死信
 	}{
 		{name: "object", value: `{"action":"opened"}`},
 		{name: "array", value: `[1,2]`},
@@ -30,7 +30,11 @@ func TestQueueProcess(t *testing.T) {
 			svc := newService(&biztest.Queue{})
 			q := NewQueue(func() *service.WebhookService { return svc })
 
-			err := q.Process(context.Background(), mqueue.Message{Key: "github", Value: []byte(tt.value)})
+			msg := mqueue.TopicMessage{
+				Message: mqueue.Message{Key: "github", Value: []byte(tt.value)},
+				Topic:   "webhook.received", Partition: 0, Offset: 3, Attempt: 1,
+			}
+			err := q.Process(context.Background(), msg)
 			if !tt.permanent {
 				require.NoError(t, err)
 				return

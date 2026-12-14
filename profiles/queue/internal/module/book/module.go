@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/app"
-	"github.com/qq1060656096/drugox/mqueue"
 
 	"github.com/qq1060656096/drugox/profiles/queue/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/profiles/queue/internal/module/book/data"
@@ -18,7 +17,17 @@ import (
 	"github.com/qq1060656096/drugox/profiles/queue/internal/module/book/service"
 )
 
-const topicImport = "book_import"
+// 队列里用到的名字，和 config/config.yaml 的 queue 段一一对应。
+const (
+	// queueConnection 是 queue 段里的连接名。
+	queueConnection = "main"
+	// producerName 是发送导入请求的生产者。
+	producerName = "book"
+	// topicImport 是导入请求的 topic，每本书一条消息。
+	topicImport = "book.import"
+	// groupImporter 是校验并入库的消费组。
+	groupImporter = "book.importer"
+)
 
 //go:embed translations
 var translations embed.FS
@@ -33,18 +42,17 @@ func Module() app.Module {
 		Translations: tr,
 		Boot: func(_ context.Context, a *app.App) error {
 			repo := data.NewBookRepo(a.DB.MustDefault())
-			queue := data.NewPublisher(a.Queue.MustTopic(topicImport))
-			svc = service.NewBookService(biz.NewBookUsecase(repo, queue))
+			producer := a.Queue.MustConnection(queueConnection).MustProducer(producerName)
+			svc = service.NewBookService(biz.NewBookUsecase(repo, data.NewPublisher(producer, topicImport)))
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(*app.App) []*cobra.Command {
 			return []*cobra.Command{entry.Command(getService)}
 		},
-		Consumers: func(*app.App) []mqueue.Consumer {
-			return []mqueue.Consumer{{
-				Name: "book_importer", Topics: []string{topicImport}, Handler: entry.Consumer(getService),
-			}}
+		// Consumers 在 Boot 之前调用，处理函数执行时应用已经 Boot，那时再取服务
+		Consumers: func(a *app.App) {
+			a.Queue.MustConnection(queueConnection).MustConsumer(groupImporter, entry.Consumer(getService))
 		},
 	}
 }

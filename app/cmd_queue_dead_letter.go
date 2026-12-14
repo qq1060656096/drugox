@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,166 +24,214 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
-// deadLetterTimeLayout 是 dead-letter show 显示时间的格式，精确到毫秒。
+// deadLetterTimeLayout 是 dead-letter list、show 显示时间的格式，精确到毫秒。
 const deadLetterTimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
-// deadLetterCommand 返回 queue dead-letter 命令及其子命令：list 列出各消费者还没处理的死信条数，show 查看死信，
-// replay 把死信写回消费者的第一个重试 topic 重新处理，skip 不处理、直接标为已处理。都只 New 不 Boot。
+// deadLetterCommand 返回 queue dead-letter 命令及其子命令：list 列出各消费组待处理的死信，show 查看死信，
+// replay 把死信交给消费组的处理函数重新处理，skip 不处理、只把游标移过去。
+// replay 要调用处理函数，所以用 a 启动应用（New 并 Boot，不启动 HTTP）；其余只 New 不 Boot。
 // 帮助、提示和命令自己的错误信息用 lctx 翻译；表格和 show 的各项是给脚本解析的，不翻译。
-func deadLetterCommand(lctx context.Context, opts *Options) *cobra.Command {
+func deadLetterCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dead-letter",
-		Short: mlang.T(lctx, "Show, replay and skip the consumers' dead letters"),
-		Long: mlang.T(lctx, "Each consumer with a dead_letter_topic keeps a cursor on it, the committed position of the\n"+
-			"consumer group <consumer>.dead_letter: the dead letters up to the cursor are handled (replayed\n"+
-			"or skipped), the ones after it are pending. replay and skip move the cursor; the dead letters\n"+
-			"stay in the topic until its retention deletes them."),
+		Short: mlang.T(lctx, "Show, replay and skip the dead letters of consumer groups"),
+		Long: mlang.T(lctx, "A consumer group with on_exhausted: dead_letter writes the messages it could not handle to its\n"+
+			"dead letter topic. The offset its dead letter group has committed there is the cursor: the dead\n"+
+			"letters before it are handled (replayed or skipped), the ones after it are pending. Only replay\n"+
+			"and skip move the cursor; the dead letters stay in the topic until its retention deletes them.\n"+
+			"Partitions and offsets in these commands are those on the dead letter topic."),
 	}
-	list := &cobra.Command{
-		Use:   "list [consumer...]",
-		Short: mlang.T(lctx, "Show how many dead letters each consumer has pending"),
-		Long: mlang.T(lctx, "For each consumer with a dead letter topic, all of them by default, show on every partition of\n"+
-			"its dead letter topic the cursor, the last handled position, and how many dead letters are\n"+
-			"pending after it. The application is created but not booted."),
-		Example: "  queue dead-letter list\n  queue dead-letter list order_send_email",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				names := args
-				if len(names) == 0 {
-					for _, c := range m.ConsumerInfos() {
-						if c.DeadLetterTopic != "" {
-							names = append(names, c.Name)
-						}
-					}
-				}
-				if len(names) == 0 {
-					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumers with a dead letter topic"))
-					return nil
-				}
-				var rows []consumerLag
-				for _, name := range names {
-					lags, err := m.DeadLetterLag(cmd.Context(), name)
-					if err != nil {
-						return err
-					}
-					for _, l := range lags {
-						rows = append(rows, consumerLag{name, l})
-					}
-				}
-				return writeDeadLetterLags(cmd.OutOrStdout(), rows)
-			})
-		},
-	}
+	cmd.AddCommand(deadLetterListCommand(lctx, opts), deadLetterShowCommand(lctx, opts),
+		deadLetterReplayCommand(lctx, opts, a), deadLetterSkipCommand(lctx, opts))
+	return cmd
+}
 
-	var showPartitions []int
-	var showLimit int
-	var showPosition string
-	show := &cobra.Command{
-		Use:   "show <consumer>",
-		Short: mlang.T(lctx, "Show the pending dead letters of a consumer, or one dead letter"),
-		Long: mlang.T(lctx, "Show the pending dead letters of the consumer in order of partition and position, at most\n"+
-			"--limit of them (0 for all): where and when it was dead lettered, the original topic, partition,\n"+
-			"position and time, the attempts, the last error, the tenant, the key, the headers and the value\n"+
-			"(base64 when it is not UTF-8). With --position, show that dead letter of the one --partition,\n"+
-			"handled or not. The application is created but not booted."),
-		Example: "  queue dead-letter show order_send_email\n" +
-			"  queue dead-letter show order_send_email --partition 2 --limit 50\n" +
-			"  queue dead-letter show order_send_email --partition 2 --position 41",
-		Args: clilang.ExactArgs(lctx, 1),
+// deadLetterListCommand 返回 queue dead-letter list。
+func deadLetterListCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var conn string
+	cmd := &cobra.Command{
+		Use:   "list [group_id...]",
+		Short: mlang.T(lctx, "Show how many dead letters each consumer group has pending"),
+		Long: mlang.T(lctx, "For each consumer group with a dead letter topic, all of them by default, show on every\n"+
+			"partition of the topic how many dead letters are pending and when the oldest of them was\n"+
+			"written: the retention of the dead letter topic counts from then.\n"+
+			"The application is created but not booted."),
+		Example: "  queue dead-letter list\n  queue dead-letter list order.inventory",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := args[0]
-			if showPosition != "" && len(showPartitions) != 1 {
-				return errors.New(mlang.T(lctx, "app: --position needs exactly one --partition"))
-			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				topic := deadLetterTopic(m, name)
-				if showPosition != "" {
-					dl, err := m.DeadLetter(cmd.Context(), name, showPartitions[0], showPosition)
-					if err != nil {
-						return err
-					}
-					writeDeadLetter(cmd.OutOrStdout(), topic, dl)
-					return nil
-				}
-				f := mqueue.DeadLetterFilter{Partitions: showPartitions, Limit: showLimit}
-				letters, err := m.DeadLetters(cmd.Context(), name, f)
+				groups, err := pickGroups(lctx, m, args, conn)
 				if err != nil {
 					return err
 				}
-				pending, err := pendingDeadLetters(cmd.Context(), m, name, showPartitions)
+				if len(args) == 0 { // 不给名字时只列有死信的；给了名字的消费组没有死信时由 mqueue 报错
+					groups = slices.DeleteFunc(groups, func(g queueTarget[mqueue.GroupInfo]) bool {
+						return g.item.OnExhausted != mqueue.ExhaustedDeadLetter
+					})
+				}
+				if len(groups) == 0 {
+					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups with a dead letter topic"))
+					return nil
+				}
+				var rows []groupPending
+				var errs []error
+				for _, g := range groups {
+					pending, err := g.conn.DeadLetterPending(cmd.Context(), g.item.GroupID)
+					if err != nil {
+						errs = append(errs, err)
+						continue
+					}
+					for _, p := range pending {
+						rows = append(rows, groupPending{g.item, p})
+					}
+				}
+				return errors.Join(append([]error{writeDeadLetterPending(cmd.OutOrStdout(), rows)}, errs...)...)
+			})
+		},
+	}
+	connectionFlag(lctx, cmd, &conn)
+	return cmd
+}
+
+// deadLetterShowCommand 返回 queue dead-letter show。
+func deadLetterShowCommand(lctx context.Context, opts *Options) *cobra.Command {
+	var conn string
+	var partitions []int
+	var limit int
+	var offset int64
+	cmd := &cobra.Command{
+		Use:   "show <group_id>",
+		Short: mlang.T(lctx, "Show the pending dead letters of a consumer group, or one dead letter"),
+		Long: mlang.T(lctx, "Show the oldest pending dead letters of the consumer group in order of partition and offset,\n"+
+			"at most --limit of them (0 for all): the partition and offset on the dead letter topic, when it\n"+
+			"was written there, the headers mqueue added (the original topic, partition, offset and time,\n"+
+			"the consumer group, the attempts, the last error and the tenant), the key, the headers of the\n"+
+			"message and the value (base64 when it is not UTF-8). With --offset, show that dead letter of\n"+
+			"the one --partition, handled or not.\n"+
+			"The application is created but not booted."),
+		Example: "  queue dead-letter show order.inventory\n" +
+			"  queue dead-letter show order.inventory --partition 2 --limit 50\n" +
+			"  queue dead-letter show order.inventory --partition 2 --offset 41",
+		Args: clilang.ExactArgs(lctx, 1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			one := cmd.Flags().Changed("offset")
+			switch {
+			case one && len(partitions) != 1:
+				return errors.New(mlang.T(lctx, "app: --offset needs exactly one --partition"))
+			case one && offset < 0:
+				return errors.New(mlang.T(lctx, "app: --offset must not be negative"))
+			case limit < 0:
+				return errors.New(mlang.T(lctx, "app: --limit must not be negative"))
+			}
+			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
+				groups, err := pickGroups(lctx, m, args, conn)
+				if err != nil {
+					return err
+				}
+				g, id, ctx, out := groups[0].conn, groups[0].item.GroupID, cmd.Context(), cmd.OutOrStdout()
+				if one {
+					dl, err := g.DeadLetter(ctx, id, partitions[0], offset)
+					if err != nil {
+						return err
+					}
+					writeDeadLetter(out, dl)
+					return nil
+				}
+				letters, err := g.DeadLetters(ctx, id, mqueue.DeadLetterFilter{Partitions: partitions, Limit: limit})
 				if err != nil {
 					return err
 				}
 				if len(letters) == 0 {
-					fmt.Fprintln(cmd.ErrOrStderr(), noPendingDeadLetters(lctx, name))
+					fmt.Fprintln(cmd.ErrOrStderr(), noPendingDeadLetters(lctx, id))
 					return nil
 				}
 				for i, dl := range letters {
 					if i > 0 {
-						fmt.Fprintln(cmd.OutOrStdout())
+						fmt.Fprintln(out)
 					}
-					writeDeadLetter(cmd.OutOrStdout(), topic, dl)
+					writeDeadLetter(out, dl)
 				}
-				if int64(len(letters)) < pending {
+				pending, err := g.DeadLetterPending(ctx, id)
+				if err != nil {
+					return err
+				}
+				var total int64
+				for _, p := range pending {
+					if len(partitions) == 0 || slices.Contains(partitions, p.Partition) {
+						total += p.Pending
+					}
+				}
+				if int64(len(letters)) < total {
 					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "showing {{.Shown}} of {{.Pending}} pending dead letters, use --limit to see more",
-						map[string]any{"Shown": len(letters), "Pending": pending}))
+						map[string]any{"Shown": len(letters), "Pending": total}))
 				}
 				return nil
 			})
 		},
 	}
-	show.Flags().IntSliceVar(&showPartitions, "partition", nil, mlang.T(lctx, "show only these partitions of the dead letter topic"))
-	show.Flags().IntVar(&showLimit, "limit", 10, mlang.T(lctx, "show at most this many pending dead letters, 0 for all"))
-	show.Flags().StringVar(&showPosition, "position", "", mlang.T(lctx, "show the dead letter at this position of the one --partition"))
+	connectionFlag(lctx, cmd, &conn)
+	cmd.Flags().IntSliceVar(&partitions, "partition", nil, mlang.T(lctx, "show only these partitions of the dead letter topic"))
+	cmd.Flags().IntVar(&limit, "limit", 10, mlang.T(lctx, "show at most this many pending dead letters, 0 for all"))
+	cmd.Flags().Int64Var(&offset, "offset", 0, mlang.T(lctx, "show the dead letter at this offset of the one --partition"))
+	return cmd
+}
 
-	replay := advanceCommand(lctx, opts, advanceTexts{
+// deadLetterReplayCommand 返回 queue dead-letter replay。处理函数在这个命令自己的进程里执行，所以要启动应用。
+func deadLetterReplayCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
+	return advanceCommand(lctx, advanceTexts{
 		use:   "replay",
-		short: mlang.T(lctx, "Move pending dead letters back to the consumer's first retry topic"),
-		long: mlang.T(lctx, "Write the pending dead letters of the consumer, all of them or the first --limit in order of\n"+
-			"partition and position, to its first retry topic and move the cursor past them. The running\n"+
-			"consumer handles them like any retry: once after that retry's delay, then through the remaining\n"+
-			"retries, and back to the dead letter topic if they still fail. Headers, tenant, original topic\n"+
-			"and position are kept and the attempts go on counting. A consumer without a retry topic cannot\n"+
-			"replay: the dead letters go back only to topics of that consumer, never to the original topic\n"+
-			"that other consumers read too. Dead letters that arrive while it runs wait for the next replay.\n"+
-			"The application is created but not booted."),
-		example: "  queue dead-letter replay order_send_email --limit 1\n  queue dead-letter replay order_send_email --all",
+		short: mlang.T(lctx, "Handle pending dead letters again with the consumer group's handler"),
+		long: mlang.T(lctx, "Boot the application without starting HTTP and give the pending dead letters of the consumer\n"+
+			"group, all of them or the first --limit in order of partition and offset, to the handler\n"+
+			"registered for the group, one call each, in this process. The handler sees the original topic,\n"+
+			"partition, offset and time, and an attempt one more than recorded on the dead letter. The\n"+
+			"cursor moves past each dead letter that succeeds. Nothing is written to any topic, so other\n"+
+			"consumer groups do not get the message again, and no consumer has to be running.\n"+
+			"When the handler fails, the command stops at that dead letter and reports its partition,\n"+
+			"offset and error: it is not retried and no new dead letter is written. Fix the cause and\n"+
+			"replay again, skip it with skip --limit 1, or handle other partitions with --partition.\n"+
+			"On SIGINT or SIGTERM the dead letter being handled is finished first."),
+		example: "  queue dead-letter replay order.inventory --limit 1\n  queue dead-letter replay order.inventory --all",
 		noCount: mlang.T(lctx, "app: say how many dead letters to replay with --all or a positive --limit"),
 	},
-		func(ctx context.Context, m *mqueue.Manager, name string, f mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error) {
-			return m.ReplayDeadLetters(ctx, name, f)
+		func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error {
+			return withApp(cmd, a, *opts, func() error {
+				if a.Queue == nil {
+					return queueNotConfigured(lctx)
+				}
+				return fn(a.Queue)
+			})
 		},
-		func(m *mqueue.Manager, name string, n int) string {
-			to := mlang.T(lctx, "its retry topic")
-			if info, ok := consumerInfo(m, name); ok && len(info.Retry) > 0 {
-				to = info.Retry[0].Topic
-			}
+		(*mqueue.Connection).ReplayDeadLetters,
+		func(groupID string, n int) string {
 			return mlang.FormatPlural(lctx, n,
-				"replayed {{.Count}} dead letter of {{.Consumer}} to {{.Topic}}",
-				"replayed {{.Count}} dead letters of {{.Consumer}} to {{.Topic}}",
-				map[string]any{"Consumer": name, "Topic": to})
+				"replayed {{.Count}} dead letter of {{.GroupID}}",
+				"replayed {{.Count}} dead letters of {{.GroupID}}",
+				map[string]any{"GroupID": groupID})
 		})
-	skip := advanceCommand(lctx, opts, advanceTexts{
+}
+
+// deadLetterSkipCommand 返回 queue dead-letter skip。
+func deadLetterSkipCommand(lctx context.Context, opts *Options) *cobra.Command {
+	return advanceCommand(lctx, advanceTexts{
 		use:   "skip",
 		short: mlang.T(lctx, "Mark pending dead letters as handled without handling them"),
-		long: mlang.T(lctx, "Move the cursor past the pending dead letters of the consumer, all of them or the first --limit\n"+
-			"in order of partition and position, without handling them. They stay in the dead letter topic\n"+
-			"until its retention deletes them and show --position can still read them.\n"+
+		long: mlang.T(lctx, "Move the cursor past the pending dead letters of the consumer group, all of them or the first\n"+
+			"--limit in order of partition and offset, without calling the handler. They stay in the dead\n"+
+			"letter topic until its retention deletes them, and show --partition --offset can still read them.\n"+
 			"The application is created but not booted."),
-		example: "  queue dead-letter skip order_send_email --partition 2 --limit 1\n  queue dead-letter skip order_send_email --all",
+		example: "  queue dead-letter skip order.inventory --partition 2 --limit 1\n  queue dead-letter skip order.inventory --all",
 		noCount: mlang.T(lctx, "app: say how many dead letters to skip with --all or a positive --limit"),
 	},
-		func(ctx context.Context, m *mqueue.Manager, name string, f mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error) {
-			return m.SkipDeadLetters(ctx, name, f)
+		func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error {
+			return withQueue(lctx, cmd, opts, fn)
 		},
-		func(_ *mqueue.Manager, name string, n int) string {
+		(*mqueue.Connection).SkipDeadLetters,
+		func(groupID string, n int) string {
 			return mlang.FormatPlural(lctx, n,
-				"skipped {{.Count}} dead letter of {{.Consumer}}",
-				"skipped {{.Count}} dead letters of {{.Consumer}}",
-				map[string]any{"Consumer": name})
+				"skipped {{.Count}} dead letter of {{.GroupID}}",
+				"skipped {{.Count}} dead letters of {{.GroupID}}",
+				map[string]any{"GroupID": groupID})
 		})
-	cmd.AddCommand(list, show, replay, skip)
-	return cmd
 }
 
 // advanceTexts 是 advanceCommand 里 replay、skip 各不相同的文字，除了命令名和示例都已经翻译。
@@ -193,23 +243,28 @@ type advanceTexts struct {
 	noCount string // 没写 --all 也没写 --limit 时的错误信息
 }
 
-// noPendingDeadLetters 返回消费者 name 没有待处理的死信时的提示，用 lctx 翻译。
-func noPendingDeadLetters(lctx context.Context, name string) string {
-	return mlang.T(lctx, "no pending dead letters of {{.Consumer}}", map[string]any{"Consumer": name})
+// noPendingDeadLetters 返回消费组 groupID 没有待处理的死信时的提示，用 lctx 翻译。
+func noPendingDeadLetters(lctx context.Context, groupID string) string {
+	return mlang.T(lctx, "no pending dead letters of {{.GroupID}}", map[string]any{"GroupID": groupID})
 }
 
 // advanceCommand 返回移动死信游标的子命令 replay 或 skip：必须写 --all 或 --limit 指明处理多少。
-// 收到 SIGINT、SIGTERM 时取消 ctx：已经移过游标的批次算处理完，正在写的这批不移动游标，下次重新处理。
-// texts 是这个命令的文字，run 处理选中的死信，summary 返回第一行的总结（已经翻译）。
-func advanceCommand(lctx context.Context, opts *Options, texts advanceTexts,
-	run func(ctx context.Context, m *mqueue.Manager, name string, f mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error),
-	summary func(m *mqueue.Manager, name string, n int) string,
+// texts 是这个命令的文字；with 准备好队列后调用给它的函数（replay 要启动应用，skip 不用）；
+// run 处理选中的死信；summary 返回第一行的总结（已经翻译）。
+//
+// 收到 SIGINT、SIGTERM 时取消 ctx：已经移过游标的算处理完，正在处理的那条处理完才停，剩下的仍然待处理；
+// 这时打印已经处理的并提示被打断，正常退出。第二次收到信号时直接退出。
+func advanceCommand(lctx context.Context, texts advanceTexts,
+	with func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error,
+	run func(c *mqueue.Connection, ctx context.Context, groupID string, f mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error),
+	summary func(groupID string, n int) string,
 ) *cobra.Command {
+	var conn string
 	var partitions []int
 	var limit int
 	var all bool
 	cmd := &cobra.Command{
-		Use:     texts.use + " <consumer> (--all | --limit n)",
+		Use:     texts.use + " <group_id> (--all | --limit n)",
 		Short:   texts.short,
 		Long:    texts.long,
 		Example: texts.example,
@@ -223,120 +278,103 @@ func advanceCommand(lctx context.Context, opts *Options, texts advanceTexts,
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			context.AfterFunc(ctx, stop) // 等正在处理的那条期间再收到信号时按默认行为直接退出
 			cmd.SetContext(ctx)
-			name := args[0]
-			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				progress, err := run(cmd.Context(), m, name, mqueue.DeadLetterFilter{Partitions: partitions, Limit: limit})
-				if len(progress) == 0 && err == nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), noPendingDeadLetters(lctx, name))
-					return nil
+			return with(cmd, func(m *mqueue.Manager) error {
+				groups, err := pickGroups(lctx, m, args, conn)
+				if err != nil {
+					return err
+				}
+				id := groups[0].item.GroupID
+				progress, err := run(groups[0].conn, cmd.Context(), id, mqueue.DeadLetterFilter{Partitions: partitions, Limit: limit})
+				interrupted := err != nil && errors.Is(err, context.Canceled) && ctx.Err() != nil
+				if interrupted {
+					err = nil
 				}
 				if len(progress) > 0 {
 					total := 0
 					for _, p := range progress {
 						total += p.Count
 					}
-					fmt.Fprintln(cmd.OutOrStdout(), summary(m, name, total))
+					fmt.Fprintln(cmd.OutOrStdout(), summary(id, total))
 					if werr := writeDeadLetterProgress(cmd.OutOrStdout(), progress); werr != nil {
 						return errors.Join(err, werr)
 					}
+				}
+				switch {
+				case interrupted:
+					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "interrupted: the remaining dead letters of {{.GroupID}} are still pending",
+						map[string]any{"GroupID": id}))
+				case len(progress) == 0 && err == nil:
+					fmt.Fprintln(cmd.ErrOrStderr(), noPendingDeadLetters(lctx, id))
 				}
 				return err
 			})
 		},
 	}
+	connectionFlag(lctx, cmd, &conn)
 	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "handle all pending dead letters"))
 	cmd.Flags().IntVar(&limit, "limit", 0, mlang.T(lctx, "handle at most this many pending dead letters"))
 	cmd.Flags().IntSliceVar(&partitions, "partition", nil, mlang.T(lctx, "handle only these partitions of the dead letter topic"))
 	return cmd
 }
 
-// consumerInfo 返回消费者 name 用到的连接和 topic，没有这个消费者时返回 false。
-func consumerInfo(m *mqueue.Manager, name string) (mqueue.ConsumerInfo, bool) {
-	for _, c := range m.ConsumerInfos() {
-		if c.Name == name {
-			return c, true
-		}
-	}
-	return mqueue.ConsumerInfo{}, false
+// groupPending 是一个消费组在死信 topic 的一个分区上待处理的死信。
+type groupPending struct {
+	group mqueue.GroupInfo
+	mqueue.DeadLetterPending
 }
 
-// deadLetterTopic 返回消费者 name 的死信 topic，没有这个消费者或它没有死信 topic 时返回空字符串。
-func deadLetterTopic(m *mqueue.Manager, name string) string {
-	c, _ := consumerInfo(m, name)
-	return c.DeadLetterTopic
-}
-
-// pendingDeadLetters 返回消费者 name 在死信 topic 的 partitions 分区（为空表示所有分区）上还没处理的死信条数。
-func pendingDeadLetters(ctx context.Context, m *mqueue.Manager, name string, partitions []int) (int64, error) {
-	lags, err := m.DeadLetterLag(ctx, name)
-	if err != nil {
-		return 0, err
-	}
-	var n int64
-	for _, l := range lags {
-		if len(partitions) == 0 || containsInt(partitions, l.Partition) {
-			n += l.Lag
-		}
-	}
-	return n, nil
-}
-
-// containsInt 报告 s 里有没有 v。
-func containsInt(s []int, v int) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
-// writeDeadLetterLags 把各消费者的死信游标按消费者、分区写成对齐的表格：消费者、死信 topic、分区、
-// 处理到的位置和还没处理的条数。还没处理过的写 "-"。
-func writeDeadLetterLags(w io.Writer, rows []consumerLag) error {
+// writeDeadLetterPending 把各消费组待处理的死信写成对齐的表格：group_id、连接、死信 topic、分区、待处理的条数、
+// 最早一条待处理的死信写进死信 topic 的时间。没有待处理的死信时时间写 "-"。
+func writeDeadLetterPending(w io.Writer, rows []groupPending) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CONSUMER\tTOPIC\tPARTITION\tHANDLED\tPENDING")
+	fmt.Fprintln(tw, "GROUP_ID\tCONNECTION\tTOPIC\tPARTITION\tPENDING\tOLDEST_PENDING")
 	for _, r := range rows {
-		handled := r.Committed
-		if handled == "" {
-			handled = "-"
+		oldest := "-"
+		if !r.Oldest.IsZero() {
+			oldest = formatTime(r.Oldest)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%d\n", r.consumer, r.Topic, r.Partition, handled, r.Lag)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n", r.group.GroupID, r.group.Connection, r.Topic, r.Partition, r.Pending, oldest)
 	}
 	return tw.Flush()
 }
 
-// writeDeadLetterProgress 把 replay、skip 在各分区上处理的死信写成对齐的表格：分区、条数、处理到的位置。
+// writeDeadLetterProgress 把 replay、skip 在各分区上处理的死信写成对齐的表格：分区、条数、游标现在的位置。
 func writeDeadLetterProgress(w io.Writer, progress []mqueue.DeadLetterProgress) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PARTITION\tCOUNT\tHANDLED")
+	fmt.Fprintln(tw, "PARTITION\tCOUNT\tNEXT_OFFSET")
 	for _, p := range progress {
-		fmt.Fprintf(tw, "%d\t%d\t%s\n", p.Partition, p.Count, p.Position)
+		fmt.Fprintf(tw, "%d\t%d\t%d\n", p.Partition, p.Count, p.Next)
 	}
 	return tw.Flush()
 }
 
-// writeDeadLetter 把一条死信写成一段：第一行是它在死信 topic 里的位置，下面每行一项，多行的值后面几行缩进对齐。
-// 没有 key、没有内容时写 (none)，没有租户时不写。
-func writeDeadLetter(w io.Writer, topic string, dl mqueue.DeadLetter) {
-	fmt.Fprintf(w, "%s partition %d position %s\n", topic, dl.Partition, dl.Position)
-	const width = 9 // 最长的名字 attempts: 的宽度
+// writeDeadLetter 把一条死信写成一段：第一行是它在死信 topic 上的分区和位置，下面每行一项，多行的值后面几行缩进对齐。
+// mqueue 加的 header 用它们的名字（mqueue.topic 等，和用 Kafka 的工具看到的一样），之后是 key、业务的 header、内容。
+// 没有 key、没有内容时写 (none)，没有租户时不写 x-tenant-id。
+func writeDeadLetter(w io.Writer, dl mqueue.DeadLetter) {
+	fmt.Fprintf(w, "%s partition %d offset %d\n", dl.Topic, dl.Partition, dl.Offset)
+	const width = len(mqueue.HeaderPartition) + 1 // 最长的名字 mqueue.partition: 的宽度
 	field := func(name, value string) {
 		indent := "\n" + strings.Repeat(" ", 2+width+1)
 		fmt.Fprintf(w, "  %-*s %s\n", width, name+":", strings.ReplaceAll(value, "\n", indent))
 	}
 	msg := dl.Message
 	field("time", formatTime(dl.Time))
-	field("origin", fmt.Sprintf("%s partition %d position %s at %s", msg.Topic, msg.Partition, msg.Position, formatTime(msg.Time)))
-	field("attempts", strconv.Itoa(dl.Attempts))
-	field("error", dl.Error)
+	field(mqueue.HeaderTopic, msg.Topic)
+	field(mqueue.HeaderPartition, strconv.Itoa(msg.Partition))
+	field(mqueue.HeaderOffset, strconv.FormatInt(msg.Offset, 10))
+	field(mqueue.HeaderTime, formatTime(msg.Time))
+	field(mqueue.HeaderGroupID, dl.GroupID)
+	field(mqueue.HeaderAttempts, strconv.Itoa(dl.Attempts))
+	field(mqueue.HeaderError, dl.Error)
 	if dl.Tenant != "" {
-		field("tenant", dl.Tenant)
+		field(mqueue.HeaderTenant, dl.Tenant)
 	}
 	field("key", printable([]byte(msg.Key)))
-	for _, h := range msg.Headers {
-		field("header", h.Key+": "+printable(h.Value))
+	for _, k := range slices.Sorted(maps.Keys(msg.Headers)) {
+		field("header", k+": "+printable([]byte(msg.Headers[k])))
 	}
 	field("value", printable(msg.Value))
 }

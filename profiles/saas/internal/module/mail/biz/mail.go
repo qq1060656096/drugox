@@ -24,19 +24,19 @@ type Mail struct {
 type Receipt struct {
 	// Partition 是写到的分区。
 	Partition int
-	// Position 是在分区里的位置，和 queue dead-letter show 等命令里的位置一样。
-	Position string
+	// Offset 是在分区里的位置，和 queue consumer lag 等命令里的 offset 一样。
+	Offset int64
 }
 
 // MailQueue 是 MailUsecase 存放待发送邮件的队列（接口定义在使用方），data 包实现它。
 type MailQueue interface {
-	// Publish 把 m 写进队列，返回写到的位置。返回 nil 时事务已经提交；返回错误时没有写入。
+	// Publish 把 m 写进队列，返回写到的位置。返回 nil 时已经写入；返回错误时可能已经写入，重发会产生重复。
 	Publish(ctx context.Context, m Mail) (Receipt, error)
 }
 
 // Mailer 发送邮件（接口定义在使用方），data 包实现它。
 type Mailer interface {
-	// Send 发送 m。失败时返回错误，消费者按配置重试，最后进死信。
+	// Send 发送 m。失败时返回错误，按配置原地重试，次数用完后进死信。
 	Send(ctx context.Context, m Mail) error
 }
 

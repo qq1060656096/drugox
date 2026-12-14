@@ -63,7 +63,8 @@ type testApp struct {
 }
 
 // startApp 建测试库、启动进程内的 Kafka（kfake），像 docker compose 的 migrate 服务一样执行 migrate up 建表、
-// queue topic create 建 topic，再创建、Boot 应用，在 httptest 服务器上提供 HTTP 接口。没有设置环境变量时跳过测试。
+// queue topic create 建 topic、queue consumer create 建消费组，再创建、Boot 应用，在 httptest 服务器上提供 HTTP 接口。
+// 没有设置环境变量时跳过测试。
 func startApp(t *testing.T) *testApp {
 	t.Helper()
 	redisAddr := os.Getenv("DRUGOX_TEST_REDIS_ADDR")
@@ -78,9 +79,8 @@ func startApp(t *testing.T) *testApp {
 		"DB_DEFAULT_DSN": dsn,
 		"REDIS_ADDR":     redisAddr,
 		// 随机的缓存前缀，不和别的测试、别的应用共用 key
-		"CACHE_PREFIX":        "drugox-plus-test-" + strings.ToLower(rand.Text()[:8]),
-		"KAFKA_BROKERS":       strings.Join(kafka.ListenAddrs(), ","),
-		"KAFKA_CREATE_TOPICS": "true", // kfake 上没有 topic，和开发环境一样由 queue topic create 建
+		"CACHE_PREFIX":            "drugox-plus-test-" + strings.ToLower(rand.Text()[:8]),
+		"KAFKA_BOOTSTRAP_SERVERS": strings.Join(kafka.ListenAddrs(), ","), // kfake 上没有 topic，和开发环境一样由 queue topic create 建
 	}
 	configFile, err := filepath.Abs("../../config/config.yaml")
 	require.NoError(t, err)
@@ -89,12 +89,12 @@ func startApp(t *testing.T) *testApp {
 	// 测试时换到临时目录，避免启用文件日志后在源码目录里留下文件
 	t.Chdir(t.TempDir())
 
-	// 和 docker compose 的 migrate 服务一样执行 migrate up 建表、queue topic create 建 topic。
+	// 和 docker compose 的 migrate 服务一样按部署顺序执行 migrate up、queue topic create、queue consumer create。
 	// 命令从进程环境变量和 .env 文件取变量，用 t.Setenv 把上面的变量传给它，测试结束后恢复
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create", "--all"}} {
+	for _, args := range [][]string{{"migrate", "up"}, {"queue", "topic", "create", "--all"}, {"queue", "consumer", "create", "--all"}} {
 		cmd := app.Command(options()) // 和 main.go 注册的模块、迁移一致
 		cmd.SetArgs(append(args, "--config", configFile, "--env-file", envFile))
 		cmd.SetOut(io.Discard)
@@ -208,8 +208,8 @@ func TestApp(t *testing.T) {
 	assert.Equal(t, "记录不存在", p.Detail)
 }
 
-// TestQueue 启动应用，运行所有消费者，检查两个示例：webhook（Kafka）收到的两条一条处理成功、不是 JSON 的进死信；
-// mail（MySQL）提交的邮件发送成功，解不出来的消息进死信。
+// TestQueue 启动应用，运行所有消费组，检查两个示例：webhook（events 连接，Kafka）收到的两条一条处理成功、
+// 不是 JSON 的进死信；mail（main 连接，MySQL）提交的邮件发送成功，解不出来的消息进死信。
 func TestQueue(t *testing.T) {
 	a := startApp(t)
 
@@ -219,53 +219,57 @@ func TestQueue(t *testing.T) {
 	}
 	status, resp := a.do(t, http.MethodPost, "/mails", `{"to":"gopher@example.com","subject":"Hello","body":"Hi"}`)
 	require.Equal(t, http.StatusAccepted, status, resp)
-	// 绕过接口直接往 mail_send 写一条解不出来的消息
-	_, err := a.Queue.MustTopic("mail_send").Publish(t.Context(), mqueue.Message{Key: "gopher@example.com", Value: []byte("not json")})
+	// 绕过接口直接往 mail.send 发一条解不出来的消息
+	_, err := a.Queue.MustConnection("main").MustProducer("mail").Send(t.Context(), "mail.send",
+		mqueue.Message{Key: "gopher@example.com", Value: []byte("not json")})
 	require.NoError(t, err)
 
-	// 和 queue consumer run --all 一样运行所有消费者，等积压处理完、两个消费者的死信里各有一条后停止
+	tests := []struct {
+		connection string
+		groupID    string
+		key        string
+		value      string
+		err        string
+	}{
+		{connection: "events", groupID: "webhook.process", key: "github", value: "a=1", err: "webhook: body is not valid json"},
+		{connection: "main", groupID: "mail.deliver", key: "gopher@example.com", value: "not json",
+			err: "decode mail: invalid character 'o' in literal null (expecting 'u')"},
+	}
+
+	// 和 queue consumer run --all 一样运行所有消费组，等积压处理完、两个消费组的死信里各有一条后停止
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- a.Queue.Run(ctx) }()
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		for _, consumer := range []string{"webhook_process", "mail_deliver"} {
-			lag, err := a.Queue.Lag(t.Context(), consumer)
+		for _, tt := range tests {
+			conn := a.Queue.MustConnection(tt.connection)
+			lags, err := conn.Lag(t.Context(), tt.groupID)
 			require.NoError(c, err)
-			pending, err := a.Queue.DeadLetterLag(t.Context(), consumer)
+			pending, err := conn.DeadLetterPending(t.Context(), tt.groupID)
 			require.NoError(c, err)
-			assert.Zero(c, sumLag(lag), "%s: messages still to handle", consumer)
-			assert.EqualValues(c, 1, sumLag(pending), "%s: dead letters", consumer)
+			var lag, dead int64
+			for _, l := range lags {
+				lag += l.Lag
+			}
+			for _, p := range pending {
+				dead += p.Pending
+			}
+			assert.Zero(c, lag, "%s: messages still to handle", tt.groupID)
+			assert.EqualValues(c, 1, dead, "%s: dead letters", tt.groupID)
 		}
 	}, 60*time.Second, 200*time.Millisecond)
 	cancel()
 	require.NoError(t, <-done)
 
-	tests := []struct {
-		consumer string
-		key      string
-		value    string
-		err      string
-	}{
-		{consumer: "webhook_process", key: "github", value: "a=1", err: "webhook: body is not valid json"},
-		{consumer: "mail_deliver", key: "gopher@example.com", value: "not json", err: "decode mail: invalid character 'o' in literal null (expecting 'u')"},
-	}
 	for _, tt := range tests {
-		t.Run(tt.consumer, func(t *testing.T) {
-			dead, err := a.Queue.DeadLetters(t.Context(), tt.consumer, mqueue.DeadLetterFilter{})
+		t.Run(tt.groupID, func(t *testing.T) {
+			dead, err := a.Queue.MustConnection(tt.connection).DeadLetters(t.Context(), tt.groupID, mqueue.DeadLetterFilter{})
 			require.NoError(t, err)
 			require.Len(t, dead, 1)
 			assert.Equal(t, tt.key, dead[0].Message.Key)
 			assert.Equal(t, tt.value, string(dead[0].Message.Value))
+			assert.Equal(t, 1, dead[0].Attempts, "a permanent error is not retried")
 			assert.Equal(t, tt.err, dead[0].Error)
 		})
 	}
-}
-
-// sumLag 返回各分区积压的总条数。
-func sumLag(lag []mqueue.PartitionLag) int64 {
-	var n int64
-	for _, l := range lag {
-		n += l.Lag
-	}
-	return n
 }

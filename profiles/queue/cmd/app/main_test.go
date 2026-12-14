@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,7 +36,8 @@ func testOptions(t *testing.T) app.Options {
 	return opts
 }
 
-// TestApp 先提交一个混合批次，确认入队不等于入库，再运行真实消费者验证去重、死信和图书读写。
+// TestApp 先提交一个混合批次，确认入队不等于入库，再运行真实消费者验证去重、死信和图书读写，
+// 最后用命令行查看、重新处理死信。
 func TestApp(t *testing.T) {
 	opts := testOptions(t)
 	t.Chdir(t.TempDir())
@@ -54,6 +56,7 @@ func TestApp(t *testing.T) {
 	}
 	run("migrate", "up")
 	run("queue", "topic", "create", "--all")
+	run("queue", "consumer", "create", "--all")
 	require.FileExists(t, "runtime/app.db")
 	require.FileExists(t, "runtime/queue.db")
 
@@ -87,7 +90,8 @@ func TestApp(t *testing.T) {
 	got := request(http.MethodPost, "/books/import", batch, http.StatusAccepted)
 	require.JSONEq(t, `{"accepted":3}`, got)
 	assert.JSONEq(t, `{"items":[],"total":0,"page":1,"size":20}`, request(http.MethodGet, "/books", "", http.StatusOK))
-	lag, err := a.Queue.Lag(t.Context(), "book_importer")
+	q := a.Queue.MustConnection("main")
+	lag, err := q.Lag(t.Context(), groupImporter)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, sumLag(lag))
 
@@ -101,19 +105,21 @@ func TestApp(t *testing.T) {
 	wait := func() {
 		t.Helper()
 		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			lag, err := a.Queue.Lag(t.Context(), "book_importer")
+			lag, err := q.Lag(t.Context(), groupImporter)
 			require.NoError(c, err)
-			pending, err := a.Queue.DeadLetterLag(t.Context(), "book_importer")
+			pending, err := q.DeadLetterPending(t.Context(), groupImporter)
 			require.NoError(c, err)
 			assert.Zero(c, sumLag(lag), "messages still to handle")
-			assert.EqualValues(c, 1, sumLag(pending), "dead letters")
+			assert.EqualValues(c, 1, sumPending(pending), "dead letters")
 		}, 15*time.Second, 100*time.Millisecond)
 	}
 	wait()
-	dead, err := a.Queue.DeadLetters(t.Context(), "book_importer", mqueue.DeadLetterFilter{})
+	dead, err := q.DeadLetters(t.Context(), groupImporter, mqueue.DeadLetterFilter{})
 	require.NoError(t, err)
 	require.Len(t, dead, 1)
 	assert.Equal(t, "invalid", dead[0].Message.Key)
+	assert.Equal(t, "book.import", dead[0].Message.Topic)
+	assert.Equal(t, 1, dead[0].Attempts, "invalid data must not be retried")
 	assert.Contains(t, dead[0].Error, "isbn13")
 	var list struct {
 		Items []struct {
@@ -137,13 +143,39 @@ func TestApp(t *testing.T) {
 	assert.JSONEq(t, updated, request(http.MethodGet, "/books/1", "", http.StatusOK))
 	request(http.MethodDelete, "/books/1", "", http.StatusNoContent)
 	request(http.MethodGet, "/books/1", "", http.StatusNotFound)
+
+	// 无效的书号重新处理还是失败，死信留着；跳过后不再待处理。
+	assert.Contains(t, run("queue", "dead-letter", "show", groupImporter), "isbn13")
+	o := opts
+	o.Modules = options().Modules
+	cmd := app.Command(o)
+	cmd.SetArgs([]string{"queue", "dead-letter", "replay", groupImporter, "--all"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	require.Error(t, cmd.ExecuteContext(t.Context()))
+	run("queue", "dead-letter", "skip", groupImporter, "--all")
+	pending, err := q.DeadLetterPending(t.Context(), groupImporter)
+	require.NoError(t, err)
+	assert.Zero(t, sumPending(pending))
 }
+
+// groupImporter 是 config/config.yaml 里 book 模块的消费组。
+const groupImporter = "book.importer"
 
 // sumLag 返回各分区积压的总条数。
 func sumLag(lag []mqueue.PartitionLag) int64 {
 	var n int64
 	for _, l := range lag {
 		n += l.Lag
+	}
+	return n
+}
+
+// sumPending 返回各分区待处理死信的总条数。
+func sumPending(pending []mqueue.DeadLetterPending) int64 {
+	var n int64
+	for _, p := range pending {
+		n += p.Pending
 	}
 	return n
 }

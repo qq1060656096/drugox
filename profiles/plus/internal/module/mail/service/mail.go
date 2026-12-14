@@ -32,14 +32,14 @@ type SendInput struct {
 type SendOutput struct {
 	// Partition 是写到的分区。
 	Partition int `json:"partition"`
-	// Position 是在分区里的位置，和 queue dead-letter show 等命令里的位置一样。
-	Position string `json:"position"`
+	// Offset 是在分区里的位置，和 queue consumer lag 等命令里的 offset 一样。
+	Offset int64 `json:"offset"`
 }
 
 // DeliverInput 是从队列里取出的一封邮件，字段和规则同 SendInput：
 // 发送后才改了规则时，队列里的旧邮件可能通不过校验，这样的邮件重试也不会成功。
 type DeliverInput struct {
-	// ID 是这封邮件在队列里的唯一标识，由消费者按消息最初的位置填上，不在消息内容里。
+	// ID 是这封邮件在队列里的唯一标识，由处理函数按消息的 topic、分区、位置填上，不在消息内容里。
 	ID string `json:"-"`
 	// To 是收件人的邮箱地址。
 	To string `json:"to" validate:"required,email,max=254"`
@@ -60,7 +60,7 @@ func NewMailService(uc *biz.MailUsecase) *MailService {
 	return &MailService{uc: uc}
 }
 
-// Send 校验 in，把邮件写进待发送的队列，返回写到的位置。邮件由消费者 mail_deliver 在后台发送。
+// Send 校验 in，把邮件写进待发送的队列，返回写到的位置。邮件由消费组 mail.deliver 在后台发送。
 func (s *MailService) Send(ctx context.Context, in SendInput) (SendOutput, error) {
 	if err := mvalid.Validate(ctx, in); err != nil {
 		return SendOutput{}, err
@@ -69,7 +69,7 @@ func (s *MailService) Send(ctx context.Context, in SendInput) (SendOutput, error
 	if err != nil {
 		return SendOutput{}, err
 	}
-	return SendOutput{Partition: r.Partition, Position: r.Position}, nil
+	return SendOutput{Partition: r.Partition, Offset: r.Offset}, nil
 }
 
 // Deliver 校验 in 并发送这封邮件。

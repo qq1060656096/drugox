@@ -19,7 +19,7 @@ func TestSubmit(t *testing.T) {
 
 	r, err := uc.Submit(context.Background(), mail)
 	require.NoError(t, err)
-	assert.Equal(t, biz.Receipt{Partition: 0, Position: "0"}, r)
+	assert.Equal(t, biz.Receipt{Partition: 0, Offset: 0}, r)
 	assert.Equal(t, []biz.Mail{mail}, q.Mails())
 	assert.Empty(t, mailer.Sent(), "submit only queues the mail")
 
@@ -33,7 +33,7 @@ func TestDeliver(t *testing.T) {
 	uc := biz.NewMailUsecase(&biztest.Queue{}, mailer)
 
 	m := mail
-	m.ID = "mail_send-0-0"
+	m.ID = "mail.send-0-0"
 	require.NoError(t, uc.Deliver(context.Background(), m))
 	assert.Equal(t, []biz.Mail{m}, mailer.Sent())
 

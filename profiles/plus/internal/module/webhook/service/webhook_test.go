@@ -30,7 +30,7 @@ func TestReceive(t *testing.T) {
 		fieldErr string // 校验失败时出错的字段
 		wantErr  error
 	}{
-		{name: "ok", in: ReceiveInput{Source: "github", Body: []byte("{}")}, want: ReceiveOutput{Partition: 0, Position: "0"}},
+		{name: "ok", in: ReceiveInput{Source: "github", Body: []byte("{}")}, want: ReceiveOutput{Partition: 0, Offset: 0}},
 		{name: "source missing", in: ReceiveInput{Body: []byte("{}")}, fieldErr: "source"},
 		{name: "source too long", in: ReceiveInput{Source: strings.Repeat("s", 65), Body: []byte("{}")}, fieldErr: "source"},
 		{name: "queue fails", in: ReceiveInput{Source: "github", Body: []byte("{}")}, fail: true, wantErr: biztest.ErrQueue},

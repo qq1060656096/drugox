@@ -87,7 +87,7 @@ func TestHTTPReceive(t *testing.T) {
 				assert.Empty(t, q.Events(), "nothing is published")
 				return
 			}
-			assert.JSONEq(t, `{"partition":0,"position":"0"}`, rec.Body.String())
+			assert.JSONEq(t, `{"partition":0,"offset":0}`, rec.Body.String())
 			assert.Equal(t, []biz.Event{{Source: tt.source, Body: []byte(tt.body)}}, q.Events())
 		})
 	}

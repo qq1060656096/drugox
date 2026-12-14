@@ -1,6 +1,6 @@
 // Package biz 是 webhook 模块的业务层：领域对象 Event、发送事件的接口 EventQueue 和业务规则 WebhookUsecase。
 //
-// 它不依赖 HTTP 和消息队列：EventQueue 由 data 包用 Kafka 上的 topic 实现，
+// 它不依赖 HTTP 和消息队列：EventQueue 由 data 包用 mqueue 的生产者实现，
 // service 包把 HTTP 请求和队列里的消息转成 Event 后调用 WebhookUsecase。单元测试把 EventQueue 换成假的。
 package biz
 
@@ -26,8 +26,8 @@ type Event struct {
 type Receipt struct {
 	// Partition 是写到的分区。
 	Partition int
-	// Position 是在分区里的位置（Kafka 的 offset），和 queue dead-letter show 等命令里的位置一样。
-	Position string
+	// Offset 是在分区里的位置（Kafka 的 offset），和 queue consumer lag 等命令里的 offset 一样。
+	Offset int64
 }
 
 // EventQueue 是 WebhookUsecase 发送事件用的队列（接口定义在使用方），data 包实现它。

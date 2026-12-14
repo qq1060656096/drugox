@@ -1,22 +1,20 @@
 package kafka
 
 import (
-	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
+	"os"
+	"regexp"
 	"slices"
-	"strconv"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/twmb/franz-go/pkg/kadm"
-	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
-	"github.com/twmb/franz-go/pkg/kmsg"
 	"github.com/twmb/franz-go/pkg/sasl"
 	"github.com/twmb/franz-go/pkg/sasl/plain"
 	"github.com/twmb/franz-go/pkg/sasl/scram"
@@ -24,403 +22,362 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
-// Name 是本驱动注册的名字。
+// Name 是本驱动注册的名字，也是配置里 connection.driver 的取值。
 const Name = "kafka"
 
-// defaultClientID 是没有配置 client_id 时发给 broker 的客户端 ID。
-const defaultClientID = "drugox"
+// maxTopicNameLength 是 Kafka 对 topic 名长度的限制。
+const maxTopicNameLength = 249
 
-// topicReadyInterval 是 CreateTopics 建完 topic 后检查各分区是否已经有 leader 的间隔。
-const topicReadyInterval = 100 * time.Millisecond
+// maxBatchBytes 是一个批次的大小上限（1 MiB），略小于 broker 的 message.max.bytes 的默认值（1048588）。
+// 比 mqueue.MaxMessageBytes 大，一条最大的消息加上进死信时的 header 放得下；franz-go 默认的上限（1000012）放不下。
+const maxBatchBytes = 1 << 20
+
+// security_protocol 的取值，同 Kafka 的 security.protocol。
+const (
+	protocolPlaintext     = "PLAINTEXT"
+	protocolSSL           = "SSL"
+	protocolSASLPlaintext = "SASL_PLAINTEXT"
+	protocolSASLSSL       = "SASL_SSL"
+)
+
+// sasl_mechanism 的取值，同 Kafka 的 sasl.mechanism。
+const (
+	mechanismPlain       = "PLAIN"
+	mechanismScramSHA256 = "SCRAM-SHA-256"
+	mechanismScramSHA512 = "SCRAM-SHA-512"
+)
+
+// topicNamePattern 是 Kafka 允许的 topic 名：字母、数字、点、下划线、连字符。
+var topicNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 func init() {
-	mqueue.Register(Name, open)
+	mqueue.Register(Name, driver{})
 }
 
-// options 是连接参数。
+// options 是 connection 块里 driver 之外的项，名字和取值同 Kafka 客户端的配置（点换成下划线）。
 type options struct {
-	// Brokers 是 broker 地址，至少一个；也可以写成逗号分隔的一个字符串，方便用 ${VAR} 从环境变量传入。
-	Brokers []string `mapstructure:"brokers"`
-	// ClientID 是发给 broker 的客户端 ID，出现在 broker 的日志和监控里，默认 drugox。
+	// BootstrapServers 是逗号分隔的 broker 地址，必填。
+	BootstrapServers string `mapstructure:"bootstrap_servers"`
+	// ClientID 是发给 broker 的客户端 ID，必填。这个连接的所有客户端共用，出现在 broker 的日志和配额里。
 	ClientID string `mapstructure:"client_id"`
-	// Username 是 SASL 认证的用户名，为空时不认证。
-	Username string `mapstructure:"username"`
-	// Password 是 SASL 认证的密码。
-	Password string `mapstructure:"password"`
-	// SASLMechanism 是 SASL 机制：plain（默认）、scram-sha-256 或 scram-sha-512。
+	// SecurityProtocol 是接入方式，必填：PLAINTEXT、SSL、SASL_PLAINTEXT 或 SASL_SSL。
+	SecurityProtocol string `mapstructure:"security_protocol"`
+	// SASLMechanism 是 SASL 机制：PLAIN、SCRAM-SHA-256 或 SCRAM-SHA-512。协议是 SASL_ 开头时必填，否则不可以写。
 	SASLMechanism string `mapstructure:"sasl_mechanism"`
-	// TLS 为 true 时用 TLS 连接 broker，按系统的根证书校验 broker 的证书。
-	TLS bool `mapstructure:"tls"`
-	// CreateTopics 为 true 时 CreateTopics 按配置的分区数建 topic，给测试和本地开发用。
-	// 默认 false：生产环境的 topic 由运维建，CreateTopics 返回 ErrUnsupported。
-	CreateTopics bool `mapstructure:"create_topics"`
+	// SASLUsername 是 SASL 认证的用户名，填写的条件同 SASLMechanism。
+	SASLUsername string `mapstructure:"sasl_username"`
+	// SASLPassword 是 SASL 认证的密码，填写的条件同 SASLMechanism。
+	SASLPassword string `mapstructure:"sasl_password"`
+	// SSLCALocation 是 CA 证书文件（PEM）的路径，可以不写：不写时用系统的根证书。协议是 SSL、SASL_SSL 时才可以写。
+	SSLCALocation string `mapstructure:"ssl_ca_location"`
 }
 
-// conn 是 kafka 驱动的连接。发送、管理用一个共享的客户端；每次 Consume、Read 另建自己的客户端。
-type conn struct {
-	name   string
-	base   []kgo.Opt // 各客户端共用的参数：broker、客户端 ID、认证、日志
-	cl     *kgo.Client
-	adm    *kadm.Client
-	create bool
-	logger *slog.Logger
+// usesSASL 报告协议是否要 SASL 认证。
+func (o options) usesSASL() bool {
+	return o.SecurityProtocol == protocolSASLPlaintext || o.SecurityProtocol == protocolSASLSSL
 }
 
-// open 是驱动的 Factory。
-func open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
-	var o options
-	if err := mqueue.DecodeOptions(cfg.Options, &o); err != nil {
-		return nil, err
-	}
-	base, err := o.clientOpts(cfg.Logger)
-	if err != nil {
-		return nil, err
-	}
-	cl, err := kgo.NewClient(append(slices.Clone(base),
-		kgo.RecordPartitioner(kgo.ManualPartitioner()), // 分区由 mqueue 按 key 算好
-		kgo.ProducerLinger(0),                          // Publish 是同步的，不等凑批，并发发送时照样会合批
-	)...)
-	if err != nil {
-		return nil, err
-	}
-	return &conn{name: cfg.Name, base: base, cl: cl, adm: kadm.NewClient(cl), create: o.CreateTopics, logger: cfg.Logger}, nil
+// usesTLS 报告协议是否用 TLS 连接。
+func (o options) usesTLS() bool {
+	return o.SecurityProtocol == protocolSSL || o.SecurityProtocol == protocolSASLSSL
 }
 
-// clientOpts 校验参数，返回各客户端共用的 franz-go 参数。
-func (o options) clientOpts(logger *slog.Logger) ([]kgo.Opt, error) {
-	var brokers []string
-	for _, b := range o.Brokers {
-		for s := range strings.SplitSeq(b, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				brokers = append(brokers, s)
-			}
+// brokers 返回 bootstrap_servers 里的地址，去掉空白和空项。
+func (o options) brokers() []string {
+	var out []string
+	for s := range strings.SplitSeq(o.BootstrapServers, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
 		}
 	}
-	if len(brokers) == 0 {
-		return nil, errors.New("brokers is required")
+	return out
+}
+
+// validate 校验连接参数，每条错误以项名开头。
+func (o options) validate() []error {
+	var errs []error
+	if len(o.brokers()) == 0 {
+		errs = append(errs, errors.New("bootstrap_servers: required"))
 	}
+	if o.ClientID == "" {
+		errs = append(errs, errors.New("client_id: required"))
+	}
+	known := true
+	switch o.SecurityProtocol {
+	case "":
+		known = false
+		errs = append(errs, errors.New("security_protocol: required, PLAINTEXT, SSL, SASL_PLAINTEXT or SASL_SSL"))
+	case protocolPlaintext, protocolSSL, protocolSASLPlaintext, protocolSASLSSL:
+	default:
+		known = false
+		errs = append(errs, fmt.Errorf("security_protocol: invalid value %q, must be PLAINTEXT, SSL, SASL_PLAINTEXT or SASL_SSL", o.SecurityProtocol))
+	}
+	if !known { // 协议不对时，下面几项该不该写无从判断，只查取值
+		if o.SASLMechanism != "" && !validMechanism(o.SASLMechanism) {
+			errs = append(errs, invalidMechanism(o.SASLMechanism))
+		}
+		return errs
+	}
+	fields := []struct{ key, value string }{
+		{"sasl_mechanism", o.SASLMechanism},
+		{"sasl_username", o.SASLUsername},
+		{"sasl_password", o.SASLPassword},
+	}
+	for _, f := range fields {
+		switch {
+		case o.usesSASL() && f.value == "":
+			errs = append(errs, fmt.Errorf("%s: required when security_protocol is %s", f.key, o.SecurityProtocol))
+		case !o.usesSASL() && f.value != "":
+			errs = append(errs, fmt.Errorf("%s: not allowed when security_protocol is %s", f.key, o.SecurityProtocol))
+		}
+	}
+	if o.usesSASL() && o.SASLMechanism != "" && !validMechanism(o.SASLMechanism) {
+		errs = append(errs, invalidMechanism(o.SASLMechanism))
+	}
+	if o.SSLCALocation != "" && !o.usesTLS() {
+		errs = append(errs, fmt.Errorf("ssl_ca_location: not allowed when security_protocol is %s", o.SecurityProtocol))
+	}
+	return errs
+}
+
+// validMechanism 报告 m 是不是支持的 SASL 机制。
+func validMechanism(m string) bool {
+	return m == mechanismPlain || m == mechanismScramSHA256 || m == mechanismScramSHA512
+}
+
+// invalidMechanism 返回 sasl_mechanism 取值不对的错误。
+func invalidMechanism(m string) error {
+	return fmt.Errorf("sasl_mechanism: invalid value %q, must be PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512", m)
+}
+
+// clientOpts 返回各客户端共用的 franz-go 参数：broker、客户端 ID、认证、TLS、日志。o 已经通过校验。
+func (o options) clientOpts(logger *slog.Logger) ([]kgo.Opt, error) {
 	opts := []kgo.Opt{
-		kgo.SeedBrokers(brokers...),
-		kgo.ClientID(cmp.Or(o.ClientID, defaultClientID)),
+		kgo.SeedBrokers(o.brokers()...),
+		kgo.ClientID(o.ClientID),
 		kgo.WithLogger(kgoLogger{logger}),
 	}
-	mech, err := o.sasl()
-	if err != nil {
-		return nil, err
-	}
-	if mech != nil {
+	if o.usesSASL() {
+		var mech sasl.Mechanism
+		switch o.SASLMechanism {
+		case mechanismPlain:
+			mech = plain.Auth{User: o.SASLUsername, Pass: o.SASLPassword}.AsMechanism()
+		case mechanismScramSHA256:
+			mech = scram.Auth{User: o.SASLUsername, Pass: o.SASLPassword}.AsSha256Mechanism()
+		default:
+			mech = scram.Auth{User: o.SASLUsername, Pass: o.SASLPassword}.AsSha512Mechanism()
+		}
 		opts = append(opts, kgo.SASL(mech))
 	}
-	if o.TLS {
-		opts = append(opts, kgo.DialTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}))
+	if o.usesTLS() {
+		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		if o.SSLCALocation != "" {
+			pem, err := os.ReadFile(o.SSLCALocation)
+			if err != nil {
+				return nil, fmt.Errorf("ssl_ca_location: %w", err)
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				return nil, fmt.Errorf("ssl_ca_location: no PEM certificate found in %s", o.SSLCALocation)
+			}
+			cfg.RootCAs = pool
+		}
+		opts = append(opts, kgo.DialTLSConfig(cfg))
 	}
 	return opts, nil
 }
 
-// sasl 按参数返回 SASL 机制，没有配置用户名时返回 nil。
-func (o options) sasl() (sasl.Mechanism, error) {
-	if o.Username == "" {
-		if o.Password != "" || o.SASLMechanism != "" {
-			return nil, errors.New("username is required when password or sasl_mechanism is set")
-		}
-		return nil, nil
-	}
-	switch strings.ToLower(cmp.Or(o.SASLMechanism, "plain")) {
-	case "plain":
-		return plain.Auth{User: o.Username, Pass: o.Password}.AsMechanism(), nil
-	case "scram-sha-256":
-		return scram.Auth{User: o.Username, Pass: o.Password}.AsSha256Mechanism(), nil
-	case "scram-sha-512":
-		return scram.Auth{User: o.Username, Pass: o.Password}.AsSha512Mechanism(), nil
+// producerOptions 是一个生产者里 name、delivery_timeout 之外的项，都必填，名字和取值同 Kafka 生产者的配置。
+type producerOptions struct {
+	// Acks 是等多少副本确认：all 等所有同步副本，1 只等 leader。
+	Acks string `mapstructure:"acks"`
+	// EnableIdempotence 是否开启幂等写入：broker 对客户端自己重发的请求去重。为 true 时 acks 必须是 all。
+	EnableIdempotence *bool `mapstructure:"enable_idempotence"`
+	// CompressionType 是压缩方式：none、gzip、snappy、lz4 或 zstd。
+	CompressionType string `mapstructure:"compression_type"`
+}
+
+// validate 校验生产者的参数，每条错误以项名开头。
+func (o producerOptions) validate() []error {
+	var errs []error
+	switch o.Acks {
+	case "":
+		errs = append(errs, errors.New("acks: required, all or 1"))
+	case "all", "1":
 	default:
-		return nil, fmt.Errorf("unknown sasl_mechanism %q, use plain, scram-sha-256 or scram-sha-512", o.SASLMechanism)
+		errs = append(errs, fmt.Errorf("acks: invalid value %q, must be all or 1", o.Acks))
 	}
+	switch {
+	case o.EnableIdempotence == nil:
+		errs = append(errs, errors.New("enable_idempotence: required"))
+	case *o.EnableIdempotence && o.Acks == "1":
+		errs = append(errs, errors.New("enable_idempotence: must be false when acks is 1, idempotence requires acks to be all"))
+	}
+	if o.CompressionType == "" {
+		errs = append(errs, errors.New("compression_type: required, none, gzip, snappy, lz4 or zstd"))
+	} else if _, ok := compression(o.CompressionType); !ok {
+		errs = append(errs, fmt.Errorf("compression_type: invalid value %q, must be none, gzip, snappy, lz4 or zstd", o.CompressionType))
+	}
+	return errs
 }
 
-// Publish 写入 records，等所有 ISR 副本确认后返回。分区由 mqueue 算好；写入成功后位置是 offset 的十进制字符串，
-// 时间截到毫秒（Kafka 保存的精度），和消费时读到的一样。topic 的 message.timestamp.type 是 LogAppendTime 时，
-// 读到的是 broker 写入的时间，和这里的不一样。
-func (c *conn) Publish(ctx context.Context, records []mqueue.Record) error {
-	krs := make([]*kgo.Record, len(records))
-	for i, r := range records {
-		kr := &kgo.Record{Topic: r.Topic, Partition: int32(r.Partition), Value: r.Value, Timestamp: r.Time}
-		if r.Key != "" {
-			kr.Key = []byte(r.Key)
-		}
-		if kr.Value == nil {
-			kr.Value = []byte{} // 写成长度为 0 的值而不是 null，在 compact 的 topic 里 null 表示删除这个 key
-		}
-		for _, h := range r.Headers {
-			kr.Headers = append(kr.Headers, kgo.RecordHeader{Key: h.Key, Value: h.Value})
-		}
-		krs[i] = kr
+// compression 把 compression_type 的取值转成 franz-go 的压缩方式。
+func compression(name string) (kgo.CompressionCodec, bool) {
+	switch name {
+	case "none":
+		return kgo.NoCompression(), true
+	case "gzip":
+		return kgo.GzipCompression(), true
+	case "snappy":
+		return kgo.SnappyCompression(), true
+	case "lz4":
+		return kgo.Lz4Compression(), true
+	case "zstd":
+		return kgo.ZstdCompression(), true
 	}
-	if err := c.cl.ProduceSync(ctx, krs...).FirstErr(); err != nil {
-		return err
+	return kgo.CompressionCodec{}, false
+}
+
+// clientOpts 返回这个生产者的客户端的参数。o 已经通过校验。
+func (o producerOptions) clientOpts() []kgo.Opt {
+	codec, _ := compression(o.CompressionType)
+	opts := []kgo.Opt{kgo.ProducerBatchCompression(codec)}
+	if o.Acks == "1" {
+		opts = append(opts, kgo.RequiredAcks(kgo.LeaderAck()))
+	} else {
+		opts = append(opts, kgo.RequiredAcks(kgo.AllISRAcks()))
 	}
-	for i, kr := range krs {
-		records[i].Position = formatOffset(kr.Offset)
-		records[i].Time = kr.Timestamp.Truncate(time.Millisecond)
+	if *o.EnableIdempotence {
+		// 幂等写入时 franz-go 默认不让取消已经发出去的请求：ctx 到期后还要一直等结果。打开这一项，
+		// delivery_timeout 一到就返回；代价是之后调用方自己重发的那一条 broker 去不了重，这本来就由处理函数去重
+		opts = append(opts, kgo.AllowIdempotentProduceCancellation())
+	} else {
+		opts = append(opts, kgo.DisableIdempotentWrite())
+	}
+	return opts
+}
+
+// driver 实现 mqueue.Driver。
+type driver struct{}
+
+// ValidateConnection 实现 mqueue.Driver。
+func (driver) ValidateConnection(opts map[string]any) error {
+	var o options
+	err := mqueue.DecodeOptions(opts, &o)
+	return errors.Join(append(o.validate(), err)...)
+}
+
+// ValidateProducer 实现 mqueue.Driver。
+func (driver) ValidateProducer(opts map[string]any) error {
+	var o producerOptions
+	err := mqueue.DecodeOptions(opts, &o)
+	return errors.Join(append(o.validate(), err)...)
+}
+
+// ValidateTopic 实现 mqueue.Driver：Kafka 的 topic 名只能有字母、数字、点、下划线、连字符，最长 249 个字符，
+// 不可以是 . 或 ..。
+func (driver) ValidateTopic(name string) error {
+	switch {
+	case name == "." || name == "..":
+		return fmt.Errorf("invalid name %q, a kafka topic cannot be named . or ..", name)
+	case len(name) > maxTopicNameLength:
+		return fmt.Errorf("invalid name %q, a kafka topic name has at most %d characters", name, maxTopicNameLength)
+	case !topicNamePattern.MatchString(name):
+		return fmt.Errorf("invalid name %q, a kafka topic name has only letters, digits, '.', '_' and '-'", name)
 	}
 	return nil
 }
 
-// Topics 用元数据请求查 topic 是否存在、有几个分区，不会自动建 topic。
-func (c *conn) Topics(ctx context.Context, names []string) ([]mqueue.TopicStatus, error) {
-	if len(names) == 0 {
-		return nil, nil
+// ValidateGroup 实现 mqueue.Driver：Kafka 对消费组 ID 没有字符上的限制，mqueue 自己已经查过不为空、没有空白。
+// 托管平台自己加的限制（如必须带实例前缀）由平台在建消费组、提交位置时报出。
+func (driver) ValidateGroup(string) error { return nil }
+
+// Open 实现 mqueue.Driver：创建管理用的客户端、每个生产者各一个客户端、写死信用的客户端。franz-go 的客户端
+// 用到时才连 broker，所以这里不连后端；地址写得不对、CA 证书读不出来在这里报错。
+func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
+	var o options
+	if err := mqueue.DecodeOptions(cfg.Options, &o); err != nil {
+		return nil, err
 	}
-	md, err := topicMetadata(ctx, c.cl, names...)
+	if err := errors.Join(o.validate()...); err != nil {
+		return nil, err
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	base, err := o.clientOpts(logger)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]mqueue.TopicStatus, len(names))
-	for i, name := range names {
-		out[i].Name = name
-		t, ok := md[name]
-		err := kerr.ErrorForCode(t.ErrorCode)
-		switch {
-		case !ok || errors.Is(err, kerr.UnknownTopicOrPartition):
-		case err != nil:
-			return nil, fmt.Errorf("topic %s: %w", name, err)
-		default:
-			out[i].Exists, out[i].Partitions = true, len(t.Partitions)
-		}
-	}
-	return out, nil
-}
-
-// topicMetadata 直接向 broker 发元数据请求，返回 topic 名 → 元数据，names 为空时查所有 topic。
-// franz-go 的管理接口（kadm）查 topic 时用客户端缓存的元数据，可能是 5 秒前的，刚建、刚改、刚删的 topic 查不准；
-// 这里不用缓存，也不触发 broker 自动建 topic。
-func topicMetadata(ctx context.Context, cl *kgo.Client, names ...string) (map[string]kmsg.MetadataResponseTopic, error) {
-	req := kmsg.NewPtrMetadataRequest()
-	req.AllowAutoTopicCreation = false
-	for _, name := range names {
-		rt := kmsg.NewMetadataRequestTopic()
-		rt.Topic = kmsg.StringPtr(name)
-		req.Topics = append(req.Topics, rt)
-	}
-	resp, err := req.RequestWith(ctx, cl)
-	if err != nil {
+	c := &conn{name: cfg.Name, base: base, logger: logger, producers: make(map[string]*kgo.Client, len(cfg.Producers))}
+	if c.adm, err = kgo.NewClient(base...); err != nil {
 		return nil, err
 	}
-	out := make(map[string]kmsg.MetadataResponseTopic, len(resp.Topics))
-	for _, t := range resp.Topics {
-		if t.Topic != nil {
-			out[*t.Topic] = t
-		}
-	}
-	return out, nil
-}
-
-// CreateTopics 在 create_topics 为 true 时建出还不存在的 topic：分区数按配置，副本数和保留时间用 broker 的默认值；
-// 等各分区都有了 leader 再返回，之后马上发送不会报 topic 不存在。create_topics 为 false 时返回 ErrUnsupported。
-func (c *conn) CreateTopics(ctx context.Context, specs []mqueue.TopicSpec) error {
-	if !c.create {
-		return fmt.Errorf("kafka topics are created by the operators, set create_topics to true to create them in tests: %w", mqueue.ErrUnsupported)
-	}
-	names := make([]string, 0, len(specs))
-	for _, s := range specs {
-		_, err := c.adm.CreateTopic(ctx, int32(s.Partitions), -1, nil, s.Name)
-		if err != nil && !errors.Is(err, kerr.TopicAlreadyExists) {
-			return fmt.Errorf("create topic %s: %w", s.Name, err)
-		}
-		names = append(names, s.Name)
-	}
-	return waitForLeaders(ctx, func() (bool, error) { return c.topicsReady(ctx, names) })
-}
-
-// waitForLeaders 等待元数据收敛；上下文取消时不再进行下一次查询。
-func waitForLeaders(ctx context.Context, readyFn func() (bool, error)) error {
-	for {
-		ready, err := readyFn()
-		if err != nil || ready {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(topicReadyInterval):
-		}
-	}
-}
-
-// topicsReady 报告 names 里的 topic 是否都已经存在、每个分区都有 leader。
-func (c *conn) topicsReady(ctx context.Context, names []string) (bool, error) {
-	md, err := topicMetadata(ctx, c.cl, names...)
-	if err != nil {
-		return false, err
-	}
-	for _, name := range names {
-		t, ok := md[name]
-		if !ok || t.ErrorCode != 0 || len(t.Partitions) == 0 {
-			return false, nil
-		}
-		for _, p := range t.Partitions {
-			if p.ErrorCode != 0 || p.Leader < 0 {
-				return false, nil
-			}
-		}
-	}
-	return true, nil
-}
-
-// Lag 用消费组提交的 offset 和各分区的起止 offset 算积压。没有提交过的分区从还保留着的最早一条算起；
-// 提交的位置之前的记录已经按保留时间删掉时，也从最早一条算起。
-func (c *conn) Lag(ctx context.Context, group string, topics []string) ([]mqueue.PartitionLag, error) {
-	topics = slices.Compact(slices.Sorted(slices.Values(topics)))
-	if len(topics) == 0 {
-		return nil, nil
-	}
-	committed, err := c.adm.FetchOffsetsForTopics(ctx, group, topics...)
-	if err != nil {
+	c.kadm = kadm.NewClient(c.adm)
+	// 写死信固定等所有同步副本确认，不要求幂等写入的权限（RR-051）
+	if c.dead, err = newProducer(base, kgo.RequiredAcks(kgo.AllISRAcks()), kgo.DisableIdempotentWrite()); err != nil {
+		c.Close()
 		return nil, err
 	}
-	starts, ends, err := c.bounds(ctx, topics...)
-	if err != nil {
-		return nil, err
-	}
-	var out []mqueue.PartitionLag
-	for _, t := range topics {
-		for _, p := range slices.Sorted(maps.Keys(ends[t])) {
-			l := mqueue.PartitionLag{Topic: t, Partition: int(p)}
-			from := starts[t][p].Offset
-			if o, ok := committed.Lookup(t, p); ok && o.At >= 0 {
-				if o.At > 0 {
-					l.Committed = formatOffset(o.At - 1)
-				}
-				from = max(from, o.At)
-			}
-			l.Lag = max(ends[t][p].Offset-from, 0)
-			out = append(out, l)
+	for _, p := range cfg.Producers {
+		var po producerOptions
+		if err := mqueue.DecodeOptions(p.Options, &po); err != nil {
+			c.Close()
+			return nil, fmt.Errorf("producer %s: %w", p.Name, err)
 		}
-	}
-	return out, nil
-}
-
-// bounds 返回 topics 各分区还保留着的最早一条的 offset 和下一条要写入的 offset。
-func (c *conn) bounds(ctx context.Context, topics ...string) (starts, ends kadm.ListedOffsets, err error) {
-	if starts, err = c.adm.ListStartOffsets(ctx, topics...); err == nil {
-		err = starts.Error()
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("list start offsets: %w", err)
-	}
-	if ends, err = c.adm.ListEndOffsets(ctx, topics...); err == nil {
-		err = ends.Error()
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("list end offsets: %w", err)
-	}
-	return starts, ends, nil
-}
-
-// Read 不加入消费组，读分区里从 from（含）开始的最多 limit 条记录：先查分区的起止 offset，
-// 再用一个只读这个分区的临时客户端读到 limit 条或者读到查询时的末尾为止。
-func (c *conn) Read(ctx context.Context, topic string, partition int, from string, limit int) ([]mqueue.Record, error) {
-	start := int64(0)
-	if from != "" {
-		var err error
-		if start, err = parseOffset(from); err != nil {
-			return nil, err
+		if err := errors.Join(po.validate()...); err != nil {
+			c.Close()
+			return nil, fmt.Errorf("producer %s: %w", p.Name, err)
 		}
-	}
-	starts, ends, err := c.bounds(ctx, topic)
-	if err != nil {
-		return nil, err
-	}
-	p := int32(partition)
-	lo, ok := starts.Lookup(topic, p)
-	hi, _ := ends.Lookup(topic, p)
-	if !ok {
-		return nil, fmt.Errorf("topic %s has no partition %d", topic, partition)
-	}
-	start = max(start, lo.Offset)
-	if start >= hi.Offset {
-		return nil, nil
-	}
-	cl, err := kgo.NewClient(append(slices.Clone(c.base),
-		kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{topic: {p: kgo.NewOffset().At(start)}}),
-		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()), // 读之前刚好按保留时间删掉了，从最早一条开始
-		kgo.KeepControlRecords(), // 事务的控制记录也占 offset，要看到它们才知道读到了末尾
-	)...)
-	if err != nil {
-		return nil, err
-	}
-	defer cl.Close()
-	return readRange(ctx, start, hi.Offset, limit, cl.PollRecords)
-}
-
-// readRange 从拉取结果收集可见记录，到达查询时的末尾或数量上限时返回。
-func readRange(ctx context.Context, start, end int64, limit int, poll func(context.Context, int) kgo.Fetches) ([]mqueue.Record, error) {
-	var out []mqueue.Record
-	for next := start; next < end && len(out) < limit; {
-		fs := poll(ctx, limit-len(out))
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		cl, err := newProducer(base, po.clientOpts()...)
+		if err != nil {
+			c.Close()
+			return nil, fmt.Errorf("producer %s: %w", p.Name, err)
 		}
-		var ferr error
-		fs.EachError(func(_ string, _ int32, err error) { ferr = cmp.Or(ferr, err) })
-		if ferr != nil {
-			return nil, ferr
-		}
-		fs.EachRecord(func(r *kgo.Record) {
-			next = max(next, r.Offset+1)
-			if r.Offset < end && !r.Attrs.IsControl() && len(out) < limit {
-				out = append(out, toRecord(r))
-			}
-		})
+		c.producers[p.Name] = cl
 	}
-	return out, nil
+	return c, nil
 }
 
-// CommitOffset 用管理接口给消费组 group 提交 offset（position 加 1），消费组里有成员在运行时 broker 会拒绝。
-func (c *conn) CommitOffset(ctx context.Context, group, topic string, partition int, position string) error {
-	off, err := parseOffset(position)
-	if err != nil {
-		return err
-	}
-	p := int32(partition)
-	resp, err := c.adm.CommitOffsets(ctx, group, kadm.Offsets{topic: {p: {Topic: topic, Partition: p, At: off + 1, LeaderEpoch: -1}}})
-	if err == nil {
-		err = resp.Error()
-	}
-	return err
+// newProducer 创建一个发送用的客户端。分区用和 Kafka 的 Java 客户端一样的算法：有 key 的按 murmur2 对分区数取模
+// （等于 mqueue.KeyPartition），没有 key 的分散到各个分区。不自动建 topic（franz-go 默认就不建）。
+func newProducer(base []kgo.Opt, opts ...kgo.Opt) (*kgo.Client, error) {
+	all := append(slices.Clone(base),
+		kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)),
+		kgo.ProducerLinger(0), // 发送是同步的，不等凑批；并发发送时照样会合批
+		kgo.ProducerBatchMaxBytes(maxBatchBytes),
+	)
+	return kgo.NewClient(append(all, opts...)...)
 }
 
-// Close 关闭发送、管理用的客户端。
+// conn 实现 mqueue.Conn。管理（查看和建 topic、消费组的位置）用一个客户端，每个生产者、写死信各用一个，
+// 每次 Consume、Read 另建自己的客户端。
+type conn struct {
+	name   string
+	base   []kgo.Opt // 各客户端共用的参数
+	logger *slog.Logger
+
+	adm       *kgo.Client
+	kadm      *kadm.Client
+	dead      *kgo.Client            // 写死信用
+	producers map[string]*kgo.Client // 生产者名 → 客户端，Open 之后不再变化
+
+	known sync.Map // topic 名 → struct{}：确认过在 broker 里存在的 topic，发送前不用再查
+}
+
+// Close 实现 mqueue.Conn：关闭所有客户端。
 func (c *conn) Close() error {
-	c.cl.Close()
+	for _, cl := range c.producers {
+		cl.Close()
+	}
+	if c.dead != nil {
+		c.dead.Close()
+	}
+	if c.adm != nil {
+		c.adm.Close()
+	}
 	return nil
-}
-
-// toRecord 把读到的 Kafka 记录转成 mqueue 的记录。
-func toRecord(r *kgo.Record) mqueue.Record {
-	rec := mqueue.Record{
-		Topic:     r.Topic,
-		Partition: int(r.Partition),
-		Position:  formatOffset(r.Offset),
-		Key:       string(r.Key),
-		Value:     r.Value,
-		Time:      r.Timestamp,
-	}
-	for _, h := range r.Headers {
-		rec.Headers = append(rec.Headers, mqueue.Header{Key: h.Key, Value: h.Value})
-	}
-	return rec
-}
-
-// formatOffset 把 offset 转成位置。
-func formatOffset(off int64) string { return strconv.FormatInt(off, 10) }
-
-// parseOffset 把位置转回 offset。
-func parseOffset(position string) (int64, error) {
-	off, err := strconv.ParseInt(position, 10, 64)
-	if err != nil || off < 0 {
-		return 0, fmt.Errorf("invalid kafka position %q", position)
-	}
-	return off, nil
 }
 
 // kgoLogger 把 franz-go 的日志转给 slog。只转 warn 及以上：franz-go 的 info 日志记每次连接、加入消费组，太多。

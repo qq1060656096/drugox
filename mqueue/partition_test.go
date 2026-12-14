@@ -24,22 +24,13 @@ func TestMurmur2(t *testing.T) {
 }
 
 func TestKeyPartition(t *testing.T) {
-	// "21" 的哈希是负数，toPositive 后是 1173551340
-	assert.Equal(t, 0, keyPartition("21", 3))
-	assert.Equal(t, 3, keyPartition("21", 7))
-	for _, key := range []string{"a", "order:1001", "中文"} {
-		p := keyPartition(key, 12)
+	// "21" 的哈希是负数，和 Java 客户端一样取低 31 位后是 1173551340
+	assert.Equal(t, 0, KeyPartition("21", 3))
+	assert.Equal(t, 3, KeyPartition("21", 7))
+	for _, key := range []string{"a", "A1001", "中文"} {
+		p := KeyPartition(key, 12)
 		assert.GreaterOrEqual(t, p, 0, "partition of %s", key)
 		assert.Less(t, p, 12, "partition of %s", key)
-		assert.Equal(t, p, keyPartition(key, 12), "same key, same partition")
+		assert.Equal(t, p, KeyPartition(key, 12), "same key, same partition")
 	}
-}
-
-func TestTopicPartitionWithoutKey(t *testing.T) {
-	tp := &Topic{name: "orders", partitions: 3}
-	var got []int
-	for range 6 {
-		got = append(got, tp.partition(""))
-	}
-	assert.Equal(t, []int{0, 1, 2, 0, 1, 2}, got, "messages without key go to every partition in turn")
 }

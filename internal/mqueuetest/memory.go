@@ -5,25 +5,91 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
 // MemoryDriver 是测试用的进程内驱动名，导入本包时注册。连接参数只有 store：store 相同的连接共用同一份数据，
-// 模拟连到同一个后端的多个实例。分区按消费组成员的加入顺序轮流分配，成员变化时全部重新分配。
-// 数据只在内存里，不清理旧消息，只给测试用。
+// 模拟连到同一个后端的多个进程。生产者没有自己的参数。topic 名、消费组 ID 里不可以有 '/'（用来测驱动对名字的校验）。
+// 分区按成员加入的顺序轮流分配，成员变化时全部重新分配。数据只在内存里，不按保留时间清理，只给测试用。
 const MemoryDriver = "memory"
 
+// FailNext 可以让它失败的操作。
+const (
+	// OpSend 是 Conn.Send。
+	OpSend = "send"
+	// OpSendDeadLetter 是 Conn.SendDeadLetter。
+	OpSendDeadLetter = "send_dead_letter"
+	// OpCommit 是 Claim.Commit。
+	OpCommit = "commit"
+	// OpTopics 是 Conn.Topics。
+	OpTopics = "topics"
+)
+
 func init() {
-	mqueue.Register(MemoryDriver, openMemory)
+	mqueue.Register(MemoryDriver, memoryDriver{})
 }
 
-// memOptions 是 memory 驱动的参数。
+// FailNext 让名为 store 的存储上接下来的 n 次 op 操作返回 err，用来测后端出错时的行为。n 为 0 时取消。
+func FailNext(store, op string, n int, err error) {
+	s := openStore(store)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.faults[op] = &fault{n: n, err: err}
+}
+
+// memOptions 是 memory 驱动的连接参数。
 type memOptions struct {
 	// Store 是存储名，必填。
 	Store string `mapstructure:"store"`
+}
+
+// memoryDriver 实现 mqueue.Driver。
+type memoryDriver struct{}
+
+// ValidateConnection 实现 mqueue.Driver。
+func (memoryDriver) ValidateConnection(options map[string]any) error {
+	var o memOptions
+	err := mqueue.DecodeOptions(options, &o)
+	if o.Store == "" {
+		err = errors.Join(errors.New("store: required"), err)
+	}
+	return err
+}
+
+// ValidateProducer 实现 mqueue.Driver：生产者没有自己的参数。
+func (memoryDriver) ValidateProducer(options map[string]any) error {
+	return mqueue.DecodeOptions(options, &struct{}{})
+}
+
+// ValidateTopic 实现 mqueue.Driver。
+func (memoryDriver) ValidateTopic(name string) error { return validateName(name) }
+
+// ValidateGroup 实现 mqueue.Driver。
+func (memoryDriver) ValidateGroup(id string) error { return validateName(id) }
+
+// validateName 是 memory 驱动对名字的限制。
+func validateName(name string) error {
+	if strings.Contains(name, "/") {
+		return fmt.Errorf("invalid name %q, must not contain '/'", name)
+	}
+	return nil
+}
+
+// Open 实现 mqueue.Driver。
+func (memoryDriver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
+	var o memOptions
+	if err := mqueue.DecodeOptions(cfg.Options, &o); err != nil {
+		return nil, err
+	}
+	c := &memConn{s: openStore(o.Store), producers: make(map[string]bool, len(cfg.Producers))}
+	for _, p := range cfg.Producers {
+		c.producers[p.Name] = true
+	}
+	return c, nil
 }
 
 var (
@@ -31,30 +97,22 @@ var (
 	stores   = make(map[string]*memStore) // 存储名 → 存储
 )
 
-// openMemory 按参数打开一个连接，同名的存储只创建一次。
-func openMemory(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
-	var o memOptions
-	if err := mqueue.DecodeOptions(cfg.Options, &o); err != nil {
-		return nil, err
-	}
-	if o.Store == "" {
-		return nil, errors.New("store is required")
-	}
+// openStore 返回名为 name 的存储，同名的只创建一次。
+func openStore(name string) *memStore {
 	storesMu.Lock()
 	defer storesMu.Unlock()
-	s, ok := stores[o.Store]
+	s, ok := stores[name]
 	if !ok {
 		s = &memStore{
 			changed: make(chan struct{}),
-			topics:  make(map[string][][]mqueue.Record),
-			offsets: make(map[groupPartition]int),
-			owned:   make(map[groupPartition]bool),
-			members: make(map[string][]int),
-			gens:    make(map[string]int),
+			topics:  make(map[string]*memTopic),
+			offsets: make(map[groupPartition]int64),
+			groups:  make(map[string]*memGroup),
+			faults:  make(map[string]*fault),
 		}
-		stores[o.Store] = s
+		stores[name] = s
 	}
-	return &memConn{s: s}, nil
+	return s
 }
 
 // topicPartition 是一个分区。
@@ -69,344 +127,447 @@ type groupPartition struct {
 	topicPartition
 }
 
+// fault 是 FailNext 设置的故障。
+type fault struct {
+	n   int
+	err error
+}
+
+// memTopic 是一个 topic：每个分区一个记录的列表，记录的 offset 就是它在列表里的下标。
+type memTopic struct {
+	retention  time.Duration
+	partitions [][]mqueue.Record
+}
+
+// memMember 是消费组的一个成员。
+type memMember struct {
+	topics []string
+}
+
+// memGroup 是一个消费组。
+type memGroup struct {
+	members []*memMember                  // 按加入的顺序
+	gen     int                           // 成员每变化一次加 1
+	owners  map[topicPartition]*memMember // 分区 → 正在处理它的成员
+}
+
 // memStore 是一份进程内的数据，用 mu 保护。
 type memStore struct {
 	mu      sync.Mutex
-	changed chan struct{}                // 有新记录、分区被释放、成员变化时关闭并换一个新的，唤醒所有等待的人
-	topics  map[string][][]mqueue.Record // topic → 分区 → 记录，位置是下标
-	offsets map[groupPartition]int       // 消费组在分区上已提交的下一个位置
-	owned   map[groupPartition]bool      // 正在被持有的分区
-	members map[string][]int             // 消费组 → 成员 ID，按加入顺序
-	gens    map[string]int               // 消费组 → 成员变化的次数
-	nextID  int                          // 下一个成员 ID
+	changed chan struct{} // 有新记录、分区被释放、成员变化时关闭并换一个新的，唤醒所有等待的人
+	topics  map[string]*memTopic
+	offsets map[groupPartition]int64 // 提交的位置：下一条要读的 offset
+	groups  map[string]*memGroup
+	faults  map[string]*fault
+	next    int // 没有 key 的记录轮流写入的分区计数
 }
 
-// broadcast 唤醒所有等待的人，调用时持有 mu。
-func (s *memStore) broadcast() {
+// notify 唤醒所有等待数据变化的人，调用时要持有 mu。
+func (s *memStore) notify() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 }
 
-// memConn 是 memory 驱动的连接。
-type memConn struct {
-	s *memStore
+// fail 返回 FailNext 给 op 设置的错误，没有时返回 nil。调用时要持有 mu。
+func (s *memStore) fail(op string) error {
+	f := s.faults[op]
+	if f == nil || f.n <= 0 {
+		return nil
+	}
+	f.n--
+	return f.err
 }
 
-var _ mqueue.Conn = (*memConn)(nil)
+// assigned 返回消费组 g 的成员 m 现在分到的分区：所有成员订阅的分区排好序后，轮流分给订阅了它的成员。
+// 调用时要持有 mu。
+func (s *memStore) assigned(g *memGroup, m *memMember) []topicPartition {
+	var topics []string
+	for _, mm := range g.members {
+		topics = append(topics, mm.topics...)
+	}
+	slices.Sort(topics)
+	topics = slices.Compact(topics)
+	var mine []topicPartition
+	i := 0
+	for _, t := range topics {
+		var subs []*memMember
+		for _, mm := range g.members {
+			if slices.Contains(mm.topics, t) {
+				subs = append(subs, mm)
+			}
+		}
+		mt := s.topics[t]
+		if mt == nil {
+			continue
+		}
+		for p := range mt.partitions {
+			if subs[i%len(subs)] == m {
+				mine = append(mine, topicPartition{t, p})
+			}
+			i++
+		}
+	}
+	return mine
+}
 
-// Publish 把 records 追加到各自的分区并填好位置，topic 不存在或分区号越界时一条都不写。
-func (c *memConn) Publish(ctx context.Context, records []mqueue.Record) error {
+// memConn 实现 mqueue.Conn。
+type memConn struct {
+	s         *memStore
+	producers map[string]bool
+}
+
+// Send 实现 mqueue.Conn。
+func (c *memConn) Send(ctx context.Context, producer string, records []mqueue.Record) error {
+	if !c.producers[producer] {
+		return fmt.Errorf("producer %q is not configured", producer)
+	}
+	return c.send(ctx, OpSend, records)
+}
+
+// SendDeadLetter 实现 mqueue.Conn。
+func (c *memConn) SendDeadLetter(ctx context.Context, records []mqueue.Record) error {
+	return c.send(ctx, OpSendDeadLetter, records)
+}
+
+// send 写入 records，op 是 FailNext 用的操作名。
+func (c *memConn) send(ctx context.Context, op string, records []mqueue.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.fail(op); err != nil {
+		return err
+	}
 	for _, r := range records {
-		parts, ok := s.topics[r.Topic]
-		if !ok {
-			return fmt.Errorf("topic %s does not exist", r.Topic)
-		}
-		if r.Partition < 0 || r.Partition >= len(parts) {
-			return fmt.Errorf("topic %s has no partition %d", r.Topic, r.Partition)
+		if s.topics[r.Topic] == nil {
+			return fmt.Errorf("%w: %s", mqueue.ErrTopicNotFound, r.Topic)
 		}
 	}
-	for i, r := range records {
-		parts := s.topics[r.Topic]
-		r.Headers = slices.Clone(r.Headers)
-		r.Position = strconv.Itoa(len(parts[r.Partition]))
-		parts[r.Partition] = append(parts[r.Partition], r)
-		records[i].Position = r.Position
+	now := time.Now()
+	for i := range records {
+		r := &records[i]
+		t := s.topics[r.Topic]
+		if r.Key != "" {
+			r.Partition = mqueue.KeyPartition(r.Key, len(t.partitions))
+		} else {
+			r.Partition = s.next % len(t.partitions)
+			s.next++
+		}
+		r.Offset = int64(len(t.partitions[r.Partition]))
+		r.Time = now
+		stored := *r
+		stored.Value = slices.Clone(r.Value)
+		stored.Headers = slices.Clone(r.Headers)
+		t.partitions[r.Partition] = append(t.partitions[r.Partition], stored)
 	}
-	s.broadcast()
+	s.notify()
 	return nil
 }
 
-// Consume 加入消费组，按成员的加入顺序轮流分配分区；成员变化时收回全部分区再重新分配。
+// Consume 实现 mqueue.Conn。
 func (c *memConn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueue.ClaimFunc) error {
 	s := c.s
 	s.mu.Lock()
-	id := s.nextID
-	s.nextID++
-	s.members[opts.Group] = append(s.members[opts.Group], id)
-	s.gens[opts.Group]++
-	s.broadcast()
+	for _, t := range opts.Topics {
+		if s.topics[t] == nil {
+			s.mu.Unlock()
+			return fmt.Errorf("%w: %s", mqueue.ErrTopicNotFound, t)
+		}
+	}
+	g := s.groups[opts.GroupID]
+	if g == nil {
+		g = &memGroup{owners: make(map[topicPartition]*memMember)}
+		s.groups[opts.GroupID] = g
+	}
+	me := &memMember{topics: slices.Clone(opts.Topics)}
+	g.members = append(g.members, me)
+	g.gen++
+	s.notify()
 	s.mu.Unlock()
-	defer func() {
+
+	defer func() { // 离开消费组
 		s.mu.Lock()
-		s.members[opts.Group] = slices.DeleteFunc(s.members[opts.Group], func(m int) bool { return m == id })
-		s.gens[opts.Group]++
-		s.broadcast()
+		g.members = slices.DeleteFunc(g.members, func(m *memMember) bool { return m == me })
+		g.gen++
+		s.notify()
 		s.mu.Unlock()
 	}()
 
 	for {
-		s.mu.Lock()
-		mine := s.assignment(opts, id)
-		gen, wait := s.gens[opts.Group], s.changed
-		s.mu.Unlock()
-
-		gctx, cancel := context.WithCancel(ctx)
-		errCh := make(chan error, len(mine))
-		var wg sync.WaitGroup
-		for _, tp := range mine {
-			wg.Go(func() {
-				gp := groupPartition{group: opts.Group, topicPartition: tp}
-				if !s.acquire(gctx, gp) {
-					return
+		// 等分给自己的分区都被别的成员交出来，然后占住
+		var mine []topicPartition
+		var gen int
+		for {
+			s.mu.Lock()
+			gen = g.gen
+			mine = s.assigned(g, me)
+			free := true
+			for _, tp := range mine {
+				if o := g.owners[tp]; o != nil && o != me {
+					free = false
 				}
-				defer s.release(gp)
-				if err := fn(gctx, s.newClaim(gp, opts.Start)); err != nil {
-					errCh <- err
-					cancel()
+			}
+			if free {
+				for _, tp := range mine {
+					g.owners[tp] = me
+				}
+				s.mu.Unlock()
+				break
+			}
+			ch := s.changed
+			s.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ch:
+			}
+		}
+
+		cctx, cancel := context.WithCancel(ctx)
+		errc := make(chan error, len(mine))
+		claims := make([]*memClaim, len(mine))
+		var wg sync.WaitGroup
+		for i, tp := range mine {
+			cl := c.newClaim(opts, tp)
+			claims[i] = cl
+			wg.Go(func() {
+				if err := fn(cctx, cl); err != nil {
+					errc <- err
 				}
 			})
 		}
 
-		stop, err := false, error(nil)
-	loop:
+		// 等到停止、成员变化或处理出错
+		var ferr error
+	wait:
 		for {
+			s.mu.Lock()
+			moved := g.gen != gen
+			ch := s.changed
+			s.mu.Unlock()
+			if moved {
+				break
+			}
 			select {
 			case <-ctx.Done():
-				stop = true
-				break loop
-			case err = <-errCh:
-				stop = true
-				break loop
-			case <-wait:
-				s.mu.Lock()
-				regen := s.gens[opts.Group] != gen
-				wait = s.changed
-				s.mu.Unlock()
-				if regen {
-					break loop
-				}
+				break wait
+			case ferr = <-errc:
+				break wait
+			case <-ch:
 			}
 		}
 		cancel()
 		wg.Wait()
-		if err == nil {
+		if ferr == nil {
 			select {
-			case err = <-errCh:
+			case ferr = <-errc:
 			default:
 			}
 		}
-		if err != nil {
-			return err
+
+		s.mu.Lock()
+		for i, tp := range mine {
+			claims[i].revoked = true
+			if g.owners[tp] == me {
+				delete(g.owners, tp)
+			}
 		}
-		if stop {
+		s.notify()
+		s.mu.Unlock()
+
+		if ferr != nil {
+			return ferr
+		}
+		if ctx.Err() != nil {
 			return nil
 		}
 	}
 }
 
-// assignment 返回成员 id 在消费组里分到的分区：所有订阅的分区排好序后，按成员的加入顺序轮流分配。调用时持有 mu。
-func (s *memStore) assignment(opts mqueue.ConsumeOptions, id int) []topicPartition {
-	members := s.members[opts.Group]
-	k := slices.Index(members, id)
-	var all []topicPartition
-	for _, t := range slices.Sorted(slices.Values(opts.Topics)) {
-		for p := range s.topics[t] {
-			all = append(all, topicPartition{topic: t, partition: p})
-		}
-	}
-	var mine []topicPartition
-	for i, tp := range all {
-		if i%len(members) == k {
-			mine = append(mine, tp)
-		}
-	}
-	return mine
-}
-
-// acquire 等到分区没有被别人持有后占用它，ctx 先结束时返回 false。
-func (s *memStore) acquire(ctx context.Context, gp groupPartition) bool {
-	for {
-		s.mu.Lock()
-		if !s.owned[gp] {
-			s.owned[gp] = true
-			s.mu.Unlock()
-			return true
-		}
-		wait := s.changed
-		s.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return false
-		case <-wait:
-		}
-	}
-}
-
-// release 释放分区。
-func (s *memStore) release(gp groupPartition) {
-	s.mu.Lock()
-	delete(s.owned, gp)
-	s.broadcast()
-	s.mu.Unlock()
-}
-
-// newClaim 从已提交的位置开始读分区；没有提交过时按 start 从头或从末尾开始。
-func (s *memStore) newClaim(gp groupPartition, start mqueue.Start) *memClaim {
+// newClaim 创建分区 tp 的 Claim，从提交的位置开始；没有提交过时按 opts.AutoOffsetReset。
+func (c *memConn) newClaim(opts mqueue.ConsumeOptions, tp topicPartition) *memClaim {
+	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next, ok := s.offsets[gp]
-	if !ok && start == mqueue.StartLatest {
-		next = len(s.topics[gp.topic][gp.partition])
+	pos, ok := s.offsets[groupPartition{opts.GroupID, tp}]
+	if !ok && opts.AutoOffsetReset == mqueue.OffsetLatest {
+		pos = int64(len(s.topics[tp.topic].partitions[tp.partition]))
 	}
-	return &memClaim{s: s, gp: gp, next: next}
+	return &memClaim{s: s, group: opts.GroupID, tp: tp, pos: pos}
 }
 
-// memClaim 是 memory 驱动分到的一个分区。
+// memClaim 实现 mqueue.Claim。
 type memClaim struct {
-	s    *memStore
-	gp   groupPartition
-	next int // 下一条要读的位置
+	s       *memStore
+	group   string
+	tp      topicPartition
+	pos     int64 // 下一条要读的 offset，只有处理这个分区的 goroutine 读写
+	revoked bool  // 分区已经被收回，用 s.mu 保护
 }
 
-func (c *memClaim) Topic() string  { return c.gp.topic }
-func (c *memClaim) Partition() int { return c.gp.partition }
+// Topic 实现 mqueue.Claim。
+func (c *memClaim) Topic() string { return c.tp.topic }
 
-// Next 返回下一条记录，没有时等到有新记录或 ctx 结束。
+// Partition 实现 mqueue.Claim。
+func (c *memClaim) Partition() int { return c.tp.partition }
+
+// Next 实现 mqueue.Claim。
 func (c *memClaim) Next(ctx context.Context) (mqueue.Record, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return mqueue.Record{}, err
 		}
 		c.s.mu.Lock()
-		part := c.s.topics[c.gp.topic][c.gp.partition]
-		if c.next < len(part) {
-			r := part[c.next]
-			c.next++
+		recs := c.s.topics[c.tp.topic].partitions[c.tp.partition]
+		if c.pos < int64(len(recs)) {
+			r := recs[c.pos]
+			c.pos++
 			c.s.mu.Unlock()
-			r.Headers = slices.Clone(r.Headers)
 			return r, nil
 		}
-		wait := c.s.changed
+		ch := c.s.changed
 		c.s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return mqueue.Record{}, ctx.Err()
-		case <-wait:
+		case <-ch:
 		}
 	}
 }
 
-// Commit 提交到 position 为止。
-func (c *memClaim) Commit(_ context.Context, position string) error {
-	i, err := parsePosition(position)
-	if err != nil {
+// Commit 实现 mqueue.Claim。
+func (c *memClaim) Commit(ctx context.Context, next int64) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	c.s.mu.Lock()
-	c.s.offsets[c.gp] = i + 1
-	c.s.mu.Unlock()
+	defer c.s.mu.Unlock()
+	if err := c.s.fail(OpCommit); err != nil {
+		return err
+	}
+	if c.revoked {
+		return errors.New("partition is no longer owned by this member")
+	}
+	c.s.offsets[groupPartition{c.group, c.tp}] = next
 	return nil
 }
 
-// Topics 返回 topic 的实际情况。
+// Topics 实现 mqueue.Conn。
 func (c *memConn) Topics(_ context.Context, names []string) ([]mqueue.TopicStatus, error) {
-	c.s.mu.Lock()
-	defer c.s.mu.Unlock()
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail(OpTopics); err != nil {
+		return nil, err
+	}
 	out := make([]mqueue.TopicStatus, len(names))
 	for i, name := range names {
-		parts, ok := c.s.topics[name]
-		out[i] = mqueue.TopicStatus{Name: name, Exists: ok, Partitions: len(parts)}
+		out[i] = mqueue.TopicStatus{Name: name}
+		if t := s.topics[name]; t != nil {
+			out[i] = mqueue.TopicStatus{Name: name, Exists: true, Partitions: len(t.partitions), Retention: t.retention}
+		}
 	}
 	return out, nil
 }
 
-// CreateTopics 建出还不存在的 topic。
-func (c *memConn) CreateTopics(_ context.Context, specs []mqueue.TopicSpec) error {
-	c.s.mu.Lock()
-	defer c.s.mu.Unlock()
-	for _, spec := range specs {
-		if _, ok := c.s.topics[spec.Name]; !ok {
-			c.s.topics[spec.Name] = make([][]mqueue.Record, spec.Partitions)
-		}
+// CreateTopic 实现 mqueue.Conn。
+func (c *memConn) CreateTopic(_ context.Context, spec mqueue.TopicSpec) (bool, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topics[spec.Name] != nil {
+		return false, nil
 	}
-	return nil
+	s.topics[spec.Name] = &memTopic{retention: spec.Retention, partitions: make([][]mqueue.Record, spec.Partitions)}
+	s.notify()
+	return true, nil
 }
 
-// Lag 返回消费组在各分区上的积压。
-func (c *memConn) Lag(_ context.Context, group string, topics []string) ([]mqueue.PartitionLag, error) {
-	c.s.mu.Lock()
-	defer c.s.mu.Unlock()
-	var out []mqueue.PartitionLag
-	for _, t := range slices.Sorted(slices.Values(topics)) {
-		for p, part := range c.s.topics[t] {
-			l := mqueue.PartitionLag{Topic: t, Partition: p}
-			next, ok := c.s.offsets[groupPartition{group: group, topicPartition: topicPartition{topic: t, partition: p}}]
-			if ok {
-				l.Committed = strconv.Itoa(next - 1)
+// InitOffsets 实现 mqueue.Conn。
+func (c *memConn) InitOffsets(_ context.Context, group string, topics []string, reset mqueue.OffsetReset) (int, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, name := range topics {
+		t := s.topics[name]
+		if t == nil {
+			return n, fmt.Errorf("%w: %s", mqueue.ErrTopicNotFound, name)
+		}
+		for p, recs := range t.partitions {
+			gp := groupPartition{group, topicPartition{name, p}}
+			if _, ok := s.offsets[gp]; ok {
+				continue
 			}
-			l.Lag = int64(len(part) - next)
+			var pos int64
+			if reset == mqueue.OffsetLatest {
+				pos = int64(len(recs))
+			}
+			s.offsets[gp] = pos
+			n++
+		}
+	}
+	return n, nil
+}
+
+// Lag 实现 mqueue.Conn。
+func (c *memConn) Lag(_ context.Context, group string, topics []string) ([]mqueue.PartitionLag, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []mqueue.PartitionLag
+	for _, name := range slices.Sorted(slices.Values(topics)) {
+		t := s.topics[name]
+		if t == nil {
+			return nil, fmt.Errorf("%w: %s", mqueue.ErrTopicNotFound, name)
+		}
+		for p, recs := range t.partitions {
+			l := mqueue.PartitionLag{Topic: name, Partition: p, Committed: -1, Lag: int64(len(recs))}
+			if pos, ok := s.offsets[groupPartition{group, topicPartition{name, p}}]; ok {
+				l.Committed = pos
+				l.Lag = max(int64(len(recs))-pos, 0)
+			}
 			out = append(out, l)
 		}
 	}
 	return out, nil
 }
 
-// Read 读分区里从 from（含）开始的最多 limit 条记录。
-func (c *memConn) Read(_ context.Context, topic string, partition int, from string, limit int) ([]mqueue.Record, error) {
-	start := 0
-	if from != "" {
-		i, err := parsePosition(from)
-		if err != nil {
-			return nil, err
-		}
-		start = i
+// Read 实现 mqueue.Conn。
+func (c *memConn) Read(_ context.Context, topic string, partition int, from int64, limit int) ([]mqueue.Record, error) {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.topics[topic]
+	if t == nil {
+		return nil, fmt.Errorf("%w: %s", mqueue.ErrTopicNotFound, topic)
 	}
-	c.s.mu.Lock()
-	defer c.s.mu.Unlock()
-	part, err := c.s.partition(topic, partition)
-	if err != nil {
-		return nil, err
+	if partition < 0 || partition >= len(t.partitions) {
+		return nil, fmt.Errorf("topic %s has no partition %d", topic, partition)
 	}
-	var out []mqueue.Record
-	for i := start; i < len(part) && len(out) < limit; i++ {
-		r := part[i]
-		r.Headers = slices.Clone(r.Headers)
-		out = append(out, r)
-	}
-	return out, nil
+	recs := t.partitions[partition]
+	from = min(max(from, 0), int64(len(recs)))
+	end := min(from+int64(limit), int64(len(recs)))
+	return slices.Clone(recs[from:end]), nil
 }
 
-// CommitOffset 把消费组在分区上的提交位置设为 position。
-func (c *memConn) CommitOffset(_ context.Context, group, topic string, partition int, position string) error {
-	i, err := parsePosition(position)
-	if err != nil {
-		return err
+// CommitOffset 实现 mqueue.Conn。
+func (c *memConn) CommitOffset(_ context.Context, group, topic string, partition int, next int64) error {
+	s := c.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.topics[topic]
+	if t == nil {
+		return fmt.Errorf("%w: %s", mqueue.ErrTopicNotFound, topic)
 	}
-	c.s.mu.Lock()
-	defer c.s.mu.Unlock()
-	if _, err := c.s.partition(topic, partition); err != nil {
-		return err
+	if partition < 0 || partition >= len(t.partitions) {
+		return fmt.Errorf("topic %s has no partition %d", topic, partition)
 	}
-	c.s.offsets[groupPartition{group: group, topicPartition: topicPartition{topic: topic, partition: partition}}] = i + 1
+	s.offsets[groupPartition{group, topicPartition{topic, partition}}] = next
 	return nil
 }
 
-// partition 返回 topic 的分区 partition 里的记录，topic 不存在或分区号越界时返回错误。调用时持有 mu。
-func (s *memStore) partition(topic string, partition int) ([]mqueue.Record, error) {
-	parts, ok := s.topics[topic]
-	if !ok {
-		return nil, fmt.Errorf("topic %s does not exist", topic)
-	}
-	if partition < 0 || partition >= len(parts) {
-		return nil, fmt.Errorf("topic %s has no partition %d", topic, partition)
-	}
-	return parts[partition], nil
-}
-
-// parsePosition 解析位置，即记录在分区里的下标。
-func parsePosition(position string) (int, error) {
-	i, err := strconv.Atoi(position)
-	if err != nil || i < 0 {
-		return 0, fmt.Errorf("invalid position %q", position)
-	}
-	return i, nil
-}
-
-// Close 不做任何事，数据留在存储里给同名的其他连接用。
+// Close 实现 mqueue.Conn。
 func (c *memConn) Close() error { return nil }

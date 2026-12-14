@@ -20,7 +20,7 @@ func TestReceive(t *testing.T) {
 
 	r, err := uc.Receive(context.Background(), ev)
 	require.NoError(t, err)
-	assert.Equal(t, biz.Receipt{Partition: 0, Position: "0"}, r)
+	assert.Equal(t, biz.Receipt{Partition: 0, Offset: 0}, r)
 	assert.Equal(t, []biz.Event{ev}, q.Events(), "the body is published as is, without checking it")
 
 	q.Fail = true

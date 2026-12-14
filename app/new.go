@@ -49,7 +49,7 @@ var builtinTranslations = []struct {
 //  4. 创建日志，并把 slog 的默认 logger 设为 app 通道；
 //  5. 创建翻译器，依次加载 mhttpx、mvalid、app、各模块（注册顺序）、项目 translations/ 目录的翻译；
 //  6. 按需创建 database、redis、cache；
-//  7. 收集各模块的消费者，配了 queue 段时创建队列；
+//  7. 配了 queue 段时创建队列，调用各模块的 Consumers 注册消费者，并对照配置里的消费组；
 //  8. 装配路由和中间件，注册 /healthz、/readyz。
 //
 // 中途失败时关闭已经创建的组件。

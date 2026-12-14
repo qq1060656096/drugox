@@ -75,11 +75,13 @@ func cliContext() context.Context {
 //	job run              启动应用（不启动 HTTP），执行一次指定的任务
 //	migrate status       创建应用（不 Boot），列出每个目标库的迁移状态
 //	migrate up           创建应用（不 Boot），执行所有还没执行的迁移
-//	queue topic list     创建应用（不 Boot），列出声明的 topic 和它们在后端里的状态
-//	queue topic create   创建应用（不 Boot），建出写了名字的 topic，或者所有声明了、还不存在的 topic（--all）
-//	queue consumer list  创建应用（不 Boot），列出消费者和它们用到的 topic
-//	queue consumer lag   创建应用（不 Boot），列出消费者在各分区上的积压
-//	queue consumer run   启动应用（不启动 HTTP），运行写了名字的消费者或所有消费者（--all），收到 SIGINT、SIGTERM 后平滑停止
+//	queue topic list       创建应用（不 Boot），列出声明的 topic 和它们在后端里的实际情况
+//	queue topic create     创建应用（不 Boot），建出给了名字的 topic，或者所有声明了、还不存在的 topic（--all）
+//	queue consumer list    创建应用（不 Boot），列出消费组和它们用到的 topic
+//	queue consumer create  创建应用（不 Boot），给还没有起始位置的消费组和死信消费组定下起始位置
+//	queue consumer lag     创建应用（不 Boot），列出消费组在各分区上的积压
+//	queue consumer run     启动应用（不启动 HTTP），运行给了 group_id 的消费组或所有消费组（--all）的消费者，收到 SIGINT、SIGTERM 后平滑停止
+//	queue dead-letter      查看（list、show）、重新处理（replay，启动应用）、跳过（skip）消费组的死信
 //	version              打印应用和 drugox 的版本
 //
 // 模块的 Commands 返回的命令也挂到根命令下，和内置命令重名时 panic；模块的 Jobs 返回的任务名不合法

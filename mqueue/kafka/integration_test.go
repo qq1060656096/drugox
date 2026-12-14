@@ -18,11 +18,11 @@ import (
 	"github.com/qq1060656096/drugox/internal/testutil"
 )
 
-// suiteName 匹配一致性测试建的 topic 和消费组：名字以用例的随机前缀 t<8 位十六进制>_ 开头。
-var suiteName = regexp.MustCompile(`^t[0-9a-f]{8}_`)
+// suiteName 匹配一致性测试建的 topic 和消费组：名字以用例的随机前缀 t<8 位十六进制>- 开头。
+var suiteName = regexp.MustCompile(`^t[0-9a-f]{8}-`)
 
-// kafkaBackend 是 DRUGOX_TEST_KAFKA_BROKERS 指向的 Kafka（3.x 及以上），消费组 rebalance 比 kfake 慢，等得久一些。
-// 测试结束后删掉这次测试建的 topic 和消费组。
+// kafkaBackend 是 DRUGOX_TEST_KAFKA_BROKERS 指向的 Kafka（2.4 及以上，建 topic 时副本数用 broker 的默认值），
+// 消费组 rebalance 比 kfake 慢，等得久一些。没有设置这个环境变量时跳过。测试结束后删掉这次测试建的 topic 和消费组。
 var kafkaBackend = testBackend{
 	name:    "kafka",
 	brokers: func(t *testing.T) []string { return testutil.KafkaBrokers(t) },

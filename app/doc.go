@@ -1,7 +1,7 @@
 // Package app 是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），
 // 装配路由和中间件，按顺序启动、关闭模块，并提供命令行（serve、lang extract、config check、module list、route list、
-// job list、job run、migrate status、migrate up、queue topic list、queue topic create、queue consumer list、queue consumer lag、queue consumer run、
-// queue dead-letter list、queue dead-letter show、queue dead-letter replay、queue dead-letter skip、version）。
+// job list、job run、migrate status、migrate up、queue topic list、queue topic create、queue consumer list、queue consumer create、
+// queue consumer lag、queue consumer run、queue dead-letter list、queue dead-letter show、queue dead-letter replay、queue dead-letter skip、version）。
 //
 // 项目的 main.go 只调用 Main，模块显式传入，不做自动发现；项目的数据库迁移用 Migrations 传入：
 //
@@ -51,9 +51,11 @@
 //	Jobs          模块的任务（mjob.Job），跑完就结束，由系统定时任务调用 job run <模块名>:<任务名> 执行。
 //	              任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有初始化，
 //	              只能在任务的 Run 里使用 a。
-//	Consumers     模块的消息队列消费者（mqueue.Consumer），由 queue consumer run 在常驻进程里运行，serve 不运行。
-//	              消费者名在整个应用里唯一，运行参数写在配置的 queue.consumers.<消费者名> 里。New 创建队列时调用，
-//	              这时组件已经创建、还没有 Boot；Handler 执行时 a 已经 Boot。有模块返回消费者时必须配 queue 段。
+//	Consumers     注册模块的消息队列消费者：a.Queue.MustConnection("main").MustConsumer("<group_id>", 处理函数)。
+//	              订阅哪些 topic、失败了怎么办都写在配置的 queue 段里；配置里的消费组和注册的要一一对应，
+//	              多一个、少一个 New 都返回错误。消费者由 queue consumer run 在常驻进程里运行，serve 不运行。
+//	              New 创建队列后调用，这时组件已经创建、还没有 Boot；处理函数执行时 a 已经 Boot。
+//	              有模块设置了 Consumers 时必须配 queue 段。
 //
 // 模块不带数据库迁移。迁移是项目级的，见「数据库迁移」。
 //
@@ -68,7 +70,7 @@
 //
 //	New        读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog（并设为 slog 默认 logger）
 //	           → 创建 mlang，依次加载 mhttpx、mvalid、app、各模块、项目 translations/ 的翻译（后加载的覆盖先加载的）
-//	           → 按需创建 mdb、mredis、mcache → 收集模块的消费者，按需创建 mqueue → 装配路由。
+//	           → 按需创建 mdb、mredis、mcache → 按需创建 mqueue，调用模块的 Consumers 注册消费者并对照配置 → 装配路由。
 //	           中途失败时关闭已经创建的组件。
 //	Boot       Ping 数据库和 Redis → 按注册顺序调用模块 Boot → 按注册顺序调用模块 Routes。
 //	Run        在 http.addr 上启动 HTTP 服务，阻塞到 ctx 取消（返回 nil）或服务出错。
@@ -101,7 +103,7 @@
 //	database: { ... }             # mdb.Config
 //	redis: { ... }                # mredis.Config
 //	cache: { ... }                # mcache.Config；用到 redis 驱动时必须配 redis
-//	queue: { ... }                # mqueue.Config；有模块返回消费者时必须配
+//	queue: { ... }                # mqueue.Config（连接的列表）；有模块设置了 Consumers 时必须配
 //	article: { ... }              # 模块自己的配置段，段名是模块名，由模块自己解码
 //
 // 项目级翻译目录 translations/ 和配置文件、.env 一样按当前目录（项目根目录）查找。
@@ -127,28 +129,36 @@
 //	                                          列出每个目标库执行到的序号、最大序号和待执行的序号
 //	migrate up     [--group] [--conn] [--database]
 //	                                          按顺序执行还没执行的迁移，出错就停；不加锁，只从一个地方执行
-//	queue topic list                          列出声明的 topic 和它们在后端里的状态
-//	queue topic create (--all | topic...) [--connection] [--partitions]
-//	                                          建出写了名字的 topic，--all 建出所有声明了、还不存在的，两者必须写一个；再把它们列出来
-//	                                          （跳过不建 topic 的连接，如没开 create_topics 的 kafka），还有不一致的 topic 时返回非零。
-//	                                          --connection、--partitions 说明写了名字的那一个 topic：声明过的必须和配置一致，
-//	                                          没声明过的按它们建，建完再加进配置
-//	queue consumer list                       列出消费者（名字、连接、订阅的 topic、重试 topic、死信 topic）；不读后端
-//	queue consumer lag [消费者...]            列出消费者（默认所有）在各分区上已提交的位置和积压
-//	queue consumer run (--all | 消费者...)    New → Boot 后运行写了名字的消费者，--all 运行所有，两者必须写一个；收到 SIGINT、SIGTERM 后
-//	                                          处理完正在处理的消息再 Shutdown；先检查用到的 topic
-//	queue dead-letter list [消费者...]        列出有死信 topic 的消费者（默认所有）在死信各分区上处理到的位置和还没处理的条数
-//	queue dead-letter show <消费者> [--partition] [--limit] [--position]
-//	                                          查看还没处理的死信（默认前 10 条），或者按分区、位置查看一条
-//	queue dead-letter replay <消费者> (--all | --limit n) [--partition]
-//	                                          把还没处理的死信写到消费者的第一个重试 topic，交给运行中的消费者重新处理
-//	queue dead-letter skip <消费者> (--all | --limit n) [--partition]
-//	                                          不处理，把还没处理的死信标为已处理
+//	queue topic list [topic...] [--connection]
+//	                                          列出声明的 topic（默认所有）：配置的分区数、保留时间，后端里实际的，以及状态
+//	                                          （ok、missing、partitions_mismatch、retention_mismatch）；只有缺 topic 时返回非零
+//	queue topic create (--all | topic...) [--connection] [--print-sql]
+//	                                          按配置建出给了名字的 topic，--all 建出所有声明了的，两者必须写一个；已有的不动，
+//	                                          可以重复执行。--print-sql 只打印数据库连接上要执行的 SQL，不执行
+//	queue consumer list [group_id...] [--connection]
+//	                                          列出消费组（group_id、连接、订阅的 topic、次数用完后怎么办、死信 topic、死信消费组）；不读后端
+//	queue consumer create (--all | group_id...) [--connection] [--print-sql]
+//	                                          给消费组和它的死信消费组在每个分区上定下起始位置，已经有位置的不动，可以重复执行；
+//	                                          --print-sql 同上
+//	queue consumer lag [group_id...] [--connection]
+//	                                          列出消费组（默认所有）在各分区上已提交的位置和积压
+//	queue consumer run (--all | group_id...) [--connection]
+//	                                          New → Boot 后运行给了 group_id 的消费组的消费者，--all 运行所有，两者必须写一个；
+//	                                          先检查用到的 topic 都存在；收到 SIGINT、SIGTERM 后处理完正在处理的消息再 Shutdown
+//	queue dead-letter list [group_id...] [--connection]
+//	                                          列出有死信的消费组（默认所有）在死信 topic 各分区上待处理的条数和最早一条的时间
+//	queue dead-letter show <group_id> [--connection] [--partition] [--limit] [--offset]
+//	                                          查看待处理的死信（默认最早的 10 条），或者按分区、位置查看一条
+//	queue dead-letter replay <group_id> (--all | --limit n) [--connection] [--partition]
+//	                                          New → Boot 后把待处理的死信一条一条交给消费组的处理函数，成功一条游标移过一条，
+//	                                          失败就停在那条上；不往任何 topic 写
+//	queue dead-letter skip <group_id> (--all | --limit n) [--connection] [--partition]
+//	                                          不处理，只把游标移过待处理的死信
 //	version                                   打印应用（主模块）、drugox 和 Go 的版本
 //
 // lang extract、config check、module list、job list 不创建组件，也不启动 HTTP。route list、job run 和模块的
-// Commands 一样先 New 并 Boot（不启动 HTTP），结束后 Shutdown；queue consumer run 也是这样。migrate status、migrate up、
-// queue topic list、queue topic create、queue consumer list、queue consumer lag、queue dead-letter 的子命令只 New 不 Boot（模块的 Boot 可能要用到迁移建的表），结束后 Shutdown。模块的 Commands 返回的命令也挂到根命令下。
+// Commands 一样先 New 并 Boot（不启动 HTTP），结束后 Shutdown；queue consumer run、queue dead-letter replay 也是这样。
+// migrate status、migrate up 和 queue 的其他子命令只 New 不 Boot（模块的 Boot 可能要用到迁移建的表），结束后 Shutdown。模块的 Commands 返回的命令也挂到根命令下。
 //
 // 自带命令的帮助、提示和命令自己的错误信息有英语和简体中文两种，语言和 drugox 命令行用同一套设置，取第一个设置了的：
 // DRUGOX_LANG 环境变量、drugox lang set 保存的默认语言、系统语言、英语；没有 --lang 参数。

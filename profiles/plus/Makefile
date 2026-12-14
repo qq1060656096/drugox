@@ -47,7 +47,7 @@ run:
 consumer:
 	go run ./cmd/app queue consumer run --all
 
-## migrate: Apply the pending database migrations and create the topics (docker compose)
+## migrate: Apply the pending database migrations, then create the missing topics and consumer groups (docker compose)
 migrate:
 	docker compose run --rm migrate
 

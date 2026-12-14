@@ -2,16 +2,18 @@ package database
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"strconv"
-	"sync"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/internal/mqueuetest"
 	"github.com/qq1060656096/drugox/mdb"
@@ -73,266 +75,613 @@ func (db testDB) migrate(t *testing.T, dbm *mdb.Manager) {
 	t.Helper()
 	schema, err := Schema(db.name)
 	require.NoError(t, err)
-	name := "queue/000001_20261212_create_mqueue_tables." + Module + "." + db.name + ".sql"
+	name := "queue/000001_20261215_create_mqueue_tables." + Module + "." + db.name + ".sql"
 	m := mmigrate.New(dbm, fstest.MapFS{name: {Data: []byte(schema)}}, mmigrate.WithLogger(slog.New(slog.DiscardHandler)))
 	require.NoError(t, m.Up(t.Context(), mmigrate.Filter{}), "migrate")
 }
 
-// testOptions 是测试用的连接参数：轮询和心跳都很快，让测试跑得快。
+// testOptions 是测试用的连接参数：轮询很快，让测试跑得快。
 func testOptions() map[string]any {
-	return map[string]any{"group": "queue", "poll_interval": "20ms", "heartbeat_interval": "50ms"}
+	return map[string]any{"database_group": "queue", "database_connection": "default", "poll_interval": "20ms"}
+}
+
+// open 用 env 打开一个连接，topics 是声明的 topic。
+func open(env mqueue.Env, topics ...mqueue.TopicSpec) (*conn, error) {
+	c, err := driver{}.Open(mqueue.DriverConfig{
+		Name: "main", Options: testOptions(), Topics: topics, Env: env, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c.(*conn), nil
+}
+
+// newConn 在 db 的一个新库上打开一个连接，topics 是 topic 名 → 分区数，都已经建好，保留时间都是 retention，时钟已经测过。
+// 测试结束时关闭连接。
+func newConn(t *testing.T, db testDB, topics map[string]int, retention time.Duration) *conn {
+	t.Helper()
+	return connOn(t, db.newEnv(t, true), topics, retention)
+}
+
+// connOn 同 newConn，但用已经建好表的 env；同一个 env 上的两个连接像两个进程，各自轮询。
+func connOn(t *testing.T, env mqueue.Env, topics map[string]int, retention time.Duration) *conn {
+	t.Helper()
+	var specs []mqueue.TopicSpec
+	for name, p := range topics {
+		specs = append(specs, mqueue.TopicSpec{Name: name, Partitions: p, Retention: retention})
+	}
+	c, err := open(env, specs...)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, c.Close()) })
+	for _, spec := range specs {
+		_, err := c.CreateTopic(t.Context(), spec)
+		require.NoError(t, err)
+	}
+	require.NoError(t, c.clock.sync(t.Context(), c.db))
+	return c
 }
 
 // TestConformance 在每种数据库上跑 mqueue 的一致性测试，每个用例一个新库。
 func TestConformance(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		mqueuetest.Run(t, mqueuetest.Backend{
-			Driver:  Name,
-			Options: func(*testing.T) map[string]any { return testOptions() },
-			Env:     func(t *testing.T) mqueue.Env { return db.newEnv(t, true) },
+			Driver:     Name,
+			Connection: func(*testing.T) map[string]any { return testOptions() },
+			Env:        func(t *testing.T) mqueue.Env { return db.newEnv(t, true) },
 		})
 	})
 }
 
-// newConn 在 db 的一个新库上打开一个连接，topics 是 topic 名 → 分区数，都已经建好，时钟已经测过。
-func newConn(t *testing.T, db testDB, topics map[string]int, retention time.Duration) *conn {
-	t.Helper()
-	var specs []mqueue.TopicSpec
-	for name, p := range topics {
-		specs = append(specs, mqueue.TopicSpec{Name: name, Partitions: p, Retention: retention})
+func TestValidateConnection(t *testing.T) {
+	cases := []struct {
+		name    string
+		options map[string]any
+		want    []string // 每条错误，空表示通过
+	}{
+		{"valid", testOptions(), nil},
+		{"all missing", map[string]any{}, []string{
+			"database_group: required", "database_connection: required", "poll_interval: required",
+		}},
+		{"empty names", map[string]any{"database_group": "", "database_connection": "", "poll_interval": "1s"}, []string{
+			"database_group: required", "database_connection: required",
+		}},
+		{"zero poll interval", map[string]any{"database_group": "queue", "database_connection": "default", "poll_interval": "0s"},
+			[]string{"poll_interval: must be positive"}},
+		{"negative poll interval", map[string]any{"database_group": "queue", "database_connection": "default", "poll_interval": "-1s"},
+			[]string{"poll_interval: must be positive"}},
 	}
-	c, err := open(mqueue.DriverConfig{
-		Name:    "default",
-		Options: testOptions(),
-		Topics:  specs,
-		Env:     db.newEnv(t, true),
-		Logger:  slog.New(slog.DiscardHandler),
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := driver{}.ValidateConnection(c.options)
+			if c.want == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, strings.Join(c.want, "\n"))
+		})
+	}
+
+	t.Run("unknown options", func(t *testing.T) {
+		opts := testOptions()
+		opts["dsn"], opts["group"] = "x", "queue"
+		assert.Equal(t, []string{"dsn", "group"}, unknownKeys(driver{}.ValidateConnection(opts)))
 	})
-	require.NoError(t, err)
-	require.NoError(t, c.CreateTopics(t.Context(), specs))
-	require.NoError(t, c.(*conn).clock.sync(t.Context(), c.(*conn).db))
-	return c.(*conn)
+
+	t.Run("invalid duration", func(t *testing.T) {
+		opts := testOptions()
+		opts["poll_interval"] = "soon"
+		assert.ErrorContains(t, driver{}.ValidateConnection(opts), "poll_interval")
+	})
+}
+
+// unknownKeys 返回 err 里所有 *mqueue.UnknownOptionError 的项名。
+func unknownKeys(err error) []string {
+	var u *mqueue.UnknownOptionError
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		var out []string
+		for _, inner := range e.Unwrap() {
+			out = append(out, unknownKeys(inner)...)
+		}
+		return out
+	case nil:
+		return nil
+	default:
+		if errors.As(err, &u) {
+			return []string{u.Key}
+		}
+		return nil
+	}
+}
+
+func TestValidateProducer(t *testing.T) {
+	assert.NoError(t, driver{}.ValidateProducer(nil))
+	assert.NoError(t, driver{}.ValidateProducer(map[string]any{}))
+	assert.Equal(t, []string{"acks"}, unknownKeys(driver{}.ValidateProducer(map[string]any{"acks": "all"})),
+		"producers on the database backend have no options of their own")
+}
+
+func TestValidateNames(t *testing.T) {
+	for _, name := range []string{"orders", "order.created", "Order_Created-v2", "a", strings.Repeat("t", MaxTopicNameLen)} {
+		assert.NoError(t, driver{}.ValidateTopic(name), name)
+	}
+	for _, name := range []string{"order created", "orders/1", "订单", "it's", strings.Repeat("t", MaxTopicNameLen+1)} {
+		assert.Error(t, driver{}.ValidateTopic(name), name)
+	}
+	assert.NoError(t, driver{}.ValidateGroup(strings.Repeat("g", MaxGroupIDLen)))
+	assert.EqualError(t, driver{}.ValidateGroup(strings.Repeat("g", MaxGroupIDLen+1)),
+		`name "`+strings.Repeat("g", MaxGroupIDLen+1)+`" is 129 characters long, the database backend allows at most 128`)
+	assert.EqualError(t, driver{}.ValidateGroup("order inventory"),
+		`invalid name "order inventory", the database backend allows only letters, digits, '.', '_' and '-'`)
+}
+
+func TestSchema(t *testing.T) {
+	for _, d := range []string{"sqlite", "mysql", "postgres", "sqlserver", "oracle"} {
+		t.Run(d, func(t *testing.T) {
+			s, err := Schema(d)
+			require.NoError(t, err)
+			for _, table := range []string{"mqueue_partitions", "mqueue_records", "mqueue_offsets", "mqueue_members", "mqueue_claims"} {
+				assert.Contains(t, s, "CREATE TABLE "+table+" (")
+			}
+			for _, col := range []string{"next_offset", "msg_offset", "msg_key", "msg_value", "headers", "expires_at", "member_id"} {
+				assert.Contains(t, s, col)
+			}
+			// 按成员续期、释放分区锁时走 (group_id, member_id) 索引；MySQL 的索引写在建表语句里
+			if d == "mysql" {
+				assert.Contains(t, s, "KEY member (group_id, member_id)")
+			} else {
+				assert.Contains(t, s, "CREATE INDEX mqueue_claims_member ON mqueue_claims (group_id, member_id);")
+			}
+		})
+	}
+	_, err := Schema("db2")
+	assert.EqualError(t, err, "mqueue database driver does not support db2, only sqlite, mysql, postgres, sqlserver and oracle")
 }
 
 func TestOpenErrors(t *testing.T) {
 	cases := []struct {
-		name    string
-		options map[string]any
-		env     func(t *testing.T) mqueue.Env
-		want    string
+		name string
+		env  func(t *testing.T) mqueue.Env
+		want string
 	}{
-		{"missing group", map[string]any{}, func(t *testing.T) mqueue.Env { return sqliteEnv(t, sqliteParams) }, "group is required"},
-		{"zero poll interval", map[string]any{"group": "queue", "poll_interval": "0s"},
-			func(t *testing.T) mqueue.Env { return sqliteEnv(t, sqliteParams) }, "poll_interval must be positive"},
-		{"unknown option", map[string]any{"group": "queue", "nope": 1},
-			func(t *testing.T) mqueue.Env { return sqliteEnv(t, sqliteParams) }, "nope"},
-		{"no database", map[string]any{"group": "queue"}, func(*testing.T) mqueue.Env { return mqueue.Env{} }, "Env.DB is nil"},
-		{"unknown group", map[string]any{"group": "other"},
-			func(t *testing.T) mqueue.Env { return sqliteEnv(t, sqliteParams) }, "group not found"},
-		{"not wal", map[string]any{"group": "queue"},
-			func(t *testing.T) mqueue.Env { return sqliteEnv(t, "?_busy_timeout=5000&_synchronous=FULL") },
+		{"no database section", func(*testing.T) mqueue.Env { return mqueue.Env{} },
+			"database queue.default: the database section is not configured"},
+		{"unknown group", func(t *testing.T) mqueue.Env {
+			env := sqliteEnv(t, sqliteParams)
+			return mqueue.Env{DB: func(_, name string) (*gorm.DB, error) { return env.DB("other", name) }}
+		}, "database queue.default: mdb: group not found: other"},
+		{"not wal", func(t *testing.T) mqueue.Env { return sqliteEnv(t, "?_busy_timeout=5000&_synchronous=FULL") },
 			"database queue.default: sqlite journal mode is delete, the queue needs wal: add _journal_mode=WAL to the dsn"},
-		{"no busy timeout", map[string]any{"group": "queue"},
-			func(t *testing.T) mqueue.Env {
-				return sqliteEnv(t, "?_journal_mode=WAL&_busy_timeout=0&_synchronous=FULL")
-			},
-			"add _busy_timeout=5000 to the dsn"},
-		{"synchronous normal", map[string]any{"group": "queue"},
-			func(t *testing.T) mqueue.Env {
-				return sqliteEnv(t, "?_journal_mode=WAL&_busy_timeout=5000&_synchronous=NORMAL")
-			},
-			"sqlite synchronous is 1, the queue needs FULL (2) or EXTRA (3): add _synchronous=FULL to the dsn"},
+		{"no busy timeout", func(t *testing.T) mqueue.Env {
+			return sqliteEnv(t, "?_journal_mode=WAL&_busy_timeout=0&_synchronous=FULL")
+		}, "database queue.default: sqlite busy timeout is 0, the queue needs one: add _busy_timeout=5000 to the dsn"},
+		{"synchronous normal", func(t *testing.T) mqueue.Env {
+			return sqliteEnv(t, "?_journal_mode=WAL&_busy_timeout=5000&_synchronous=NORMAL")
+		}, "database queue.default: sqlite synchronous is 1, the queue needs FULL (2) or EXTRA (3): add _synchronous=FULL to the dsn"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := open(mqueue.DriverConfig{Name: "default", Options: c.options, Env: c.env(t), Logger: slog.New(slog.DiscardHandler)})
-			assert.ErrorContains(t, err, c.want)
+			_, err := open(c.env(t))
+			assert.EqualError(t, err, c.want)
 		})
 	}
 }
 
 func TestMissingTables(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
-		c, err := open(mqueue.DriverConfig{
-			Name: "default", Options: testOptions(), Env: db.newEnv(t, false), Logger: slog.New(slog.DiscardHandler),
-		})
-		require.NoError(t, err)
+		c, err := open(db.newEnv(t, false))
+		require.NoError(t, err, "open does not read the tables")
+		want := "database queue.default: table mqueue_partitions does not exist, run migrate up first: the tables of the queue are created " +
+			`by a migration in database group queue with the SQL of mqueue/database.Schema("` + db.name + `")`
 		_, err = c.Topics(t.Context(), []string{"orders"})
-		assert.EqualError(t, err, "table mqueue_partitions does not exist, add a migration with the SQL of database.Schema to database group queue and run migrate up")
-		assert.ErrorContains(t, c.CreateTopics(t.Context(), []mqueue.TopicSpec{{Name: "orders", Partitions: 1}}), "migrate up")
+		assert.EqualError(t, err, want)
+		_, err = c.CreateTopic(t.Context(), mqueue.TopicSpec{Name: "orders", Partitions: 1})
+		assert.EqualError(t, err, want)
+		assert.EqualError(t, c.Send(t.Context(), "default", []mqueue.Record{{Topic: "orders"}}), want)
 	})
 }
 
-func TestCreateTopics(t *testing.T) {
+func TestCreateTopic(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 3}, 0)
-		// 已经存在的 topic 不改，分区数不一致由 CheckTopics 报告
-		require.NoError(t, c.CreateTopics(t.Context(), []mqueue.TopicSpec{{Name: "orders", Partitions: 5}, {Name: "refunds", Partitions: 2}}))
+		created, err := c.CreateTopic(t.Context(), mqueue.TopicSpec{Name: "orders", Partitions: 5})
+		require.NoError(t, err)
+		assert.False(t, created, "an existing topic is left as it is")
+		created, err = c.CreateTopic(t.Context(), mqueue.TopicSpec{Name: "refunds", Partitions: 2})
+		require.NoError(t, err)
+		assert.True(t, created)
+
 		sts, err := c.Topics(t.Context(), []string{"orders", "refunds", "missing"})
 		require.NoError(t, err)
 		assert.Equal(t, []mqueue.TopicStatus{
-			{Name: "orders", Exists: true, Partitions: 3},
-			{Name: "refunds", Exists: true, Partitions: 2},
+			{Name: "orders", Exists: true, Partitions: 3, Retention: mqueue.RetentionByConfig},
+			{Name: "refunds", Exists: true, Partitions: 2, Retention: mqueue.RetentionByConfig},
 			{Name: "missing"},
 		}, sts)
 	})
 }
 
-// read 用一个新消费组从头读 topic 的分区 0，读到 n 条为止。
-func read(t *testing.T, c *conn, topic string, n int) []mqueue.Record {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	m := &member{c: c, group: "reader", heartbeat: 50 * time.Millisecond}
-	cl, err := m.newClaim(ctx, topicPartition{Topic: topic, Part: 0})
-	require.NoError(t, err)
-	c.watch.start()
-	defer c.watch.stop()
-	var out []mqueue.Record
-	for len(out) < n {
-		r, err := cl.Next(ctx)
-		require.NoError(t, err, "read record %d", len(out))
-		out = append(out, r)
+// recordsOf 返回 n 条发到 topic 的记录，key 是 key，内容是序号。
+func recordsOf(topic, key string, n int) []mqueue.Record {
+	recs := make([]mqueue.Record, n)
+	for i := range recs {
+		recs[i] = mqueue.Record{Topic: topic, Key: key, Value: []byte(strconv.Itoa(i))}
 	}
-	return out
+	return recs
 }
 
-func TestPublishRoundTrip(t *testing.T) {
+func TestSend(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
-		c := newConn(t, db, map[string]int{"orders": 1}, 0)
-		ts := time.Date(2026, 12, 12, 10, 0, 0, 123456789, time.UTC)
+		c := newConn(t, db, map[string]int{"orders": 3}, 0)
 		in := []mqueue.Record{
-			{Topic: "orders", Key: "k", Value: []byte("v"), Headers: []mqueue.Header{{Key: "a", Value: []byte("1")}, {Key: "a", Value: nil}}, Time: ts},
-			{Topic: "orders", Time: ts}, // 没有 key、没有内容、没有 header
+			{Topic: "orders", Key: "k", Value: []byte("v"), Headers: []mqueue.Header{{Key: "a", Value: []byte("1")}, {Key: "a", Value: []byte("2")}}},
+			{Topic: "orders", Key: "k"}, // 没有内容、没有 header
 		}
-		for i := range 250 { // 超过一条 INSERT 的条数
-			in = append(in, mqueue.Record{Topic: "orders", Value: []byte(strconv.Itoa(i)), Time: ts})
-		}
-		require.NoError(t, c.Publish(t.Context(), in))
+		in = append(in, recordsOf("orders", "k", 250)...) // 超过一条 INSERT 的条数
+		before := c.clock.now()
+		require.NoError(t, c.Send(t.Context(), "default", in))
+		want := mqueue.KeyPartition("k", 3)
 		for i, r := range in {
-			require.Equal(t, strconv.Itoa(i), r.Position, "Publish fills the position of record %d", i)
+			require.Equal(t, want, r.Partition, "record %d goes to the partition of its key", i)
+			require.Equal(t, int64(i), r.Offset, "offsets are consecutive from 0")
+			require.False(t, r.Time.Before(before.Add(-time.Second)), "time is filled")
 		}
 
-		out := read(t, c, "orders", len(in))
-		assert.Equal(t, "0", out[0].Position)
+		out, err := c.Read(t.Context(), "orders", want, 0, 1000)
+		require.NoError(t, err)
+		require.Len(t, out, len(in))
 		assert.Equal(t, "k", out[0].Key)
 		assert.Equal(t, "v", string(out[0].Value))
-		assert.Equal(t, []mqueue.Header{{Key: "a", Value: []byte("1")}, {Key: "a", Value: nil}}, out[0].Headers)
-		assert.True(t, ts.Equal(out[0].Time), "time keeps nanoseconds")
-		assert.Equal(t, "", out[1].Key)
-		assert.Nil(t, out[1].Value)
+		assert.Equal(t, []mqueue.Header{{Key: "a", Value: []byte("1")}, {Key: "a", Value: []byte("2")}}, out[0].Headers,
+			"headers keep their order and duplicates")
+		assert.True(t, in[0].Time.Equal(out[0].Time), "the time read is the time returned by send")
+		assert.Empty(t, out[1].Value)
 		assert.Nil(t, out[1].Headers)
-		for i, r := range out {
-			assert.Equal(t, strconv.Itoa(i), r.Position, "positions are consecutive")
-		}
 		assert.Equal(t, "249", string(out[len(out)-1].Value))
+
+		// 没有 key 的轮流写进各分区
+		noKey := recordsOf("orders", "", 6)
+		require.NoError(t, c.Send(t.Context(), "default", noKey))
+		seen := make(map[int]int)
+		for _, r := range noKey {
+			seen[r.Partition]++
+		}
+		assert.Equal(t, map[int]int{0: 2, 1: 2, 2: 2}, seen)
 	})
 }
 
-func TestPublishIsAtomic(t *testing.T) {
+func TestSendMissingTopic(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
-		c := newConn(t, db, map[string]int{"orders": 2}, 0)
-		err := c.Publish(t.Context(), []mqueue.Record{
-			{Topic: "orders", Partition: 0, Value: []byte("a"), Time: time.Now()},
-			{Topic: "orders", Partition: 5, Value: []byte("b"), Time: time.Now()},
-		})
-		assert.EqualError(t, err, "topic orders partition 5 does not exist")
+		c := newConn(t, db, map[string]int{"orders": 1}, 0)
+		err := c.Send(t.Context(), "default", []mqueue.Record{{Topic: "orders", Value: []byte("a")}, {Topic: "refunds", Value: []byte("b")}})
+		require.ErrorIs(t, err, mqueue.ErrTopicNotFound)
+		assert.EqualError(t, err, "mqueue: topic not found in the backend: refunds")
 		var n int64
 		require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_records").Scan(&n).Error)
-		assert.Zero(t, n, "nothing written")
-		var next int64
-		require.NoError(t, c.db.Raw("SELECT next_seq FROM mqueue_partitions WHERE topic = 'orders' AND part = 0").Scan(&next).Error)
-		assert.Zero(t, next, "sequence rolled back")
+		assert.Zero(t, n, "nothing is written")
+		sts, err := c.Topics(t.Context(), []string{"refunds"})
+		require.NoError(t, err)
+		assert.False(t, sts[0].Exists, "sending does not create a topic")
 	})
 }
 
-func TestLagWithoutCommit(t *testing.T) {
+func TestSendCanceled(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1}, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.ErrorIs(t, c.Send(ctx, "default", recordsOf("orders", "k", 1)), context.Canceled)
+}
+
+func TestInitOffsetsAndLag(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 2}, 0)
-		require.NoError(t, c.Publish(t.Context(), []mqueue.Record{
-			{Topic: "orders", Partition: 1, Time: time.Now()},
-			{Topic: "orders", Partition: 1, Time: time.Now()},
-		}))
+		recs := recordsOf("orders", "k", 3)
+		require.NoError(t, c.Send(t.Context(), "default", recs))
+		p := recs[0].Partition
+
 		lags, err := c.Lag(t.Context(), "nobody", []string{"orders"})
 		require.NoError(t, err)
-		assert.Equal(t, []mqueue.PartitionLag{
-			{Topic: "orders", Partition: 0},
-			{Topic: "orders", Partition: 1, Lag: 2},
-		}, lags)
+		want := []mqueue.PartitionLag{{Topic: "orders", Partition: 0, Committed: -1}, {Topic: "orders", Partition: 1, Committed: -1}}
+		want[p].Lag = 3
+		assert.Equal(t, want, lags, "without a commit the lag counts from the oldest kept message")
+
+		n, err := c.InitOffsets(t.Context(), "early", []string{"orders"}, mqueue.OffsetEarliest)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+		n, err = c.InitOffsets(t.Context(), "late", []string{"orders"}, mqueue.OffsetLatest)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+		n, err = c.InitOffsets(t.Context(), "early", []string{"orders"}, mqueue.OffsetLatest)
+		require.NoError(t, err)
+		assert.Zero(t, n, "partitions that have an offset are left as they are")
+
+		lags, err = c.Lag(t.Context(), "early", []string{"orders"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), lags[p].Committed)
+		assert.Equal(t, int64(3), lags[p].Lag)
+		lags, err = c.Lag(t.Context(), "late", []string{"orders"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), lags[p].Committed)
+		assert.Zero(t, lags[p].Lag)
+
+		require.NoError(t, c.CommitOffset(t.Context(), "early", "orders", p, 2))
+		lags, err = c.Lag(t.Context(), "early", []string{"orders"})
+		require.NoError(t, err)
+		assert.Equal(t, mqueue.PartitionLag{Topic: "orders", Partition: p, Committed: 2, Lag: 1}, lags[p])
+
+		_, err = c.InitOffsets(t.Context(), "early", []string{"missing"}, mqueue.OffsetEarliest)
+		assert.ErrorIs(t, err, mqueue.ErrTopicNotFound)
+		_, err = c.Lag(t.Context(), "early", []string{"missing"})
+		assert.ErrorIs(t, err, mqueue.ErrTopicNotFound)
 	})
+}
+
+func TestReadAndCommitOffset(t *testing.T) {
+	eachDB(t, func(t *testing.T, db testDB) {
+		c := newConn(t, db, map[string]int{"orders": 1}, 0)
+		require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", 5)))
+		out, err := c.Read(t.Context(), "orders", 0, 2, 2)
+		require.NoError(t, err)
+		require.Len(t, out, 2)
+		assert.Equal(t, []int64{2, 3}, []int64{out[0].Offset, out[1].Offset})
+		out, err = c.Read(t.Context(), "orders", 0, 5, 10)
+		require.NoError(t, err)
+		assert.Empty(t, out, "reading at the end returns nothing at once")
+
+		_, err = c.Read(t.Context(), "orders", 1, 0, 10)
+		assert.EqualError(t, err, "topic orders has no partition 1")
+		assert.EqualError(t, c.CommitOffset(t.Context(), "g", "orders", 1, 0), "topic orders has no partition 1")
+		assert.EqualError(t, c.CommitOffset(t.Context(), "g", "orders", 0, -1), "invalid offset -1")
+	})
+}
+
+// ageRecords 把分区 tp 里 offsets 这几条记录的写入时间改成 age 之前。
+func ageRecords(t *testing.T, c *conn, tp topicPartition, offsets []int64, age time.Duration) {
+	t.Helper()
+	ts := c.clock.now().Add(-age).UnixNano()
+	for _, o := range offsets {
+		require.NoError(t, c.db.Exec("UPDATE mqueue_records SET ts = ? WHERE topic = ? AND part = ? AND msg_offset = ?", ts, tp.Topic, tp.Part, o).Error)
+	}
+}
+
+// offsetsIn 返回分区 tp 里还保留着的记录的 offset。
+func offsetsIn(t *testing.T, c *conn, tp topicPartition) []int64 {
+	t.Helper()
+	var out []int64
+	require.NoError(t, c.db.Raw("SELECT msg_offset FROM mqueue_records WHERE topic = ? AND part = ? ORDER BY msg_offset", tp.Topic, tp.Part).Scan(&out).Error)
+	return out
 }
 
 func TestDeleteExpired(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 1}, time.Hour)
-		old, now := time.Now().Add(-2*time.Hour), time.Now()
-		var recs []mqueue.Record
-		for _, ts := range []time.Time{old, old, old, now, old} {
-			recs = append(recs, mqueue.Record{Topic: "orders", Time: ts})
-		}
-		require.NoError(t, c.Publish(t.Context(), recs))
+		tp := topicPartition{Topic: "orders", Part: 0}
+		require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", 5)))
+		ageRecords(t, c, tp, []int64{0, 1, 2}, 2*time.Hour)
 		c.cleanup(t.Context())
+		assert.Equal(t, []int64{3, 4}, offsetsIn(t, c, tp), "expired messages are deleted, the rest are kept")
 
-		var seqs []int64
-		require.NoError(t, c.db.Raw("SELECT seq FROM mqueue_records ORDER BY seq").Scan(&seqs).Error)
-		assert.Equal(t, []int64{3}, seqs, "expired messages are deleted, the rest are kept")
 		lags, err := c.Lag(t.Context(), "nobody", []string{"orders"})
 		require.NoError(t, err)
-		assert.Equal(t, int64(2), lags[0].Lag, "lag starts from the oldest kept message")
+		assert.Equal(t, int64(2), lags[0].Lag, "lag counts from the oldest kept message")
+		out, err := c.Read(t.Context(), "orders", 0, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, out, 2)
+		assert.Equal(t, int64(3), out[0].Offset, "reading before the oldest kept message starts there")
 
-		// 一段里都没过期时停止：没过期的消息后面隔了一整段的旧消息不删
-		var later []mqueue.Record
-		for range cleanupBatch {
-			later = append(later, mqueue.Record{Topic: "orders", Time: now})
-		}
-		later = append(later, mqueue.Record{Topic: "orders", Time: old})
-		require.NoError(t, c.Publish(t.Context(), later))
-		c.cleanup(t.Context())
-		var n int64
-		require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_records").Scan(&n).Error)
-		assert.Equal(t, int64(cleanupBatch+2), n, "an old message behind a batch of kept messages waits")
+		// 一个提交过的位置落在删掉的范围里时，积压从还保留着的最早一条算
+		require.NoError(t, c.CommitOffset(t.Context(), "g", "orders", 0, 1))
+		lags, err = c.Lag(t.Context(), "g", []string{"orders"})
+		require.NoError(t, err)
+		assert.Equal(t, mqueue.PartitionLag{Topic: "orders", Partition: 0, Committed: 1, Lag: 2}, lags[0])
+
+		// earliest 从还保留着的最早一条开始
+		n, err := c.InitOffsets(t.Context(), "fresh", []string{"orders"}, mqueue.OffsetEarliest)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		lags, err = c.Lag(t.Context(), "fresh", []string{"orders"})
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), lags[0].Committed)
 	})
 }
 
-// consume 在后台运行 Consume，fn 每拿到一个分区就把 Claim 发到返回的通道，然后等 ctx 结束。
+func TestDeleteExpiredKeepsForever(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1}, 0)
+	tp := topicPartition{Topic: "orders", Part: 0}
+	require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", 2)))
+	ageRecords(t, c, tp, []int64{0, 1}, 10000*time.Hour)
+	c.cleanup(t.Context())
+	assert.Equal(t, []int64{0, 1}, offsetsIn(t, c, tp), "retention 0 keeps messages forever")
+}
+
+func TestDeleteExpiredInBatches(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1}, time.Hour)
+	tp := topicPartition{Topic: "orders", Part: 0}
+	n := 2*cleanupBatch + 10
+	require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", n)))
+	all := make([]int64, n)
+	for i := range all {
+		all[i] = int64(i)
+	}
+	ageRecords(t, c, tp, all[:n-1], 2*time.Hour)
+	c.cleanup(t.Context())
+	assert.Equal(t, []int64{int64(n - 1)}, offsetsIn(t, c, tp), "more than one batch is deleted")
+
+	// 和 Kafka 按段删除一样只从分区前面删：一段里一条都没过期时停止，后面的旧消息等前面的过期了再删
+	require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", cleanupBatch)))
+	require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", 1)))
+	last := int64(n + cleanupBatch)
+	ageRecords(t, c, tp, []int64{last}, 2*time.Hour)
+	c.cleanup(t.Context())
+	assert.EqualValues(t, cleanupBatch+2, count(t, c, "SELECT COUNT(*) FROM mqueue_records"), "an old message behind a batch of kept messages waits")
+}
+
+// consume 在后台以消费组 group 的一个成员运行 Consume，订阅 orders；fn 每拿到一个分区就把 Claim 发到返回的通道，然后等 ctx 结束。
 // 返回的 stop 取消 Consume 并等它返回。
 func consume(t *testing.T, c *conn, group string, session time.Duration) (<-chan mqueue.Claim, func() error) {
 	claims := make(chan mqueue.Claim, 16)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- c.Consume(ctx, mqueue.ConsumeOptions{Group: group, Topics: []string{"orders"}, Start: mqueue.StartEarliest, SessionTimeout: session},
-			func(ctx context.Context, cl mqueue.Claim) error {
-				claims <- cl
-				<-ctx.Done()
-				return nil
-			})
+		done <- c.Consume(ctx, mqueue.ConsumeOptions{
+			GroupID: group, Topics: []string{"orders"}, AutoOffsetReset: mqueue.OffsetEarliest, SessionTimeout: session,
+		}, func(ctx context.Context, cl mqueue.Claim) error {
+			claims <- cl
+			<-ctx.Done()
+			return nil
+		})
 	}()
-	return claims, func() error { cancel(); return <-done }
+	stopped := false
+	stop := func() error {
+		if stopped {
+			return nil
+		}
+		stopped = true
+		cancel()
+		return <-done
+	}
+	t.Cleanup(func() { _ = stop() })
+	return claims, stop
+}
+
+// nextClaim 等 claims 收到一个分区。
+func nextClaim(t *testing.T, claims <-chan mqueue.Claim) mqueue.Claim {
+	t.Helper()
+	select {
+	case cl := <-claims:
+		return cl
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "partition not claimed")
+		return nil
+	}
+}
+
+// count 返回 query 查到的行数。
+func count(t *testing.T, c *conn, query string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, c.db.Raw(query, args...).Scan(&n).Error)
+	return n
+}
+
+func TestCleanupWhileConsuming(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1, "orders.dlq": 1}, time.Hour)
+	c.cleanupInterval = 50 * time.Millisecond
+	require.NoError(t, c.Send(t.Context(), "default", append(recordsOf("orders", "", 2), recordsOf("orders.dlq", "", 2)...)))
+	ageRecords(t, c, topicPartition{Topic: "orders", Part: 0}, []int64{0, 1}, 2*time.Hour)
+	ageRecords(t, c, topicPartition{Topic: "orders.dlq", Part: 0}, []int64{0}, 2*time.Hour)
+	time.Sleep(100 * time.Millisecond)
+	assert.EqualValues(t, 4, count(t, c, "SELECT COUNT(*) FROM mqueue_records"), "nothing is deleted while no consumer runs")
+
+	_, stop := consume(t, c, "g", time.Second)
+	assert.Eventually(t, func() bool { return count(t, c, "SELECT COUNT(*) FROM mqueue_records") == 1 }, 5*time.Second, 20*time.Millisecond,
+		"a running consumer deletes expired messages of every declared topic, including ones it does not subscribe to")
+	require.NoError(t, stop())
+}
+
+func TestConsumeReadsNewMessages(t *testing.T) {
+	eachDB(t, func(t *testing.T, db testDB) {
+		env := db.newEnv(t, true)
+		c := connOn(t, env, map[string]int{"orders": 1}, 0)
+		claims, stop := consume(t, c, "g", 3*time.Second)
+		cl := nextClaim(t, claims)
+		assert.Equal(t, "orders", cl.Topic())
+		assert.Equal(t, 0, cl.Partition())
+
+		// 另一个连接（别的进程）发送的消息不通知这个连接，靠轮询发现
+		other := connOn(t, env, map[string]int{"orders": 1}, 0)
+		go func() {
+			time.Sleep(100 * time.Millisecond)
+			assert.NoError(t, other.Send(context.Background(), "default", recordsOf("orders", "", 1)))
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		r, err := cl.Next(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), r.Offset)
+
+		require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", 1)))
+		r, err = cl.Next(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), r.Offset)
+
+		// ctx 已结束时返回 ctx.Err()，不取出已缓冲的记录
+		require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "", 2)))
+		r, err = cl.Next(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, int64(2), r.Offset)
+		canceled, cancelNext := context.WithCancel(t.Context())
+		cancelNext()
+		_, err = cl.Next(canceled)
+		assert.ErrorIs(t, err, context.Canceled)
+		r, err = cl.Next(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, int64(3), r.Offset, "the buffered record is still there")
+
+		require.NoError(t, cl.Commit(t.Context(), 4))
+		assert.EqualValues(t, 4, count(t, c, "SELECT next_offset FROM mqueue_offsets WHERE group_id = 'g'"))
+		require.NoError(t, stop())
+		assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_claims"), "locks released on stop")
+		assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_members"), "member removed on stop")
+	})
 }
 
 func TestTakeOverExpiredLock(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 1}, 0)
-		// 一个已经挂掉的成员还持有分区锁，400ms 后过期
-		expires := c.clock.now().Add(400 * time.Millisecond)
+		// 一个已经挂掉的成员还在成员表里，也还持有分区锁，600ms 后过期
+		expires := c.clock.now().Add(600 * time.Millisecond)
+		require.NoError(t, c.db.Exec("INSERT INTO mqueue_members (group_id, member_id, client, topics, expires_at) VALUES ('g', 'dead', 'x', 'orders', ?)",
+			expires.UnixMilli()).Error)
 		require.NoError(t, c.db.Exec("INSERT INTO mqueue_claims (group_id, topic, part, member_id, expires_at) VALUES ('g', 'orders', 0, 'dead', ?)",
 			expires.UnixMilli()).Error)
 
-		claims, stop := consume(t, c, "g", 3*time.Second)
-		select {
-		case <-claims:
-			assert.False(t, c.clock.now().Before(expires), "partition taken before the lock expired")
-		case <-time.After(3 * time.Second):
-			t.Fatal("partition not taken over after the lock expired")
-		}
+		claims, stop := consume(t, c, "g", 600*time.Millisecond)
+		nextClaim(t, claims)
+		assert.False(t, c.clock.now().Before(expires), "partition taken before the dead member expired")
+		assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_members WHERE member_id = 'dead'"), "the expired member is removed")
 		require.NoError(t, stop())
+	})
+}
 
-		var n int64
-		require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_claims").Scan(&n).Error)
-		assert.Zero(t, n, "locks released on stop")
-		require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_members").Scan(&n).Error)
-		assert.Zero(t, n, "member removed on stop")
+func TestTwoMembersShareTheGroup(t *testing.T) {
+	eachDB(t, func(t *testing.T, db testDB) {
+		c := newConn(t, db, map[string]int{"orders": 3}, 0)
+		claims1, stop1 := consume(t, c, "g", 600*time.Millisecond)
+		for range 3 {
+			nextClaim(t, claims1)
+		}
+		claims2, stop2 := consume(t, c, "g", 600*time.Millisecond)
+		// 按成员 ID 轮流分配，排在前面的成员分到两个分区
+		seen := map[int]bool{nextClaim(t, claims2).Partition(): true}
+		settle := time.After(time.Second)
+	collect:
+		for {
+			select {
+			case cl := <-claims2:
+				seen[cl.Partition()] = true
+			case <-settle:
+				break collect
+			}
+		}
+		assert.Contains(t, []int{1, 2}, len(seen), "the second member gets its share, got %v", seen)
+		assert.Eventually(t, func() bool {
+			return count(t, c, "SELECT COUNT(*) FROM mqueue_claims WHERE group_id = 'g'") == 3 &&
+				count(t, c, "SELECT COUNT(DISTINCT member_id) FROM mqueue_claims WHERE group_id = 'g'") == 2
+		}, 3*time.Second, 20*time.Millisecond, "every partition is held, by both members")
+
+		// 一个成员停了，它的分区交给剩下的
+		require.NoError(t, stop1())
+		deadline := time.After(5 * time.Second)
+		for len(seen) < 3 {
+			select {
+			case cl := <-claims2:
+				seen[cl.Partition()] = true
+			case <-deadline:
+				t.Fatalf("partitions not taken over, got %v", seen)
+			}
+		}
+		require.NoError(t, stop2())
 	})
 }
 
@@ -341,175 +690,155 @@ func TestCommitFencedAfterLockLost(t *testing.T) {
 		c := newConn(t, db, map[string]int{"orders": 1}, 0)
 		claims, stop := consume(t, c, "g", 3*time.Second)
 		defer func() { assert.NoError(t, stop()) }()
-		var cl mqueue.Claim
-		select {
-		case cl = <-claims:
-		case <-time.After(3 * time.Second):
-			t.Fatal("partition not claimed")
-		}
-		require.NoError(t, cl.Commit(t.Context(), "4"))
-		var next int64
-		require.NoError(t, c.db.Raw("SELECT next_seq FROM mqueue_offsets WHERE group_id = 'g'").Scan(&next).Error)
-		assert.Equal(t, int64(5), next, "commit stores the next position")
+		cl := nextClaim(t, claims)
+		require.NoError(t, cl.Commit(t.Context(), 5))
+		assert.EqualValues(t, 5, count(t, c, "SELECT next_offset FROM mqueue_offsets WHERE group_id = 'g'"), "commit stores the next offset")
 
 		// 模拟锁过期后被别的成员拿走，别人的锁 300ms 后过期
 		lost := c.clock.now().Add(300 * time.Millisecond)
 		require.NoError(t, c.db.Exec("UPDATE mqueue_claims SET member_id = 'other', expires_at = ? WHERE group_id = 'g'", lost.UnixMilli()).Error)
-		assert.EqualError(t, cl.Commit(t.Context(), "5"), "partition orders/0 is no longer held by this member")
-		require.NoError(t, c.db.Raw("SELECT next_seq FROM mqueue_offsets WHERE group_id = 'g'").Scan(&next).Error)
-		assert.Equal(t, int64(5), next, "fenced commit is not stored")
+		assert.EqualError(t, cl.Commit(t.Context(), 6), "partition orders/0 is no longer held by this member")
+		assert.EqualValues(t, 5, count(t, c, "SELECT next_offset FROM mqueue_offsets WHERE group_id = 'g'"), "a fenced commit is not stored")
 
 		// 心跳发现锁丢了，停止这个分区；别人的锁过期后重新拿到
-		select {
-		case <-claims:
-			assert.False(t, c.clock.now().Before(lost), "partition claimed again before the other lock expired")
-		case <-time.After(3 * time.Second):
-			t.Fatal("partition not claimed again after the lock was lost")
-		}
+		nextClaim(t, claims)
+		assert.False(t, c.clock.now().Before(lost), "partition claimed again before the other lock expired")
 	})
 }
 
 func TestRejoinAfterExpired(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 1}, 0)
-		claims, stop := consume(t, c, "g", 3*time.Second)
+		claims, stop := consume(t, c, "g", 600*time.Millisecond)
 		defer func() { assert.NoError(t, stop()) }()
-		select {
-		case <-claims:
-		case <-time.After(3 * time.Second):
-			t.Fatal("partition not claimed")
-		}
+		nextClaim(t, claims)
 		// 别的成员以为它过期了，删掉了它的成员行
 		require.NoError(t, c.db.Exec("DELETE FROM mqueue_members WHERE group_id = 'g'").Error)
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			var n int64
-			require.NoError(t, c.db.Raw("SELECT COUNT(*) FROM mqueue_members WHERE group_id = 'g'").Scan(&n).Error)
-			if n == 1 {
-				break
-			}
-			require.True(t, time.Now().Before(deadline), "member did not rejoin")
-			time.Sleep(20 * time.Millisecond)
-		}
+		assert.Eventually(t, func() bool { return count(t, c, "SELECT COUNT(*) FROM mqueue_members WHERE group_id = 'g'") == 1 },
+			3*time.Second, 20*time.Millisecond, "member rejoins")
 		select {
 		case <-claims:
 			t.Fatal("partition restarted although the lock was still held")
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(300 * time.Millisecond):
 		}
 	})
 }
 
-func TestSchema(t *testing.T) {
-	for _, d := range []string{"sqlite", "mysql", "postgres", "sqlserver", "oracle"} {
-		s, err := Schema(d)
-		require.NoError(t, err, d)
-		assert.Contains(t, s, "CREATE TABLE mqueue_claims", d)
-	}
-	_, err := Schema("db2")
-	assert.EqualError(t, err, "mqueue database driver does not support db2 yet, only "+supported)
+func TestConsumeMissingTopic(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1}, 0)
+	err := c.Consume(t.Context(), mqueue.ConsumeOptions{
+		GroupID: "g", Topics: []string{"refunds"}, AutoOffsetReset: mqueue.OffsetEarliest, SessionTimeout: time.Second,
+	}, func(context.Context, mqueue.Claim) error { return nil })
+	assert.ErrorIs(t, err, mqueue.ErrTopicNotFound)
+}
+
+func TestConsumeFnError(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 2}, 0)
+	boom := errors.New("boom")
+	err := c.Consume(t.Context(), mqueue.ConsumeOptions{
+		GroupID: "g", Topics: []string{"orders"}, AutoOffsetReset: mqueue.OffsetEarliest, SessionTimeout: time.Second,
+	}, func(context.Context, mqueue.Claim) error { return boom })
+	assert.ErrorIs(t, err, boom)
+	assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_claims"), "locks released")
+	assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_members"), "member removed")
 }
 
 func TestAssign(t *testing.T) {
-	tp := func(topic string, part int) topicPartition { return topicPartition{Topic: topic, Part: part} }
-	t.Run("same topics", func(t *testing.T) {
-		got := assign([]memberTopics{{ID: "b", Topics: []string{"orders", "retry"}}, {ID: "a", Topics: []string{"orders", "retry"}}},
-			map[string]int{"orders": 3, "retry": 2})
-		assert.Equal(t, map[string][]topicPartition{
-			"a": {tp("orders", 0), tp("orders", 2), tp("retry", 1)},
-			"b": {tp("orders", 1), tp("retry", 0)},
-		}, got)
-	})
-	t.Run("different topics", func(t *testing.T) {
-		got := assign([]memberTopics{{ID: "a", Topics: []string{"orders"}}, {ID: "b", Topics: []string{"orders", "refunds"}}},
-			map[string]int{"orders": 2, "refunds": 2})
-		assert.Equal(t, map[string][]topicPartition{
-			"a": {tp("orders", 0)},
-			"b": {tp("orders", 1), tp("refunds", 0), tp("refunds", 1)},
-		}, got, "refunds only goes to members subscribed to it")
-	})
-	t.Run("missing topic", func(t *testing.T) {
-		got := assign([]memberTopics{{ID: "a", Topics: []string{"orders", "missing"}}}, map[string]int{"orders": 1})
-		assert.Equal(t, map[string][]topicPartition{"a": {tp("orders", 0)}}, got)
-	})
-	t.Run("no members", func(t *testing.T) {
-		assert.Empty(t, assign(nil, map[string]int{"orders": 1}))
-	})
+	members := []memberTopics{
+		{ID: "b", Topics: []string{"orders"}},
+		{ID: "a", Topics: []string{"orders", "refunds"}},
+	}
+	got := assign(members, map[string]int{"orders": 3, "refunds": 2})
+	assert.Equal(t, map[string][]topicPartition{
+		"a": {{"orders", 0}, {"orders", 2}, {"refunds", 0}, {"refunds", 1}},
+		"b": {{"orders", 1}},
+	}, got, "round robin over the members subscribed to each topic, sorted by id")
+	assert.Empty(t, assign(nil, map[string]int{"orders": 1}))
+	assert.Equal(t, map[string][]topicPartition{}, assign([]memberTopics{{ID: "a", Topics: []string{"missing"}}}, map[string]int{}))
 }
 
-// TestTwoPools 模拟两个进程（两个连接池）同时读写同一个库：两个实例在同一个消费组里分摊分区，
-// 多个 goroutine 同时发送，所有消息都能收到、发送不报错（SQLite 不报 database is locked），同一个 key 按发送的顺序处理。
-func TestTwoPools(t *testing.T) {
-	eachDB(t, func(t *testing.T, db testDB) {
-		dsn := db.newDSN(t)
-		envAt := func(migrate bool) mqueue.Env { return db.openEnv(t, dsn, migrate) }
-		forever, zero, one := time.Duration(0), time.Duration(0), 1
-		start, session, handle := mqueue.StartEarliest, 3*time.Second, 5*time.Second
-		empty := ""
-		cfg := mqueue.Config{
-			Connections: map[string]mqueue.ConnectionConfig{"default": {Driver: Name, Options: testOptions()}},
-			Topics:      map[string]mqueue.TopicConfig{"orders": {Connection: "default", Partitions: 4, Retention: &forever}},
-			Consumers: map[string]mqueue.ConsumerConfig{
-				mqueue.DefaultConsumer: {Start: &start, SessionTimeout: &session, HandleTimeout: &handle, Attempts: &one, Backoff: &zero, CommitInterval: &zero},
-				"c":                    {DeadLetterTopic: &empty},
-			},
+func TestPrintedSQL(t *testing.T) {
+	db := testDBs[0]
+	c, err := open(db.newEnv(t, true), mqueue.TopicSpec{Name: "orders", Partitions: 2}, mqueue.TopicSpec{Name: "orders.dlq", Partitions: 1})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, c.Close()) })
+	run := func(stmts []string) {
+		t.Helper()
+		for _, s := range stmts {
+			require.NoError(t, c.db.Exec(s).Error, s)
 		}
-		var mu sync.Mutex
-		last := make(map[string]int) // key → 处理过的最大序号
-		seen := make(map[string]bool)
-		outOfOrder := 0
-		handler := func(_ context.Context, msg mqueue.Message) error {
-			n, _ := strconv.Atoi(string(msg.Value))
-			mu.Lock()
-			defer mu.Unlock()
-			id := msg.Key + "/" + string(msg.Value)
-			if !seen[id] && n < last[msg.Key] {
-				outOfOrder++
-			}
-			seen[id] = true
-			last[msg.Key] = max(last[msg.Key], n)
-			return nil
-		}
-		logger := mqueue.WithLogger(slog.New(slog.DiscardHandler))
-		m1, err := mqueue.New(cfg, envAt(true), []mqueue.Consumer{{Name: "c", Topics: []string{"orders"}, Handler: handler}}, logger)
-		require.NoError(t, err)
-		t.Cleanup(func() { assert.NoError(t, m1.Close()) })
-		m2, err := mqueue.New(cfg, envAt(false), []mqueue.Consumer{{Name: "c", Topics: []string{"orders"}, Handler: handler}}, logger)
-		require.NoError(t, err)
-		t.Cleanup(func() { assert.NoError(t, m2.Close()) })
-		require.NoError(t, m1.CreateTopics(t.Context()))
+	}
 
-		ctx, cancel := context.WithCancel(context.Background())
-		var runs sync.WaitGroup
-		for _, m := range []*mqueue.Manager{m1, m2} {
-			runs.Go(func() { assert.NoError(t, m.Run(ctx)) })
-		}
-		defer func() { cancel(); runs.Wait() }()
+	topicSQL, err := c.CreateTopicSQL(mqueue.TopicSpec{Name: "orders", Partitions: 2})
+	require.NoError(t, err)
+	require.Len(t, topicSQL, 1)
+	run(topicSQL)
+	run(topicSQL) // 可以重复执行
+	moreSQL, err := c.CreateTopicSQL(mqueue.TopicSpec{Name: "orders", Partitions: 5})
+	require.NoError(t, err)
+	run(moreSQL)
+	sts, err := c.Topics(t.Context(), []string{"orders"})
+	require.NoError(t, err)
+	assert.Equal(t, 2, sts[0].Partitions, "an existing topic is left as it is")
 
-		const senders, each = 6, 50
-		var sends sync.WaitGroup
-		for g := range senders {
-			sends.Go(func() {
-				topic := []*mqueue.Manager{m1, m2}[g%2].MustTopic("orders")
-				for i := 1; i <= each; i++ {
-					_, err := topic.Publish(t.Context(), mqueue.Message{Key: "k" + strconv.Itoa(g), Value: []byte(strconv.Itoa(i))})
-					assert.NoError(t, err)
-				}
-			})
-		}
-		sends.Wait()
-		deadline := time.Now().Add(20 * time.Second)
-		for {
-			mu.Lock()
-			n := len(seen)
-			mu.Unlock()
-			if n == senders*each {
-				break
+	// 位置在执行的那一刻才算：打印之后才发送的消息，latest 也从它们后面开始
+	early, err := c.InitOffsetsSQL("early", []string{"orders"}, mqueue.OffsetEarliest)
+	require.NoError(t, err)
+	late, err := c.InitOffsetsSQL("late", []string{"orders"}, mqueue.OffsetLatest)
+	require.NoError(t, err)
+	require.NoError(t, c.Send(t.Context(), "default", recordsOf("orders", "k", 3)))
+	p := mqueue.KeyPartition("k", 2)
+	run(early)
+	run(late)
+	run(late)
+	lags, err := c.Lag(t.Context(), "early", []string{"orders"})
+	require.NoError(t, err)
+	assert.Equal(t, mqueue.PartitionLag{Topic: "orders", Partition: p, Committed: 0, Lag: 3}, lags[p])
+	lags, err = c.Lag(t.Context(), "late", []string{"orders"})
+	require.NoError(t, err)
+	assert.Equal(t, mqueue.PartitionLag{Topic: "orders", Partition: p, Committed: 3, Lag: 0}, lags[p])
+
+	// 已经有位置的分区不动
+	require.NoError(t, c.CommitOffset(t.Context(), "early", "orders", p, 2))
+	run(early)
+	lags, err = c.Lag(t.Context(), "early", []string{"orders"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), lags[p].Committed)
+
+	_, err = c.CreateTopicSQL(mqueue.TopicSpec{Name: "it's", Partitions: 1})
+	assert.Error(t, err, "names are checked before they go into the sql")
+	_, err = c.CreateTopicSQL(mqueue.TopicSpec{Name: "orders", Partitions: 0})
+	assert.EqualError(t, err, "topic orders: partitions must be at least 1")
+	_, err = c.InitOffsetsSQL("g", []string{"orders"}, "newest")
+	assert.EqualError(t, err, `invalid offset reset "newest"`)
+}
+
+func TestPrintedSQLDialects(t *testing.T) {
+	spec := mqueue.TopicSpec{Name: "order.created", Partitions: 2}
+	cases := map[dialect][]string{
+		sqlite:    {"SELECT 'order.created', n.part, 0 FROM (SELECT 0 AS part UNION ALL SELECT 1 AS part) n WHERE NOT EXISTS"},
+		mysql:     {"SELECT 'order.created', n.part, 0 FROM (SELECT 0 AS part UNION ALL SELECT 1 AS part) n"},
+		postgres:  {"WHERE p.topic = 'order.created')"},
+		sqlserver: {"SELECT N'order.created', n.part, 0", "WHERE p.topic = N'order.created')"},
+		oracle:    {"SELECT 0 AS part FROM DUAL UNION ALL SELECT 1 AS part FROM DUAL"},
+	}
+	for d, wants := range cases {
+		t.Run(string(d), func(t *testing.T) {
+			c := &conn{dialect: d}
+			stmts, err := c.CreateTopicSQL(spec)
+			require.NoError(t, err)
+			require.Len(t, stmts, 1)
+			for _, w := range wants {
+				assert.Contains(t, stmts[0], w)
 			}
-			require.True(t, time.Now().Before(deadline), "received %d of %d messages", n, senders*each)
-			time.Sleep(20 * time.Millisecond)
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Zero(t, outOfOrder, "messages with the same key are processed in order")
-	})
+			assert.NotContains(t, stmts[0], ";", "the caller adds the semicolon")
+			stmts, err = c.InitOffsetsSQL("order.inventory", []string{"order.created"}, mqueue.OffsetEarliest)
+			require.NoError(t, err)
+			assert.Contains(t, stmts[0], "INSERT INTO mqueue_offsets (group_id, topic, part, next_offset)")
+			assert.Contains(t, stmts[0], "COALESCE((SELECT MIN(r.msg_offset)")
+			stmts, err = c.InitOffsetsSQL("order.inventory", []string{"order.created"}, mqueue.OffsetLatest)
+			require.NoError(t, err)
+			assert.NotContains(t, stmts[0], "MIN(")
+		})
+	}
 }
