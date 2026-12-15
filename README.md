@@ -75,6 +75,219 @@ go run ./cmd/app product create --name Desk
 
 `module new` 生成 `internal/module/product/`（HTTP 增删改查和分页、命令行、校验、多语言提示和测试），在 `migrations/business/` 加一个建表迁移，并在 `cmd/app/main.go` 的 `Modules` 中注册它。它按 `.drugox.yaml` 使用项目的业务库和缓存，多租户项目里用当前租户的库；不改其他模块、配置和已有迁移，也不加 topic、消费组或任务。之后改表结构用 `go tool drugox migrate new product <名字>` 新建迁移。
 
+## 开发示例
+
+下面三个例子都从新生成的项目开始，命令在项目根目录运行。改代码的地方只列出要加的内容，其余保持生成时的样子。
+
+### 在不同的项目里加模块
+
+`module new` 的命令在哪种项目里都一样，生成什么由项目的 `.drugox.yaml` 决定：
+
+| 项目 | 生成项目 | 新模块的迁移 | 试用时注意 |
+| --- | --- | --- | --- |
+| SQLite 单库（默认） | `drugox new shop -m example.com/shop` | `000001_<日期>_create_products.product.sqlite.sql` | 直接 `make init` |
+| MySQL | `drugox new shop -m example.com/shop --db mysql --cache redis` | `000001_<日期>_create_products.product.mysql.sql` | 先 `cp .env.example .env`、`make up`，再 `make init` |
+| 多租户 | `drugox new saas -m example.com/saas --tenant` | 同 SQLite，`make init` 在每个租户的库里建表 | 命令行加 `--tenant <租户>`，HTTP 加请求头 `x-tenant-id` |
+| 图书示例 | `drugox new library -m example.com/library --example lite` | `000002_<日期>_create_authors.author.sqlite.sql`，序号接在 `book` 的迁移后面 | 和单库一样 |
+
+多租户项目里，每个租户的数据是分开的：
+
+```bash
+drugox new saas -m example.com/saas --tenant
+cd saas
+go tool drugox module new product
+make init                                               # 在 tenant_a、tenant_b 两个库里都建 products 表
+go run ./cmd/app product create --tenant a --name Desk
+go run ./cmd/app product list --tenant b                # "total": 0：租户 b 看不到租户 a 的数据
+go run ./cmd/app product list                           # 错误：租户不合法或者没有指定，用 --tenant 指定
+curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # make run 运行时
+```
+
+模块名和注册的几种写法：
+
+```bash
+go tool drugox module new order_item                # 多个单词用下划线：表和路由是 order_items
+go tool drugox module new person --plural people    # 不规则的复数：表和路由是 people
+go tool drugox module new audit --no-register       # 不改 main.go，只打印要加的 import 和 audit.Module()
+```
+
+### 给模块加消息队列
+
+例子：新建 product 后发一条消息到 topic `product.created`，消费组 `product.audit` 收到后写一行日志。`module new` 不加 topic、生产者和消费组，按下面几步自己加。
+
+生成项目时带上队列，再生成模块：
+
+```bash
+drugox new shop -m example.com/shop --queue database   # 或者 --queue kafka
+cd shop
+go tool drugox module new product
+```
+
+**1. 声明 topic、生产者和消费组。** 写在 `config/config.yaml` 的 `queue` 段、连接 `main` 下面，和 `connection:` 同一级：
+
+```yaml
+    topics:
+      - name: product.created
+        partitions: 1
+        retention: 168h
+    producers:
+      - name: product                # 代码里用这个名字取生产者
+        delivery_timeout: 5s
+    consumers:
+      - group_id: product.audit      # 每个消费组都要有模块在代码里注册处理函数
+        topics: [product.created]
+        auto_offset_reset: earliest
+        session_timeout: 45s
+        auto_commit_interval: 1s
+        handle_timeout: 30s
+        attempts: 3                  # 处理函数返回错误时一共处理 3 次
+        backoff: 1s
+        on_exhausted: drop           # 次数用完就丢弃；要留下来以后重放，用 dead_letter，见示例 queue
+```
+
+用 Kafka 时，生产者还要写 `acks`、`enable_idempotence`、`compression_type`，可以照着 `--example queue --queue kafka` 生成的配置写。
+
+**2. 在 service 里留一个新建后的回调。** `internal/module/product/service/product.go`：
+
+```go
+type ProductService struct {
+	uc *biz.ProductUsecase
+	// Created 不为 nil 时在新建成功后调用；它返回错误时 Create 也返回错误，但记录已经保存了
+	Created func(ctx context.Context, out Output) error
+}
+
+// Create 的最后几行改成：
+	out := newOutput(p)
+	if s.Created != nil {
+		if err := s.Created(ctx, out); err != nil {
+			return Output{}, err
+		}
+	}
+	return out, nil
+```
+
+**3. 在模块里发送和消费。** `internal/module/product/module.go`，要导入 `encoding/json`、`strconv` 和 `github.com/qq1060656096/drugox/mqueue`：
+
+```go
+		Boot: func(_ context.Context, a *app.App) error {
+			// ……生成的代码，创建 svc 之后加：
+			producer, err := a.Queue.MustConnection("main").Producer("product")
+			if err != nil {
+				return err
+			}
+			svc.Created = func(ctx context.Context, out service.Output) error {
+				value, err := json.Marshal(out)
+				if err != nil {
+					return err
+				}
+				_, err = producer.Send(ctx, "product.created", mqueue.Message{Key: strconv.FormatUint(out.ID, 10), Value: value})
+				return err
+			}
+			return nil
+		},
+		// 在 app.Module 里加 Consumers：
+		Consumers: func(a *app.App) {
+			log := a.Log.Channel("product")
+			a.Queue.MustConnection("main").MustConsumer("product.audit", func(ctx context.Context, msg mqueue.TopicMessage) error {
+				log.InfoContext(ctx, "product created", "key", msg.Key, "value", string(msg.Value))
+				return nil
+			})
+		},
+```
+
+**4. 运行。**
+
+```bash
+make init                                     # 建 products 表、topic product.created 和消费组 product.audit
+go run ./cmd/app product create --name Desk   # 保存后发一条消息
+go run ./cmd/app queue consumer lag           # product.audit 的 LAG 是 1：还没有消费
+make consumer                                 # 另开终端运行，日志里有一行 msg="product created" ... key=1
+```
+
+消息在记录保存之后才发送：发送失败时，记录已经保存，请求却报错。要保证写库和发消息都不丢，用发件箱，做法见示例 `plus`。
+
+### 新模块调用 book 模块
+
+例子：在图书示例 `lite` 的项目里加书评模块 `review`。书评可以关联一本书（`book_id`），关联的书必须存在。
+
+```bash
+drugox new library -m example.com/library --example lite
+cd library
+go tool drugox module new review   # 注册在 book.Module() 后面
+```
+
+**1. 加字段 `book_id`。** 还没运行过 `make init`，可以直接改生成的迁移：
+
+- `migrations/business/000002_<日期>_create_reviews.review.sqlite.sql`：在 `description` 那一行后面加 `book_id INTEGER NOT NULL DEFAULT 0,`，0 表示不关联图书。
+- `biz` 的 `Review`、`data` 的 `record`、`service` 的 `Output`：在 `Description` 后面加 `BookID uint64`，`record` 和 `Output` 的标签写 `json:"book_id"`。三处的字段顺序要一样，模块里是直接做类型转换的。
+- `service` 的 `Input` 加 `` BookID uint64 `json:"book_id"` ``；`Create` 和 `Update` 构造 `biz.Review` 时带上 `BookID: in.BookID`。
+- `data` 的 `Update` 里更新的 map 加 `"book_id": p.BookID,`。
+- `entry/cmd.go` 的 `create` 加参数：`f.Uint64Var(&in.BookID, "book-id", 0, "ID of the book reviewed")`。
+
+**2. 在 service 里检查图书。** `internal/module/review/service/review.go`，`bookservice` 是 `example.com/library/internal/module/book/service`：
+
+```go
+type ReviewService struct {
+	uc *biz.ReviewUsecase
+	// Books 是 book 模块的服务，在模块的 Boot 里设置，用来检查图书存在
+	Books *bookservice.BookService
+}
+
+// checkBook 在 id 不为 0 时检查图书存在，不存在时返回 book 模块的 biz.ErrNotFound。
+func (s *ReviewService) checkBook(ctx context.Context, id uint64) error {
+	if id == 0 || s.Books == nil {
+		return nil
+	}
+	_, err := s.Books.Get(ctx, id)
+	return err
+}
+```
+
+`Create` 和 `Update` 在校验之后、保存之前调用它：
+
+```go
+	if err := s.checkBook(ctx, in.BookID); err != nil {
+		return Output{}, err
+	}
+```
+
+**3. 在模块里声明依赖、拿到 book 的服务。** `internal/module/review/module.go`，要导入 `example.com/library/internal/module/book`：
+
+```go
+		Requires: []string{"book"}, // book 要在 main.go 里注册在 review 前面
+		Boot: func(_ context.Context, a *app.App) error {
+			// ……生成的代码，创建 svc 之后加：
+			books, err := book.NewService(a) // book 模块导出的构造函数，用同一个业务库和缓存
+			if err != nil {
+				return err
+			}
+			svc.Books = books
+			return nil
+		},
+```
+
+**4. 把“图书不存在”转成提示。** `entry/http.go` 的 `httpError` 和 `entry/cmd.go` 的 `cmdError` 各加一个分支，`bookbiz` 是 `example.com/library/internal/module/book/biz`：
+
+```go
+	case errors.Is(err, bookbiz.ErrNotFound):
+		return mhttpx.NotFound(mlang.T(ctx, "Book not found")) // cmd.go 里写 errors.New(mlang.T(ctx, "Book not found"))
+```
+
+“Book not found”的译文 book 模块里已经有了。
+
+**5. 运行。**
+
+```bash
+make init
+go run ./cmd/app book add --isbn 978-0-13-235088-4 --title "Clean Code"   # 图书 1
+go run ./cmd/app review create --name "Worth reading" --book-id 1        # "book_id": 1
+go run ./cmd/app review create --name "Lost" --book-id 99                # 错误：图书不存在
+curl -s localhost:8080/reviews --json '{"name":"Lost","book_id":99}'    # 404，"detail":"图书不存在"（make run 运行时）
+go test ./internal/module/review/...
+```
+
+用别的模块时，只用它导出给别人用的东西，这里是 `book.NewService` 和 book 的 `biz.ErrNotFound`。要在同一个事务里改别的模块的数据，比如借书时扣库存，看示例 `standard` 里 `lending` 怎么用 book 的 `stock` 包。
+
 ## 组件文档
 
 | 要做什么 | 从哪里看起 |
