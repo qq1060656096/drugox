@@ -15,7 +15,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 Make sure Go's binary install directory is on your `PATH`, then run this in the directory where you want the project:
 
 ```bash
-drugox new library --example catalog --mod-path example.com/library
+drugox new library --example lite --mod-path example.com/library
 ```
 
 The scaffolder creates `library/`, writes its own drugox version to the new project's `go.mod` (and pins it as `go tool drugox`), and runs `go mod tidy`. The target directory must not exist or must be empty.
@@ -50,17 +50,17 @@ Without `--example` the project has no business modules, and no example routes, 
 
 ## Book examples
 
-`--example` adds a set of book management modules that demonstrate one scenario. Each example runs from an empty directory: missing capabilities are filled in, and flags that conflict with the example are rejected. Run `drugox example` to list them.
+`--example` adds a set of book management modules. Each example covers one topic, from the basics to multi-tenancy in the order of the table below. Each example runs from an empty directory: missing capabilities are filled in, and flags that conflict with the example are rejected. Run `drugox example` to list them.
 
-| Example | Scenario | What it shows |
-| --- | --- | --- |
-| `catalog` | S1 single-library catalog | Registration from the command line, HTTP create, read, update and delete; ISBNs are normalized and unique, and duplicates never overwrite |
-| `import` | S2 asynchronous import | Batch submission, a consumer that stores books, deduplication by ISBN; invalid data goes to the dead letter queue, with lag and dead letters to inspect |
-| `lending` | S3 lending | Two concurrent borrows of the last copy, only one succeeds; a failed return rolls back stock and loan together, and the cache agrees with the database |
-| `notify` | S4 availability notices | Outbox, consumer, deduplication per reader; resending after partial failure, dead letter replay, sending after commit |
-| `branches` | S5 independent branches | A database per branch: data with the same IDs, cache, deduplication and dead letter replay are all kept apart |
+| Example | Topic | Business scenario | Modules | What it covers |
+| --- | --- | --- | --- | --- |
+| `lite` | Basics | Book management | `book` | HTTP, CLI, CRUD, input validation |
+| `queue` | Asynchronous tasks | Batch book import | `book`, `bookimport` | Asynchronous consumers, idempotency, retries, dead letters |
+| `standard` | Transactions and concurrency | Borrowing and returning books | `book`, `lending` | Database transactions, concurrency control, cache consistency |
+| `plus` | Reliable events | Book availability notices | `book`, `lending`, `notice` | Transactional outbox, event-driven processing, failure compensation |
+| `saas` | Multi-tenancy | Running several libraries | `book`, `lending`, `notice` | A database per tenant, tenant resolution, resource isolation |
 
-Examples with a queue run the HTTP service and the consumers as two processes: `make run` does not consume messages, so run `make consumer` in another terminal.
+Examples with a queue run the HTTP service and the consumers as two processes: `make run` does not consume messages, so run `make consumer` in another terminal. An example name only names a topic, not a project tier: for your own project, choose the capabilities with the flags above.
 
 ## Develop business modules
 
@@ -85,7 +85,7 @@ go run ./cmd/app product create --name Desk
 | Manage database connections and apply SQL migrations by database group | [mdb](mdb/README.en.md), [mmigrate](mmigrate/README.en.md) |
 | Connect to Redis and use in-process or Redis-backed caching | [mredis](mredis/README.en.md), [mcache](mcache/README.en.md) |
 | Publish messages, run consumers, handle retries and dead letters | [mqueue](mqueue/README.en.md) |
-| Resolve tenant IDs from requests and select a tenant database | [mtenant](mtenant/), the `branches` example |
+| Resolve tenant IDs from requests and select a tenant database | [mtenant](mtenant/), the `saas` example |
 | Change the scaffold's project skeleton, module template and examples | [templates](templates/README.en.md) |
 
 ## License

@@ -1,4 +1,4 @@
-本项目演示异步导入（场景 S2）：HTTP 一次提交一批图书，服务只把每本书作为一条消息发到 topic `book.import`，不入库；
+本项目演示图书批量导入（异步任务）：HTTP 一次提交一批图书，服务只把每本书作为一条消息发到 topic `book.import`，不入库；
 消费组 `book.importer` 逐条校验并按 ISBN 登记，同一 ISBN 的另一种写法不改写已登记的书，无效的书进死信 `book.importer.dlq`。
 代码在 `internal/module/book`（馆藏）和 `internal/module/bookimport`（导入），topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段。
 

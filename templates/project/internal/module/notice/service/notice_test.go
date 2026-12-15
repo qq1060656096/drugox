@@ -44,7 +44,7 @@ type library struct {
 	loan     uint64
 }
 
-// newLibrary 按 S4 准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
+// newLibrary 按示例 plus 的步骤准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
 func newLibrary(t *testing.T, ctx context.Context, db *bizdb.DB, cfg Config, failReturn bool) *library {
 	cache := bizdbtest.Cache(t)
 	l := &library{db: db, producer: &fakeProducer{}}

@@ -1,8 +1,8 @@
-This project shows several libraries run independently (scenario S5). Each library is a tenant with its own database
+This project shows several libraries run independently (multi-tenancy). Each library is a tenant with its own database
 ({{if eq .DB "sqlite"}}`runtime/tenant_a.db` and `runtime/tenant_b.db`{{else}}MySQL databases `tenant_a` and `tenant_b`{{end}}), so lending
 policies, books, readers and loans are separate and their IDs each start at 1. Cache keys carry the library, queue messages
 carry `x-tenant-id`, and handling, retries and dead letter replays go back to the message's library. HTTP requests pick the
-library with header `x-tenant-id`; commands use `--tenant`. The modules are those of example `notify`:
+library with header `x-tenant-id`; commands use `--tenant`. The modules are those of example `plus`:
 `internal/module/book`, `lending` and `notice`.
 
 The outputs below are in English. The generated config sets `lang.default_language: zh-CN`, so requests without
@@ -56,7 +56,7 @@ curl -s localhost:8080/books/1                        # 400, "detail":"Invalid o
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400, "detail":"Unknown tenant": never another library's data
 ```
 
-Recovery: the three drills of example `notify` work here too, with `-H 'x-tenant-id: <library>'` on requests and
+Recovery: the three drills of example `plus` work here too, with `-H 'x-tenant-id: <library>'` on requests and
 `--tenant <library>` on commands. With `fail_reader_ids: [1]` and `fail_attempts: 0`, each library gets a dead letter; set it
 back to `[]` and one `go run ./cmd/app queue dead-letter replay notice.notifier --all` replays both into their own
 libraries, while `go run ./cmd/app job run notice:relay` relays the outbox of every library. To add a library, see the

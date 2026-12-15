@@ -47,10 +47,10 @@ type subscription struct {
 	Attempts int    `json:"attempts"`
 }
 
-// TestE2ECatalog 是 S1 单机藏书。
-func TestE2ECatalog(t *testing.T) {
+// TestE2ELite 是示例 lite：基础入门，图书管理。
+func TestE2ELite(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "catalog")
+	p := newProject(t, "--example", "lite")
 	p.check()
 	p.init()
 	p.build()
@@ -83,10 +83,10 @@ func TestE2ECatalog(t *testing.T) {
 	assert.Equal(t, "Clean Code (2nd)", all.Items[0].Title)
 }
 
-// TestE2EImport 是 S2 单机异步导入，并在同一个项目里加 product：不用为它配置任何队列资源。
-func TestE2EImport(t *testing.T) {
+// TestE2EQueue 是示例 queue：异步任务，图书批量导入。再在同一个项目里加 product，不用为它配置任何队列资源。
+func TestE2EQueue(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "import")
+	p := newProject(t, "--example", "queue")
 	config := p.read("config/config.yaml")
 	p.moduleNew("product")
 	assert.Equal(t, config, p.read("config/config.yaml"))
@@ -134,10 +134,10 @@ func TestE2EImport(t *testing.T) {
 	assert.Equal(t, "Desk", decode[product](t, p.app("product", "get", "1")).Name)
 }
 
-// TestE2ELending 是 S3 单馆借阅和“归还事务回滚”演练。
-func TestE2ELending(t *testing.T) {
+// TestE2EStandard 是示例 standard：事务与并发，图书借还和“归还事务回滚”演练。
+func TestE2EStandard(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "lending")
+	p := newProject(t, "--example", "standard")
 	assert.NotContains(t, p.read("config/config.yaml"), "\nqueue:", "no message queue")
 	p.check()
 	p.init()
@@ -228,10 +228,10 @@ func waitNotices(t *testing.T, url string, header []string, c *proc, want ...int
 	})
 }
 
-// TestE2ENotify 是 S4 图书可借提醒和三项故障演练：部分发送失败后补发、死信重放、提交后发送前退出（发件箱补发）。
-func TestE2ENotify(t *testing.T) {
+// TestE2EPlus 是示例 plus：可靠事件，图书可借提醒和三项故障演练：部分发送失败后补发、死信重放、提交后发送前退出（发件箱补发）。
+func TestE2EPlus(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "notify")
+	p := newProject(t, "--example", "plus")
 	p.check()
 	p.init()
 	p.build()
@@ -298,11 +298,11 @@ func TestE2ENotify(t *testing.T) {
 	waitNotices(t, s.url, nil, c, 4, 4, 0)
 }
 
-// TestE2EBranches 是 S5 多馆独立运营：两馆 ID 相同，存储、配置、缓存、去重、异步处理和死信重放都按馆隔离；
+// TestE2ESaas 是示例 saas：多租户，多图书馆运营。两馆 ID 相同，存储、配置、缓存、去重、异步处理和死信重放都按馆隔离；
 // 再在同一个项目里加 product，它也默认按馆。
-func TestE2EBranches(t *testing.T) {
+func TestE2ESaas(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "branches")
+	p := newProject(t, "--example", "saas")
 	p.moduleNew("product")
 	p.check()
 	p.init()

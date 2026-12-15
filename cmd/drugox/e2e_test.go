@@ -387,9 +387,9 @@ func TestE2EMatrix(t *testing.T) {
 		{"--db", "mysql", "--cache", "redis", "--queue", "kafka"},
 		{"--db", "mysql", "--tenant", "--cache", "redis", "--queue", "database"},
 		{"--tenant", "--cache", "redis", "--queue", "kafka"},
-		{"--example", "import", "--queue", "kafka"},
-		{"--example", "notify", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
-		{"--example", "branches", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+		{"--example", "queue", "--queue", "kafka"},
+		{"--example", "plus", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+		{"--example", "saas", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
 	}
 	for _, args := range combos {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

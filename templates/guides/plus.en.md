@@ -1,4 +1,4 @@
-This project shows book-available notices (scenario S4): readers subscribe to a book with no copies left, and when a return
+This project shows book availability notices (reliable events): readers subscribe to a book with no copies left, and when a return
 takes its available copies from 0 to 1, the background sends each subscriber a simulated notice (a row in table
 `notifications` and a log line; no real text message or email). The flow:
 

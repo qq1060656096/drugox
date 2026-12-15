@@ -67,7 +67,7 @@ exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleList
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myshop --tenant -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka
-  drugox new lib --example import
+  drugox new lib --example lite
   drugox new ./demo --replace ~/src/drugox   # use a local drugox`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -101,7 +101,6 @@ type projectData struct {
 	Tenant        bool     // 每个租户一个业务库
 	Tenants       []string // 配置里预置的租户 ID
 	Example       string   // 示例名，没有示例时为空
-	Scenario      string   // 示例对应的场景，如 S2
 	Modules       []string // 示例的模块，注册顺序
 	Compose       bool     // 有要用 docker compose 启动的服务
 	Services      string   // 要启动的服务，如 "MySQL, Redis"
@@ -156,7 +155,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 		data.Tenants = tenants
 	}
 	if ex != nil {
-		data.Example, data.Scenario, data.Modules = ex.Name, ex.Scenario, ex.Modules
+		data.Example, data.Modules = ex.Name, ex.Modules
 	}
 	src := templates.Project()
 	if err := exampleFragments(&data, src); err != nil {

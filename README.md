@@ -15,7 +15,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 确保 Go 的二进制安装目录在 `PATH` 中，然后在想要存放项目的目录运行：
 
 ```bash
-drugox new library --example catalog --mod-path example.com/library
+drugox new library --example lite --mod-path example.com/library
 ```
 
 脚手架会创建 `library/`，把自身对应的 drugox 版本写入新项目的 `go.mod`（同时固定为 `go tool drugox`），并运行 `go mod tidy`。目标目录必须不存在或为空。
@@ -50,17 +50,17 @@ curl -s -H 'Accept-Language: en' localhost:8080/books/1
 
 ## 图书示例
 
-`--example` 在项目里带上一组图书管理模块，演示框架的一个场景。每个示例都能从空目录直接运行，缺的能力会自动补上，和示例冲突的参数会报错。运行 `drugox example` 查看列表。
+`--example` 在项目里带上一组图书管理模块，每个示例讲一个学习主题，按下表的顺序从基础入门到多租户。每个示例都能从空目录直接运行，缺的能力会自动补上，和示例冲突的参数会报错。运行 `drugox example` 查看列表。
 
-| 示例 | 场景 | 演示什么 |
-| --- | --- | --- |
-| `catalog` | S1 单机藏书 | 命令行登记、HTTP 增删改查；ISBN 规范化后唯一，重复登记不覆盖 |
-| `import` | S2 单机异步导入 | 批量提交、消费者入库、按 ISBN 去重；无效数据进死信，查看积压和死信 |
-| `lending` | S3 单馆借阅 | 并发借最后一本只成功一次；还书失败时库存和借阅记录一起回滚，缓存和库一致 |
-| `notify` | S4 图书可借提醒 | 发件箱、消费者、按读者去重；部分失败后补发、死信重放、提交后补发 |
-| `branches` | S5 多馆独立运营 | 每馆一个库：相同 ID 的数据、缓存、去重和死信重放都按馆隔离 |
+| 示例 | 学习主题 | 业务场景 | 业务模块 | 核心能力 |
+| --- | --- | --- | --- | --- |
+| `lite` | 基础入门 | 图书管理 | `book` | HTTP、CLI、CRUD、参数校验 |
+| `queue` | 异步任务 | 图书批量导入 | `book`、`bookimport` | 异步消费、幂等、重试、死信 |
+| `standard` | 事务与并发 | 图书借还 | `book`、`lending` | 数据库事务、并发控制、缓存一致性 |
+| `plus` | 可靠事件 | 图书可借提醒 | `book`、`lending`、`notice` | 事务发件箱、事件驱动、失败补偿 |
+| `saas` | 多租户 | 多图书馆运营 | `book`、`lending`、`notice` | 独立数据库、租户识别、资源隔离 |
 
-带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，另开终端运行 `make consumer`。
+带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，另开终端运行 `make consumer`。示例名只表示学习主题，不是项目档位：开自己的项目时用上面的参数选能力。
 
 ## 开发业务模块
 
@@ -85,7 +85,7 @@ go run ./cmd/app product create --name Desk
 | 管理数据库连接、按数据库分组执行 SQL 迁移 | [mdb](mdb/README.md)、[mmigrate](mmigrate/README.md) |
 | 连接 Redis、使用进程内或 Redis 缓存 | [mredis](mredis/README.md)、[mcache](mcache/README.md) |
 | 发布消息、运行消费者、处理重试和死信 | [mqueue](mqueue/README.md) |
-| 识别请求中的租户 ID、按租户选择业务库 | [mtenant](mtenant/)、示例 `branches` |
+| 识别请求中的租户 ID、按租户选择业务库 | [mtenant](mtenant/)、示例 `saas` |
 | 修改脚手架的项目骨架、模块样板和示例 | [templates](templates/README.md) |
 
 ## 许可证

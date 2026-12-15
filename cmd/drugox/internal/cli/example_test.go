@@ -16,13 +16,14 @@ func TestExamples(t *testing.T) {
 		assert.Contains(t, cacheChoices, e.Cache, e.Name)
 		assert.Contains(t, queueChoices, e.Queue, e.Name)
 		assert.Equal(t, e.NeedsQueue, e.Queue != "none", "%s: a queue is chosen exactly when it is needed", e.Name)
-		assert.NotEmpty(t, e.description(t.Context()), e.Name)
+		assert.NotEqual(t, e.Name, e.title(t.Context()), e.Name)
+		assert.NotEmpty(t, e.covers(t.Context()), e.Name)
 	}
-	_, err := findExample(t.Context(), "lending")
+	_, err := findExample(t.Context(), "standard")
 	require.NoError(t, err)
 	_, err = findExample(t.Context(), "nope")
 	require.ErrorIs(t, err, errUnknownExample)
-	assert.ErrorContains(t, err, `unknown example "nope", available: catalog, import, lending, notify, branches`)
+	assert.ErrorContains(t, err, `unknown example "nope", available: lite, queue, standard, plus, saas`)
 }
 
 func TestExampleCommand(t *testing.T) {
@@ -30,7 +31,7 @@ func TestExampleCommand(t *testing.T) {
 		out, err := run(t, "v0.1.0", args...)
 		require.NoError(t, err)
 		assert.Contains(t, out, "Examples (drugox new <dir> --example <name>):\n")
-		assert.Contains(t, out, "  catalog   S1 Single-library catalog")
+		assert.Contains(t, out, "  lite      Basics: book management\n            HTTP, CLI, CRUD and input validation\n            modules: book\n")
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "modules: book, lending, notice; --tenant (required); --cache memory; --queue database (a queue is required)")
 	}
@@ -60,19 +61,19 @@ func TestResolveStack(t *testing.T) {
 		{name: "flags", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka", Tenant: true}, tenantSet: true,
 			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Tenant: true}},
 		{name: "invalid flag", opts: newOptions{Queue: "rabbitmq"}, wantErr: `invalid --queue "rabbitmq"`},
-		{name: "example fills in", ex: "notify", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Example: "notify"}},
-		{name: "flags win over the example", ex: "notify", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"},
-			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Example: "notify"}},
-		{name: "example without a queue may get one", ex: "lending", opts: newOptions{Queue: "database"},
-			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Example: "lending"}},
-		{name: "branches is per tenant", ex: "branches", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Tenant: true, Example: "branches"}},
-		{name: "branches with --tenant", ex: "branches", opts: newOptions{Tenant: true}, tenantSet: true,
-			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Tenant: true, Example: "branches"}},
-		{name: "branches without tenant", ex: "branches", tenantSet: true, wantErr: "example branches needs a database per tenant; remove --tenant=false"},
-		{name: "catalog with --tenant", ex: "catalog", opts: newOptions{Tenant: true}, tenantSet: true,
-			wantErr: "example catalog uses a single business database; remove --tenant, or use --example branches"},
-		{name: "catalog with --tenant=false", ex: "catalog", tenantSet: true, want: stack{DB: "sqlite", Cache: "none", Queue: "none", Example: "catalog"}},
-		{name: "import without a queue", ex: "import", opts: newOptions{Queue: "none"}, wantErr: "example import needs a message queue; use --queue database or --queue kafka"},
+		{name: "example fills in", ex: "plus", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Example: "plus"}},
+		{name: "flags win over the example", ex: "plus", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"},
+			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Example: "plus"}},
+		{name: "example without a queue may get one", ex: "standard", opts: newOptions{Queue: "database"},
+			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Example: "standard"}},
+		{name: "saas is per tenant", ex: "saas", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Tenant: true, Example: "saas"}},
+		{name: "saas with --tenant", ex: "saas", opts: newOptions{Tenant: true}, tenantSet: true,
+			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Tenant: true, Example: "saas"}},
+		{name: "saas without tenant", ex: "saas", tenantSet: true, wantErr: `example "saas" needs a database per tenant; remove --tenant=false`},
+		{name: "lite with --tenant", ex: "lite", opts: newOptions{Tenant: true}, tenantSet: true,
+			wantErr: `example "lite" uses a single business database; remove --tenant, or use --example saas`},
+		{name: "lite with --tenant=false", ex: "lite", tenantSet: true, want: stack{DB: "sqlite", Cache: "none", Queue: "none", Example: "lite"}},
+		{name: "queue without a queue", ex: "queue", opts: newOptions{Queue: "none"}, wantErr: `example "queue" needs a message queue; use --queue database or --queue kafka`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

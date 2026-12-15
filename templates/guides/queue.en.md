@@ -1,4 +1,4 @@
-This project shows asynchronous import (scenario S2): one HTTP request submits a batch of books. The server only sends one
+This project shows batch book import (asynchronous tasks): one HTTP request submits a batch of books. The server only sends one
 message per book to topic `book.import` and stores nothing. Consumer group `book.importer` checks each book and registers it
 by ISBN; another spelling of the same ISBN does not overwrite the registered book, and invalid books go to the dead letter
 topic `book.importer.dlq`. The code is in `internal/module/book` (catalog) and `internal/module/bookimport` (import); the

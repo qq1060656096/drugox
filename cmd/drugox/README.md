@@ -41,14 +41,14 @@ drugox new myshop --mod-path example.com/myshop
 
 默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。不带 `--example` 的项目没有业务模块。
 
-`--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example import --queue none`）。查看示例列表：
+`--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example queue --queue none`）。查看示例列表：
 
 ```bash
 drugox example
 ```
 
 ```bash
-drugox new library --example notify --mod-path example.com/library
+drugox new library --example plus --mod-path example.com/library
 ```
 
 示例的操作步骤写在生成项目的 `README.md` 里。

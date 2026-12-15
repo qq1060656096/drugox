@@ -1,7 +1,7 @@
-本项目演示多馆独立运营（场景 S5）：每个馆是一个租户，有自己的库（{{if eq .DB "sqlite"}}`runtime/tenant_a.db`、`runtime/tenant_b.db`{{else}}MySQL 库 `tenant_a`、`tenant_b`{{end}}），
+本项目演示多图书馆运营（多租户）：每个馆是一个租户，有自己的库（{{if eq .DB "sqlite"}}`runtime/tenant_a.db`、`runtime/tenant_b.db`{{else}}MySQL 库 `tenant_a`、`tenant_b`{{end}}），
 所以借阅规则、图书、读者、借阅记录各馆独立，ID 各自从 1 开始。缓存的 key 带馆，队列消息带 `x-tenant-id`，
 处理、重试和重放死信时回到消息所属的馆。HTTP 请求用请求头 `x-tenant-id` 指定馆，命令行用 `--tenant`。
-模块和 `notify` 示例相同：`internal/module/book`、`lending`、`notice`。
+模块和 `plus` 示例相同：`internal/module/book`、`lending`、`notice`。
 
 `make init` 之后准备两个馆的数据，ID 相同、书名和借阅规则不同：
 
@@ -51,7 +51,7 @@ curl -s localhost:8080/books/1                        # 400，"detail":"租户�
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400，"detail":"租户不存在"：不会落到别的馆
 ```
 
-故障恢复：`notify` 示例的三项演练在这里同样适用，请求加 `-H 'x-tenant-id: <馆>'`，命令加 `--tenant <馆>`。
+故障恢复：`plus` 示例的三项演练在这里同样适用，请求加 `-H 'x-tenant-id: <馆>'`，命令加 `--tenant <馆>`。
 比如 `fail_reader_ids: [1]`、`fail_attempts: 0` 时两馆各有一条消息进死信，改回 `[]` 后一次
 `go run ./cmd/app queue dead-letter replay notice.notifier --all` 把两条都重放到各自的馆；
 `go run ./cmd/app job run notice:relay` 逐个馆补发发件箱。新馆的加法见下面的“租户”一节。

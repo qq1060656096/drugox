@@ -318,13 +318,13 @@ func TestNewExamples(t *testing.T) {
 	}
 
 	// 各示例的配置片段：book.importer 的消费组、notice 的配置段
-	dir := newProject(t, "--example", "notify")
+	dir := newProject(t, "--example", "plus")
 	config := readText(t, dir, "config/config.yaml")
 	assert.Contains(t, config, "      - group_id: notice.notifier")
 	assert.Contains(t, config, "\nnotice:\n  publish_after_commit: true")
 	assert.Contains(t, config, "\nlending:\n  fail_return: false")
 	assert.NotContains(t, config, "book.import", "only the example's own modules")
-	dir = newProject(t, "--example", "import", "--db", "mysql")
+	dir = newProject(t, "--example", "queue", "--db", "mysql")
 	config = readText(t, dir, "config/config.yaml")
 	assert.Contains(t, config, "      - name: book.import ")
 	assert.Contains(t, config, "      - name: bookimport ")
@@ -334,7 +334,7 @@ func TestNewExamples(t *testing.T) {
 	assert.NotContains(t, config, "acks:", "the database queue has no Kafka settings")
 
 	// Kafka 的生产者还要 acks、enable_idempotence、compression_type
-	for _, ex := range []string{"import", "notify"} {
+	for _, ex := range []string{"queue", "plus"} {
 		config = readText(t, newProject(t, "--example", ex, "--queue", "kafka"), "config/config.yaml")
 		for _, line := range []string{"\n        acks: all ", "\n        enable_idempotence: true ", "\n        compression_type: zstd "} {
 			assert.Contains(t, config, line, ex)
@@ -418,7 +418,7 @@ func TestNewErrors(t *testing.T) {
 		{name: "invalid drugox version", version: "(devel)", args: []string{"--mod-path", "example.com/demo", "--drugox-version", "0.1.0"}, wantErr: "invalid --drugox-version"},
 		{name: "unknown example", version: "v0.1.0", args: []string{"--example", "nope"}, target: errUnknownExample},
 		{name: "invalid db", version: "v0.1.0", args: []string{"--db", "postgres"}, wantErr: `invalid --db "postgres"`},
-		{name: "example conflict", version: "v0.1.0", args: []string{"--example", "import", "--queue", "none"}, wantErr: "needs a message queue"},
+		{name: "example conflict", version: "v0.1.0", args: []string{"--example", "queue", "--queue", "none"}, wantErr: "needs a message queue"},
 		{name: "invalid name", version: "v0.1.0", args: []string{"--mod-path", "example.com/demo", "--name", "My App"}, wantErr: "invalid project name"},
 		{name: "module from absolute directory", version: "v0.1.0", wantErr: "set it with --mod-path"},
 		{name: "invalid module", version: "v0.1.0", args: []string{"--mod-path", "example.com//demo"}, wantErr: "invalid module path"},

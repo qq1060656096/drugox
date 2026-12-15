@@ -29,7 +29,7 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 	return make([]mqueue.SendResult, len(msgs)), nil
 }
 
-// TestImportScenario 按 S2 的复核数据：同一 ISBN 的两种写法和一个无效 ISBN。
+// TestImportScenario 按示例 queue 的复核数据：同一 ISBN 的两种写法和一个无效 ISBN。
 // 提交时三条都发出去，不入库；处理后入库 1 本、书名不被第二条改写，无效的那条返回 Permanent（进死信）。
 func TestImportScenario(t *testing.T) {
 	_, db := bizdbtest.Open(t)

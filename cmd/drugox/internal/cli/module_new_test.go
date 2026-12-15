@@ -107,7 +107,7 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Contains(t, out, "curl -H 'x-tenant-id: a' localhost:8080/products")
 	})
 	t.Run("after an example", func(t *testing.T) {
-		dir := newProject(t, "--example", "lending")
+		dir := newProject(t, "--example", "standard")
 		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
 		files := migrationFiles(t, dir, "business")

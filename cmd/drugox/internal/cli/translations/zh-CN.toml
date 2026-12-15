@@ -1,5 +1,5 @@
-["  drugox new myshop\n  drugox new myshop --tenant -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example import\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox"]
-other = "  drugox new myshop\n  drugox new myshop --tenant -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example import\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox"
+["  drugox new myshop\n  drugox new myshop --tenant -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox"]
+other = "  drugox new myshop\n  drugox new myshop --tenant -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox"
 
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
@@ -19,11 +19,11 @@ other = "<模块> <名字>"
 ["<name>"]
 other = "<名字>"
 
-["Asynchronous import: submit books in a batch, a consumer stores them; invalid ISBNs go to the dead letter queue"]
-other = "异步导入：批量提交图书，由消费者入库；无效的 ISBN 进死信"
+["Asynchronous tasks: batch book import"]
+other = "异步任务：图书批量导入"
 
-["Availability notices: subscribers are notified once when a returned book becomes available, through an outbox and a consumer"]
-other = "可借提醒：还回的书变得可借时，通过发件箱和消费者给每位订阅者发一次提醒"
+["Basics: book management"]
+other = "基础入门：图书管理"
 
 ["Could not register the module in {{.File}} ({{.Err}}); add it manually: {{.Code}}"]
 other = "无法在 {{.File}} 里注册模块（{{.Err}}），请手动加上：{{.Code}}"
@@ -58,26 +58,26 @@ other = "已生成项目 {{.Name}}，带示例 {{.Example}}：{{.Dir}}（模块 
 ["Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
 other = "已生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
 
-["Independent branches: lending and notices with a database per branch (tenant), isolated cache, deduplication and replay"]
-other = "多馆独立运营：每个馆（租户）一个库的借阅和提醒，缓存、去重和重放按馆隔离"
+["HTTP, CLI, CRUD and input validation"]
+other = "HTTP、CLI、CRUD、参数校验"
 
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
-["Lending: readers borrow and return books; concurrent borrows of the last copy, rollback and a consistent cache"]
-other = "单馆借阅：读者借书、还书；并发借最后一册、中途失败回滚、缓存和提交结果一致"
-
 ["List the book examples drugox new can include"]
 other = "列出 drugox new 可以带上的图书示例"
 
-["List the book examples that drugox new --example can include. Each example covers one scenario,\nruns from an empty directory and picks the capabilities it needs. Running drugox example without a\nsubcommand is equivalent to drugox example list."]
-other = "列出 drugox new --example 可以带上的图书示例。每个示例覆盖一个场景，\n从空目录就能运行，并选好它需要的能力。不带子命令执行 drugox example\n等同于 drugox example list。"
+["List the book examples that drugox new --example can include. Each example covers one topic,\nfrom the basics to multi-tenancy, runs from an empty directory and picks the capabilities it needs.\nRunning drugox example without a subcommand is equivalent to drugox example list."]
+other = "列出 drugox new --example 可以带上的图书示例。每个示例讲一个学习主题，从基础入门到多租户，\n从空目录就能运行，并选好它需要的能力。不带子命令执行 drugox example\n等同于 drugox example list。"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
 
 ["Manage the modules of the current project"]
 other = "管理当前项目的模块"
+
+["Multi-tenancy: running several libraries"]
+other = "多租户：多图书馆运营"
 
 ["Next steps:"]
 other = "下一步："
@@ -99,6 +99,9 @@ other = "README.md 介绍了项目和接下来可以做什么"
 
 ["Registered the module in {{.File}}:"]
 other = "已在 {{.File}} 里注册模块："
+
+["Reliable events: book availability notices"]
+other = "可靠事件：图书可借提醒"
 
 ["Remove the saved default language and follow the system language"]
 other = "删除保存的默认语言，改为跟随系统语言"
@@ -139,20 +142,23 @@ other = "查看或设置 drugox 的语言"
 ["Show the language of drugox and where it comes from.\n\nThe language is the first one set of:\n  1. the --lang flag, for one command\n  2. the {{.Var}} environment variable\n  3. the default language saved with drugox lang set\n  4. the system language: LC_ALL, LC_MESSAGES or LANG, then the OS language settings on macOS and Windows\n  5. English\n\nSupported languages: {{.Supported}}"]
 other = "查看 drugox 当前使用的语言和它的来源。\n\n语言取下面第一个设置了的：\n  1. --lang 参数，只对一条命令生效\n  2. {{.Var}} 环境变量\n  3. 用 drugox lang set 保存的默认语言\n  4. 系统语言：LC_ALL、LC_MESSAGES 或 LANG，macOS 和 Windows 上再看系统的语言设置\n  5. 英语\n\n支持的语言：{{.Supported}}"
 
-["Single-library catalog: register books from the command line, query, update and delete them over HTTP; ISBNs are normalized and unique"]
-other = "单馆藏书：命令行登记图书，HTTP 查询、修改和删除；ISBN 规范化后唯一"
-
 ["Skipped go mod tidy; run it manually in {{.Dir}} later"]
 other = "已跳过 go mod tidy，之后在 {{.Dir}} 里手动执行"
 
 ["Supported: {{.Supported}}"]
 other = "支持的语言：{{.Supported}}"
 
+["Transactions and concurrency: borrowing and returning books"]
+other = "事务与并发：图书借还"
+
 ["Warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"
 
 ["a business database per tenant, chosen by the x-tenant-id header or --tenant"]
 other = "每个租户一个业务库，由请求头 x-tenant-id 或 --tenant 选择"
+
+["a database per tenant, tenant resolution and resource isolation"]
+other = "独立数据库、租户识别、资源隔离"
 
 ["add your first module"]
 other = "添加第一个模块"
@@ -168,6 +174,9 @@ other = "执行迁移；可以重复执行"
 
 ["apply the new migration"]
 other = "执行新的迁移"
+
+["asynchronous consumers, idempotency, retries and dead letters"]
+other = "异步消费、幂等、重试、死信"
 
 ["business database: sqlite or mysql (default sqlite)"]
 other = "业务库：sqlite 或 mysql（默认 sqlite）"
@@ -186,6 +195,9 @@ other = "每个驱动生成一个文件，如 mysql；可以重复传，也可�
 
 ["database group of the migration, a group in the database configuration"]
 other = "迁移所属的数据库分组，即 database 配置里的分组"
+
+["database transactions, concurrency control and cache consistency"]
+other = "数据库事务、并发控制、缓存一致性"
 
 ["do not register the module in cmd/app/main.go"]
 other = "不在 cmd/app/main.go 里注册模块"
@@ -208,14 +220,14 @@ other = "go.mod 里依赖的 drugox 版本（默认是本命令的版本）"
 ["duplicate --driver \"{{.Driver}}\""]
 other = "--driver \"{{.Driver}}\" 重复了"
 
-["example {{.Name}} needs a database per tenant; remove --tenant=false"]
-other = "示例 {{.Name}} 需要每个租户一个库；去掉 --tenant=false"
+["example \"{{.Name}}\" needs a database per tenant; remove --tenant=false"]
+other = "示例 \"{{.Name}}\" 需要每个租户一个库；去掉 --tenant=false"
 
-["example {{.Name}} needs a message queue; use --queue database or --queue kafka"]
-other = "示例 {{.Name}} 需要消息队列；用 --queue database 或 --queue kafka"
+["example \"{{.Name}}\" needs a message queue; use --queue database or --queue kafka"]
+other = "示例 \"{{.Name}}\" 需要消息队列；用 --queue database 或 --queue kafka"
 
-["example {{.Name}} uses a single business database; remove --tenant, or use --example branches for a database per tenant"]
-other = "示例 {{.Name}} 只用一个业务库；去掉 --tenant，或者用 --example branches（每个租户一个库）"
+["example \"{{.Name}}\" uses a single business database; remove --tenant, or use --example saas for a database per tenant"]
+other = "示例 \"{{.Name}}\" 只用一个业务库；去掉 --tenant，或者用 --example saas（每个租户一个库）"
 
 ["go command not found; install Go and run go mod tidy in {{.Dir}}"]
 other = "没有找到 go 命令，安装 Go 后在 {{.Dir}} 里执行 go mod tidy"
@@ -351,6 +363,9 @@ other = "然后修改 biz、data、service 和迁移里的字段；迁移执行�
 
 ["this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module new {{.Name}} in the project to use the project's version"]
 other = "项目依赖 drugox {{.Project}}，这个命令是 drugox {{.Version}}；在项目里执行 go tool drugox module new {{.Name}}，用项目的版本"
+
+["transactional outbox, event-driven processing and failure compensation"]
+other = "事务发件箱、事件驱动、失败补偿"
 
 ["unknown example \"{{.Name}}\", available: {{.Available}}"]
 other = "没有示例 \"{{.Name}}\"，可选：{{.Available}}"

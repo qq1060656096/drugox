@@ -1,4 +1,4 @@
-This project shows lending in one library (scenario S3): readers, borrowing, returning and the library's lending policy
+This project shows borrowing and returning books (transactions and concurrency): readers, borrowing, returning and the library's lending policy
 (how many books a reader may have, and for how many days). Borrowing checks the reader's limit, takes a copy and records the
 loan in one transaction, so when two requests borrow the last copy at the same time only one succeeds. Returning records the
 return and puts the copy back in one transaction, and a failure on the way rolls both back. After each commit the book's

@@ -1,4 +1,4 @@
-本项目演示馆藏（场景 S1）：命令行登记图书，HTTP 查询、修改和删除。ISBN 去掉空格和连字符后在馆内唯一，
+本项目演示图书管理（基础入门）：命令行登记图书，HTTP 查询、修改和删除。ISBN 去掉空格和连字符后在馆内唯一，
 重复登记不会覆盖原书。代码在 `internal/module/book`，表结构在 `migrations/business/` 里模块是 `book` 的迁移。
 
 `make init` 之后登记图书：
@@ -32,4 +32,4 @@ curl -s localhost:8080/books/2                     # 404，"detail":"图书不�
 ```
 
 停掉服务再启动，`go run ./cmd/app book list` 里图书 1 还在，书名是修改后的：数据在{{if eq .DB "sqlite"}} `runtime/app.db` 里{{else}}业务库（`.env` 的 `DB_DSN`）里{{end}}。
-有册数借出时不能删除图书，也不能把册数改得比借出的少（409）：借阅见示例 `lending`。
+有册数借出时不能删除图书，也不能把册数改得比借出的少（409）：借阅见示例 `standard`。

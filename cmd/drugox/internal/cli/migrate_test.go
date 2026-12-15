@@ -14,7 +14,7 @@ import (
 )
 
 func TestMigrateNew(t *testing.T) {
-	dir := newProject(t, "--example", "catalog")
+	dir := newProject(t, "--example", "lite")
 	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.FixedZone("CST", 8*3600)) // UTC 12 月 20 日
 
 	// 不传 --driver：一个所有数据库通用的文件，接在 book 的建表迁移后面
@@ -59,7 +59,7 @@ func TestMigrateNewEmbedHint(t *testing.T) {
 }
 
 func TestMigrateNewCommand(t *testing.T) {
-	t.Chdir(newProject(t, "--example", "catalog"))
+	t.Chdir(newProject(t, "--example", "lite"))
 	out, err := run(t, "v0.1.0", "migrate", "new", "book", "add_books_slug", "--driver", "mysql,postgres")
 	require.NoError(t, err)
 	assert.Contains(t, out, "add_books_slug.book.mysql.sql\n")

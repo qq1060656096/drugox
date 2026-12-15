@@ -79,7 +79,7 @@ func TestE2EBusiness(t *testing.T) {
 
 	t.Run("after removing the example", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--example", "catalog")
+		p := newProject(t, "--example", "lite")
 		require.NoError(t, removeAll(p, "internal/module/book"))
 		for _, name := range p.files("migrations/business") {
 			require.NoError(t, removeAll(p, "migrations/business/"+name))

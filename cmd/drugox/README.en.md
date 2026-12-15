@@ -41,14 +41,14 @@ Choose what the project runs on with these flags. The choice is recorded in the 
 
 The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. Without `--example` the project has no business modules.
 
-`--example` includes a book example. Capabilities the example needs are filled in, and flags that conflict with it are rejected (for example `--example import --queue none`). List the examples:
+`--example` includes a book example. Capabilities the example needs are filled in, and flags that conflict with it are rejected (for example `--example queue --queue none`). List the examples:
 
 ```bash
 drugox example
 ```
 
 ```bash
-drugox new library --example notify --mod-path example.com/library
+drugox new library --example plus --mod-path example.com/library
 ```
 
 The steps of the example are in the generated project's `README.en.md`.

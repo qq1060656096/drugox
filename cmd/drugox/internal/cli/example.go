@@ -16,13 +16,11 @@ import (
 // errUnknownExample 表示 --example 的示例不存在。
 var errUnknownExample = errors.New("unknown example")
 
-// example 是 drugox new --example 能带的一个图书示例，对应需求里的一个场景。
+// example 是 drugox new --example 能带的一个图书示例，每个示例讲一个学习主题。
 // 示例的模块在骨架的 internal/module/ 下，生成时整个复制，不做改名。
 type example struct {
 	// Name 是 --example 用的名字。
 	Name string
-	// Scenario 是对应的场景编号，如 S2。
-	Scenario string
 	// Modules 是要复制的模块，也是迁移编号和在 main.go 注册的顺序：被依赖的在前。
 	Modules []string
 	// Register 是 main.go 里 Modules 的元素，和 Modules 一一对应。
@@ -35,49 +33,66 @@ type example struct {
 	Cache, Queue string
 }
 
-// examples 是所有示例，按场景编号排列。
+// examples 是所有示例，按学习顺序排列：从基础入门到多租户。
 var examples = []example{
 	{
-		Name: "catalog", Scenario: "S1", Modules: []string{"book"}, Register: []string{"book.Module()"},
+		Name: "lite", Modules: []string{"book"}, Register: []string{"book.Module()"},
 		Cache: "none", Queue: "none",
 	},
 	{
-		Name: "import", Scenario: "S2", Modules: []string{"book", "bookimport"},
+		Name: "queue", Modules: []string{"book", "bookimport"},
 		Register:   []string{"book.Module()", "bookimport.Module()"},
 		NeedsQueue: true, Cache: "none", Queue: "database",
 	},
 	{
-		Name: "lending", Scenario: "S3", Modules: []string{"book", "lending"},
+		Name: "standard", Modules: []string{"book", "lending"},
 		Register: []string{"book.Module()", "lending.Module()"},
 		Cache:    "memory", Queue: "none",
 	},
 	{
-		Name: "notify", Scenario: "S4", Modules: []string{"book", "lending", "notice"},
+		Name: "plus", Modules: []string{"book", "lending", "notice"},
 		Register:   []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
 		NeedsQueue: true, Cache: "memory", Queue: "database",
 	},
 	{
-		Name: "branches", Scenario: "S5", Modules: []string{"book", "lending", "notice"},
+		Name: "saas", Modules: []string{"book", "lending", "notice"},
 		Register: []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
 		Tenant:   true, NeedsQueue: true, Cache: "memory", Queue: "database",
 	},
 }
 
-// description 返回示例的一句话说明，用 ctx 的语言。
-func (e example) description(ctx context.Context) string {
+// title 返回示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
+func (e example) title(ctx context.Context) string {
 	switch e.Name {
-	case "catalog":
-		return mlang.T(ctx, "Single-library catalog: register books from the command line, query, update and delete them over HTTP; ISBNs are normalized and unique")
-	case "import":
-		return mlang.T(ctx, "Asynchronous import: submit books in a batch, a consumer stores them; invalid ISBNs go to the dead letter queue")
-	case "lending":
-		return mlang.T(ctx, "Lending: readers borrow and return books; concurrent borrows of the last copy, rollback and a consistent cache")
-	case "notify":
-		return mlang.T(ctx, "Availability notices: subscribers are notified once when a returned book becomes available, through an outbox and a consumer")
-	case "branches":
-		return mlang.T(ctx, "Independent branches: lending and notices with a database per branch (tenant), isolated cache, deduplication and replay")
+	case "lite":
+		return mlang.T(ctx, "Basics: book management")
+	case "queue":
+		return mlang.T(ctx, "Asynchronous tasks: batch book import")
+	case "standard":
+		return mlang.T(ctx, "Transactions and concurrency: borrowing and returning books")
+	case "plus":
+		return mlang.T(ctx, "Reliable events: book availability notices")
+	case "saas":
+		return mlang.T(ctx, "Multi-tenancy: running several libraries")
 	}
 	return e.Name
+}
+
+// covers 返回示例演示的核心能力，用 ctx 的语言。
+func (e example) covers(ctx context.Context) string {
+	switch e.Name {
+	case "lite":
+		return mlang.T(ctx, "HTTP, CLI, CRUD and input validation")
+	case "queue":
+		return mlang.T(ctx, "asynchronous consumers, idempotency, retries and dead letters")
+	case "standard":
+		return mlang.T(ctx, "database transactions, concurrency control and cache consistency")
+	case "plus":
+		return mlang.T(ctx, "transactional outbox, event-driven processing and failure compensation")
+	case "saas":
+		return mlang.T(ctx, "a database per tenant, tenant resolution and resource isolation")
+	}
+	return ""
 }
 
 // findExample 返回名为 name 的示例；没有时的错误里列出所有示例。
@@ -107,9 +122,9 @@ func exampleCommand(ctx context.Context) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "example",
 		Short: list.Short,
-		Long: mlang.T(ctx, `List the book examples that drugox new --example can include. Each example covers one scenario,
-runs from an empty directory and picks the capabilities it needs. Running drugox example without a
-subcommand is equivalent to drugox example list.`),
+		Long: mlang.T(ctx, `List the book examples that drugox new --example can include. Each example covers one topic,
+from the basics to multi-tenancy, runs from an empty directory and picks the capabilities it needs.
+Running drugox example without a subcommand is equivalent to drugox example list.`),
 		Args: clilang.NoArgs(ctx),
 		RunE: list.RunE,
 	}
@@ -122,8 +137,9 @@ func exampleListing(ctx context.Context) string {
 	var b strings.Builder
 	fmt.Fprintln(&b, mlang.T(ctx, "Examples (drugox new <dir> --example <name>):"))
 	for _, e := range examples {
-		fmt.Fprintf(&b, "  %-9s %s %s\n", e.Name, e.Scenario, e.description(ctx))
-		fmt.Fprintf(&b, "  %-9s    %s\n", "", e.defaults(ctx))
+		fmt.Fprintf(&b, "  %-9s %s\n", e.Name, e.title(ctx))
+		fmt.Fprintf(&b, "  %-9s %s\n", "", e.covers(ctx))
+		fmt.Fprintf(&b, "  %-9s %s\n", "", e.defaults(ctx))
 	}
 	return b.String()
 }
@@ -160,14 +176,14 @@ func resolveStack(ctx context.Context, opts newOptions, tenantSet bool, ex *exam
 		case !tenantSet:
 			s.Tenant = ex.Tenant
 		case s.Tenant && !ex.Tenant:
-			return stack{}, errors.New(mlang.T(ctx, "example {{.Name}} uses a single business database; remove --tenant, or use --example branches for a database per tenant",
+			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" uses a single business database; remove --tenant, or use --example saas for a database per tenant`,
 				map[string]any{"Name": ex.Name}))
 		case !s.Tenant && ex.Tenant:
-			return stack{}, errors.New(mlang.T(ctx, "example {{.Name}} needs a database per tenant; remove --tenant=false",
+			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" needs a database per tenant; remove --tenant=false`,
 				map[string]any{"Name": ex.Name}))
 		}
 		if ex.NeedsQueue && s.Queue == "none" {
-			return stack{}, errors.New(mlang.T(ctx, "example {{.Name}} needs a message queue; use --queue database or --queue kafka",
+			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" needs a message queue; use --queue database or --queue kafka`,
 				map[string]any{"Name": ex.Name}))
 		}
 	}

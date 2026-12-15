@@ -1,4 +1,4 @@
-// Package bookimport 是图书示例 S2 的异步导入模块：HTTP 一次提交一批图书，每本书一条消息发到 topic book.import，
+// Package bookimport 是图书示例 queue 的异步导入模块：HTTP 一次提交一批图书，每本书一条消息发到 topic book.import，
 // 只发送、不入库；消费组 book.importer 逐条校验并按 ISBN 登记（已登记的不覆盖），无效的书进死信 book.importer.dlq。
 //
 // 服务（make run）只发送；消费者另开进程运行（make consumer），没运行时消息积压在队列里。
