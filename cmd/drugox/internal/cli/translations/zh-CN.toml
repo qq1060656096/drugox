@@ -19,8 +19,8 @@ other = "<模块> <名字>"
 ["<name>"]
 other = "<名字>"
 
-["Asynchronous tasks: batch book import"]
-other = "异步任务：图书批量导入"
+["Asynchronous tasks: book management and batch import"]
+other = "异步任务：图书管理、批量导入"
 
 ["Basics: book management"]
 other = "基础入门：图书管理"
@@ -100,8 +100,8 @@ other = "README.md 介绍了项目和接下来可以做什么"
 ["Registered the module in {{.File}}:"]
 other = "已在 {{.File}} 里注册模块："
 
-["Reliable events: book availability notices"]
-other = "可靠事件：图书可借提醒"
+["Reliable events: book management, lending and availability notices"]
+other = "可靠事件：图书管理、借阅管理、可借提醒"
 
 ["Remove the saved default language and follow the system language"]
 other = "删除保存的默认语言，改为跟随系统语言"
@@ -148,8 +148,8 @@ other = "已跳过 go mod tidy，之后在 {{.Dir}} 里手动执行"
 ["Supported: {{.Supported}}"]
 other = "支持的语言：{{.Supported}}"
 
-["Transactions and concurrency: borrowing and returning books"]
-other = "事务与并发：图书借还"
+["Transactions and concurrency: book management and lending"]
+other = "事务与并发：图书管理、借阅管理"
 
 ["Warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"

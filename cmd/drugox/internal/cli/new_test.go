@@ -214,8 +214,9 @@ func TestNewCapabilities(t *testing.T) {
 		{
 			name:     "database queue",
 			args:     []string{"--queue", "database"},
-			absent:   []string{"docker-compose.yml"},
+			absent:   []string{"docker-compose.yml", "internal/module/book/module.go", "internal/module/bookimport/module.go"},
 			contains: map[string]string{"config/config.yaml": "runtime/queue.db", "Makefile": "queue topic create --all", "Dockerfile": "CGO_ENABLED=1"},
+			excludes: map[string]string{"config/config.yaml": "book.import", ".drugox.yaml": "example:", "README.md": "## 示例"},
 		},
 		{
 			name:     "mysql tenant",

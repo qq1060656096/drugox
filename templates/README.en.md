@@ -4,6 +4,20 @@
 
 `templates` embeds the project skeleton, the module template and the five book examples used by `drugox new` and `drugox module new`. Change them here to change what gets generated.
 
+## Book examples
+
+The five examples share one project skeleton. [The command line](../cmd/drugox/internal/cli/example.go) decides from the `--example` name which modules to copy, in what order to register them and which capabilities to fill in; the generator then reads the guides under `guides/` by the same name. Without `--example`, the example modules and their migrations and queue resources are not copied. The modules in the table are in registration order and link to each module's entry file.
+
+| Example name | Learning topic | Business scenario | Business modules | Core capabilities |
+| --- | --- | --- | --- | --- |
+| [`lite`](guides/lite.en.md) | Basics | Book management | [Book management (`book`)](project/internal/module/book/module.go) | HTTP, CLI, CRUD, input validation |
+| [`queue`](guides/queue.en.md) | Asynchronous tasks | Book management, batch import | [Book management (`book`)](project/internal/module/book/module.go)<br>[Batch import (`bookimport`)](project/internal/module/bookimport/module.go) | Asynchronous consumers, idempotency, retries, dead letters |
+| [`standard`](guides/standard.en.md) | Transactions and concurrency | Book management, lending | [Book management (`book`)](project/internal/module/book/module.go)<br>[Lending (`lending`)](project/internal/module/lending/module.go) | Database transactions, concurrency control, cache consistency |
+| [`plus`](guides/plus.en.md) | Reliable events | Book management, lending, availability notices | [Book management (`book`)](project/internal/module/book/module.go)<br>[Lending (`lending`)](project/internal/module/lending/module.go)<br>[Availability notices (`notice`)](project/internal/module/notice/module.go) | Transactional outbox, event-driven processing, failure compensation |
+| [`saas`](guides/saas.en.md) | Multi-tenancy | Running several libraries | [Book management (`book`)](project/internal/module/book/module.go)<br>[Lending (`lending`)](project/internal/module/lending/module.go)<br>[Availability notices (`notice`)](project/internal/module/notice/module.go) | A database per tenant, tenant resolution, resource isolation |
+
+To add or rename an example, change `example.go` together with `guides/<name>.md` and `guides/<name>.en.md`.
+
 ## Layout
 
 | Path | Contents |

@@ -51,7 +51,17 @@ drugox example
 drugox new library --example plus --mod-path example.com/library
 ```
 
-示例的操作步骤写在生成项目的 `README.md` 里。
+没指定的能力参数按下表补上，指定了的以命令行为准：
+
+| 示例名称 | 业务场景 | 业务模块 | 补上的能力 |
+| --- | --- | --- | --- |
+| `lite` | 图书管理 | 图书管理（`book`） | 无 |
+| `queue` | 图书管理、批量导入 | 图书管理（`book`）<br>批量导入（`bookimport`） | `--queue database` |
+| `standard` | 图书管理、借阅管理 | 图书管理（`book`）<br>借阅管理（`lending`） | `--cache memory` |
+| `plus` | 图书管理、借阅管理、可借提醒 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--cache memory --queue database` |
+| `saas` | 多图书馆运营 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--tenant --cache memory --queue database`，其中 `--tenant` 不能去掉 |
+
+示例的操作步骤写在生成项目的 `README.md` 里。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db` 和 `tenant` 生成模块。
 
 如果要测试对 **drugox 源码**的修改，可改在 drugox 仓库根目录运行以下命令。此时生成项目的 `go.mod` 会引用当前本地目录，而不是下载公开版本：
 

@@ -52,13 +52,13 @@ Without `--example` the project has no business modules, and no example routes, 
 
 `--example` adds a set of book management modules. Each example covers one topic, from the basics to multi-tenancy in the order of the table below. Each example runs from an empty directory: missing capabilities are filled in, and flags that conflict with the example are rejected. Run `drugox example` to list them.
 
-| Example | Topic | Business scenario | Modules | What it covers |
+| Example name | Learning topic | Business scenario | Business modules | Core capabilities |
 | --- | --- | --- | --- | --- |
-| `lite` | Basics | Book management | `book` | HTTP, CLI, CRUD, input validation |
-| `queue` | Asynchronous tasks | Batch book import | `book`, `bookimport` | Asynchronous consumers, idempotency, retries, dead letters |
-| `standard` | Transactions and concurrency | Borrowing and returning books | `book`, `lending` | Database transactions, concurrency control, cache consistency |
-| `plus` | Reliable events | Book availability notices | `book`, `lending`, `notice` | Transactional outbox, event-driven processing, failure compensation |
-| `saas` | Multi-tenancy | Running several libraries | `book`, `lending`, `notice` | A database per tenant, tenant resolution, resource isolation |
+| `lite` | Basics | Book management | Book management (`book`) | HTTP, CLI, CRUD, input validation |
+| `queue` | Asynchronous tasks | Book management, batch import | Book management (`book`)<br>Batch import (`bookimport`) | Asynchronous consumers, idempotency, retries, dead letters |
+| `standard` | Transactions and concurrency | Book management, lending | Book management (`book`)<br>Lending (`lending`) | Database transactions, concurrency control, cache consistency |
+| `plus` | Reliable events | Book management, lending, availability notices | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | Transactional outbox, event-driven processing, failure compensation |
+| `saas` | Multi-tenancy | Running several libraries | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | A database per tenant, tenant resolution, resource isolation |
 
 Examples with a queue run the HTTP service and the consumers as two processes: `make run` does not consume messages, so run `make consumer` in another terminal. An example name only names a topic, not a project tier: for your own project, choose the capabilities with the flags above.
 

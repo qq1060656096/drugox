@@ -4,6 +4,20 @@
 
 `templates` 内嵌 `drugox new` 和 `drugox module new` 用的项目骨架、模块样板和五个图书示例。改生成出来的项目、`product` 样板或示例时改这里。
 
+## 图书示例
+
+五个示例共用一份项目骨架。[命令行](../cmd/drugox/internal/cli/example.go) 按 `--example` 的名字决定复制哪些模块、注册顺序和补上的能力，生成器再用同一个名字读 `guides/` 下的中英文说明。不带 `--example` 时，示例的模块和它们的迁移、队列资源都不复制。下表的模块按注册顺序排列，链接到模块的入口文件。
+
+| 示例名称 | 学习主题 | 业务场景 | 业务模块 | 核心能力 |
+| --- | --- | --- | --- | --- |
+| [`lite`](guides/lite.md) | 基础入门 | 图书管理 | [图书管理（`book`）](project/internal/module/book/module.go) | HTTP、CLI、CRUD、参数校验 |
+| [`queue`](guides/queue.md) | 异步任务 | 图书管理、批量导入 | [图书管理（`book`）](project/internal/module/book/module.go)<br>[批量导入（`bookimport`）](project/internal/module/bookimport/module.go) | 异步消费、幂等、重试、死信 |
+| [`standard`](guides/standard.md) | 事务与并发 | 图书管理、借阅管理 | [图书管理（`book`）](project/internal/module/book/module.go)<br>[借阅管理（`lending`）](project/internal/module/lending/module.go) | 数据库事务、并发控制、缓存一致性 |
+| [`plus`](guides/plus.md) | 可靠事件 | 图书管理、借阅管理、可借提醒 | [图书管理（`book`）](project/internal/module/book/module.go)<br>[借阅管理（`lending`）](project/internal/module/lending/module.go)<br>[可借提醒（`notice`）](project/internal/module/notice/module.go) | 事务发件箱、事件驱动、失败补偿 |
+| [`saas`](guides/saas.md) | 多租户 | 多图书馆运营 | [图书管理（`book`）](project/internal/module/book/module.go)<br>[借阅管理（`lending`）](project/internal/module/lending/module.go)<br>[可借提醒（`notice`）](project/internal/module/notice/module.go) | 独立数据库、租户识别、资源隔离 |
+
+加示例或给示例改名时，同时改 `example.go` 和 `guides/<示例名>.md`、`guides/<示例名>.en.md`。
+
 ## 目录
 
 | 路径 | 内容 |

@@ -44,7 +44,7 @@ type library struct {
 	loan     uint64
 }
 
-// newLibrary 按示例 plus 的步骤准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
+// newLibrary 为可借提醒准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
 func newLibrary(t *testing.T, ctx context.Context, db *bizdb.DB, cfg Config, failReturn bool) *library {
 	cache := bizdbtest.Cache(t)
 	l := &library{db: db, producer: &fakeProducer{}}
@@ -89,7 +89,7 @@ func (l *library) notified(t *testing.T, ctx context.Context) [3]int {
 	return counts
 }
 
-// TestNotifySubscribers 按 S4：还书使可借册数从 0 变成 1，两位订阅者各收到一条通知，没订阅的第三人没有；重复投递不重复通知。
+// TestNotifySubscribers 验证还书使可借册数从 0 变成 1 时，两位订阅者各收到一条通知，没订阅的第三人没有；重复投递不重复通知。
 func TestNotifySubscribers(t *testing.T) {
 	_, db := bizdbtest.Open(t)
 	ctx := bizdbtest.Context(t)
@@ -204,7 +204,7 @@ func TestInvalidMessage(t *testing.T) {
 	assert.True(t, mqueue.IsPermanent(err))
 }
 
-// TestTenants 按 S5：两个馆的图书、读者、借阅记录 ID 都相同，两次通知都完成，key 带租户，
+// TestTenants 验证两个馆的图书、读者和借阅记录 ID 相同时，两次通知都完成，key 带租户，
 // 一个馆的去重不影响另一个馆；认不出的租户直接进死信。
 func TestTenants(t *testing.T) {
 	if !bizdb.MultiTenant {

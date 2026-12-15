@@ -51,7 +51,17 @@ drugox example
 drugox new library --example plus --mod-path example.com/library
 ```
 
-The steps of the example are in the generated project's `README.en.md`.
+Capability flags you leave out are filled in as below; the ones you give take precedence:
+
+| Example name | Business scenario | Business modules | Capabilities filled in |
+| --- | --- | --- | --- |
+| `lite` | Book management | Book management (`book`) | none |
+| `queue` | Book management, batch import | Book management (`book`)<br>Batch import (`bookimport`) | `--queue database` |
+| `standard` | Book management, lending | Book management (`book`)<br>Lending (`lending`) | `--cache memory` |
+| `plus` | Book management, lending, availability notices | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--cache memory --queue database` |
+| `saas` | Running several libraries | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--tenant --cache memory --queue database`; `--tenant` cannot be turned off |
+
+The steps of the example are in the generated project's `README.en.md`. The `example` field of `.drugox.yaml` only records which example was used; `module new` later generates modules from `db` and `tenant` alone.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 

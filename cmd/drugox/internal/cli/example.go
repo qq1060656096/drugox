@@ -67,11 +67,11 @@ func (e example) title(ctx context.Context) string {
 	case "lite":
 		return mlang.T(ctx, "Basics: book management")
 	case "queue":
-		return mlang.T(ctx, "Asynchronous tasks: batch book import")
+		return mlang.T(ctx, "Asynchronous tasks: book management and batch import")
 	case "standard":
-		return mlang.T(ctx, "Transactions and concurrency: borrowing and returning books")
+		return mlang.T(ctx, "Transactions and concurrency: book management and lending")
 	case "plus":
-		return mlang.T(ctx, "Reliable events: book availability notices")
+		return mlang.T(ctx, "Reliable events: book management, lending and availability notices")
 	case "saas":
 		return mlang.T(ctx, "Multi-tenancy: running several libraries")
 	}
