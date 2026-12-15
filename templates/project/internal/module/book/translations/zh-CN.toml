@@ -1,0 +1,20 @@
+["Book not found"]
+other = "图书不存在"
+
+["ISBN {{.ISBN}} is already registered as book {{.ID}}"]
+other = "ISBN {{.ISBN}} 已经登记过，是图书 {{.ID}}"
+
+["ISBN {{.ISBN}} is invalid: use 13 digits with a correct check digit; spaces and hyphens are ignored"]
+other = "ISBN {{.ISBN}} 不合法：要 13 位数字，最后一位校验码要正确；空格和连字符会被忽略"
+
+["Invalid ID"]
+other = "ID 不合法"
+
+["Query parameter {{.Name}} must be an integer"]
+other = "查询参数 {{.Name}} 必须是整数"
+
+["Some copies of the book are on loan"]
+other = "这本书还有借出未还的册数"
+
+["Unknown tenant"]
+other = "租户不存在"

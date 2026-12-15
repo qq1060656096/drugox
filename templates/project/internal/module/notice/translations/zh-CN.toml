@@ -1,0 +1,11 @@
+["Book not found"]
+other = "图书不存在"
+
+["Query parameter {{.Name}} must be an integer"]
+other = "查询参数 {{.Name}} 必须是整数"
+
+["Reader not found"]
+other = "读者不存在"
+
+["Unknown tenant"]
+other = "租户不存在"

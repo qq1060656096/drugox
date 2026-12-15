@@ -1,0 +1,7 @@
+      - name: notice                        # 发件箱用它把还书事件发到 notice.available
+        delivery_timeout: 5s
+{{- if eq .Queue "kafka"}}
+        acks: all                           # 等所有同步副本确认：all 或 1
+        enable_idempotence: true            # broker 对客户端自己重发的请求去重，要求 acks 是 all
+        compression_type: zstd              # 压缩方式：none、gzip、snappy、lz4 或 zstd
+{{- end}}

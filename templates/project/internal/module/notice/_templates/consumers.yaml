@@ -1,0 +1,11 @@
+      - group_id: notice.notifier           # 给订阅者发可借提醒；每位读者对同一个事件只有一条通知
+        topics: [notice.available]
+        auto_offset_reset: earliest
+        session_timeout: 45s
+        auto_commit_interval: 1s
+        handle_timeout: 30s
+        attempts: 3                         # 有读者发送失败时整条消息重试，只补发失败的读者
+        backoff: 1s
+        on_exhausted: dead_letter           # 3 次都失败时进死信，用 queue dead-letter replay 重放，同样只补发失败的读者
+        dead_letter_topic: notice.notifier.dlq
+        dead_letter_group_id: notice.notifier.dead-letter

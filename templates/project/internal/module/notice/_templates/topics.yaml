@@ -1,0 +1,6 @@
+      - name: notice.available              # 可借事件：一本书从没有可借变成可借，key 是图书
+        partitions: 3
+        retention: 168h
+      - name: notice.notifier.dlq           # notice.notifier 的死信：有读者一直发送失败的事件
+        partitions: 1
+        retention: 720h

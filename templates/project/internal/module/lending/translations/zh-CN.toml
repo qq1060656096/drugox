@@ -1,0 +1,23 @@
+["Book not found"]
+other = "图书不存在"
+
+["Loan not found"]
+other = "借阅记录不存在"
+
+["No copies of the book are available"]
+other = "这本书没有可借的册数"
+
+["Reader not found"]
+other = "读者不存在"
+
+["Return failed on purpose (lending.fail_return); nothing was changed"]
+other = "按演练配置 lending.fail_return 还书失败，没有改动任何数据"
+
+["The loan has already been returned"]
+other = "这次借阅已经还过了"
+
+["The reader has reached the loan limit"]
+other = "读者借阅未还的数量已经到了上限"
+
+["Unknown tenant"]
+other = "租户不存在"

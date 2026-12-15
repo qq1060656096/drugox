@@ -1,0 +1,7 @@
+      - name: bookimport                    # 生产者名，代码里用它取生产者
+        delivery_timeout: 5s                # 一次发送最多等多久
+{{- if eq .Queue "kafka"}}
+        acks: all                           # 等所有同步副本确认：all 或 1
+        enable_idempotence: true            # broker 对客户端自己重发的请求去重，要求 acks 是 all
+        compression_type: zstd              # 压缩方式：none、gzip、snappy、lz4 或 zstd
+{{- end}}
