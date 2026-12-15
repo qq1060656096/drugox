@@ -6,7 +6,7 @@
 
 ### 用中文
 
-- 代码注释：Go 注释（包括 `doc.go` 包文档和测试文件里的注释），以及配置和构建文件里的注释（`*.yaml`、`*.toml`、`Makefile`、`Dockerfile`、`.env.example`、`.gitignore` 等）。`profiles/` 下的项目模板也一样。
+- 代码注释：Go 注释（包括 `doc.go` 包文档和测试文件里的注释），以及配置和构建文件里的注释（`*.yaml`、`*.toml`、`Makefile`、`Dockerfile`、`.env.example`、`.gitignore` 等）。`templates/` 下的项目骨架、模块样板和示例也一样。
 - 导出的标识符都要有以名字开头的注释，如 `// Config 是……`。
 
 ### 用英文

@@ -1,7 +1,0 @@
-name: saas
-description: Plus with multi-tenancy, a database per tenant, a tenant-scoped cache and the tenant carried through the queue
-module_template: internal/module/article   # drugox module new 复制的样板模块
-notes: |                                   # drugox new 成功后打印
-  cd {{.Dir}}
-  cp .env.example .env
-  docker compose up

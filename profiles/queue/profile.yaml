@@ -1,8 +1,0 @@
-name: queue
-description: Batch book imports with a SQLite queue, ISBN deduplication and dead letters
-module_template: lite:internal/module/article
-notes: |
-  cd {{.Dir}}
-  cp .env.example .env
-  make migrate
-  make run        # and make consumer in another terminal

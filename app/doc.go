@@ -61,7 +61,7 @@
 //
 // # 数据库迁移
 //
-// 项目的迁移放在一个迁移目录里（standard profile 是项目根目录的 migrations/，由 migrations 包 embed），
+// 项目的迁移放在一个迁移目录里（drugox new 生成的项目是根目录的 migrations/，由 migrations 包 embed），
 // 用 Options.Migrations 传入。每个子目录是 database 配置里的一个分组，每个分组一条序号线，各模块的迁移按建的先后
 // 排在同一条线上；文件名是 <序号>_<日期>_<名字>.<模块>.<驱动>.sql，模块只是标签，所有数据库通用的文件驱动写 _。
 // 规则见 mmigrate 包，新文件用 drugox migrate new <模块> <名字> 生成。迁移由 migrate up 执行，应用启动时不执行。

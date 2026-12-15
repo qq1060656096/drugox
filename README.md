@@ -2,11 +2,11 @@
 
 简体中文 | [English](README.en.md)
 
-drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。可以先用 `hello` 模板运行一个不依赖数据库的 HTTP 服务，也可以选择带缓存、消息队列或独立租户库的模板。业务代码放在模块里，由项目入口显式注册；应用内核负责加载配置、启动模块和在退出时释放资源。
+drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。生成项目时按需选择业务库、缓存、消息队列和是否每个租户一个库；默认组合不依赖任何外部服务。业务代码放在模块里，由项目入口显式注册；应用内核负责加载配置、启动模块和在退出时释放资源。
 
-## 快速开始：运行第一个 HTTP 服务
+## 快速开始：运行图书示例
 
-需要 Go 1.27 或更高版本（[go.mod](go.mod) 指定工具链 `go1.27.5`）。可直接从公开的 Go 模块安装最新版脚手架，不用克隆仓库或配置 GitHub 凭据：
+需要 Go 1.27 或更高版本（[go.mod](go.mod) 指定工具链 `go1.27.5`）和 C 编译器（SQLite 驱动用 cgo）。可直接从公开的 Go 模块安装最新版脚手架，不用克隆仓库或配置 GitHub 凭据：
 
 ```bash
 go install github.com/qq1060656096/drugox/cmd/drugox@latest
@@ -15,40 +15,52 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 确保 Go 的二进制安装目录在 `PATH` 中，然后在想要存放项目的目录运行：
 
 ```bash
-drugox new myshop --profile hello --mod-path example.com/myshop
+drugox new library --example catalog --mod-path example.com/library
 ```
 
-脚手架会创建 `myshop/`，将自身对应的 drugox 版本写入新项目的 `go.mod`，并运行 `go mod tidy`。目标目录必须不存在或为空。
+脚手架会创建 `library/`，把自身对应的 drugox 版本写入新项目的 `go.mod`（同时固定为 `go tool drugox`），并运行 `go mod tidy`。目标目录必须不存在或为空。
 
 ```bash
-cd myshop
-cp .env.example .env
+cd library
+make init                       # 执行迁移；可以重复执行，不清空数据
+go run ./cmd/app book add --isbn 978-0-13-235088-4 --title "Clean Code"
 go run ./cmd/app serve
 ```
 
-另开一个终端，请求 `hello` 模块提供的接口：
+另开一个终端：
 
 ```bash
-curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
+curl -s -H 'Accept-Language: en' localhost:8080/books/1
 ```
 
-预期返回 `{"message":"Hi, Gopher!"}`。把请求头的语言改为 `zh-CN`，同一个接口会返回 `{"message":"你好，Gopher！"}`。
+返回图书 1 的 JSON，`isbn` 已去掉连字符：`"isbn":"9780132350884"`。再登记一次同一本书，命令行会报 ISBN 已经登记过。项目的 `README.md` 有这个示例的完整步骤。项目的默认语言是 zh-CN，命令行的提示是中文；要换成英文，改 `config/config.yaml` 的 `lang.default_language`。
 
-## 选择项目模板
+## 选择运行能力
 
-七种模板都带 HTTP、配置、日志和多语言支持。运行 `drugox profile list`（可简写为 `drugox profile`）查看当前 CLI 内嵌的模板及说明。创建项目时用 `--profile` 选择；省略时使用 `lite`。
+`drugox new` 的参数决定项目用什么运行，记在项目的 `.drugox.yaml` 里，之后 `module new` 按它生成模块。
 
-| 模板 | 什么时候选 | 模板带什么 |
+| 参数 | 可选值 | 默认 |
 | --- | --- | --- |
-| [hello](profiles/hello/README.md) | 只需要 HTTP 接口 | `hello` 示例，不依赖外部服务 |
-| [lite](profiles/lite/README.md) | 在单机保存业务数据，不需要缓存 | `article` HTTP 接口和命令行直接读写 SQLite 文件；编译需要 cgo 和 C 编译器 |
-| [queue](profiles/queue/README.md) | 单机批量导入图书 | `book` 演示批量发送、按 ISBN 去重、重试和死信；图书和消息分别存入两个 SQLite 文件，无需外部服务 |
-| [standard](profiles/standard/README.md) | 需要带缓存的增删改查服务 | `article` 示例、一个 MySQL 业务库和 Redis；不带消息队列 |
-| [plus](profiles/plus/README.md) | 既要增删改查，也要后台消费消息 | 在 `standard` 上增加两个队列示例：`webhook` 走 Kafka，`mail` 走 MySQL |
-| [saas](profiles/saas/README.md) | 每个租户需要独立业务库 | 在 `plus` 上区分平台库和租户库；缓存按租户隔离，队列消息携带租户 ID |
-| [rag](profiles/rag/README.md) | 检索本地 Markdown 或纯文本文档，回答问题时引用原文片段 | 本地 Ollama 生成向量和回答，PostgreSQL + pgvector 存储并检索片段；无需 Redis 或消息队列 |
+| `--db` | `sqlite`：单机文件；`mysql` | `sqlite` |
+| `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多实例共享 | `none` |
+| `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
+| `--tenant` | 每个租户一个业务库，HTTP 用请求头 `x-tenant-id`、命令行用 `--tenant` 指定租户 | 单库 |
 
-带队列的模板把 HTTP 服务和消费者分成两个进程：`serve` 不会消费消息。各模板的启动步骤见表中链接。
+不带 `--example` 时项目里没有业务模块，也没有示例的路由、数据、迁移或队列资源。需要 MySQL、Redis 或 Kafka 时会生成 `docker-compose.yml`，`make up` 启动它们。
+
+## 图书示例
+
+`--example` 在项目里带上一组图书管理模块，演示框架的一个场景。每个示例都能从空目录直接运行，缺的能力会自动补上，和示例冲突的参数会报错。运行 `drugox example` 查看列表。
+
+| 示例 | 场景 | 演示什么 |
+| --- | --- | --- |
+| `catalog` | S1 单机藏书 | 命令行登记、HTTP 增删改查；ISBN 规范化后唯一，重复登记不覆盖 |
+| `import` | S2 单机异步导入 | 批量提交、消费者入库、按 ISBN 去重；无效数据进死信，查看积压和死信 |
+| `lending` | S3 单馆借阅 | 并发借最后一本只成功一次；还书失败时库存和借阅记录一起回滚，缓存和库一致 |
+| `notify` | S4 图书可借提醒 | 发件箱、消费者、按读者去重；部分失败后补发、死信重放、提交后补发 |
+| `branches` | S5 多馆独立运营 | 每馆一个库：相同 ID 的数据、缓存、去重和死信重放都按馆隔离 |
+
+带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，另开终端运行 `make consumer`。
 
 ## 开发业务模块
 
@@ -56,10 +68,12 @@ curl -sS -H 'Accept-Language: en' 'http://localhost:8080/hello?name=Gopher'
 在**生成项目的根目录**运行：
 
 ```bash
-drugox module new order_item
+go tool drugox module new product
+make init
+go run ./cmd/app product create --name Desk
 ```
 
-脚手架会按 `.drugox.yaml` 记录的模板创建 `internal/module/order_item/`，不会修改入口文件。按命令输出在 `cmd/app/main.go` 的 `Modules` 中注册新模块，然后运行 `go run ./cmd/app route list` 查看路由。对于使用数据库的项目，`drugox migrate new` 只创建 SQL 文件；填好 SQL 后，用 `go run ./cmd/app migrate up` 执行。
+`module new` 生成 `internal/module/product/`（HTTP 增删改查和分页、命令行、校验、多语言提示和测试），在 `migrations/business/` 加一个建表迁移，并在 `cmd/app/main.go` 的 `Modules` 中注册它。它按 `.drugox.yaml` 使用项目的业务库和缓存，多租户项目里用当前租户的库；不改其他模块、配置和已有迁移，也不加 topic、消费组或任务。之后改表结构用 `go tool drugox migrate new product <名字>` 新建迁移。
 
 ## 组件文档
 
@@ -71,7 +85,8 @@ drugox module new order_item
 | 管理数据库连接、按数据库分组执行 SQL 迁移 | [mdb](mdb/README.md)、[mmigrate](mmigrate/README.md) |
 | 连接 Redis、使用进程内或 Redis 缓存 | [mredis](mredis/README.md)、[mcache](mcache/README.md) |
 | 发布消息、运行消费者、处理重试和死信 | [mqueue](mqueue/README.md) |
-| 识别请求中的租户 ID、按租户选择业务库 | [mtenant](mtenant/)、[saas 示例](profiles/saas/README.md) |
+| 识别请求中的租户 ID、按租户选择业务库 | [mtenant](mtenant/)、示例 `branches` |
+| 修改脚手架的项目骨架、模块样板和示例 | [templates](templates/README.md) |
 
 ## 许可证
 

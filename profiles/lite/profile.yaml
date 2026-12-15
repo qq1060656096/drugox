@@ -1,8 +1,0 @@
-name: lite
-description: Single-host article CRUD with SQLite; no cache or external services
-module_template: internal/module/article
-notes: |
-  cd {{.Dir}}
-  cp .env.example .env
-  make migrate
-  make run

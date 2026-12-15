@@ -27,7 +27,7 @@ const drugoxPath = "github.com/qq1060656096/drugox"
 var readBuildInfo = debug.ReadBuildInfo
 
 // Main 执行根命令（见 Command），出错时把错误打印到标准错误并以状态码 1 退出。
-// profile 的 main.go 里只调用它，传入注册的模块和项目的迁移：
+// 项目的 main.go 里只调用它，传入注册的模块和项目的迁移：
 //
 //	func main() {
 //		app.Main(app.Options{
