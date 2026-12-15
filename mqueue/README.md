@@ -263,7 +263,7 @@ Kafka 只把没有成员的消费组的位置保留 `offsets.retention.minutes`�
 | `queue topic list` | 列出声明的 topic：配置的分区数、保留时间，后端里的实际值，状态 `ok`、`missing`、`partitions_mismatch`、`retention_mismatch`。只有 `missing` 时非零退出 |
 | `queue topic create` | 建出还不存在的 topic，已有的不动；没声明的按 `--partitions`、`--retention` 建，`--save-config` 再加进配置文件 |
 | `queue consumer list` | 列出消费组、订阅的 topic、`on_exhausted`、死信 topic、死信消费组。和 `topic list` 一起是运维要建的全部东西 |
-| `queue consumer create` | 给消费组和死信消费组定下起始位置，已有的不动 |
+| `queue consumer create` | 给消费组和死信消费组定下起始位置，已有的不动；配置里没有的按 `--topic`、`--auto-offset-reset` 建 |
 | `queue consumer lag` | 各分区已提交的位置和积压 |
 | `queue consumer run` | 运行消费者 |
 | `queue dead-letter list/show/replay/skip` | 见[死信](#死信) |
@@ -338,6 +338,7 @@ mqueue 记的日志文字固定，可以用来配告警（`app` 里写进 `queue
 | `Connection.Topics`、`CreateTopic`、`CreateTopicSQL` | 查看、建声明的 topic |
 | `Connection.CheckTopicSpec`、`CreateTopicSpec`、`CreateTopicSpecSQL` | 校验、建还没有声明的 topic |
 | `Connection.Groups`、`CreateGroup`、`CreateGroupSQL`、`Lag` | 查看消费组、定起始位置、查看积压 |
+| `Connection.CheckGroupSpec`、`CreateGroupSpec`、`CreateGroupSpecSQL` | 校验、建配置里没有的消费组（`GroupSpec`） |
 | `Connection.DeadLetterPending`、`DeadLetters`、`DeadLetter`、`ReplayDeadLetters`、`SkipDeadLetters` | 死信 |
 | `Producer.Send(ctx, topic, msgs...)` | 同步发送 |
 | `Permanent(err)`、`IsPermanent(err)` | 不再重试的错误 |

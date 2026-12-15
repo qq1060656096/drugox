@@ -186,38 +186,60 @@ func consumerListCommand(lctx context.Context, opts *Options) *cobra.Command {
 }
 
 // consumerCreateCommand 返回 queue consumer create。它会改后端，要建哪些必须写明：给 group_id，或者 --all。
+// 配置里没有的消费组照 --topic、--auto-offset-reset 建，不加进配置文件：配置里的消费组要有代码里注册的处理函数。
 func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 	var all, dryRun bool
 	var conn string
+	var ng newGroup
 	cmd := &cobra.Command{
 		Use:   "create (--all | group_id...)",
 		Short: mlang.T(lctx, "Set the start offsets of consumer groups that have none"),
 		Long: mlang.T(lctx, "For the named consumer groups, or with --all every one in the queue section, set the start\n"+
 			"offset on every partition they subscribe to: the earliest message still kept, or with\n"+
 			"auto_offset_reset latest the end at this moment; one of the two is required. The dead letter\n"+
-			"group of a group is created with it, at the earliest dead letter. Partitions that already\n"+
-			"have an offset, and Kafka groups that are running, are left as they are, so it can run on\n"+
-			"every deployment. Every group is tried; the command fails if the backend refused one or a\n"+
-			"topic is missing.\n"+
+			"group of a group is created with it, at the earliest dead letter. A group that is not in the\n"+
+			"queue section is created with --topic and --auto-offset-reset on the connection given by\n"+
+			"--connection, which may be left out when there is only one; it has no dead letter group, and\n"+
+			"it is not added to the config file, as a group there needs a handler registered in code.\n"+
+			"Partitions that already have an offset, and Kafka groups that are running, are left as they\n"+
+			"are, so it can run on every deployment. Every group is tried; the command fails if the\n"+
+			"backend refused one or a topic is missing.\n"+
 			"With --dry-run nothing is changed: the SQL for database connections is printed for a DBA\n"+
 			"to run, the offsets are worked out when it runs; other connections are skipped.\n"+
 			"The application is created but not booted."),
 		Example: "  queue consumer create --all\n" +
 			"  queue consumer create order.inventory\n" +
+			"  queue consumer create order.refund --connection main --topic order.refunded --auto-offset-reset earliest\n" +
 			"  queue consumer create --all --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			ng.topicsSet = cmd.Flags().Changed("topic")
+			ng.resetSet = cmd.Flags().Changed("auto-offset-reset")
 			switch {
 			case all && len(args) > 0:
 				return errors.New(mlang.T(lctx, "app: --all and group ids cannot be used together"))
 			case !all && len(args) == 0:
 				return errors.New(mlang.T(lctx, "app: say which consumer groups to create with their group ids or --all"))
+			case all && (ng.topicsSet || ng.resetSet):
+				return errors.New(mlang.T(lctx, "app: --topic and --auto-offset-reset are for consumer groups given by group id, not --all"))
 			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				return createGroups(lctx, cmd, m, args, conn, dryRun)
+				targets, err := groupsToCreate(lctx, m, args, conn, ng)
+				if err != nil {
+					return err
+				}
+				if len(targets) == 0 {
+					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
+					return nil
+				}
+				return createGroups(lctx, cmd, targets, dryRun)
 			})
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "create all consumer groups"))
+	cmd.Flags().StringSliceVar(&ng.topics, "topic", nil,
+		mlang.T(lctx, "topics a consumer group that is not in the queue section subscribes to; repeat it or separate with commas"))
+	cmd.Flags().StringVar(&ng.reset, "auto-offset-reset", "",
+		mlang.T(lctx, "where a consumer group that is not in the queue section starts: earliest or latest"))
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, mlang.T(lctx, "change nothing: print the SQL for database connections"))
 	connectionFlag(lctx, cmd, &conn)
 	return cmd
@@ -534,24 +556,137 @@ type newTopic struct {
 	retentionSet  bool // 命令行里给了 --retention
 }
 
-// topicTarget 是 queue topic create 要建的一个 topic；declared 为 false 表示配置里没有声明，照 --partitions、--retention 建。
-type topicTarget struct {
-	queueTarget[mqueue.TopicSpec]
-	declared bool
-}
+// topicTarget 是 queue topic create 要建的一个 topic。
+type topicTarget = createTarget[mqueue.TopicSpec]
 
-// topicsToCreate 找出 queue topic create 要建的 topic。names 为空（--all）时是声明的全部，connName 不为空时只有那个连接上的。
-// 否则每个名字按 pick 的规则找声明；没有声明时，给了 --partitions 和 --retention 就照它们在 connName 上建，
-// 只有一个连接时可以不给 connName。声明了的 topic 给了 --partitions、--retention 时要和配置一样。所有错误一次返回。
+// topicsToCreate 找出 queue topic create 要建的 topic：names 为空（--all）时是声明的全部，connName 不为空时只有那个连接上的；
+// 否则按 pickToCreate 的规则，没有声明的照 --partitions、--retention 建。
 func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, nt newTopic) ([]topicTarget, error) {
 	if len(names) == 0 {
 		picked, err := pickTopics(lctx, m, nil, connName)
-		targets := make([]topicTarget, len(picked))
-		for i, t := range picked {
-			targets[i] = topicTarget{t, true}
-		}
-		return targets, err
+		return inConfig(picked), err
 	}
+	return pickToCreate(lctx, m, names, connName, createRules[mqueue.TopicSpec]{
+		list:   (*mqueue.Connection).TopicSpecs,
+		nameOf: func(t mqueue.TopicSpec) string { return t.Name },
+		given:  nt.partitionsSet && nt.retentionSet,
+		match: func(c *mqueue.Connection, t mqueue.TopicSpec) error {
+			if nt.partitionsSet && nt.partitions != t.Partitions || nt.retentionSet && nt.retention != t.Retention {
+				return errors.New(mlang.T(lctx,
+					`app: topic "{{.Name}}" is declared on connection {{.Connection}} with {{.Partitions}} partitions and retention {{.Retention}}, leave out --partitions and --retention or give the same`,
+					map[string]any{"Name": t.Name, "Connection": c.Name(), "Partitions": t.Partitions, "Retention": retention(t.Retention)}))
+			}
+			return nil
+		},
+		build: func(c *mqueue.Connection, name string) (mqueue.TopicSpec, error) {
+			spec := mqueue.TopicSpec{Name: name, Partitions: nt.partitions, Retention: nt.retention}
+			return spec, c.CheckTopicSpec(spec)
+		},
+		onSeveral: func(name, conns string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is declared on several connections ({{.Connections}}), say which one with --connection`,
+				map[string]any{"Name": name, "Connections": conns})
+		},
+		missing: func(name string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is not declared in the queue section, give --partitions and --retention to create it`,
+				map[string]any{"Name": name})
+		},
+		notOnConn: func(name, conn string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is not declared on connection {{.Connection}}, give --partitions and --retention to create it`,
+				map[string]any{"Name": name, "Connection": conn})
+		},
+		needConn: func(name string) string {
+			return mlang.T(lctx, `app: topic "{{.Name}}" is not declared, say which connection to create it on with --connection`,
+				map[string]any{"Name": name})
+		},
+	})
+}
+
+// newGroup 是 queue consumer create 的 --topic、--auto-offset-reset：配置里没有的消费组照它建，配置里有的要和配置一样。
+type newGroup struct {
+	topics    []string
+	reset     string
+	topicsSet bool // 命令行里给了 --topic
+	resetSet  bool // 命令行里给了 --auto-offset-reset
+}
+
+// groupsToCreate 找出 queue consumer create 要建的消费组：names 为空（--all）时是配置里的全部，connName 不为空时只有那个连接上的；
+// 否则按 pickToCreate 的规则，配置里没有的照 --topic、--auto-offset-reset 建，没有死信消费组。
+func groupsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, ng newGroup) ([]createTarget[mqueue.GroupInfo], error) {
+	if len(names) == 0 {
+		picked, err := pickGroups(lctx, m, nil, connName)
+		return inConfig(picked), err
+	}
+	return pickToCreate(lctx, m, names, connName, createRules[mqueue.GroupInfo]{
+		list:   (*mqueue.Connection).Groups,
+		nameOf: func(g mqueue.GroupInfo) string { return g.GroupID },
+		given:  ng.topicsSet && ng.resetSet,
+		match: func(c *mqueue.Connection, g mqueue.GroupInfo) error {
+			sameTopics := slices.Equal(slices.Sorted(slices.Values(ng.topics)), slices.Sorted(slices.Values(g.Topics)))
+			if ng.topicsSet && !sameTopics || ng.resetSet && ng.reset != string(g.AutoOffsetReset) {
+				return errors.New(mlang.T(lctx,
+					`app: consumer group "{{.Name}}" on connection {{.Connection}} subscribes to {{.Topics}} with auto_offset_reset {{.Reset}}, leave out --topic and --auto-offset-reset or give the same`,
+					map[string]any{"Name": g.GroupID, "Connection": c.Name(), "Topics": strings.Join(g.Topics, ","), "Reset": g.AutoOffsetReset}))
+			}
+			return nil
+		},
+		build: func(c *mqueue.Connection, name string) (mqueue.GroupInfo, error) {
+			spec := mqueue.GroupSpec{GroupID: name, Topics: ng.topics, AutoOffsetReset: mqueue.OffsetReset(ng.reset)}
+			info := mqueue.GroupInfo{GroupID: name, Connection: c.Name(), Topics: spec.Topics, AutoOffsetReset: spec.AutoOffsetReset}
+			return info, c.CheckGroupSpec(spec)
+		},
+		onSeveral: func(name, conns string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is on several connections ({{.Connections}}), say which one with --connection`,
+				map[string]any{"Name": name, "Connections": conns})
+		},
+		missing: func(name string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is not in the queue section, give --topic and --auto-offset-reset to create it`,
+				map[string]any{"Name": name})
+		},
+		notOnConn: func(name, conn string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is not on connection {{.Connection}}, give --topic and --auto-offset-reset to create it`,
+				map[string]any{"Name": name, "Connection": conn})
+		},
+		needConn: func(name string) string {
+			return mlang.T(lctx, `app: consumer group "{{.Name}}" is not in the queue section, say which connection to create it on with --connection`,
+				map[string]any{"Name": name})
+		},
+	})
+}
+
+// createTarget 是 topic create、consumer create 要建的一项；declared 为 false 表示配置里没有，照命令行的参数建。
+type createTarget[T any] struct {
+	queueTarget[T]
+	declared bool
+}
+
+// inConfig 把 pick 选出的配置里的项转成 createTarget。
+func inConfig[T any](picked []queueTarget[T]) []createTarget[T] {
+	out := make([]createTarget[T], len(picked))
+	for i, t := range picked {
+		out[i] = createTarget[T]{t, true}
+	}
+	return out
+}
+
+// createRules 是 pickToCreate 怎么对待命令行里的名字：怎么在配置里找，配置里没有时怎么照命令行的参数建，各种情况的错误信息。
+// 错误信息都已经翻译。
+type createRules[T any] struct {
+	list   func(*mqueue.Connection) []T // 连接上配置的全部
+	nameOf func(T) string
+	given  bool // 命令行给全了建配置里没有的项要的参数
+	// match 检查命令行给的参数和配置里连接 c 上的 t 一样，不一样时返回错误；没给参数时总是返回 nil。
+	match func(c *mqueue.Connection, t T) error
+	// build 照命令行的参数在连接 c 上组成名为 name 的一项，返回它和校验的错误。
+	build     func(c *mqueue.Connection, name string) (T, error)
+	onSeveral func(name, conns string) string // 几个连接上都有，没有用 --connection 指明
+	missing   func(name string) string        // 配置里没有，命令行也没给全参数
+	notOnConn func(name, conn string) string  // --connection 指明的连接上没有，命令行也没给全参数
+	needConn  func(name string) string        // 配置里没有，有几个连接，没有用 --connection 指明在哪个上建
+}
+
+// pickToCreate 找出 create 命令要建的项。每个名字按 pick 的规则在配置里找，找到的要通过 r.match；
+// 找不到时，命令行给全了参数就照它们建在 connName 上，只有一个连接时可以不给 connName。所有错误一次返回。
+func pickToCreate[T any](lctx context.Context, m *mqueue.Manager, names []string, connName string, r createRules[T]) ([]createTarget[T], error) {
 	conns := m.Connections()
 	var on *mqueue.Connection // --connection 指明的连接
 	if connName != "" {
@@ -561,65 +696,52 @@ func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, con
 		}
 		on = c
 	}
-	var targets []topicTarget
+	var targets []createTarget[T]
 	var errs []error
 	for _, name := range unique(names) {
-		var found []topicTarget
+		var found []queueTarget[T]
 		for _, c := range conns {
 			if on != nil && c != on {
 				continue
 			}
-			for _, spec := range c.TopicSpecs() {
-				if spec.Name == name {
-					found = append(found, topicTarget{queueTarget[mqueue.TopicSpec]{c, spec}, true})
+			for _, item := range r.list(c) {
+				if r.nameOf(item) == name {
+					found = append(found, queueTarget[T]{c, item})
 				}
 			}
 		}
 		switch {
 		case len(found) > 1:
-			on := make([]string, len(found))
+			where := make([]string, len(found))
 			for i, t := range found {
-				on[i] = t.conn.Name()
+				where[i] = t.conn.Name()
 			}
-			errs = append(errs, errors.New(mlang.T(lctx,
-				`app: topic "{{.Name}}" is declared on several connections ({{.Connections}}), say which one with --connection`,
-				map[string]any{"Name": name, "Connections": strings.Join(on, ", ")})))
+			errs = append(errs, errors.New(r.onSeveral(name, strings.Join(where, ", "))))
 		case len(found) == 1:
-			t := found[0]
-			if nt.partitionsSet && nt.partitions != t.item.Partitions || nt.retentionSet && nt.retention != t.item.Retention {
-				errs = append(errs, errors.New(mlang.T(lctx,
-					`app: topic "{{.Name}}" is declared on connection {{.Connection}} with {{.Partitions}} partitions and retention {{.Retention}}, leave out --partitions and --retention or give the same`,
-					map[string]any{"Name": name, "Connection": t.conn.Name(), "Partitions": t.item.Partitions, "Retention": retention(t.item.Retention)})))
+			if err := r.match(found[0].conn, found[0].item); err != nil {
+				errs = append(errs, err)
 				continue
 			}
-			targets = append(targets, t)
-		case !nt.partitionsSet || !nt.retentionSet:
-			if on != nil {
-				errs = append(errs, errors.New(mlang.T(lctx,
-					`app: topic "{{.Name}}" is not declared on connection {{.Connection}}, give --partitions and --retention to create it`,
-					map[string]any{"Name": name, "Connection": on.Name()})))
-			} else {
-				errs = append(errs, errors.New(mlang.T(lctx,
-					`app: topic "{{.Name}}" is not declared in the queue section, give --partitions and --retention to create it`,
-					map[string]any{"Name": name})))
-			}
+			targets = append(targets, createTarget[T]{found[0], true})
+		case !r.given && on != nil:
+			errs = append(errs, errors.New(r.notOnConn(name, on.Name())))
+		case !r.given:
+			errs = append(errs, errors.New(r.missing(name)))
 		default:
 			c := on
 			if c == nil {
 				if len(conns) != 1 {
-					errs = append(errs, errors.New(mlang.T(lctx,
-						`app: topic "{{.Name}}" is not declared, say which connection to create it on with --connection`,
-						map[string]any{"Name": name})))
+					errs = append(errs, errors.New(r.needConn(name)))
 					continue
 				}
 				c = conns[0]
 			}
-			spec := mqueue.TopicSpec{Name: name, Partitions: nt.partitions, Retention: nt.retention}
-			if err := c.CheckTopicSpec(spec); err != nil {
+			item, err := r.build(c, name)
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			targets = append(targets, topicTarget{queueTarget[mqueue.TopicSpec]{c, spec}, false})
+			targets = append(targets, createTarget[T]{queueTarget[T]{c, item}, false})
 		}
 	}
 	if len(errs) > 0 {
@@ -641,11 +763,7 @@ func createTopics(lctx context.Context, cmd *cobra.Command, targets []topicTarge
 		}
 	}
 	if dryRun {
-		plain := make([]queueTarget[mqueue.TopicSpec], len(targets))
-		for i, t := range targets {
-			plain[i] = t.queueTarget
-		}
-		err := writeSQL(lctx, cmd, plain, func(t queueTarget[mqueue.TopicSpec]) ([]string, error) {
+		err := writeSQL(lctx, cmd, targets, func(t topicTarget) ([]string, error) {
 			return t.conn.CreateTopicSpecSQL(t.item)
 		})
 		return errors.Join(err, saveTopics(lctx, cmd, file, save, true))
@@ -671,25 +789,30 @@ func createTopics(lctx context.Context, cmd *cobra.Command, targets []topicTarge
 	return errors.Join(append(errs, saveTopics(lctx, cmd, file, ok, false))...)
 }
 
-// createGroups 实现 queue consumer create：逐个给选中的消费组（和它们的死信消费组）定下起始位置，每个打印一行结果；
+// createGroups 实现 queue consumer create：逐个给 targets 定下起始位置，配置里的消费组连同死信消费组，每个打印一行结果；
 // 全部试完后返回失败的那些的错误。dryRun 为 true 时不改后端，只打印数据库连接上要执行的 SQL。
-func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, names []string, connName string, dryRun bool) error {
-	targets, err := pickGroups(lctx, m, names, connName)
-	if err != nil {
-		return err
-	}
-	if len(targets) == 0 {
-		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
-		return nil
+func createGroups(lctx context.Context, cmd *cobra.Command, targets []createTarget[mqueue.GroupInfo], dryRun bool) error {
+	// spec 返回配置里没有的消费组 g 的参数
+	spec := func(g mqueue.GroupInfo) mqueue.GroupSpec {
+		return mqueue.GroupSpec{GroupID: g.GroupID, Topics: g.Topics, AutoOffsetReset: g.AutoOffsetReset}
 	}
 	if dryRun {
-		return writeSQL(lctx, cmd, targets, func(t queueTarget[mqueue.GroupInfo]) ([]string, error) {
-			return t.conn.CreateGroupSQL(t.item.GroupID)
+		return writeSQL(lctx, cmd, targets, func(t createTarget[mqueue.GroupInfo]) ([]string, error) {
+			if t.declared {
+				return t.conn.CreateGroupSQL(t.item.GroupID)
+			}
+			return t.conn.CreateGroupSpecSQL(spec(t.item))
 		})
 	}
 	var errs []error
 	for _, t := range targets {
-		n, err := t.conn.CreateGroup(cmd.Context(), t.item.GroupID)
+		var n int
+		var err error
+		if t.declared {
+			n, err = t.conn.CreateGroup(cmd.Context(), t.item.GroupID)
+		} else {
+			n, err = t.conn.CreateGroupSpec(cmd.Context(), spec(t.item))
+		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -709,7 +832,7 @@ func createGroups(lctx context.Context, cmd *cobra.Command, m *mqueue.Manager, n
 
 // writeSQL 实现 --dry-run：把 sql 给每个 target 返回的语句一行一条打印出来，以分号结尾，不执行。
 // 没有 SQL 可以打印的连接（如 Kafka）在 stderr 提示一次后跳过。
-func writeSQL[T any](lctx context.Context, cmd *cobra.Command, targets []queueTarget[T], sql func(queueTarget[T]) ([]string, error)) error {
+func writeSQL[T any](lctx context.Context, cmd *cobra.Command, targets []createTarget[T], sql func(createTarget[T]) ([]string, error)) error {
 	var errs []error
 	var skipped []*mqueue.Connection
 	for _, t := range targets {

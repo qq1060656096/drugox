@@ -80,6 +80,16 @@ type GroupInfo struct {
 	DeadLetterGroupID string
 }
 
+// GroupSpec 是建一个配置里没有的消费组要的参数，见 Connection.CreateGroupSpec。
+type GroupSpec struct {
+	// GroupID 是消费组 ID。
+	GroupID string
+	// Topics 是订阅的 topic。
+	Topics []string
+	// AutoOffsetReset 决定起始位置：OffsetEarliest 是还保留着的最早一条，OffsetLatest 是这一刻的末尾。
+	AutoOffsetReset OffsetReset
+}
+
 // newConnection 按 cc 创建连接，cc 已经通过校验。
 func newConnection(cc ConnectionConfig, env Env, logger *slog.Logger) (*Connection, error) {
 	c := &Connection{
@@ -403,9 +413,9 @@ func (c *Connection) CreateGroup(ctx context.Context, groupID string) (int, erro
 	if err := c.requireTopics(ctx, g.readsAndWrites()); err != nil {
 		return 0, err
 	}
-	n, err := c.conn.InitOffsets(ctx, g.id, g.topics, g.reset)
+	n, err := c.initOffsets(ctx, g.id, g.topics, g.reset)
 	if err != nil {
-		return 0, fmt.Errorf("mqueue: create consumer group %s on connection %s: %w", g.id, c.name, err)
+		return 0, err
 	}
 	if g.deadGroup != "" {
 		dn, err := c.conn.InitOffsets(ctx, g.deadGroup, []string{g.deadTopic}, OffsetEarliest)
@@ -440,6 +450,71 @@ func (c *Connection) CreateGroupSQL(groupID string) ([]string, error) {
 		stmts = append(stmts, dead...)
 	}
 	return stmts, nil
+}
+
+// CheckGroupSpec 按配置里消费组的规则校验 spec，不连后端：group_id 符合后端的限制，至少订阅一个 topic，
+// topic 名符合后端的限制、没有重复，auto_offset_reset 是 earliest 或 latest。订阅的 topic 不必在配置里声明。
+// 所有错误一次返回。
+func (c *Connection) CheckGroupSpec(spec GroupSpec) error {
+	var errs []error
+	if err := checkName(spec.GroupID); err != nil {
+		errs = append(errs, fmt.Errorf("group_id: %w", err))
+	} else if d, ok := lookupDriver(c.driver); ok {
+		if err := d.ValidateGroup(spec.GroupID); err != nil {
+			errs = append(errs, fmt.Errorf("group_id: %w", err))
+		}
+	}
+	if len(spec.Topics) == 0 {
+		errs = append(errs, errors.New("topics: required, at least one topic"))
+	}
+	for i, t := range spec.Topics {
+		if err := checkTopicName(c.driver, t); err != nil {
+			errs = append(errs, fmt.Errorf("topics[%d]: %w", i, err))
+		} else if slices.Contains(spec.Topics[:i], t) {
+			errs = append(errs, fmt.Errorf("topics[%d]: duplicate topic %q", i, t))
+		}
+	}
+	if r := spec.AutoOffsetReset; r != OffsetEarliest && r != OffsetLatest {
+		errs = append(errs, fmt.Errorf("auto_offset_reset: invalid value %q, must be earliest or latest", r))
+	}
+	for i, err := range errs {
+		errs[i] = fmt.Errorf("mqueue: consumer group %q on connection %s: %w", spec.GroupID, c.name, err)
+	}
+	return errors.Join(errs...)
+}
+
+// CreateGroupSpec 同 CreateGroup，但按 spec 建，消费组不必在配置里：在 spec.Topics 的每个分区上定下起始位置，
+// 没有死信消费组。要给一个死信消费组定下位置时，把它当作订阅死信 topic、从 earliest 开始的消费组来建。
+// spec 先用 CheckGroupSpec 校验；订阅的 topic 在后端里不存在时返回 ErrTopicNotFound。
+func (c *Connection) CreateGroupSpec(ctx context.Context, spec GroupSpec) (int, error) {
+	if err := c.CheckGroupSpec(spec); err != nil {
+		return 0, err
+	}
+	if err := c.requireTopics(ctx, spec.Topics); err != nil {
+		return 0, err
+	}
+	return c.initOffsets(ctx, spec.GroupID, spec.Topics, spec.AutoOffsetReset)
+}
+
+// CreateGroupSpecSQL 同 CreateGroupSQL，但按 spec 生成，消费组不必在配置里。spec 先用 CheckGroupSpec 校验。
+func (c *Connection) CreateGroupSpecSQL(spec GroupSpec) ([]string, error) {
+	if err := c.CheckGroupSpec(spec); err != nil {
+		return nil, err
+	}
+	p, ok := c.conn.(SQLPrinter)
+	if !ok {
+		return nil, fmt.Errorf("%w: connection %s (driver %s) has no SQL to print", ErrUnsupported, c.name, c.driver)
+	}
+	return p.InitOffsetsSQL(spec.GroupID, spec.Topics, spec.AutoOffsetReset)
+}
+
+// initOffsets 给消费组 id 在 topics 的每个分区上定下起始位置，见 CreateGroup。
+func (c *Connection) initOffsets(ctx context.Context, id string, topics []string, reset OffsetReset) (int, error) {
+	n, err := c.conn.InitOffsets(ctx, id, topics, reset)
+	if err != nil {
+		return 0, fmt.Errorf("mqueue: create consumer group %s on connection %s: %w", id, c.name, err)
+	}
+	return n, nil
 }
 
 // Lag 返回消费组 groupID 在它订阅的 topic 各分区上已提交的位置和积压，按 topic、分区排序。待处理的死信见 DeadLetterPending。

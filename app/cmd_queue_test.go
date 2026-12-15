@@ -370,6 +370,66 @@ func TestQueueConsumerCommands(t *testing.T) {
 	})
 }
 
+func TestQueueConsumerCreateUndeclared(t *testing.T) {
+	f := newQueueFixture(t)
+	f.mustRun(t, "topic", "create", "--all")
+	original, err := os.ReadFile(f.opts.ConfigFile)
+	require.NoError(t, err)
+	// refund 返回建 order.refund 的参数，后面接上 extra
+	refund := func(extra ...string) []string {
+		return append([]string{"consumer", "create", "order.refund", "--connection", "main", "--topic", "order.created", "--auto-offset-reset", "earliest"}, extra...)
+	}
+
+	t.Run("flags", func(t *testing.T) {
+		_, _, err := f.run(t, "consumer", "create", "--all", "--topic", "order.created")
+		assert.EqualError(t, err, "app: --topic and --auto-offset-reset are for consumer groups given by group id, not --all")
+		_, _, err = f.run(t, "consumer", "create", "order.refund")
+		assert.EqualError(t, err, `app: consumer group "order.refund" is not in the queue section, give --topic and --auto-offset-reset to create it`)
+		_, _, err = f.run(t, "consumer", "create", "order.refund", "--connection", "main", "--topic", "order.created")
+		assert.EqualError(t, err, `app: consumer group "order.refund" is not on connection main, give --topic and --auto-offset-reset to create it`)
+		_, _, err = f.run(t, "consumer", "create", "order.refund", "--topic", "order.created", "--auto-offset-reset", "earliest")
+		assert.EqualError(t, err, `app: consumer group "order.refund" is not in the queue section, say which connection to create it on with --connection`,
+			"there are two connections")
+		_, _, err = f.run(t, "consumer", "create", "order.refund", "--connection", "main", "--topic", "order.created,order.created",
+			"--auto-offset-reset", "newest")
+		assert.EqualError(t, err, `mqueue: consumer group "order.refund" on connection main: topics[1]: duplicate topic "order.created"`+"\n"+
+			`mqueue: consumer group "order.refund" on connection main: auto_offset_reset: invalid value "newest", must be earliest or latest`)
+		_, _, err = f.run(t, "consumer", "create", "audit", "--topic", "order.created")
+		assert.EqualError(t, err, `app: consumer group "audit" on connection events subscribes to audit.log with auto_offset_reset earliest, leave out --topic and --auto-offset-reset or give the same`)
+		_, _, err = f.run(t, "consumer", "create", "order.refund", "--connection", "main", "--topic", "order.refunded", "--auto-offset-reset", "latest")
+		assert.ErrorIs(t, err, mqueue.ErrTopicNotFound, "the topics must exist in the backend")
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		out, errOut := f.mustRun(t, refund("--dry-run")...)
+		assert.Empty(t, out)
+		assert.Equal(t, "skipped connection main: driver memory has no SQL to print\n", errOut)
+	})
+
+	t.Run("create", func(t *testing.T) {
+		out, _ := f.mustRun(t, refund()...)
+		assert.Equal(t, "created consumer group order.refund on connection main: start offsets set on 2 partitions\n", out)
+		out, _ = f.mustRun(t, refund()...)
+		assert.Equal(t, "consumer group order.refund on connection main: no start offsets to set, its partitions have them or it is running\n", out,
+			"running it again changes nothing")
+
+		out, _ = f.mustRun(t, "consumer", "create", "order.inventory.dead-letter", "--connection", "main",
+			"--topic", "order.inventory.dlq", "--auto-offset-reset", "earliest")
+		assert.Equal(t, "created consumer group order.inventory.dead-letter on connection main: start offset set on 1 partition\n", out,
+			"a dead letter group can be created on its own")
+		out, _ = f.mustRun(t, "consumer", "create", "order.inventory")
+		assert.Equal(t, "created consumer group order.inventory on connection main: start offsets set on 2 partitions\n", out,
+			"the dead letter group already has its offset")
+		out, _ = f.mustRun(t, "consumer", "create", "audit", "--topic", "audit.log", "--auto-offset-reset", "earliest")
+		assert.Equal(t, "created consumer group audit on connection events: start offset set on 1 partition\n", out,
+			"a group in the config takes flags that match it")
+	})
+
+	b, err := os.ReadFile(f.opts.ConfigFile)
+	require.NoError(t, err)
+	assert.Equal(t, string(original), string(b), "consumer create never changes the config file")
+}
+
 func TestQueueCommandsInChinese(t *testing.T) {
 	useCLILang(t, "zh-CN")
 	f := newQueueFixture(t)

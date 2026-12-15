@@ -642,7 +642,7 @@ Flags:
 | `queue topic list` | 列出声明的 topic，对照配置和后端里的实际值 | 是，不 `Boot` |
 | `queue topic create` | 建出写了名字的 topic（没声明的照命令行建，可以加进配置文件），或者用 `--all` 建出所有声明了、还不存在的 topic | 是，不 `Boot` |
 | `queue consumer list` | 列出配置里的消费组 | 是，不 `Boot` |
-| `queue consumer create` | 给消费组定下起始位置，已有的不动 | 是，不 `Boot` |
+| `queue consumer create` | 给消费组定下起始位置，已有的不动；配置里没有的照命令行建 | 是，不 `Boot` |
 | `queue consumer lag` | 列出消费组在各分区上的积压 | 是，不 `Boot` |
 | `queue consumer run` | 运行消费者，收到 SIGINT、SIGTERM 后平滑停止 | 是，不启动 HTTP |
 | `queue dead-letter list` | 列出各消费组待处理的死信条数 | 是，不 `Boot` |
@@ -890,6 +890,17 @@ $ go run ./cmd/shop queue consumer create --all
 created consumer group order.inventory on connection main: start offsets set on 9 partitions
 consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
+
+配置里没有的消费组用 `--topic`（订阅的 topic，可以重复写，也可以用逗号分隔）和 `--auto-offset-reset`（`earliest` 或 `latest`）给出参数，建在 `--connection` 指明的连接上（只有一个连接时可以不写）。订阅的 topic 要在后端里存在，不必在配置里声明：
+
+```text
+$ go run ./cmd/shop queue consumer create order.refund --connection main --topic order.refunded --auto-offset-reset earliest
+created consumer group order.refund on connection main: start offsets set on 6 partitions
+```
+
+- 这样建的消费组没有死信消费组。要单独给一个死信消费组定下起始位置，就把它当作订阅死信 topic、从 `earliest` 开始的消费组来建。
+- 它不加进配置文件，没有 `--save-config`：配置里的消费组要有代码里注册的处理函数，只往配置里加一项会让应用启动失败。
+- 配置里有的消费组不用写这两个参数，写了就要和配置一样。
 
 `--dry-run` 和 `topic create` 一样。部署时先建消费组再启动，用 `latest` 的消费组才不会漏掉启动前那段时间的消息。
 

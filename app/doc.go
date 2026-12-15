@@ -138,9 +138,9 @@
 //	                                          再把它加进配置文件。--dry-run 什么都不改，只打印数据库连接上要执行的 SQL
 //	queue consumer list [group_id...] [--connection]
 //	                                          列出消费组（group_id、连接、订阅的 topic、次数用完后怎么办、死信 topic、死信消费组）；不读后端
-//	queue consumer create (--all | group_id...) [--connection] [--dry-run]
+//	queue consumer create (--all | group_id...) [--connection] [--topic] [--auto-offset-reset] [--dry-run]
 //	                                          给消费组和它的死信消费组在每个分区上定下起始位置，已经有位置的不动，可以重复执行；
-//	                                          --dry-run 同上
+//	                                          配置里没有的按 --topic、--auto-offset-reset 建，不加进配置文件。--dry-run 同上
 //	queue consumer lag [group_id...] [--connection]
 //	                                          列出消费组（默认所有）在各分区上已提交的位置和积压
 //	queue consumer run (--all | group_id...) [--connection]

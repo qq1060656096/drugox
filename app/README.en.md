@@ -642,7 +642,7 @@ Flags:
 | `queue topic list` | Lists the declared topics, comparing the config with the actual values in the backend | Yes, without `Boot` |
 | `queue topic create` | Creates the named topics (undeclared ones from the command line, optionally added to the config file), or with `--all` every declared topic that does not exist | Yes, without `Boot` |
 | `queue consumer list` | Lists the consumer groups of the config | Yes, without `Boot` |
-| `queue consumer create` | Sets the start offsets of consumer groups, leaving existing ones alone | Yes, without `Boot` |
+| `queue consumer create` | Sets the start offsets of consumer groups, leaving existing ones alone; groups not in the config are created from the command line | Yes, without `Boot` |
 | `queue consumer lag` | Lists the consumer groups' lag on each partition | Yes, without `Boot` |
 | `queue consumer run` | Runs the consumers and stops gracefully on SIGINT or SIGTERM | Yes, without starting HTTP |
 | `queue dead-letter list` | Lists how many dead letters each consumer group has pending | Yes, without `Boot` |
@@ -890,6 +890,17 @@ $ go run ./cmd/shop queue consumer create --all
 created consumer group order.inventory on connection main: start offsets set on 9 partitions
 consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
+
+A consumer group that is not in the config takes its settings from `--topic` (the topics it subscribes to, repeated or separated with commas) and `--auto-offset-reset` (`earliest` or `latest`) and is created on the connection named by `--connection` (which may be left out when there is only one connection). Its topics must exist in the backend but need not be declared in the config:
+
+```text
+$ go run ./cmd/shop queue consumer create order.refund --connection main --topic order.refunded --auto-offset-reset earliest
+created consumer group order.refund on connection main: start offsets set on 6 partitions
+```
+
+- A group created this way has no dead letter group. To set the start offsets of a dead letter group on its own, create it as a group that subscribes to the dead letter topic from `earliest`.
+- It is not added to the config file and there is no `--save-config`: a group in the config needs a handler registered in code, so adding only the config entry would make the application fail to start.
+- Groups in the config need neither flag; when given, they must match the config.
 
 `--dry-run` works as for `topic create`. Create the groups before starting, so groups with `latest` do not miss the messages sent before they start.
 

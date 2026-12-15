@@ -263,7 +263,7 @@ The commands are in `app`; every application that uses mqueue has them:
 | `queue topic list` | Lists the declared topics: configured partitions and retention, the actual values in the backend, and a status of `ok`, `missing`, `partitions_mismatch` or `retention_mismatch`. Exits non-zero only on `missing` |
 | `queue topic create` | Creates the topics that do not exist yet, existing ones are left alone; undeclared ones are created with `--partitions` and `--retention`, and `--save-config` adds them to the config file |
 | `queue consumer list` | Lists consumer groups, their topics, `on_exhausted`, dead letter topic and dead letter group. Together with `topic list` this is everything operations has to create |
-| `queue consumer create` | Sets the start offsets of consumer groups and their dead letter groups, existing ones are left alone |
+| `queue consumer create` | Sets the start offsets of consumer groups and their dead letter groups, existing ones are left alone; groups not in the config are created with `--topic` and `--auto-offset-reset` |
 | `queue consumer lag` | Committed offsets and lag per partition |
 | `queue consumer run` | Runs consumers |
 | `queue dead-letter list/show/replay/skip` | See [Dead letters](#dead-letters) |
@@ -338,6 +338,7 @@ Asynchronous sending, transactions and exactly once, retry topics, delayed messa
 | `Connection.Topics`, `CreateTopic`, `CreateTopicSQL` | Look at and create declared topics |
 | `Connection.CheckTopicSpec`, `CreateTopicSpec`, `CreateTopicSpecSQL` | Check and create topics that are not declared yet |
 | `Connection.Groups`, `CreateGroup`, `CreateGroupSQL`, `Lag` | Look at consumer groups, set their start offsets, look at their lag |
+| `Connection.CheckGroupSpec`, `CreateGroupSpec`, `CreateGroupSpecSQL` | Check and create consumer groups that are not in the config (`GroupSpec`) |
 | `Connection.DeadLetterPending`, `DeadLetters`, `DeadLetter`, `ReplayDeadLetters`, `SkipDeadLetters` | Dead letters |
 | `Producer.Send(ctx, topic, msgs...)` | Synchronous sending |
 | `Permanent(err)`, `IsPermanent(err)` | Errors that are not retried |

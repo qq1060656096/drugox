@@ -46,8 +46,8 @@ other = "对每个消费组（默认所有），列出它订阅的 topic 每个�
 ["For each target database, show the number of the last applied migration (VERSION),\nthe largest number in the files (LATEST) and the pending numbers. It only reads the databases."]
 other = "列出每个目标库最后执行的迁移的序号（VERSION）、迁移文件里最大的序号（LATEST）和待执行的序号。\n只读数据库，不做改动。"
 
-["For the named consumer groups, or with --all every one in the queue section, set the start\noffset on every partition they subscribe to: the earliest message still kept, or with\nauto_offset_reset latest the end at this moment; one of the two is required. The dead letter\ngroup of a group is created with it, at the earliest dead letter. Partitions that already\nhave an offset, and Kafka groups that are running, are left as they are, so it can run on\nevery deployment. Every group is tried; the command fails if the backend refused one or a\ntopic is missing.\nWith --dry-run nothing is changed: the SQL for database connections is printed for a DBA\nto run, the offsets are worked out when it runs; other connections are skipped.\nThe application is created but not booted."]
-other = "给给了 group_id 的消费组，或者用 --all 给 queue 段里的所有消费组，在它订阅的每个分区上定下起始位置：\n还保留着的最早一条，auto_offset_reset 是 latest 时是这一刻的末尾；group_id 和 --all 必须给一个。\n消费组的死信消费组一起建，从最早一条死信开始。已经有位置的分区、正在运行的 Kafka 消费组保持不变，\n所以每次部署都可以执行。每个消费组都会去建；后端拒绝了其中任何一个或者缺 topic 时命令失败。\n加 --dry-run 时什么都不改：打印数据库连接上要执行的 SQL，交给 DBA 执行，位置在执行时才算；\n其他连接跳过。\n只创建应用，不 Boot。"
+["For the named consumer groups, or with --all every one in the queue section, set the start\noffset on every partition they subscribe to: the earliest message still kept, or with\nauto_offset_reset latest the end at this moment; one of the two is required. The dead letter\ngroup of a group is created with it, at the earliest dead letter. A group that is not in the\nqueue section is created with --topic and --auto-offset-reset on the connection given by\n--connection, which may be left out when there is only one; it has no dead letter group, and\nit is not added to the config file, as a group there needs a handler registered in code.\nPartitions that already have an offset, and Kafka groups that are running, are left as they\nare, so it can run on every deployment. Every group is tried; the command fails if the\nbackend refused one or a topic is missing.\nWith --dry-run nothing is changed: the SQL for database connections is printed for a DBA\nto run, the offsets are worked out when it runs; other connections are skipped.\nThe application is created but not booted."]
+other = "给给了 group_id 的消费组，或者用 --all 给 queue 段里的所有消费组，在它订阅的每个分区上定下起始位置：\n还保留着的最早一条，auto_offset_reset 是 latest 时是这一刻的末尾；group_id 和 --all 必须给一个。\n消费组的死信消费组一起建，从最早一条死信开始。queue 段里没有的消费组按 --topic、--auto-offset-reset\n建在 --connection 指明的连接上，只有一个连接时可以不给 --connection；它没有死信消费组，也不加进配置文件，\n因为配置里的消费组要有代码里注册的处理函数。\n已经有位置的分区、正在运行的 Kafka 消费组保持不变，所以每次部署都可以执行。\n每个消费组都会去建；后端拒绝了其中任何一个或者缺 topic 时命令失败。\n加 --dry-run 时什么都不改：打印数据库连接上要执行的 SQL，交给 DBA 执行，位置在执行时才算；\n其他连接跳过。\n只创建应用，不 Boot。"
 
 ["Generate the autocompletion script for the specified shell"]
 other = "生成指定 shell 的自动补全脚本"
@@ -190,6 +190,9 @@ other = "--offset 需要正好一个 --partition"
 ["app: --partitions, --retention and --save-config are for topics given by name, not --all"]
 other = "--partitions、--retention 和 --save-config 只用于按名字给的 topic，不能和 --all 一起用"
 
+["app: --topic and --auto-offset-reset are for consumer groups given by group id, not --all"]
+other = "--topic 和 --auto-offset-reset 只用于按 group_id 给的消费组，不能和 --all 一起用"
+
 ["app: cannot add topics to {{.File}}: {{.Error}}"]
 other = "没法往 {{.File}} 里加 topic：{{.Error}}"
 
@@ -202,11 +205,23 @@ other = "queue 段里没有连接 \"{{.Connection}}\""
 ["app: consumer group \"{{.Name}}\" is not in the queue section"]
 other = "queue 段里没有消费组 \"{{.Name}}\""
 
+["app: consumer group \"{{.Name}}\" is not in the queue section, give --topic and --auto-offset-reset to create it"]
+other = "queue 段里没有消费组 \"{{.Name}}\"，要建它请给出 --topic 和 --auto-offset-reset"
+
+["app: consumer group \"{{.Name}}\" is not in the queue section, say which connection to create it on with --connection"]
+other = "queue 段里没有消费组 \"{{.Name}}\"，用 --connection 指明在哪个连接上建"
+
 ["app: consumer group \"{{.Name}}\" is not on connection {{.Connection}}"]
 other = "连接 {{.Connection}} 上没有消费组 \"{{.Name}}\""
 
+["app: consumer group \"{{.Name}}\" is not on connection {{.Connection}}, give --topic and --auto-offset-reset to create it"]
+other = "连接 {{.Connection}} 上没有消费组 \"{{.Name}}\"，要建它请给出 --topic 和 --auto-offset-reset"
+
 ["app: consumer group \"{{.Name}}\" is on several connections ({{.Connections}}), say which one with --connection"]
 other = "消费组 \"{{.Name}}\" 在几个连接上都有（{{.Connections}}），用 --connection 指明是哪一个"
+
+["app: consumer group \"{{.Name}}\" on connection {{.Connection}} subscribes to {{.Topics}} with auto_offset_reset {{.Reset}}, leave out --topic and --auto-offset-reset or give the same"]
+other = "连接 {{.Connection}} 上的消费组 \"{{.Name}}\" 订阅 {{.Topics}}，auto_offset_reset 是 {{.Reset}}；不要给 --topic 和 --auto-offset-reset，或者给一样的值"
 
 ["app: invalid language \"{{.Lang}}\": {{.Err}}"]
 other = "语言 \"{{.Lang}}\" 无效：{{.Err}}"
@@ -389,8 +404,14 @@ other = "目标语言（默认是 lang.languages 里除源语言外的语言）"
 ["topic {{.Name}} already exists on connection {{.Connection}}"]
 other = "连接 {{.Connection}} 上已经有 topic {{.Name}}"
 
+["topics a consumer group that is not in the queue section subscribes to; repeat it or separate with commas"]
+other = "queue 段里没有的消费组订阅的 topic；可以重复给，也可以用逗号分隔"
+
 ["warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"
+
+["where a consumer group that is not in the queue section starts: earliest or latest"]
+other = "queue 段里没有的消费组从哪里开始读：earliest 或 latest"
 
 ["would add topic {{.Name}} to connection {{.Connection}} in {{.File}}:"]
 other = "将把 topic {{.Name}} 加进 {{.File}} 里连接 {{.Connection}} 的 topics："
