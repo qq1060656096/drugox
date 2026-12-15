@@ -14,54 +14,60 @@ import (
 )
 
 func TestMigrateNew(t *testing.T) {
-	dir := newProject(t, "standard")
+	dir := newProject(t, "--example", "catalog")
 	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.FixedZone("CST", 8*3600)) // UTC 12 月 20 日
 
-	// 不传 --driver：一个所有数据库通用的文件，接在 article 的建表迁移后面
+	// 不传 --driver：一个所有数据库通用的文件，接在 book 的建表迁移后面
 	var out bytes.Buffer
-	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "article", Name: "add_articles_slug", Group: "default"}, now))
+	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "book", Name: "add_books_slug", Group: "business"}, now))
 	assert.Equal(t, ""+
 		"Created migration files:\n"+
-		"  migrations/default/000002_20261220_add_articles_slug.article._.sql\n"+
+		"  migrations/business/000002_20261220_add_books_slug.book._.sql\n"+
 		"\n"+
 		"Next steps:\n"+
 		"  - write the SQL in the files, ending every statement with a semicolon\n"+
-		"  - run make migrate (or go run ./cmd/app migrate up) to apply the migrations\n", out.String())
-	data, err := os.ReadFile(filepath.Join(dir, "migrations/default/000002_20261220_add_articles_slug.article._.sql"))
+		"  - run make init (or go run ./cmd/app migrate up) to apply the migrations\n", out.String())
+	data, err := os.ReadFile(filepath.Join(dir, "migrations/business/000002_20261220_add_books_slug.book._.sql"))
 	require.NoError(t, err)
 	assert.Empty(t, data, "the file is empty")
 
 	// 每个驱动一个文件，共用下一个序号；模块只是标签，不要求存在
 	out.Reset()
-	opts := migrateNewOptions{Module: "report", Name: "create_reports", Group: "default", Drivers: []string{"mysql", "postgres", "_"}}
+	opts := migrateNewOptions{Module: "report", Name: "create_reports", Group: "business", Drivers: []string{"mysql", "postgres", "_"}}
 	require.NoError(t, runMigrateNew(t.Context(), &out, dir, opts, now))
 	assert.Contains(t, out.String(), ""+
-		"  migrations/default/000003_20261220_create_reports.report.mysql.sql\n"+
-		"  migrations/default/000003_20261220_create_reports.report.postgres.sql\n"+
-		"  migrations/default/000003_20261220_create_reports.report._.sql\n")
+		"  migrations/business/000003_20261220_create_reports.report.mysql.sql\n"+
+		"  migrations/business/000003_20261220_create_reports.report.postgres.sql\n"+
+		"  migrations/business/000003_20261220_create_reports.report._.sql\n")
 
 	// 新分组从 000001 开始
 	out.Reset()
-	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "article", Name: "create_articles", Group: "business"}, now))
-	assert.FileExists(t, filepath.Join(dir, "migrations/business/000001_20261220_create_articles.article._.sql"))
+	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "audit", Name: "create_audit_logs", Group: "audit"}, now))
+	assert.FileExists(t, filepath.Join(dir, "migrations/audit/000001_20261220_create_audit_logs.audit._.sql"))
 }
 
 func TestMigrateNewEmbedHint(t *testing.T) {
-	// hello 没有 migrations/embed.go，提示加上并传给 app.Options
-	dir := newProject(t, "hello")
+	// 没有 migrations/embed.go 时提示加上并传给 app.Options
+	dir := newProject(t)
 	var out bytes.Buffer
-	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "hello", Name: "create_greetings", Group: "default"}, time.Now()))
-	assert.Contains(t, out.String(), "  - add migrations/embed.go to embed the migrations (//go:embed */*.sql) and pass its FS as Migrations in app.Options in cmd/app/main.go\n")
+	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "greeting", Name: "create_greetings", Group: "business"}, time.Now()))
+	assert.NotContains(t, out.String(), "embed the migrations", "generated projects embed them")
+	require.NoError(t, os.Remove(filepath.Join(dir, "migrations/embed.go")))
+	out.Reset()
+	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "greeting", Name: "add_index", Group: "business"}, time.Now()))
+	assert.Contains(t, out.String(), "  - add migrations/embed.go to embed the migrations (//go:embed *) and pass its FS as Migrations in app.Options in cmd/app/main.go\n")
 }
 
 func TestMigrateNewCommand(t *testing.T) {
-	t.Chdir(newProject(t, "standard"))
-	out, err := run(t, "v0.1.0", "migrate", "new", "article", "add_articles_slug", "--driver", "mysql,postgres")
+	t.Chdir(newProject(t, "--example", "catalog"))
+	out, err := run(t, "v0.1.0", "migrate", "new", "book", "add_books_slug", "--driver", "mysql,postgres")
 	require.NoError(t, err)
-	assert.Contains(t, out, "add_articles_slug.article.mysql.sql\n")
-	assert.Len(t, mustGlob(t, filepath.Join("migrations", "default", "000002_*_add_articles_slug.article.*.sql")), 2)
+	assert.Contains(t, out, "add_books_slug.book.mysql.sql\n")
+	matches, err := filepath.Glob(filepath.Join("migrations", "business", "000002_*_add_books_slug.book.*.sql"))
+	require.NoError(t, err)
+	assert.Len(t, matches, 2)
 
-	_, err = run(t, "v0.1.0", "migrate", "new", "article")
+	_, err = run(t, "v0.1.0", "migrate", "new", "book")
 	require.ErrorContains(t, err, "takes 2 arguments, got 1")
 
 	// 不带子命令时打印帮助
@@ -71,8 +77,8 @@ func TestMigrateNewCommand(t *testing.T) {
 }
 
 func TestMigrateNewErrors(t *testing.T) {
-	dir := newProject(t, "hello")
-	valid := migrateNewOptions{Module: "hello", Name: "create_greetings", Group: "default"}
+	dir := newProject(t)
+	valid := migrateNewOptions{Module: "greeting", Name: "create_greetings", Group: "business"}
 	with := func(f func(*migrateNewOptions)) migrateNewOptions {
 		o := valid
 		f(&o)
@@ -84,7 +90,7 @@ func TestMigrateNewErrors(t *testing.T) {
 		opts    migrateNewOptions
 		wantErr string
 	}{
-		{name: "module starts with a digit", root: dir, opts: with(func(o *migrateNewOptions) { o.Module = "1hello" }), wantErr: `invalid module "1hello"`},
+		{name: "module starts with a digit", root: dir, opts: with(func(o *migrateNewOptions) { o.Module = "1greeting" }), wantErr: `invalid module "1greeting"`},
 		{name: "module too long", root: dir, opts: with(func(o *migrateNewOptions) { o.Module = "m" + strings.Repeat("x", 64) }), wantErr: "invalid module"},
 		{name: "upper case name", root: dir, opts: with(func(o *migrateNewOptions) { o.Name = "AddSlug" }), wantErr: `invalid migration name "AddSlug"`},
 		{name: "name with dot", root: dir, opts: with(func(o *migrateNewOptions) { o.Name = "add.slug" }), wantErr: "invalid migration name"},
@@ -100,7 +106,7 @@ func TestMigrateNewErrors(t *testing.T) {
 			err := runMigrateNew(t.Context(), &out, tt.root, tt.opts, time.Now())
 			require.ErrorContains(t, err, tt.wantErr)
 			assert.Empty(t, out.String())
-			assert.NoDirExists(t, filepath.Join(tt.root, "migrations"), "nothing is created")
+			assert.NoDirExists(t, filepath.Join(tt.root, "migrations", "business"), "nothing is created")
 		})
 	}
 

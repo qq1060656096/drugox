@@ -10,9 +10,7 @@ import (
 )
 
 // translationFiles 是命令行的翻译文件，每种语言一个 translations/<语言>.toml。
-// 先把 profile.yaml 的说明生成带字面量的 mlang.T 调用，再统一提取翻译。
 //
-//go:generate go run ./internal/profilegen
 //go:generate go run github.com/qq1060656096/drugox/internal/langupdate
 //go:embed translations
 var translationFiles embed.FS

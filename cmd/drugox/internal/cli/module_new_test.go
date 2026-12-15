@@ -2,367 +2,313 @@ package cli
 
 import (
 	"bytes"
-	"io/fs"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/qq1060656096/drugox/profiles"
 )
 
-func TestModuleNew(t *testing.T) {
-	dir := newProject(t, "hello")
+// moduleNew 用 drugox 版本 version 在项目根目录 dir 里执行 module new，返回输出。
+func moduleNew(t *testing.T, dir string, opts moduleNewOptions, version string) (string, error) {
+	t.Helper()
 	var out bytes.Buffer
-	require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "order_item", Profile: "hello", Dir: "internal/module"}, time.Now()))
+	err := runModuleNew(t.Context(), &out, dir, opts, version, time.Now())
+	return out.String(), err
+}
 
-	module := filepath.Join(dir, "internal/module/order_item")
-	assert.ElementsMatch(t, []string{
-		"handler.go", "handler_test.go", "module.go", "translations/zh-CN.toml",
-	}, listFiles(t, module))
+// writeText 把 content 写进项目 dir 里的文件 name（/ 分隔），上级目录不存在时创建。
+func writeText(t *testing.T, dir, name, content string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+}
 
-	for _, name := range listFiles(t, module) {
-		data, err := os.ReadFile(filepath.Join(module, name))
-		require.NoError(t, err)
-		for _, s := range []string{"hello", "Hello", "drugox/profiles/", "drugox_hello", "drugox-hello"} {
-			assert.NotContains(t, string(data), s, name)
+// productFiles 是样板 product 生成的文件，相对模块目录。
+var productFiles = []string{
+	"module.go",
+	"biz/product.go", "biz/product_test.go", "biz/biztest/repo.go", "biz/biztest/repo_test.go",
+	"data/product.go", "data/product_test.go",
+	"service/product.go", "service/product_test.go", "service/imports_test.go",
+	"entry/doc.go", "entry/http.go", "entry/http_test.go", "entry/cmd.go", "entry/cmd_test.go",
+	"translations/zh-CN.toml",
+}
+
+func TestModuleNew(t *testing.T) {
+	dir := newProject(t)
+	out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+	require.NoError(t, err)
+
+	module := filepath.Join(dir, "internal/module/product")
+	assert.ElementsMatch(t, productFiles, listFiles(t, module))
+	for _, f := range listFiles(t, module) {
+		text := readText(t, module, f)
+		assert.NotContains(t, text, "drugox/templates", f)
+		assert.NotContains(t, text, "//go:build drugox_", f)
+	}
+	assert.Contains(t, readText(t, module, "module.go"), `"example.com/demo/internal/infra/bizdb"`)
+	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "business"))
+	main := readText(t, dir, "cmd/app/main.go")
+	assert.Contains(t, main, "\t\"example.com/demo/internal/module/product\"\n")
+	assert.Contains(t, main, "\t\t\tproduct.Module(),\n")
+
+	assert.Contains(t, out, "Generated module product in internal/module/product (16 files)\n")
+	assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_"+today()+"_create_products.product.sqlite.sql\n")
+	assert.Contains(t, out, "Registered the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/product\"\n  + product.Module(),\n")
+	assert.Contains(t, out, "  go run ./cmd/app product create --name test\n")
+	assert.Contains(t, out, "  curl localhost:8080/products ")
+	assert.NoDirExists(t, filepath.Join(dir, ".drugox/pending/module-product.json"))
+	entries, err := os.ReadDir(filepath.Join(dir, ".drugox/tmp"))
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the stage directory is removed")
+
+	// 改过的 product 不受下一个模块影响
+	writeText(t, module, "biz/product.go", readText(t, module, "biz/product.go")+"\n// 手写的代码\n")
+	before := map[string]string{}
+	for _, f := range listFiles(t, module) {
+		before[f] = readText(t, module, f)
+	}
+	migration := readText(t, dir, "migrations/business/000001_"+today()+"_create_products.product.sqlite.sql")
+
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item"}, "v0.1.0")
+	require.NoError(t, err)
+	for f, text := range before {
+		assert.Equal(t, text, readText(t, module, f), "%s is kept", f)
+	}
+	assert.Equal(t, migration, readText(t, dir, "migrations/business/000001_"+today()+"_create_products.product.sqlite.sql"))
+	assert.Equal(t, []string{
+		"000001_" + today() + "_create_products.product.sqlite.sql",
+		"000002_" + today() + "_create_order_items.order_item.sqlite.sql",
+	}, migrationFiles(t, dir, "business"))
+	orderItem := filepath.Join(dir, "internal/module/order_item")
+	for _, f := range listFiles(t, orderItem) {
+		text := readText(t, orderItem, f)
+		for _, s := range []string{"product", "Product", "PRODUCT"} {
+			assert.NotContains(t, text, s, f)
 		}
 	}
-	read := func(name string) string {
-		data, err := os.ReadFile(filepath.Join(module, name))
+	assert.Contains(t, readText(t, orderItem, "entry/http.go"), `"/order_items/{id}"`)
+	assert.Contains(t, readText(t, orderItem, "biz/order_item.go"), "type OrderItem struct")
+	assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\tproduct.Module(),\n\t\t\torder_item.Module(),\n")
+}
+
+func TestModuleNewVariants(t *testing.T) {
+	t.Run("mysql tenant", func(t *testing.T) {
+		dir := newProject(t, "--db", "mysql", "--tenant")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
-		return string(data)
-	}
-	assert.Contains(t, read("module.go"), "package order_item\n")
-	assert.Contains(t, read("module.go"), `"github.com/qq1060656096/drugox/app"`, "drugox imports are kept")
-	assert.Contains(t, read("module.go"), `Name:         "order_item",`)
-	assert.Contains(t, read("module.go"), `r.Get("/order_item", mhttpx.Handle(handleGet))`)
-	assert.Contains(t, read("handler.go"), "func handleGet(")
-	assert.Contains(t, read("handler.go"), `mlang.T(r.Context(), "Hi, {{.Name}}!"`, "texts are not renamed")
-	assert.Contains(t, read("translations/zh-CN.toml"), "[\"Hi, {{.Name}}!\"]\nother = \"你好，{{.Name}}！\"")
-	assert.NoDirExists(t, filepath.Join(dir, "migrations"), "hello has no migrations")
-
-	assert.Contains(t, out.String(), "Generated module internal/module/order_item from template internal/module/hello of profile hello")
-	assert.Contains(t, out.String(), `import "example.com/demo/internal/module/order_item"`)
-	assert.Contains(t, out.String(), "order_item.Module()")
-	assert.NotContains(t, out.String(), "migrate up", "no migrations to run")
-}
-
-func TestModuleNewMigrations(t *testing.T) {
-	// 假 profile custom 的样板 demo 的迁移在 profile 根目录的 migrations 里，文件名里的模块是 demo
-	useProfiles(t, fakeProfile{
-		Profile: profiles.Profile{Name: "custom", ModuleTemplate: "internal/module/demo"},
-		files: fstest.MapFS{
-			"internal/module/demo/module.go":                                    {Data: []byte("package demo\n")},
-			"migrations/embed.go":                                               {Data: []byte("package migrations\n")},
-			"migrations/README.md":                                              {Data: []byte("not a group\n")},
-			"migrations/default/000001_20240101_create_users.user._.sql":        {Data: []byte("CREATE TABLE users (id INT);\n")},
-			"migrations/default/000002_20240101_create_demos.demo.mysql.sql":    {Data: []byte("CREATE TABLE demos (id INT) ENGINE=InnoDB;\n")},
-			"migrations/default/000002_20240101_create_demos.demo.postgres.sql": {Data: []byte("CREATE TABLE demos (id INT);\n")},
-			"migrations/default/000003_20240102_add_demos_note.demo._.sql":      {Data: []byte("ALTER TABLE demos ADD note VARCHAR(255);\n")},
-			"migrations/default/notes.txt":                                      {Data: []byte("not a migration\n")},
-			"migrations/business/000001_20240103_create_demo_logs.demo._.sql":   {Data: []byte("CREATE TABLE demo_logs (id INT);\n")},
-		},
+		assert.Equal(t, []string{"000001_" + today() + "_create_products.product.mysql.sql"}, migrationFiles(t, dir, "business"))
+		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
+		assert.Contains(t, out, "curl -H 'x-tenant-id: a' localhost:8080/products")
 	})
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o644))
-	// 项目的 default 分组已经有两个迁移，新模块的迁移接在后面
-	existing := []string{
-		"migrations/default/000001_20261201_create_users.user._.sql",
-		"migrations/default/000002_20261202_create_orders.order._.sql",
-	}
-	for _, name := range existing {
-		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("-- existing\n"), 0o644))
-	}
-	now := time.Date(2026, 12, 12, 2, 30, 0, 0, time.FixedZone("CST", 8*3600)) // UTC 12 月 11 日
-
-	var out bytes.Buffer
-	require.NoError(t, runModuleNew(t.Context(), &out, root, moduleNewOptions{Name: "order_item", Profile: "custom", Dir: "internal/module"}, now))
-
-	created := []string{
-		"migrations/business/000001_20261211_create_order_item_logs.order_item._.sql",
-		"migrations/default/000003_20261211_create_order_items.order_item.mysql.sql",
-		"migrations/default/000003_20261211_create_order_items.order_item.postgres.sql",
-		"migrations/default/000004_20261211_add_order_items_note.order_item._.sql",
-	}
-	want := append([]string{"go.mod", "internal/module/order_item/module.go"}, existing...)
-	assert.ElementsMatch(t, append(want, created...), listFiles(t, root),
-		"migrations are renamed, numbered after the project's and dated today")
-	read := func(name string) string {
-		data, err := os.ReadFile(filepath.Join(root, name))
+	t.Run("after an example", func(t *testing.T) {
+		dir := newProject(t, "--example", "lending")
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
-		return string(data)
-	}
-	assert.Equal(t, "CREATE TABLE order_items (id INT) ENGINE=InnoDB;\n", read(created[1]))
-	assert.Equal(t, "ALTER TABLE order_items ADD note VARCHAR(255);\n", read(created[3]))
-	assert.Equal(t, "-- existing\n", read(existing[1]), "existing migrations are kept")
-
-	assert.Contains(t, out.String(), "Created migration files:\n"+
-		"  migrations/business/000001_20261211_create_order_item_logs.order_item._.sql\n"+
-		"  migrations/default/000003_20261211_create_order_items.order_item.mysql.sql\n")
-	assert.Contains(t, out.String(), "  - add migrations/embed.go to embed the migrations", "the project has no migrations/embed.go")
-	assert.Contains(t, out.String(), "  - run make migrate (or go run ./cmd/app migrate up) to apply the new module's database migrations\n")
-}
-
-func TestModuleNewMigrationsFail(t *testing.T) {
-	useProfiles(t, fakeProfile{
-		Profile: profiles.Profile{Name: "custom", ModuleTemplate: "internal/module/demo"},
-		files: fstest.MapFS{
-			"internal/module/demo/module.go":                                    {Data: []byte("package demo\n")},
-			"migrations/default/000001_20240101_create_demos.demo._.sql":        {Data: []byte("CREATE TABLE demos (id INT);\n")},
-			"migrations/reporting/000001_20240101_create_demo_stats.demo._.sql": {Data: []byte("CREATE TABLE demo_stats (id INT);\n")},
-		},
+		files := migrationFiles(t, dir, "business")
+		require.Len(t, files, 3)
+		assert.Equal(t, "000003_"+today()+"_create_products.product.sqlite.sql", files[2])
+		assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\tlending.Module(),\n\t\t\tproduct.Module(),\n")
 	})
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o644))
-	// reporting 分组的目录是个文件：default 的迁移建好后，建 reporting 的迁移时失败
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "migrations"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "migrations/reporting"), nil, 0o644))
-
-	var out bytes.Buffer
-	err := runModuleNew(t.Context(), &out, root, moduleNewOptions{Name: "order_item", Profile: "custom", Dir: "internal/module"}, time.Now())
-	require.Error(t, err)
-	assert.Empty(t, out.String())
-	assert.NoDirExists(t, filepath.Join(root, "internal/module/order_item"), "the module is removed")
-	assert.Empty(t, mustGlob(t, filepath.Join(root, "migrations/default/*")), "the created migrations are removed")
-}
-
-func TestModuleNewTemplateReadError(t *testing.T) {
-	files := fstest.MapFS{
-		"internal/module/demo/module.go":                             {Data: []byte("package demo\n")},
-		"migrations/default/000001_20240101_create_demos.demo._.sql": {Data: []byte("")},
-	}
-	for _, fault := range []faultFS{
-		{files: files, readDirErr: "migrations"},
-		{files: files, readDirErr: "migrations/default"},
-		{files: files, openErr: "migrations/default/000001_20240101_create_demos.demo._.sql"},
-	} {
-		useProfiles(t, fakeProfile{
-			Profile: profiles.Profile{Name: "custom", ModuleTemplate: "internal/module/demo"},
-			files:   fault,
-		})
-		root := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n"), 0o644))
-
-		var out bytes.Buffer
-		err := runModuleNew(t.Context(), &out, root, moduleNewOptions{Name: "order_item", Profile: "custom", Dir: "internal/module"}, time.Now())
-		require.ErrorIs(t, err, errFault)
-		assert.Empty(t, out.String())
-		assert.NoDirExists(t, filepath.Join(root, "internal"), "nothing is generated")
-		assert.NoDirExists(t, filepath.Join(root, "migrations"), "nothing is generated")
-	}
-}
-
-func TestModuleNewCommand(t *testing.T) {
-	dir := newProject(t, "hello")
-	t.Chdir(dir)
-
-	// 不传 --profile 时用 .drugox.yaml 记录的 hello
-	out, err := run(t, "v0.1.0", "module", "new", "category", "--dir", "internal/biz")
-	require.NoError(t, err)
-	assert.Contains(t, out, "internal/biz/category/handler.go")
-	assert.FileExists(t, "internal/biz/category/handler.go")
-
-	// 目录已存在时报错，不改已有文件
-	handler, err := os.ReadFile("internal/biz/category/handler.go")
-	require.NoError(t, err)
-	_, err = run(t, "v0.1.0", "module", "new", "category", "--dir", "internal/biz")
-	require.ErrorIs(t, err, errModuleExists)
-	again, err := os.ReadFile("internal/biz/category/handler.go")
-	require.NoError(t, err)
-	assert.Equal(t, handler, again)
-
-	// --plural 指定不规则复数
-	_, err = run(t, "v0.1.0", "module", "new", "person", "--plural", "people", "--profile", "hello")
-	require.NoError(t, err)
-	data, err := os.ReadFile("internal/module/person/module.go")
-	require.NoError(t, err)
-	assert.Contains(t, string(data), "package person\n")
-	assert.Contains(t, string(data), `r.Get("/person", mhttpx.Handle(handleGet))`)
+	t.Run("plural", func(t *testing.T) {
+		dir := newProject(t)
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "person", Plural: "people"}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"000001_" + today() + "_create_people.person.sqlite.sql"}, migrationFiles(t, dir, "business"))
+		assert.Contains(t, readText(t, dir, "internal/module/person/entry/http.go"), `"/people/{id}"`)
+		assert.Contains(t, out, "curl localhost:8080/people ")
+		assert.Contains(t, out, "the routes use the plural: /people")
+	})
+	t.Run("no register", func(t *testing.T) {
+		dir := newProject(t)
+		main := readText(t, dir, "cmd/app/main.go")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product", NoRegister: true}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, main, readText(t, dir, "cmd/app/main.go"))
+		assert.Contains(t, out, `Not registered (--no-register); to register it, add to cmd/app/main.go: import "example.com/demo/internal/module/product"; product.Module()`)
+	})
+	t.Run("cannot register", func(t *testing.T) {
+		dir := newProject(t)
+		main := readText(t, dir, "cmd/app/main.go")
+		require.Contains(t, main, "Modules:    []app.Module{},")
+		main = strings.Replace(main, "Modules:    []app.Module{},", "Modules:    append([]app.Module{}),", 1)
+		writeText(t, dir, "cmd/app/main.go", main)
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Contains(t, out, "Could not register the module in cmd/app/main.go (cannot register the module automatically: ")
+		assert.Contains(t, out, `add it manually: import "example.com/demo/internal/module/product"; product.Module()`)
+		assert.DirExists(t, filepath.Join(dir, "internal/module/product"), "the module is still generated")
+		assert.Equal(t, main, readText(t, dir, "cmd/app/main.go"))
+	})
+	t.Run("version", func(t *testing.T) {
+		dir := newProject(t)
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.2.0")
+		require.ErrorIs(t, err, errVersionMismatch)
+		assert.ErrorContains(t, err, "this project depends on drugox v0.1.0, but this command is drugox v0.2.0; run go tool drugox module new product")
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "product"}, "(devel)")
+		require.NoError(t, err, "a development build is not checked")
+		writeText(t, dir, "go.mod", readText(t, dir, "go.mod")+"\nreplace github.com/qq1060656096/drugox => ../drugox\n")
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item"}, "v0.2.0")
+		require.NoError(t, err, "a replaced drugox is not checked")
+	})
 }
 
 func TestModuleNewErrors(t *testing.T) {
-	dir := newProject(t, "hello")
-	noModule := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(noModule, "go.mod"), []byte("go 1.27.0\n"), 0o644))
-	bare := t.TempDir() // 有 go.mod、没有 .drugox.yaml 的项目
-	require.NoError(t, os.WriteFile(filepath.Join(bare, "go.mod"), []byte("module example.com/demo\n"), 0o644))
+	const okConfig = "database:\n  business:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default:\n      driver: \"null\"\n"
 	tests := []struct {
 		name    string
-		root    string
 		opts    moduleNewOptions
+		setup   func(t *testing.T, dir string)
 		wantErr string
+		target  error
 	}{
-		{name: "camel case", root: dir, opts: moduleNewOptions{Name: "OrderItem"}, wantErr: "invalid name"},
-		{name: "hyphen", root: dir, opts: moduleNewOptions{Name: "order-item"}, wantErr: "invalid name"},
-		{name: "keyword", root: dir, opts: moduleNewOptions{Name: "type"}, wantErr: "Go keyword"},
-		{name: "invalid plural", root: dir, opts: moduleNewOptions{Name: "person", Plural: "People"}, wantErr: "--plural"},
-		{name: "dir outside project", root: dir, opts: moduleNewOptions{Name: "x", Dir: "../x"}, wantErr: "invalid --dir"},
-		{name: "absolute dir", root: dir, opts: moduleNewOptions{Name: "x", Dir: "/tmp"}, wantErr: "invalid --dir"},
-		{name: "no go.mod", root: t.TempDir(), opts: moduleNewOptions{Name: "x", Dir: "internal/module"}, wantErr: "go.mod not found"},
-		{name: "no module line", root: noModule, opts: moduleNewOptions{Name: "x", Dir: "internal/module"}, wantErr: "module path not found in go.mod"},
-		{name: "unknown profile", root: bare, opts: moduleNewOptions{Name: "x", Dir: "internal/module", Profile: "nope"}, wantErr: "unknown profile"},
-		{name: "no .drugox.yaml and no --profile", root: bare, opts: moduleNewOptions{Name: "x", Dir: "internal/module"}, wantErr: "pass --profile"},
+		{name: "invalid name", opts: moduleNewOptions{Name: "Order"}, wantErr: `invalid name "Order"`},
+		{name: "reserved name", opts: moduleNewOptions{Name: "queue"}, wantErr: "used by the app"},
+		{name: "invalid plural", opts: moduleNewOptions{Name: "person", Plural: "People"}, wantErr: `invalid --plural "People"`},
+		{name: "no go.mod", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, "go.mod"))) }, wantErr: "go.mod not found in the current directory"},
+		{name: "no module path", setup: func(t *testing.T, dir string) { writeText(t, dir, "go.mod", "go 1.27\n") }, wantErr: "module path not found in go.mod"},
+		{name: "no project file", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, projectFile))) }, target: errNoProjectFile},
+		{name: "no bizdb", setup: func(t *testing.T, dir string) {
+			require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra/bizdb")))
+		},
+			target: errMissingConfig, wantErr: "internal/infra/bizdb not found"},
+		{name: "no config", setup: func(t *testing.T, dir string) {
+			require.NoError(t, os.Remove(filepath.Join(dir, "config/config.yaml")))
+		},
+			target: errMissingConfig, wantErr: "config/config.yaml not found"},
+		{name: "invalid config", setup: func(t *testing.T, dir string) { writeText(t, dir, "config/config.yaml", "database: [\n") }, wantErr: "config/config.yaml: "},
+		{name: "no business connections", setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "config/config.yaml", "database:\n  queue:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default: {}\n")
+		}, target: errMissingConfig, wantErr: "no connections in database.business"},
+		{name: "driver mismatch", setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "config/config.yaml", strings.Replace(okConfig, "driver: sqlite", "driver: mysql", 1))
+		}, target: errMissingConfig, wantErr: "database.business.default uses driver mysql, but .drugox.yaml says db: sqlite"},
+		{name: "no default cache bin", setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "config/config.yaml", "database:\n  business:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    other: {}\n")
+		}, target: errMissingConfig, wantErr: "has no cache.bins.default"},
+		{name: "no tenant section", setup: func(t *testing.T, dir string) {
+			writeText(t, dir, projectFile, "db: sqlite\ntenant: true\n")
+			writeText(t, dir, "config/config.yaml", okConfig)
+		}, target: errMissingConfig, wantErr: "has no tenant section"},
+		{name: "module directory exists", setup: func(t *testing.T, dir string) { writeText(t, dir, "internal/module/product/notes.md", "mine") },
+			target: errModuleExists, wantErr: "module directory already exists: internal/module/product"},
+		{name: "migration exists", setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "migrations/business/000001_20261201_create_products.product._.sql", "")
+		}, target: errModuleExists, wantErr: "migrations of module product already exist: migrations/business/000001_20261201_create_products.product._.sql"},
+		{name: "already imported", setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "cmd/app/main.go", readText(t, dir, "cmd/app/main.go")+"\n// \"example.com/demo/internal/module/product\"\n")
+		}, target: errModuleExists, wantErr: "cmd/app/main.go already imports module product"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := runModuleNew(t.Context(), &bytes.Buffer{}, tt.root, tt.opts, time.Now())
-			require.ErrorContains(t, err, tt.wantErr)
+			dir := newProject(t)
+			if tt.setup != nil {
+				tt.setup(t, dir)
+			}
+			opts := tt.opts
+			if opts.Name == "" {
+				opts.Name = "product"
+			}
+			_, err := moduleNew(t, dir, opts, "v0.1.0")
+			require.Error(t, err)
+			if tt.target != nil {
+				require.ErrorIs(t, err, tt.target)
+			}
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+			}
+			assert.NoFileExists(t, filepath.Join(dir, "internal/module", opts.Name, "module.go"), "nothing is generated")
+			assert.NoDirExists(t, filepath.Join(dir, pendingDir))
 		})
 	}
-}
-
-func TestModuleNewUnusablePaths(t *testing.T) {
-	t.Run("go.mod is a directory", func(t *testing.T) {
-		root := t.TempDir()
-		require.NoError(t, os.Mkdir(filepath.Join(root, "go.mod"), 0o755))
-		err := runModuleNew(t.Context(), &bytes.Buffer{}, root, moduleNewOptions{Name: "x", Dir: "internal/module"}, time.Now())
-		var pe *fs.PathError
-		require.ErrorAs(t, err, &pe)
-		assert.Equal(t, filepath.Join(root, "go.mod"), pe.Path)
-		assert.NotContains(t, err.Error(), "go.mod not found", "an unreadable go.mod is not reported as missing")
-	})
-	t.Run("--dir is a file", func(t *testing.T) {
-		dir := newProject(t, "hello")
-		readme := filepath.Join(dir, "README.md")
-		before, err := os.ReadFile(readme)
-		require.NoError(t, err)
-
-		err = runModuleNew(t.Context(), &bytes.Buffer{}, dir, moduleNewOptions{Name: "x", Profile: "hello", Dir: "README.md"}, time.Now())
-		var pe *fs.PathError
-		require.ErrorAs(t, err, &pe)
-		assert.True(t, strings.HasPrefix(pe.Path, readme), "the error is about the path under README.md: %s", pe.Path)
-		assert.NotErrorIs(t, err, errModuleExists)
-		after, err := os.ReadFile(readme)
-		require.NoError(t, err)
-		assert.Equal(t, before, after, "the file is not touched")
+	t.Run("config with variables", func(t *testing.T) {
+		dir := newProject(t)
+		writeText(t, dir, "config/config.yaml", strings.Replace(okConfig, "driver: sqlite", "driver: ${DB_DRIVER}", 1))
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+		require.NoError(t, err, "a driver from a variable is not checked")
 	})
 }
 
-func TestModuleNewProfile(t *testing.T) {
-	t.Run("queue uses lite without copying article or queue settings", func(t *testing.T) {
-		dir := newProject(t, "queue")
-		read := func(name string) string {
-			t.Helper()
-			data, err := os.ReadFile(filepath.Join(dir, name))
-			require.NoError(t, err)
-			return string(data)
-		}
-		main := read("cmd/app/main.go")
-		assert.Contains(t, main, "book.Module()")
-		assert.NotContains(t, main, "article")
-		config := read("config/config.yaml")
-		queue := mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql"))
-		require.Len(t, queue, 1)
-
-		// 指定非默认目录，确保替换的不只是模块名，还包括样板子包的整个导入前缀。
-		var out bytes.Buffer
-		now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
-		opts := moduleNewOptions{Name: "order_item", Dir: "internal/biz", Profile: "lite"}
-		err := runModuleNew(t.Context(), &out, dir, opts, now)
-		require.ErrorContains(t, err, "--profile lite does not match profile queue")
-		assert.Empty(t, out.String())
-		opts.Profile = "queue"
-		require.NoError(t, runModuleNew(t.Context(), &out, dir, opts, now))
-		assert.Contains(t, out.String(), "from template lite:internal/module/article of profile queue")
-		assert.Contains(t, read(projectFile), "profile: queue")
-		assert.Equal(t, main, read("cmd/app/main.go"))
-		assert.Equal(t, config, read("config/config.yaml"))
-		assert.NoDirExists(t, filepath.Join(dir, "internal/module/article"))
-
-		const module = "internal/biz/order_item/"
-		assert.Contains(t, read(module+"module.go"), `"example.com/demo/internal/biz/order_item/entry"`)
-		assert.Contains(t, read(module+"data/order_item_test.go"), `"example.com/demo/migrations"`)
-		for _, name := range listFiles(t, filepath.Join(dir, module)) {
-			data := read(module + name)
-			for _, s := range []string{"drugox/profiles/", "article", "Article", "mqueue", "Consumers:"} {
-				assert.NotContains(t, data, s, name)
-			}
-		}
-		const migration = "000002_20261220_create_order_items.order_item.sqlite.sql"
-		assert.Equal(t, []string{"000001_20261213_create_books.book.sqlite.sql", migration}, listFiles(t, filepath.Join(dir, "migrations/default")))
-		assert.Contains(t, read("migrations/default/"+migration), "CREATE TABLE order_items (")
-		assert.Equal(t, queue, mustGlob(t, filepath.Join(dir, "migrations/queue/*.sql")))
+func TestModuleNewRecoversInterruptedRun(t *testing.T) {
+	dir := newProject(t)
+	main := readText(t, dir, "cmd/app/main.go")
+	migration := "migrations/business/000001_20261201_create_products.product.sqlite.sql"
+	// 上次中断时留下的：模块目录、迁移、暂存目录、改了一半的 main.go 和记录
+	writeText(t, dir, "internal/module/product/module.go", "package product\n")
+	writeText(t, dir, migration, "CREATE TABLE products (id INTEGER);\n")
+	writeText(t, dir, ".drugox/tmp/module-product-1/module/x.go", "package x\n")
+	writeText(t, dir, "cmd/app/main.go", main+"// registered\n")
+	journal, err := json.Marshal(pending{
+		Module: "product", Dir: "internal/module/product", Migrations: []string{migration},
+		Stage: ".drugox/tmp/module-product-1", MainBefore: main, MainAfter: main + "// registered\n",
 	})
-	t.Run("rag generates hello without knowledge migrations", func(t *testing.T) {
-		dir := newProject(t, "rag")
-		var out bytes.Buffer
-		before := mustGlob(t, filepath.Join(dir, "migrations/default/*.sql"))
-		require.NotEmpty(t, before)
-		require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Dir: "internal/module"}, time.Now()))
-		assert.Contains(t, out.String(), "from template internal/module/hello of profile rag")
-		assert.FileExists(t, filepath.Join(dir, "internal/module/post/handler.go"))
-		assert.NoDirExists(t, filepath.Join(dir, "internal/module/post/data"))
-		assert.Equal(t, before, mustGlob(t, filepath.Join(dir, "migrations/default/*.sql")))
-	})
-	t.Run("recorded profile", func(t *testing.T) {
-		// standard 生成的项目不传 --profile，用 .drugox.yaml 记录的 standard 的样板 article
-		dir := newProject(t, "standard")
-		var out bytes.Buffer
-		now := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
-		require.NoError(t, runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Dir: "internal/module"}, now))
-		assert.Contains(t, out.String(), "from template internal/module/article of profile standard")
-		assert.FileExists(t, filepath.Join(dir, "internal/module/post/entry/http.go"))
-		// article 的建表迁移接在项目已有的迁移（就是 article 自己的）后面
-		sql, err := os.ReadFile(filepath.Join(dir, "migrations/default/000002_20261220_create_posts.post._.sql"))
-		require.NoError(t, err)
-		assert.Contains(t, string(sql), "CREATE TABLE posts (")
-		assert.NotContains(t, out.String(), "migrations/embed.go", "the project embeds its migrations")
-	})
-
-	t.Run("mismatch", func(t *testing.T) {
-		dir := newProject(t, "hello")
-		var out bytes.Buffer
-		err := runModuleNew(t.Context(), &out, dir, moduleNewOptions{Name: "post", Profile: "standard", Dir: "internal/module"}, time.Now())
-		require.EqualError(t, err, "--profile standard does not match profile hello recorded in .drugox.yaml; "+
-			"the template of another profile may not build in this project")
-		assert.Empty(t, out.String())
-		assert.NoDirExists(t, filepath.Join(dir, "internal/module/post"), "nothing is generated")
-	})
-
-	t.Run("command", func(t *testing.T) {
-		t.Chdir(newProject(t, "hello"))
-		_, err := run(t, "v0.1.0", "module", "new", "post", "--profile", "standard")
-		require.ErrorContains(t, err, "--profile standard does not match profile hello")
-		assert.NoDirExists(t, filepath.Join("internal", "module", "post"))
-	})
-}
-
-func TestParseModulePath(t *testing.T) {
-	tests := []struct {
-		name    string
-		gomod   string
-		want    string
-		wantErr bool
-	}{
-		{name: "plain", gomod: "module example.com/demo\n\ngo 1.27.0\n", want: "example.com/demo"},
-		{name: "comment before", gomod: "// demo\nmodule example.com/demo // the app\n", want: "example.com/demo"},
-		{name: "quoted", gomod: "module \"example.com/demo\"\n", want: "example.com/demo"},
-		{name: "missing", gomod: "go 1.27.0\n", wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseModulePath(t.Context(), []byte(tt.gomod))
-			if tt.wantErr {
-				require.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-// mustGlob 返回匹配 pattern 的文件。
-func mustGlob(t *testing.T, pattern string) []string {
-	t.Helper()
-	matches, err := filepath.Glob(pattern)
 	require.NoError(t, err)
-	return matches
+	writeText(t, dir, ".drugox/pending/module-product.json", string(journal))
+	// 记录里不在 module new 目录下的路径不删
+	writeText(t, dir, "keep.sql", "mine")
+	writeText(t, dir, "internal/module/other/module.go", "package other\n")
+	evil, err := json.Marshal(pending{
+		Module: "other", Dir: "internal/module/../../keep.sql", Migrations: []string{"../keep.sql", "migrations/../keep.sql"},
+		Stage: "../keep.sql",
+	})
+	require.NoError(t, err)
+	writeText(t, dir, ".drugox/pending/module-other.json", string(evil))
+
+	out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Rolled back the interrupted module new product: removed internal/module/product and its migrations "+migration+"\n")
+	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "business"), "the old migration is removed and the number is reused")
+	assert.ElementsMatch(t, productFiles, listFiles(t, filepath.Join(dir, "internal/module/product")))
+	assert.Equal(t, 1, strings.Count(readText(t, dir, "cmd/app/main.go"), "product.Module()"))
+	assert.NotContains(t, readText(t, dir, "cmd/app/main.go"), "// registered")
+	assert.Equal(t, "mine", readText(t, dir, "keep.sql"))
+	assert.FileExists(t, filepath.Join(dir, "internal/module/other/module.go"))
+	assert.NoDirExists(t, filepath.Join(dir, ".drugox/tmp/module-product-1"))
+	entries, err := os.ReadDir(filepath.Join(dir, pendingDir))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	writeText(t, dir, ".drugox/pending/module-bad.json", "{")
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item"}, "v0.1.0")
+	assert.ErrorContains(t, err, ".drugox/pending/module-bad.json: ")
+	assert.NoDirExists(t, filepath.Join(dir, "internal/module/order_item"))
+}
+
+func TestModuleNewCommand(t *testing.T) {
+	dir := newProject(t)
+	t.Chdir(dir)
+	out, err := run(t, "v0.1.0", "module", "new", "product")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Generated module product in internal/module/product")
+	_, err = run(t, "v0.1.0", "module", "new")
+	require.Error(t, err)
+	_, err = run(t, "v0.1.0", "module", "new", "a", "b")
+	require.Error(t, err)
+}
+
+func TestParseGoMod(t *testing.T) {
+	tests := []struct {
+		name  string
+		gomod string
+		want  goModInfo
+	}{
+		{name: "simple", gomod: "module example.com/demo\n\nrequire github.com/qq1060656096/drugox v0.1.0\n",
+			want: goModInfo{path: "example.com/demo", drugox: "v0.1.0"}},
+		{name: "blocks and comments", gomod: "// 注释\nmodule \"example.com/demo\" // x\n\nrequire (\n\tgithub.com/spf13/cobra v1.9.0\n\tgithub.com/qq1060656096/drugox v0.2.0 // indirect\n)\n\nreplace (\n\tgithub.com/qq1060656096/drugox => ../drugox\n)\n",
+			want: goModInfo{path: "example.com/demo", drugox: "v0.2.0", replaced: true}},
+		{name: "replace line", gomod: "module m\nrequire github.com/qq1060656096/drugox v0.1.0\nreplace github.com/qq1060656096/drugox v0.1.0 => /src/drugox\n",
+			want: goModInfo{path: "m", drugox: "v0.1.0", replaced: true}},
+		{name: "other modules", gomod: "module m\nrequire github.com/qq1060656096/drugoxx v0.1.0\n", want: goModInfo{path: "m"}},
+		{name: "empty", gomod: "", want: goModInfo{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, parseGoMod([]byte(tt.gomod)))
+		})
+	}
 }

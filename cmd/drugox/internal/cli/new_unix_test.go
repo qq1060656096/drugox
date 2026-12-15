@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,14 +56,14 @@ func TestNewGenerateFails(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
-	opts := newOptions{Profile: "hello", ModulePath: "example.com/demo", NoTidy: true}
+	opts := newOptions{ModulePath: "example.com/demo", NoTidy: true}
 
 	t.Run("created directory is removed", func(t *testing.T) {
 		// umask 去掉写权限：本命令建出的目录不可写，写第一个文件时失败
 		opts := opts
 		opts.Dir = filepath.Join(t.TempDir(), "demo")
 		var err error
-		withUmask(0o222, func() { err = runNew(t.Context(), io.Discard, io.Discard, opts, "v0.1.0") })
+		withUmask(0o222, func() { err = runNew(t.Context(), io.Discard, io.Discard, opts, false, "v0.1.0", time.Now()) })
 		require.ErrorIs(t, err, fs.ErrPermission)
 		var pe *fs.PathError
 		require.ErrorAs(t, err, &pe)
@@ -72,7 +73,7 @@ func TestNewGenerateFails(t *testing.T) {
 	t.Run("existing directory is kept", func(t *testing.T) {
 		opts := opts
 		opts.Dir = readOnlyDir(t)
-		err := runNew(t.Context(), io.Discard, io.Discard, opts, "v0.1.0")
+		err := runNew(t.Context(), io.Discard, io.Discard, opts, false, "v0.1.0", time.Now())
 		require.ErrorIs(t, err, fs.ErrPermission)
 		assert.DirExists(t, opts.Dir, "a directory the command did not create is not removed")
 		assert.Empty(t, listFiles(t, opts.Dir))

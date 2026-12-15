@@ -16,7 +16,6 @@ import (
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang/extract"
-	"github.com/qq1060656096/drugox/profiles"
 )
 
 // testLangEnv 返回一个 clilang.Env：环境变量是 vars，系统语言是 osLangs，用户配置文件放在临时目录里。
@@ -80,21 +79,20 @@ func TestExecuteLanguage(t *testing.T) {
 		require.Equal(t, 0, code)
 		assert.Contains(t, out, "new <目录>")
 		assert.Contains(t, out, "--no-tidy")
-		assert.Contains(t, out, "hello", "the profile list is still shown")
+		assert.Contains(t, out, "catalog", "the example list is still shown")
 	})
-	t.Run("profile descriptions", func(t *testing.T) {
-		list, err := profiles.List()
-		require.NoError(t, err)
+	t.Run("example descriptions", func(t *testing.T) {
 		env := testLangEnv(t, nil)
-		zh, errOut, code := execCLI(t, env, "profile", "--lang", "zh-CN")
+		zh, errOut, code := execCLI(t, env, "example", "--lang", "zh-CN")
 		require.Equal(t, 0, code, errOut)
-		assert.Contains(t, zh, "可用的 profile：")
-		assert.Contains(t, zh, "文章增删改查")
-		en, errOut, code := execCLI(t, env, "profile", "list", "--lang", "en")
+		assert.Contains(t, zh, "图书示例（drugox new <目录> --example <名字>）：")
+		assert.Contains(t, zh, "单馆藏书：命令行登记图书")
+		en, errOut, code := execCLI(t, env, "example", "list", "--lang", "en")
 		require.Equal(t, 0, code, errOut)
-		for _, p := range list {
-			assert.Contains(t, en, p.Description, p.Name)
-			assert.NotContains(t, zh, p.Description, p.Name)
+		for _, e := range examples {
+			desc := e.description(t.Context()) // 没有翻译器时是英文原文
+			assert.Contains(t, en, desc, e.Name)
+			assert.NotContains(t, zh, desc, e.Name)
 		}
 		help, errOut, code := execCLI(t, env, "new", "--help", "--lang", "zh-CN")
 		require.Equal(t, 0, code, errOut)

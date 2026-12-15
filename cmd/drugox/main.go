@@ -1,6 +1,7 @@
-// Command drugox 是 drugox 脚手架的命令行：drugox profile [list] 列出可用的项目模板，drugox new 用模板生成新项目，
-// drugox module new 在项目里按样板生成模块，drugox migrate new 在项目的迁移目录里生成迁移文件，
-// drugox lang 查看或设置 drugox 的语言，drugox version 打印版本。
+// Command drugox 是 drugox 脚手架的命令行：drugox new 按选择的运行能力（--db、--cache、--queue、--tenant）
+// 生成新项目，可以带一个图书示例（--example，drugox example [list] 列出示例）；drugox module new 在项目里按样板
+// product 生成模块并注册，drugox migrate new 在项目的迁移目录里生成迁移文件，drugox lang 查看或设置 drugox 的语言，
+// drugox version 打印版本。项目骨架、模块样板和示例在 templates 包里。
 //
 // 安装：go install github.com/qq1060656096/drugox/cmd/drugox@latest
 //

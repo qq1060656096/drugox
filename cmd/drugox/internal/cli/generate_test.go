@@ -7,10 +7,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,115 +54,164 @@ type faultEntry struct{ fs.DirEntry }
 
 func (faultEntry) Info() (fs.FileInfo, error) { return nil, errFault }
 
-func TestCopyTree(t *testing.T) {
+func TestFileMaker(t *testing.T) {
 	src := fstest.MapFS{
-		"bin/run.sh":   {Data: []byte("echo hello\n"), Mode: 0o755},
-		"hello.go":     {Data: []byte("package hello\n")},
-		"logo.png":     {Data: []byte("hello")},
-		"profile.yaml": {Data: []byte("name: hello\n")},
+		"cmd/app/main.go":            {Data: []byte("package main\n\nimport \"github.com/qq1060656096/drugox/templates/project/internal/x\"\n\nvar _ = x.Name // drugox-project\n")},
+		"single.go":                  {Data: []byte("//go:build !drugox_tenant\n\n// Package b 是单库。\npackage b\n")},
+		"tenant.go":                  {Data: []byte("//go:build drugox_tenant\n\npackage b\n")},
+		"other.go":                   {Data: []byte("//go:build linux\n\npackage b\n")},
+		"broken.go":                  {Data: []byte("package b\nfunc {\n")},
+		"README.md.tmpl":             {Data: []byte("# {{.Name}}\n")},
+		"translations/zh.toml.tmpl":  {Data: []byte("{{if .Tenant}}x = 1{{end}}\n")},
+		"bad.tmpl":                   {Data: []byte("{{.Missing}}")},
+		"config/drugox_project.yaml": {Data: []byte("name: drugox-project\n")},
+		"logo.png":                   {Data: []byte("drugox-project")},
 	}
-	r := strings.NewReplacer("hello", "world")
-	rename := func(name string) string {
-		if name == "profile.yaml" {
-			return ""
-		}
-		return r.Replace(name)
-	}
-	dst := t.TempDir()
-	written, err := copyTree(dst, src, rename, r)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"bin/run.sh", "world.go", "logo.png"}, written, "renamed targets in source order, skipped files left out")
-	assert.ElementsMatch(t, written, listFiles(t, dst))
-
-	read := func(name string) string {
-		data, err := os.ReadFile(filepath.Join(dst, name))
-		require.NoError(t, err)
-		return string(data)
-	}
-	assert.Equal(t, "package world\n", read("world.go"), "text files are replaced")
-	assert.Equal(t, "echo hello\n", read("bin/run.sh"), "other files are copied as is")
-	assert.Equal(t, "hello", read("logo.png"))
-
-	if runtime.GOOS != "windows" {
-		for name, want := range map[string]fs.FileMode{"bin/run.sh": 0o755, "world.go": 0o644} {
-			info, err := os.Stat(filepath.Join(dst, name))
-			require.NoError(t, err)
-			assert.Equal(t, want, info.Mode().Perm(), name)
-		}
-	}
-}
-
-// TestCopyTreeFormatsGo 检查替换导入路径后按新路径排序，且不会改动非 Go 文件的格式。
-func TestCopyTreeFormatsGo(t *testing.T) {
-	const source = "package demo\n\nimport (\n\t\"github.com/acme/lib\"\n\t\"github.com/acme/template/biz\"\n)\n"
-	src := fstest.MapFS{
-		"demo.go":   {Data: []byte(source)},
-		"README.md": {Data: []byte(source)},
-	}
-	dst := t.TempDir()
-	r := strings.NewReplacer("github.com/acme/template", "example.com/demo")
-	_, err := copyTree(dst, src, func(name string) string { return name }, r)
-	require.NoError(t, err)
-	code, err := os.ReadFile(filepath.Join(dst, "demo.go"))
-	require.NoError(t, err)
-	assert.Equal(t, "package demo\n\nimport (\n\t\"example.com/demo/biz\"\n\t\"github.com/acme/lib\"\n)\n", string(code))
-	doc, err := os.ReadFile(filepath.Join(dst, "README.md"))
-	require.NoError(t, err)
-	assert.Equal(t, r.Replace(source), string(doc))
-}
-
-// TestCopyTreeInvalidGo 检查格式化失败时报告目标文件名且不写入该文件。
-func TestCopyTreeInvalidGo(t *testing.T) {
-	src := fstest.MapFS{"demo.go": {Data: []byte("package demo\nfunc {\n")}}
-	dst := t.TempDir()
-	r := strings.NewReplacer("demo", "shop")
-	written, err := copyTree(dst, src, r.Replace, r)
-	var pe *fs.PathError
-	require.ErrorAs(t, err, &pe)
-	assert.Equal(t, "format", pe.Op)
-	assert.Equal(t, "shop.go", pe.Path)
-	assert.Empty(t, written)
-	assert.NoFileExists(t, filepath.Join(dst, "shop.go"))
-}
-
-func TestCopyTreeKeepsExistingFiles(t *testing.T) {
-	dst := t.TempDir()
-	mine := filepath.Join(dst, "b.go")
-	require.NoError(t, os.WriteFile(mine, []byte("mine"), 0o644))
-	src := fstest.MapFS{
-		"a.go": {Data: []byte("package a\n")},
-		"b.go": {Data: []byte("package b\n")},
-	}
-
-	written, err := copyTree(dst, src, func(name string) string { return name }, strings.NewReplacer())
-	require.ErrorIs(t, err, fs.ErrExist)
-	assert.Equal(t, []string{"a.go"}, written, "files before the conflict are reported")
-	data, err := os.ReadFile(mine)
-	require.NoError(t, err)
-	assert.Equal(t, "mine", string(data), "the existing file is not overwritten")
-}
-
-func TestCopyTreeSourceErrors(t *testing.T) {
-	files := fstest.MapFS{
-		"a.go": {Data: []byte("package a\n")},
-		"b.go": {Data: []byte("package b\n")},
+	m := fileMaker{
+		src:  src,
+		r:    strings.NewReplacer("github.com/qq1060656096/drugox/templates/project", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
+		tags: map[string]bool{"drugox_tenant": false, "drugox_mysql": false},
+		data: map[string]any{"Name": "demo", "Tenant": false},
 	}
 	tests := []struct {
-		name string
-		src  faultFS
+		name       string
+		wantTarget string
+		want       string
+		wantSkip   bool
+		wantErr    string
 	}{
-		{name: "read fails", src: faultFS{files: files, openErr: "b.go"}},
-		{name: "file info fails", src: faultFS{files: files, infoErr: "b.go"}},
+		{name: "cmd/app/main.go", wantTarget: "cmd/app/main.go", want: "package main\n\nimport \"example.com/demo/internal/x\"\n\nvar _ = x.Name // demo\n"},
+		{name: "single.go", wantTarget: "single.go", want: "// Package b 是单库。\npackage b\n"},
+		{name: "tenant.go", wantSkip: true},
+		{name: "other.go", wantTarget: "other.go", want: "//go:build linux\n\npackage b\n"},
+		{name: "broken.go", wantErr: "format broken.go"},
+		{name: "README.md.tmpl", wantTarget: "README.md", want: "# demo\n"},
+		{name: "translations/zh.toml.tmpl", wantSkip: true},
+		{name: "bad.tmpl", wantErr: "render template bad.tmpl"},
+		{name: "config/drugox_project.yaml", wantTarget: "config/demo_lib.yaml", want: "name: demo\n"},
+		{name: "logo.png", wantTarget: "logo.png", want: "drugox-project"},
+		{name: "missing.go", wantErr: "file does not exist"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dst := t.TempDir()
-			written, err := copyTree(dst, tt.src, func(name string) string { return name }, strings.NewReplacer())
-			require.ErrorIs(t, err, errFault)
-			assert.Equal(t, []string{"a.go"}, written, "files before the failure are reported")
-			assert.Equal(t, []string{"a.go"}, listFiles(t, dst), "the failing file is not written")
+			target, data, skip, err := m.make(tt.name)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantSkip, skip)
+			if !tt.wantSkip {
+				assert.Equal(t, tt.wantTarget, target)
+				assert.Equal(t, tt.want, string(data))
+			}
 		})
 	}
+}
+
+func TestApplyBuildConstraint(t *testing.T) {
+	tags := map[string]bool{"drugox_tenant": true, "drugox_mysql": false}
+	tests := []struct {
+		name     string
+		src      string
+		want     string
+		wantKeep bool
+		wantErr  bool
+	}{
+		{name: "no constraint", src: "package a\n", want: "package a\n", wantKeep: true},
+		{name: "true", src: "//go:build drugox_tenant\n\npackage a\n", want: "package a\n", wantKeep: true},
+		{name: "true with and", src: "//go:build drugox_tenant && !drugox_mysql\n\npackage a\n", want: "package a\n", wantKeep: true},
+		{name: "false", src: "//go:build drugox_mysql\n\npackage a\n"},
+		{name: "after a comment", src: "// 版权说明\n\n//go:build drugox_tenant\n\npackage a\n", want: "// 版权说明\n\npackage a\n", wantKeep: true},
+		{name: "other tags are kept", src: "//go:build drugox_tenant && linux\n\npackage a\n", want: "//go:build drugox_tenant && linux\n\npackage a\n", wantKeep: true},
+		{name: "after package is not a constraint", src: "package a\n\n//go:build drugox_mysql\n", want: "package a\n\n//go:build drugox_mysql\n", wantKeep: true},
+		{name: "invalid", src: "//go:build drugox_tenant &&\n\npackage a\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, keep, err := applyBuildConstraint([]byte(tt.src), tags)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantKeep, keep)
+			if tt.wantKeep {
+				assert.Equal(t, tt.want, string(got))
+			}
+		})
+	}
+}
+
+func TestModuleMigrations(t *testing.T) {
+	src := fstest.MapFS{
+		"migrations/business/000001_20261215_create_books.book.sqlite.sql":    {},
+		"migrations/business/000001_20261215_create_books.book.mysql.sql":     {},
+		"migrations/business/000002_20261215_add_index.book._.sql":            {},
+		"migrations/business/000003_20261215_seed.book._.sql":                 {},
+		"migrations/business/000003_20261215_seed.book.mysql.sql":             {},
+		"migrations/business/000004_20261215_create_loans.lending.sqlite.sql": {},
+		"migrations/business/README.md":                                       {},
+	}
+	names := func(list []templateMigration) []string {
+		var out []string
+		for _, m := range list {
+			out = append(out, m.name+"."+m.driver)
+		}
+		return out
+	}
+	got, err := moduleMigrations(src, "business", "book", "sqlite")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"create_books.sqlite", "add_index._", "seed._"}, names(got))
+	assert.Equal(t, "migrations/business/000001_20261215_create_books.book.sqlite.sql", got[0].file)
+
+	got, err = moduleMigrations(src, "business", "book", "mysql")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"create_books.mysql", "add_index._", "seed.mysql"}, names(got), "the driver's own file wins")
+
+	got, err = moduleMigrations(src, "business", "lending", "mysql")
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	got, err = moduleMigrations(src, "queue", "mqueue", "sqlite")
+	require.NoError(t, err)
+	assert.Empty(t, got, "a missing group has no migrations")
+
+	_, err = moduleMigrations(faultFS{files: src, readDirErr: "migrations/business"}, "business", "book", "sqlite")
+	require.ErrorIs(t, err, errFault)
+}
+
+func TestMigrationName(t *testing.T) {
+	now := time.Date(2026, 12, 15, 23, 30, 0, 0, time.FixedZone("UTC-8", -8*3600))
+	assert.Equal(t, "000012_20261216_create_products.product.sqlite.sql", migrationName(12, now, "create_products", "product", "sqlite"), "the date is in UTC")
+}
+
+func TestLastMigration(t *testing.T) {
+	dir := t.TempDir()
+	got, err := lastMigration(filepath.Join(dir, "missing"))
+	require.NoError(t, err)
+	assert.Zero(t, got)
+	for _, name := range []string{"000002_20261215_a.book._.sql", "000010_20261215_b.book.sqlite.sql", "notes.md", "000099_bad.sql"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0o644))
+	}
+	got, err = lastMigration(dir)
+	require.NoError(t, err)
+	assert.Equal(t, 10, got)
+	_, err = lastMigration(filepath.Join(dir, "notes.md"))
+	require.Error(t, err)
+}
+
+func TestFilePerm(t *testing.T) {
+	assert.Equal(t, fs.FileMode(0o644), filePerm(0o444))
+	assert.Equal(t, fs.FileMode(0o755), filePerm(0o555))
+}
+
+func TestWriteFileKeepsExisting(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "sub", "a.txt")
+	require.NoError(t, writeFile(name, []byte("first"), 0o644))
+	require.ErrorIs(t, writeFile(name, []byte("second"), 0o644), fs.ErrExist)
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.Equal(t, "first", string(data))
 }
 
 func TestWriteFileParentIsFile(t *testing.T) {

@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-`drugox` 从内嵌模板生成 Go 项目，也能在已有项目中添加业务模块、创建 SQL 迁移文件。它不启动服务，也不执行迁移；这些操作由生成项目的 `cmd/app` 负责。
+`drugox` 按选择的运行能力从内嵌骨架生成 Go 项目，也能在已有项目中添加业务模块、创建 SQL 迁移文件。它不启动服务，也不执行迁移；这些操作由生成项目的 `cmd/app` 负责。
 
 ## 安装
 
@@ -22,26 +22,41 @@ drugox version
 
 ## 创建项目
 
-先查看当前版本内嵌的模板名称和说明。省略 `list` 时，`drugox profile` 默认执行同一操作：
+在想存放项目的目录运行：
 
 ```bash
-drugox profile list
+drugox new myshop --mod-path example.com/myshop
 ```
 
-在想存放项目的目录运行，用 `--profile` 选择模板：
+这会在 `myshop/` 中生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径。新项目默认依赖安装 CLI 时解析出的 drugox 版本，并在 `go.mod` 里用 `tool` 指令把这个命令固定下来，之后在项目里用 `go tool drugox` 运行同一版本；要依赖不同的版本，用 `--drugox-version`。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
+
+用下面的参数选择项目的运行能力，选择记在项目的 `.drugox.yaml` 里：
+
+| 参数 | 可选值 | 默认 |
+| --- | --- | --- |
+| `--db` | `sqlite`、`mysql` | `sqlite` |
+| `--cache` | `none`、`memory`、`redis` | `none` |
+| `--queue` | `none`、`database`、`kafka` | `none` |
+| `--tenant` | 每个租户一个业务库 | 单库 |
+
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。不带 `--example` 的项目没有业务模块。
+
+`--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example import --queue none`）。查看示例列表：
 
 ```bash
-drugox new myshop --profile standard --mod-path example.com/myshop
+drugox example
 ```
 
-这会在 `myshop/` 中生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径。新项目默认依赖安装 CLI 时解析出的 drugox 版本，不需要 `--replace`。要指定不同的依赖版本，可用 `--drugox-version`。
+```bash
+drugox new library --example notify --mod-path example.com/library
+```
 
-默认模板是 `lite`，包含直接读写 SQLite 的 `article` 模块。只需要无数据库的 HTTP 示例时，使用 `--profile hello`。创建选项见 `drugox new --help`；本地文档检索和带引用的问答示例见 [rag 模板指南](../../profiles/rag/README.md)。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
+示例的操作步骤写在生成项目的 `README.md` 里。
 
 如果要测试对 **drugox 源码**的修改，可改在 drugox 仓库根目录运行以下命令。此时生成项目的 `go.mod` 会引用当前本地目录，而不是下载公开版本：
 
 ```bash
-go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 ```
 
 ## 添加模块和迁移
@@ -49,20 +64,20 @@ go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/mysh
 以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录：
 
 ```bash
-drugox module new order_item
+go tool drugox module new order_item
 ```
 
-`module new` 从 `.drugox.yaml` 读取模板名，默认写入 `internal/module/order_item/`。如果旧项目没有 `.drugox.yaml`，用 `--profile` 指定原项目的模板。生成器不会修改 `cmd/app/main.go`；请按输出提示注册新模块。
+`module new` 以 `product` 为样板生成 `internal/module/order_item/`，在 `migrations/business/` 已有迁移之后加一个建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite 或 MySQL），并在 `cmd/app/main.go` 的 `Modules` 中注册它（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的 `database.business`、`cache.bins.default`（多租户项目还有 `tenant` 段）；缺了哪一项会说明怎么补。
 
-旧版无数据库的 `lite` 模板现在叫 `hello`。如果项目是用那个旧模板生成的，请把 `.drugox.yaml` 中的 `profile: lite` 改为 `profile: hello`，再运行 `drugox module new`。新版 [`lite`](../../profiles/lite/README.md) 以 SQLite 的 `internal/module/article` 为样板；用新版生成的项目应保留 `profile: lite`。
+它不改其他模块、配置和已有迁移，也不加 topic、消费组或任务。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go` 的改动，再重新生成。
 
-新版 [`queue`](../../profiles/queue/README.md) 只带 `book` 图书导入示例。保留 `profile: queue`，`module new` 会从 `lite` 引用 `article` 样板，生成普通 SQLite CRUD 模块，不复制消费者。如果旧项目只有 `database.queue`，要使用 CRUD 样板，先在 `config/config.yaml` 中补上 `database.default` 业务库配置，保留原有队列库。要继续生成不访问数据库的模块，可将 `.drugox.yaml` 里的 `profile` 改成 `hello`；这不会删除现有队列。
+用 `drugox` 而不是 `go tool drugox` 运行时，版本要和项目依赖的 drugox 一致，不一致会报错并提示改用 `go tool drugox`。
 
 ```bash
-drugox migrate new order_item add_status
+go tool drugox migrate new order_item add_status
 ```
 
-这只会在 `migrations/default/` 创建空 SQL 文件，不会连接数据库。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 改数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver postgres`。填好 SQL 后，在已配置数据库和迁移的项目中运行 `go run ./cmd/app migrate up`。
+这只会在 `migrations/business/` 创建空 SQL 文件，不会连接数据库。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 改数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run ./cmd/app migrate up`）。
 
 ## 界面语言
 

@@ -7,8 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/qq1060656096/drugox/profiles"
 )
 
 func TestCamelAndPlural(t *testing.T) {
@@ -58,6 +56,12 @@ func TestCheckModuleName(t *testing.T) {
 		{name: "order__item", wantErr: "invalid name"},
 		{name: "type", wantErr: "Go keyword"},
 		{name: "func", wantErr: "Go keyword"},
+		{name: strings.Repeat("a", 64)},
+		{name: strings.Repeat("a", 65), wantErr: "at most 64 characters"},
+		{name: "queue", wantErr: "used by the app"},
+		{name: "cache", wantErr: "used by the app"},
+		{name: "migrate", wantErr: "used by the app"},
+		{name: "serve", wantErr: "used by the app"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,32 +111,6 @@ func TestCheckProjectNameAndModulePath(t *testing.T) {
 	}
 }
 
-func TestProjectPairs(t *testing.T) {
-	p := profiles.Profile{Name: "standard"}
-	r := strings.NewReplacer(projectPairs(p, "example.com/my-shop", "my-shop")...)
-	tests := []struct {
-		in   string
-		want string
-	}{
-		{
-			in:   `"github.com/qq1060656096/drugox/profiles/standard/internal/module/article"`,
-			want: `"example.com/my-shop/internal/module/article"`,
-		},
-		{in: `"github.com/qq1060656096/drugox/app"`, want: `"github.com/qq1060656096/drugox/app"`},
-		{in: `"github.com/qq1060656096/drugox/profiles/hello/x"`, want: `"github.com/qq1060656096/drugox/profiles/hello/x"`},
-		{in: "APP_NAME := drugox-standard", want: "APP_NAME := my-shop"},
-		{in: `prefix: "${CACHE_PREFIX:-drugox-standard}"`, want: `prefix: "${CACHE_PREFIX:-my-shop}"`},
-		{in: "tcp(mysql:3306)/drugox_standard?parseTime=true", want: "tcp(mysql:3306)/my_shop?parseTime=true"},
-		{in: `"drugox_standard_test_" + x`, want: `"my_shop_test_" + x`},
-		{in: "# drugox-hello", want: "# drugox-hello"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.in, func(t *testing.T) {
-			assert.Equal(t, tt.want, r.Replace(tt.in))
-		})
-	}
-}
-
 func TestFormsPairs(t *testing.T) {
 	tests := []struct {
 		name string
@@ -147,6 +125,13 @@ func TestFormsPairs(t *testing.T) {
 			to:   forms{"order_item", "order_items"},
 			in:   `package article; func (Article) TableName() string { return "articles" }; ListArticles; r.Get("/articles/{id}"); "article:" + id`,
 			want: `package order_item; func (OrderItem) TableName() string { return "order_items" }; ListOrderItems; r.Get("/order_items/{id}"); "order_item:" + id`,
+		},
+		{
+			name: "product to order_item",
+			from: forms{"product", "products"},
+			to:   forms{"order_item", "order_items"},
+			in:   `ProductRepo; NewProductUsecase; "/products/{id}"; "product:" + id; products`,
+			want: `OrderItemRepo; NewOrderItemUsecase; "/order_items/{id}"; "order_item:" + id; order_items`,
 		},
 		{
 			name: "plural does not start with singular",
@@ -166,20 +151,6 @@ func TestFormsPairs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, strings.NewReplacer(tt.from.pairs(tt.to)...).Replace(tt.in))
-		})
-	}
-}
-
-func TestAppName(t *testing.T) {
-	tests := []struct{ modulePath, want string }{
-		{"example.com/demo", "demo"},
-		{"github.com/acme/My-Shop", "my-shop"},
-		{"myapp", "myapp"},
-		{"example.com/shop.api", "shop-api"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.modulePath, func(t *testing.T) {
-			assert.Equal(t, tt.want, appName(tt.modulePath))
 		})
 	}
 }

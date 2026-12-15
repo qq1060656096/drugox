@@ -1,26 +1,32 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"go/build/constraint"
 	"go/format"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mmigrate"
+	"github.com/qq1060656096/drugox/templates"
 )
 
 // textExts、textNames 是做文本替换的文件：按扩展名或完整文件名匹配，其他文件原样复制。
 var (
-	textExts  = map[string]bool{".go": true, ".yaml": true, ".yml": true, ".toml": true, ".md": true, ".sql": true}
+	textExts  = map[string]bool{".go": true, ".yaml": true, ".yml": true, ".toml": true, ".md": true, ".sql": true, ".tmpl": true}
 	textNames = map[string]bool{"Makefile": true, "Dockerfile": true, ".env.example": true, ".gitignore": true, ".dockerignore": true}
 )
 
@@ -30,44 +36,156 @@ func isText(name string) bool {
 	return textNames[base] || textExts[path.Ext(base)]
 }
 
-// copyTree 把 src 的所有文件写到目录 dst 下：rename 把源路径换成目标路径（都是 / 分隔的相对路径，
-// 返回空串表示跳过这个文件），文本文件的内容用 r 替换。不覆盖已有文件。
-// 返回写入的文件（目标相对路径，按源路径的字典序）。
-func copyTree(dst string, src fs.FS, rename func(string) string, r *strings.Replacer) ([]string, error) {
-	var written []string
-	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
+// fileMaker 把骨架里的一个文件变成项目里的文件：Go 文件按构建标签挑选，模板渲染，文本文件做替换。
+type fileMaker struct {
+	src  fs.FS             // 骨架，见 templates.Project
+	r    *strings.Replacer // 文本文件的替换：导入路径、占位词、模块名的词形
+	tags map[string]bool   // 构建标签的取值，见 stack.tags
+	data any               // 模板数据，只有生成项目时有
+}
+
+// make 读出骨架里的文件 name，返回它在项目里的路径（相对路径，/ 分隔，已按 r 替换）和内容。
+// skip 为 true 表示这个文件在项目里不要：构建约束为假，或者模板渲染结果只有空白。
+func (m fileMaker) make(name string) (target string, data []byte, skip bool, err error) {
+	data, err = fs.ReadFile(m.src, name)
+	if err != nil {
+		return "", nil, false, err
+	}
+	target = m.r.Replace(name)
+	switch {
+	case path.Ext(name) == ".go":
+		var keep bool
+		if data, keep, err = applyBuildConstraint(data, m.tags); err != nil || !keep {
+			return "", nil, true, err
 		}
-		target := rename(name)
-		if target == "" {
-			return nil
+	case strings.HasSuffix(name, templates.Ext):
+		var buf bytes.Buffer
+		if err := render(&buf, name, string(data), m.data); err != nil {
+			return "", nil, false, err
 		}
-		data, err := fs.ReadFile(src, name)
-		if err != nil {
-			return err
+		if len(bytes.TrimSpace(buf.Bytes())) == 0 {
+			return "", nil, true, nil
 		}
-		if isText(name) {
-			data = []byte(r.Replace(string(data)))
+		data, target = buf.Bytes(), strings.TrimSuffix(target, templates.Ext)
+	}
+	if isText(name) {
+		data = []byte(m.r.Replace(string(data)))
+	}
+	// 替换模块路径后，导入顺序和代码对齐可能改变，写入前按新内容格式化
+	if path.Ext(target) == ".go" {
+		if data, err = format.Source(data); err != nil {
+			return "", nil, false, &fs.PathError{Op: "format", Path: target, Err: err}
 		}
-		// 替换模块路径后，导入顺序和代码对齐可能改变，写入前按新内容格式化。
-		if path.Ext(target) == ".go" {
-			data, err = format.Source(data)
+	}
+	return target, data, false, nil
+}
+
+// applyBuildConstraint 按 tags 处理 Go 源码 data 开头的 //go:build：约束只用到 tags 里的标签时求值，
+// 为假返回 keep 为 false，为真时去掉这一行（和紧跟的空行）后返回；没有约束，或者约束用到别的标签时原样返回。
+func applyBuildConstraint(data []byte, tags map[string]bool) (out []byte, keep bool, err error) {
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	offset := 0
+	for sc.Scan() {
+		line := sc.Text()
+		next := offset + len(line) + 1
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case constraint.IsGoBuild(trimmed):
+			expr, err := constraint.Parse(trimmed)
 			if err != nil {
-				return &fs.PathError{Op: "format", Path: target, Err: err}
+				return nil, false, err
+			}
+			known := true
+			ok := expr.Eval(func(tag string) bool {
+				v, found := tags[tag]
+				known = known && found
+				return v
+			})
+			if !known {
+				return data, true, nil
+			}
+			if !ok {
+				return nil, false, nil
+			}
+			end := min(next, len(data))
+			if end < len(data) && data[end] == '\n' {
+				end++ // 去掉约束后面的空行
+			}
+			return append(slices.Clip(data[:offset]), data[end:]...), true, nil
+		case trimmed == "" || strings.HasPrefix(trimmed, "//"):
+			// //go:build 只能出现在 package 前面的注释和空行里
+		default:
+			return data, true, nil
+		}
+		offset = next
+	}
+	return data, true, nil
+}
+
+// templateMigration 是骨架里一个模块的一个迁移：同一个序号里给项目数据库用的那个文件。
+type templateMigration struct {
+	name   string // 文件名里的迁移名，如 create_products
+	driver string // 文件名里的驱动：项目的数据库，没有专用文件时是 mmigrate.Generic
+	file   string // 文件在骨架里的路径
+}
+
+// moduleMigrations 返回骨架 src 里 migrations/<group>/ 下模块 module 给数据库 driver 用的迁移，按序号排列：
+// 每个序号有 driver 的专用文件就取它，否则取通用文件（_），都没有就跳过。
+func moduleMigrations(src fs.FS, group, module, driver string) ([]templateMigration, error) {
+	dir := path.Join(templates.MigrationsDir, group)
+	entries, err := fs.ReadDir(src, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	byVersion := map[int]templateMigration{}
+	for _, e := range entries {
+		f, ok := mmigrate.ParseFile(e.Name())
+		if !ok || e.IsDir() || f.Module != module || (f.Driver != driver && f.Driver != mmigrate.Generic) {
+			continue
+		}
+		if cur, ok := byVersion[f.Version]; ok && cur.driver == driver {
+			continue // 专用文件优先于通用文件
+		}
+		byVersion[f.Version] = templateMigration{name: f.Name, driver: f.Driver, file: path.Join(dir, e.Name())}
+	}
+	versions := slices.Sorted(func(yield func(int) bool) {
+		for v := range byVersion {
+			if !yield(v) {
+				return
 			}
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if err := writeFile(filepath.Join(dst, filepath.FromSlash(target)), data, filePerm(info.Mode())); err != nil {
-			return err
-		}
-		written = append(written, target)
-		return nil
 	})
-	return written, err
+	list := make([]templateMigration, len(versions))
+	for i, v := range versions {
+		list[i] = byVersion[v]
+	}
+	return list, nil
+}
+
+// migrationName 返回迁移文件名：序号 version、日期是 now 的 UTC 日期。
+func migrationName(version int, now time.Time, name, module, driver string) string {
+	return mmigrate.File{Version: version, Date: now.UTC().Format("20060102"), Name: name, Module: module, Driver: driver}.String()
+}
+
+// lastMigration 返回目录 dir 里迁移的最大序号，目录不存在时是 0。
+func lastMigration(dir string) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	last := 0
+	for _, e := range entries {
+		if f, ok := mmigrate.ParseFile(e.Name()); ok {
+			last = max(last, f.Version)
+		}
+	}
+	return last, nil
 }
 
 // filePerm 返回新文件的权限：源文件可执行时是 0755，否则是 0644。
@@ -92,16 +210,8 @@ func writeFile(name string, data []byte, perm fs.FileMode) error {
 	return errors.Join(err, f.Close())
 }
 
-// goModData 是 go.mod.tmpl 的模板数据。
-type goModData struct {
-	// ModulePath 是新项目的 module 路径。
-	ModulePath string
-	// DrugoxVersion 是依赖的 drugox 版本。
-	DrugoxVersion string
-}
-
-// renderGoMod 渲染 go.mod.tmpl；replace 不为空时在末尾加上 replace 指令，把 drugox 换成本地目录 replace。
-func renderGoMod(tmpl []byte, data goModData, replace string) ([]byte, error) {
+// renderGoMod 用 data 渲染 go.mod.tmpl；replace 不为空时在末尾加上 replace 指令，把 drugox 换成本地目录 replace。
+func renderGoMod(tmpl []byte, data any, replace string) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := render(&buf, "go.mod", string(tmpl), data); err != nil {
 		return nil, err

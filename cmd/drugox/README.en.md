@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-`drugox` generates Go projects from embedded templates. It can also add a module or create SQL migration files in an existing project. It does not start the service or apply migrations; those are commands of the generated project's `cmd/app`.
+`drugox` generates Go projects from an embedded skeleton with the capabilities you choose. It can also add a module or create SQL migration files in an existing project. It does not start the service or apply migrations; those are commands of the generated project's `cmd/app`.
 
 ## Install
 
@@ -22,26 +22,41 @@ drugox version
 
 ## Create a project
 
-List the names and descriptions of the profiles embedded in your CLI version. You can also run `drugox profile` without `list` for the same result:
+From the directory where you want to create your project, run:
 
 ```bash
-drugox profile list
+drugox new myshop --mod-path example.com/myshop
 ```
 
-From the directory where you want to create your project, select a profile with `--profile`:
+This creates the project in `myshop/`. The target must be absent or empty. `--mod-path` sets the new project's Go module path. By default, the project depends on the drugox version that Go resolved when you installed the CLI, and its `go.mod` pins this command with a `tool` directive, so `go tool drugox` in the project runs the same version. Use `--drugox-version` to depend on a different version. Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
+
+Choose what the project runs on with these flags. The choice is recorded in the project's `.drugox.yaml`:
+
+| Flag | Values | Default |
+| --- | --- | --- |
+| `--db` | `sqlite`, `mysql` | `sqlite` |
+| `--cache` | `none`, `memory`, `redis` | `none` |
+| `--queue` | `none`, `database`, `kafka` | `none` |
+| `--tenant` | a business database per tenant | one database |
+
+The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. Without `--example` the project has no business modules.
+
+`--example` includes a book example. Capabilities the example needs are filled in, and flags that conflict with it are rejected (for example `--example import --queue none`). List the examples:
 
 ```bash
-drugox new myshop --profile standard --mod-path example.com/myshop
+drugox example
 ```
 
-This creates the project in `myshop/`. The target must be absent or empty. `--mod-path` sets the new project's Go module path. By default, the project depends on the drugox version that Go resolved when you installed the CLI; no `--replace` is needed. Use `--drugox-version` to specify a different dependency version.
+```bash
+drugox new library --example notify --mod-path example.com/library
+```
 
-The default profile is `lite`, which includes the SQLite-backed `article` module. For an HTTP example without a database, use `--profile hello`. Run `drugox new --help` for creation options. For local document retrieval and answers with citations, see the [rag profile](../../profiles/rag/README.en.md). Generation runs `go mod tidy` by default; pass `--no-tidy` to run it yourself later.
+The steps of the example are in the generated project's `README.en.md`.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 
 ```bash
-go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/myshop --replace "$PWD"
+go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 ```
 
 ## Add a module and a migration
@@ -49,20 +64,20 @@ go run ./cmd/drugox new ../myshop --profile standard --mod-path example.com/mysh
 Run the following commands from the **generated project root**, the directory containing the project's `go.mod`:
 
 ```bash
-drugox module new order_item
+go tool drugox module new order_item
 ```
 
-`module new` reads the profile name from `.drugox.yaml` and writes to `internal/module/order_item/` by default. For older projects without `.drugox.yaml`, pass the original profile with `--profile`. The generator does not modify `cmd/app/main.go`; follow its output to register the new module.
+`module new` generates `internal/module/order_item/` from the `product` template, adds a migration that creates its table after the existing ones in `migrations/business/` (SQLite or MySQL, following `db` in `.drugox.yaml`), and registers it in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and `database.business` and `cache.bins.default` in `config/config.yaml` (plus the `tenant` section with a database per tenant). If something is missing, the error says how to add it.
 
-The old database-free `lite` profile is now called `hello`. For projects generated with that old profile, change `profile: lite` to `profile: hello` in `.drugox.yaml` before running `drugox module new`. The new [`lite`](../../profiles/lite/README.en.md) uses the SQLite-backed `internal/module/article` template; keep `profile: lite` in projects generated with it.
+It does not change other modules, the configuration or existing migrations, and adds no topics, consumer groups or jobs. Names may only use lowercase letters, digits and underscores, and must not clash with an existing module or with the application's built-in commands or config sections. Files are written to `.drugox/tmp/` first and moved into place at the end. If a run is interrupted, the next run first removes the module directory, migrations and `main.go` change it left behind, then generates again.
 
-The new [`queue`](../../profiles/queue/README.en.md) profile ships only the `book` import example. Keep `profile: queue`: `module new` uses the `article` template from `lite` for plain SQLite CRUD without copying the consumer. If an older project has only `database.queue`, add the `database.default` application database to `config/config.yaml` before using the CRUD template. Keep the queue database. To keep generating modules without database access instead, set `profile: hello` in `.drugox.yaml`; this does not remove the existing queue.
+When you run `drugox` rather than `go tool drugox`, its version must match the drugox version the project depends on; otherwise it fails and suggests `go tool drugox`.
 
 ```bash
-drugox migrate new order_item add_status
+go tool drugox migrate new order_item add_status
 ```
 
-This creates an empty SQL file in `migrations/default/` without connecting to a database. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to select a different database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver postgres`. After filling in the SQL, run `go run ./cmd/app migrate up` in a project configured with a database and migrations.
+This creates an empty SQL file in `migrations/business/` without connecting to a database. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to select a different database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver sqlite`. After filling in the SQL, run `make init` (or `go run ./cmd/app migrate up`).
 
 ## CLI language
 

@@ -10,24 +10,23 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
-	"github.com/qq1060656096/drugox/profiles"
+	"github.com/qq1060656096/drugox/templates"
 )
 
 // develVersion 是开发构建加 --replace 时写进 go.mod 的占位版本：replace 指向本地目录，版本号不起作用。
 const develVersion = "v0.0.0-00010101000000-000000000000"
 
-// listProfiles、lookupProfile 查询内嵌的 profile，测试里换成假的 profile，覆盖 profile 本身有问题时的分支。
-var (
-	listProfiles  = profiles.List
-	lookupProfile = profiles.Get
-)
+// tenants 是多租户项目在配置里预置的租户 ID，库名是 tenant_<id>。
+var tenants = []string{"a", "b"}
 
 var (
 	// errNotEmpty 表示 drugox new 的目标目录已存在且不为空。
@@ -39,35 +38,49 @@ var (
 // newOptions 是 drugox new 的参数。
 type newOptions struct {
 	Dir           string // 新项目的目录
-	Profile       string // profile 名
 	ModulePath    string // module 路径，为空时等于 Dir
 	Name          string // 项目名，为空时是 Dir 的最后一段
+	DB            string // --db，为空时按示例或默认值
+	Cache         string // --cache，为空时按示例或默认值
+	Queue         string // --queue，为空时按示例或默认值
+	Tenant        bool   // --tenant
+	Example       string // --example，为空时不带示例
 	DrugoxVersion string // go.mod 里 drugox 的版本，为空时见 resolveVersion
 	Replace       string // 本地 drugox 仓库的路径，不为空时在 go.mod 里加 replace
 	NoTidy        bool   // 生成后不执行 go mod tidy
 }
 
-// newCommand 返回 new 命令，version 是 drugox 自己的版本，listing 是帮助里显示的 profile 列表。
-func newCommand(ctx context.Context, version, listing string) *cobra.Command {
+// newCommand 返回 new 命令，version 是 drugox 自己的版本。
+func newCommand(ctx context.Context, version string) *cobra.Command {
 	var opts newOptions
 	cmd := &cobra.Command{
 		Use:   "new " + mlang.T(ctx, "<dir>"),
-		Short: mlang.T(ctx, "Generate a new project from a profile"),
-		Long: mlang.T(ctx, `Generate a new project in <dir> from an embedded profile (project template): copy the
-profile's files, replace import paths with --mod-path, replace the app name and library name with
---name, render go.mod, then run go mod tidy.
-It fails if <dir> already exists and is not empty, and never overwrites any file.`) + "\n\n" + listing,
+		Short: mlang.T(ctx, "Generate a new project with the chosen capabilities"),
+		Long: mlang.T(ctx, `Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant;
+the defaults need no external services (SQLite, no cache, no queue, one business database).
+The project has no business modules; add them with go tool drugox module new <name> in the project.
+With --example it also includes a book example; the example fills in the capabilities it needs.
+
+The project depends on the released drugox module and pins this command as a go tool, so
+go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
+exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleListing(ctx),
 		Example: mlang.T(ctx, `  drugox new myshop
-  drugox new myapp --profile hello --mod-path github.com/acme/myapp
-  drugox new ./demo -m example.com/demo --replace ~/src/drugox   # use a local drugox`),
+  drugox new myshop --tenant -m example.com/myshop
+  drugox new myshop --db mysql --cache redis --queue kafka
+  drugox new lib --example import
+  drugox new ./demo --replace ~/src/drugox   # use a local drugox`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Dir = args[0]
-			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, version)
+			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, cmd.Flags().Changed("tenant"), version, time.Now())
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.Profile, "profile", "lite", mlang.T(ctx, "profile to use"))
+	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite or mysql (default sqlite)"))
+	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
+	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
+	f.BoolVar(&opts.Tenant, "tenant", false, mlang.T(ctx, "a business database per tenant, chosen by the x-tenant-id header or --tenant"))
+	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list)"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
 	f.StringVar(&opts.Name, "name", "", mlang.T(ctx, "project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"))
 	f.StringVar(&opts.DrugoxVersion, "drugox-version", "", mlang.T(ctx, "drugox version to depend on in go.mod (default: the version of this command)"))
@@ -76,10 +89,45 @@ It fails if <dir> already exists and is not empty, and never overwrites any file
 	return cmd
 }
 
-// runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印 profile 的 notes。
-// out、errOut 是标准输出和标准错误，version 是 drugox 自己的版本。
-func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version string) error {
-	p, src, err := getProfile(ctx, opts.Profile)
+// projectData 是骨架里 .tmpl 文件的模板数据。
+type projectData struct {
+	Name          string   // 项目名：应用名、可执行文件名、镜像名
+	Lib           string   // 库名：项目名里的连字符换成下划线
+	ModulePath    string   // module 路径
+	DrugoxVersion string   // go.mod 里 drugox 的版本
+	DB            string   // sqlite 或 mysql
+	Cache         string   // none、memory 或 redis
+	Queue         string   // none、database 或 kafka
+	Tenant        bool     // 每个租户一个业务库
+	Tenants       []string // 配置里预置的租户 ID
+	Example       string   // 示例名，没有示例时为空
+	Scenario      string   // 示例对应的场景，如 S2
+	Modules       []string // 示例的模块，注册顺序
+	Compose       bool     // 有要用 docker compose 启动的服务
+	Services      string   // 要启动的服务，如 "MySQL, Redis"
+
+	// 以下由示例模块的 _templates 片段渲染后拼成，见 templates 包文档；没有时为空。
+	QueueTopics    string // queue 段 main 连接的 topics 列表项
+	QueueProducers string // producers 列表项
+	QueueConsumers string // consumers 列表项
+	Sections       string // 模块的配置段
+	Guide          string // 示例的中文说明，插进 README.md
+	GuideEn        string // 示例的英文说明，插进 README.en.md
+}
+
+// runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印下一步。
+// out、errOut 是标准输出和标准错误，tenantSet 表示命令行指定了 --tenant，version 是 drugox 自己的版本，
+// now 决定迁移文件名里的日期。
+func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantSet bool, version string, now time.Time) error {
+	var ex *example
+	if opts.Example != "" {
+		e, err := findExample(ctx, opts.Example)
+		if err != nil {
+			return err
+		}
+		ex = &e
+	}
+	s, err := resolveStack(ctx, opts, tenantSet, ex)
 	if err != nil {
 		return err
 	}
@@ -99,27 +147,49 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	if err != nil {
 		return err
 	}
-	tmpl, err := fs.ReadFile(src, profiles.GoModTemplate)
-	if err != nil {
-		return fmt.Errorf("profile %s: %w", p.Name, err)
+	data := projectData{
+		Name: name, Lib: strings.ReplaceAll(name, "-", "_"), ModulePath: modulePath, DrugoxVersion: drugoxVersion,
+		DB: s.DB, Cache: s.Cache, Queue: s.Queue, Tenant: s.Tenant,
+		Compose: len(s.services()) > 0, Services: strings.Join(s.services(), ", "),
 	}
-	gomod, err := renderGoMod(tmpl, goModData{ModulePath: modulePath, DrugoxVersion: drugoxVersion}, replace)
+	if s.Tenant {
+		data.Tenants = tenants
+	}
+	if ex != nil {
+		data.Example, data.Scenario, data.Modules = ex.Name, ex.Scenario, ex.Modules
+	}
+	src := templates.Project()
+	if err := exampleFragments(&data, src); err != nil {
+		return err
+	}
+	tmpl, err := fs.ReadFile(src, templates.GoMod)
 	if err != nil {
-		return fmt.Errorf("profile %s: %w", p.Name, err)
+		return err
+	}
+	gomod, err := renderGoMod(tmpl, data, replace)
+	if err != nil {
+		return err
 	}
 	exists, err := checkEmptyDir(ctx, opts.Dir)
 	if err != nil {
 		return err
 	}
 
-	if err := generate(opts.Dir, src, p, modulePath, name, gomod); err != nil {
+	if err := generateProject(opts.Dir, src, data, s, ex, gomod, now); err != nil {
 		if !exists {
 			_ = os.RemoveAll(opts.Dir) // 目录是本命令建的，删掉生成了一半的项目
 		}
 		return err
 	}
-	fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
-		map[string]any{"Name": name, "Profile": p.Name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
+	if ex != nil {
+		fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
+			map[string]any{"Name": name, "Example": ex.Name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
+	} else {
+		fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
+			map[string]any{"Name": name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
+	}
+	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant={{.Tenant}}",
+		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "Tenant": s.Tenant}))
 
 	if opts.NoTidy {
 		fmt.Fprintln(out, mlang.T(ctx, "Skipped go mod tidy; run it manually in {{.Dir}} later", map[string]any{"Dir": opts.Dir}))
@@ -128,31 +198,185 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 			map[string]any{"Dir": opts.Dir, "Err": err}), err)
 	}
 
-	var notes bytes.Buffer
-	if err := render(&notes, profiles.InfoFile+" notes", p.Notes, struct{ Dir string }{opts.Dir}); err != nil {
-		return err
+	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
+	fmt.Fprintf(out, "  cd %s\n", opts.Dir)
+	if s.DB == "mysql" || data.Compose {
+		fmt.Fprintln(out, "  cp .env.example .env")
 	}
-	fmt.Fprintf(out, "\n%s\n%s", mlang.T(ctx, "Next steps:"), indent(notes.String()))
+	if data.Compose {
+		fmt.Fprintf(out, "  make up      # %s\n", mlang.T(ctx, "start {{.Services}}", map[string]any{"Services": data.Services}))
+	}
+	if s.Queue == "none" {
+		fmt.Fprintf(out, "  make init    # %s\n", mlang.T(ctx, "apply migrations; safe to repeat"))
+	} else {
+		fmt.Fprintf(out, "  make init    # %s\n", mlang.T(ctx, "apply migrations, create topics and consumer groups; safe to repeat"))
+	}
+	fmt.Fprintf(out, "  make run     # %s\n", mlang.T(ctx, "start the HTTP server on :8080"))
+	if ex == nil {
+		fmt.Fprintf(out, "  make module name=product   # %s\n", mlang.T(ctx, "add your first module"))
+	}
+	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "README.md describes the project and what to try next"))
 	return nil
 }
 
-// generate 把 profile 的文件写进 dir：跳过 profile.yaml，go.mod.tmpl 换成渲染好的 gomod，
-// 文本文件做导入前缀和占位词替换（见 projectPairs），再写 .drugox.yaml 记录 profile 名。
-func generate(dir string, src fs.FS, p profiles.Profile, modulePath, name string, gomod []byte) error {
-	r := strings.NewReplacer(projectPairs(p, modulePath, name)...)
-	skip := func(name string) string {
-		if name == profiles.InfoFile || name == profiles.GoModTemplate {
-			return ""
-		}
-		return name
+// exampleFragments 渲染示例模块的 _templates 片段，填进 data 的 QueueTopics 等字段和 README 的说明。
+// 没有示例时什么都不做。
+func exampleFragments(data *projectData, src fs.FS) error {
+	if data.Example == "" {
+		return nil
 	}
-	if _, err := copyTree(dir, src, skip, r); err != nil {
+	pieces := map[string]*[]string{}
+	fields := []struct {
+		file string
+		dst  *string
+		sep  string
+	}{
+		{"topics.yaml", &data.QueueTopics, "\n"},
+		{"producers.yaml", &data.QueueProducers, "\n"},
+		{"consumers.yaml", &data.QueueConsumers, "\n"},
+		{"config.yaml", &data.Sections, "\n\n"},
+	}
+	for _, f := range fields {
+		pieces[f.file] = new([]string)
+	}
+	for _, m := range data.Modules {
+		for _, f := range fields {
+			name := path.Join(templates.ModuleRoot, m, templates.MetaDir, f.file)
+			text, err := fs.ReadFile(src, name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			var buf bytes.Buffer
+			if err := render(&buf, name, string(text), *data); err != nil {
+				return err
+			}
+			if s := strings.TrimRight(buf.String(), "\n"); strings.TrimSpace(s) != "" {
+				*pieces[f.file] = append(*pieces[f.file], s)
+			}
+		}
+	}
+	for _, f := range fields {
+		*f.dst = strings.Join(*pieces[f.file], f.sep)
+	}
+	for _, g := range []struct {
+		file string
+		dst  *string
+	}{{data.Example + ".md", &data.Guide}, {data.Example + ".en.md", &data.GuideEn}} {
+		text, err := fs.ReadFile(templates.Guides(), g.file)
+		if err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		if err := render(&buf, g.file, string(text), *data); err != nil {
+			return err
+		}
+		*g.dst = strings.TrimRight(buf.String(), "\n")
+	}
+	return nil
+}
+
+// generateProject 把骨架 src 写进目录 dir：骨架的文件、示例 ex（可以为 nil）的模块和迁移、go.mod、.drugox.yaml。
+// 骨架的文件按 fileMaker 的规则挑选和渲染；示例的模块注册进 cmd/app/main.go。
+func generateProject(dir string, src fs.FS, data projectData, s stack, ex *example, gomod []byte, now time.Time) error {
+	m := fileMaker{
+		src:  src,
+		r:    strings.NewReplacer(templates.ImportPath, data.ModulePath, templates.AppPlaceholder, data.Name, templates.LibPlaceholder, data.Lib),
+		tags: s.tags(),
+		data: data,
+	}
+	write := func(name string) error {
+		target, content, skip, err := m.make(name)
+		if err != nil || skip {
+			return err
+		}
+		if target == templates.MainFile && ex != nil {
+			regs := make([]registration, len(ex.Modules))
+			for i, mod := range ex.Modules {
+				regs[i] = registration{Import: data.ModulePath + "/" + templates.ModuleRoot + "/" + mod, Expr: ex.Register[i]}
+			}
+			if content, err = register(content, regs); err != nil {
+				return err
+			}
+		}
+		info, err := fs.Stat(src, name)
+		if err != nil {
+			return err
+		}
+		return writeFile(filepath.Join(dir, filepath.FromSlash(target)), content, filePerm(info.Mode()))
+	}
+
+	// 骨架：模块和迁移文件另外挑，go.mod 已经渲染好
+	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && (name == templates.ModuleRoot || path.Dir(name) == templates.MigrationsDir):
+			return fs.SkipDir
+		case d.IsDir() || name == templates.GoMod:
+			return nil
+		}
+		return write(name)
+	})
+	if err != nil {
 		return err
+	}
+	if ex != nil {
+		for _, mod := range ex.Modules {
+			err := fs.WalkDir(src, path.Join(templates.ModuleRoot, mod), func(name string, d fs.DirEntry, err error) error {
+				switch {
+				case err != nil:
+					return err
+				case d.IsDir() && d.Name() == templates.MetaDir:
+					return fs.SkipDir
+				case d.IsDir():
+					return nil
+				}
+				return write(name)
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	// 迁移：队列的表在 queue 分组，模块的表按注册顺序在 business 分组，各自从 1 开始编号
+	groups := []struct {
+		group   string
+		modules []string
+	}{{templates.BusinessGroup, data.Modules}}
+	if s.Queue == "database" {
+		groups = append(groups, struct {
+			group   string
+			modules []string
+		}{templates.QueueGroup, []string{templates.QueueModule}})
+	}
+	for _, g := range groups {
+		version := 0
+		for _, mod := range g.modules {
+			list, err := moduleMigrations(src, g.group, mod, s.DB)
+			if err != nil {
+				return err
+			}
+			for _, tm := range list {
+				version++
+				content, err := fs.ReadFile(src, tm.file)
+				if err != nil {
+					return err
+				}
+				target := filepath.Join(dir, templates.MigrationsDir, g.group, migrationName(version, now, tm.name, mod, tm.driver))
+				if err := writeFile(target, []byte(m.r.Replace(string(content))), 0o644); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if err := writeFile(filepath.Join(dir, "go.mod"), gomod, 0o644); err != nil {
 		return err
 	}
-	return writeFile(filepath.Join(dir, projectFile), projectInfo{Profile: p.Name}.marshal(), 0o644)
+	return writeFile(filepath.Join(dir, projectFile), s.marshal(), 0o644)
 }
 
 // resolveVersion 决定新项目 go.mod 里 drugox 的版本：--drugox-version（flag）优先，其次是 drugox 自己的发布版本 build；
@@ -165,12 +389,17 @@ func resolveVersion(ctx context.Context, flag, build, replace string) (string, e
 				map[string]any{"Value": flag}))
 		}
 		return flag, nil
-	case strings.HasPrefix(build, "v") && !strings.Contains(build, "+"):
+	case isRelease(build):
 		return build, nil
 	case replace != "":
 		return develVersion, nil
 	}
 	return "", clilang.WrapError(mlang.T(ctx, "drugox is a development build and has no release version; set --drugox-version or --replace"), errDevelVersion)
+}
+
+// isRelease 报告 drugox 自己的版本 v 是不是能写进 go.mod 的发布版本（不是 (devel)，也没有 +dirty 等构建后缀）。
+func isRelease(v string) bool {
+	return strings.HasPrefix(v, "v") && !strings.Contains(v, "+")
 }
 
 // replacePath 返回 --replace 的绝对路径（相对路径以当前目录为准），检查它是一个 module 的根目录。为空时返回空串。
@@ -203,35 +432,4 @@ func tidy(ctx context.Context, out, errOut io.Writer, dir string) error {
 		return clilang.WrapError(mlang.T(ctx, "go mod tidy failed: {{.Err}}", map[string]any{"Err": err}), err)
 	}
 	return nil
-}
-
-// getProfile 返回名为 name 的 profile；没有时的错误里列出可用的 profile。
-func getProfile(ctx context.Context, name string) (profiles.Profile, fs.FS, error) {
-	p, src, err := lookupProfile(name)
-	if errors.Is(err, profiles.ErrNotFound) {
-		var names []string
-		if list, err := listProfiles(); err == nil {
-			for _, p := range list {
-				names = append(names, p.Name)
-			}
-		}
-		return p, nil, clilang.WrapError(mlang.T(ctx, `unknown profile "{{.Name}}", available: {{.Available}}`,
-			map[string]any{"Name": name, "Available": strings.Join(names, ", ")}), err)
-	}
-	return p, src, err
-}
-
-// indent 给 s 的每个非空行加两个空格的缩进，保证以换行结尾。
-func indent(s string) string {
-	var b strings.Builder
-	for line := range strings.Lines(s) {
-		if strings.TrimSpace(line) != "" {
-			b.WriteString("  ")
-		}
-		b.WriteString(line)
-	}
-	if !strings.HasSuffix(s, "\n") {
-		b.WriteString("\n")
-	}
-	return b.String()
 }

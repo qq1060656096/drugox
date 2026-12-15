@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"go/token"
-	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/qq1060656096/drugox/mlang"
-	"github.com/qq1060656096/drugox/profiles"
 )
 
 // 名字的格式。
@@ -42,14 +41,28 @@ func checkModulePath(ctx context.Context, p string) error {
 	return nil
 }
 
-// checkModuleName 检查模块名（--plural 也用它检查），见 moduleNameRe；模块名是包名，不能是 Go 关键字。
+// reservedNames 是不能用作模块名的名字：app 的核心配置段（模块名也是它的配置段名），
+// 以及应用自带的命令（模块的命令名就是模块名）。
+var reservedNames = []string{
+	"app", "http", "log", "lang", "tenant", "database", "redis", "cache", "queue",
+	"serve", "config", "module", "route", "job", "migrate", "version", "help", "completion",
+}
+
+// maxModuleName 是模块名的最大长度，和 app、迁移文件名里模块名的限制一致。
+const maxModuleName = 64
+
+// checkModuleName 检查模块名（--plural 也用它检查），见 moduleNameRe；模块名是包名，不能是 Go 关键字，
+// 也不能和 app 的核心配置段、自带命令重名（见 reservedNames）。
 func checkModuleName(ctx context.Context, name string) error {
-	if !moduleNameRe.MatchString(name) {
-		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": use lowercase letters, digits and single underscores, starting with a letter, like order_item`,
+	if !moduleNameRe.MatchString(name) || len(name) > maxModuleName {
+		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": use lowercase letters, digits and single underscores, starting with a letter, at most 64 characters, like order_item`,
 			map[string]any{"Name": name}))
 	}
 	if token.IsKeyword(name) {
 		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": it is a Go keyword`, map[string]any{"Name": name}))
+	}
+	if slices.Contains(reservedNames, name) {
+		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": it is used by the app (a core config section or a built-in command)`, map[string]any{"Name": name}))
 	}
 	return nil
 }
@@ -85,13 +98,13 @@ func isConsonant(c byte) bool {
 
 // forms 是模块名的单复数，module new 把样板名的各个词形换成新名字的对应词形。
 type forms struct {
-	singular string // 单数，如 article、order_item：包名、目录名、缓存 key、路由
-	plural   string // 复数，如 articles、order_items：表名、路由
+	singular string // 单数，如 product、order_item：包名、目录名、命令名、缓存 key
+	plural   string // 复数，如 products、order_items：表名、路由
 }
 
 // pairs 返回 strings.NewReplacer 用的替换对，把 f 的词形换成 to 的对应词形：
-// Articles → OrderItems、articles → order_items、Article → OrderItem、article → order_item。
-// 复数排在单数前面：同一位置上先匹配的替换对优先，articles 不能被当成 article 加 s。
+// Products → OrderItems、products → order_items、Product → OrderItem、product → order_item。
+// 复数排在单数前面：同一位置上先匹配的替换对优先，products 不能被当成 product 加 s。
 func (f forms) pairs(to forms) []string {
 	return []string{
 		camel(f.plural), camel(to.plural),
@@ -99,25 +112,4 @@ func (f forms) pairs(to forms) []string {
 		camel(f.singular), camel(to.singular),
 		f.singular, to.singular,
 	}
-}
-
-// projectPairs 返回 profile 文件里约定的三处替换：导入前缀 github.com/qq1060656096/drugox/profiles/<profile>
-// 换成 modulePath，占位词 drugox-<profile> 换成项目名 name，drugox_<profile> 换成 name 里的连字符换成下划线。
-func projectPairs(p profiles.Profile, modulePath, name string) []string {
-	return []string{
-		p.ImportPath(), modulePath,
-		"drugox-" + p.Name, name,
-		"drugox_" + p.Name, strings.ReplaceAll(name, "-", "_"),
-	}
-}
-
-// appName 从 module 路径推出项目名：最后一段转小写，字母、数字、- 和 _ 以外的字符换成 -。
-// module new 用它替换样板里的占位词（如集成测试的库名前缀）。
-func appName(modulePath string) string {
-	return strings.Map(func(r rune) rune {
-		if 'a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '_' {
-			return r
-		}
-		return '-'
-	}, strings.ToLower(path.Base(modulePath)))
 }

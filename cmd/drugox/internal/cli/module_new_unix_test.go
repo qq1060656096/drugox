@@ -3,13 +3,10 @@
 package cli
 
 import (
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,21 +20,28 @@ func TestModuleNewNoWorkingDir(t *testing.T) {
 	assert.Empty(t, out)
 }
 
-func TestModuleNewCopyFails(t *testing.T) {
+func TestModuleNewRollsBack(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
-	dir := newProject(t, "hello")
-	target := filepath.Join(dir, "internal", "module", "order_item")
-	opts := moduleNewOptions{Name: "order_item", Profile: "hello", Dir: "internal/module"}
+	dir := newProject(t)
+	main := readText(t, dir, "cmd/app/main.go")
+	// 迁移目录不可写：模块目录已经改名过去之后，放迁移文件时失败
+	migrations := filepath.Join(dir, "migrations", "business")
+	require.NoError(t, os.MkdirAll(migrations, 0o755))
+	require.NoError(t, os.Chmod(migrations, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(migrations, 0o755) })
 
-	// umask 去掉写权限：本命令建出的模块目录不可写，写第一个文件时失败
-	var err error
-	withUmask(0o222, func() { err = runModuleNew(t.Context(), io.Discard, dir, opts, time.Now()) })
+	_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 	require.ErrorIs(t, err, fs.ErrPermission)
-	var pe *fs.PathError
-	require.ErrorAs(t, err, &pe)
-	assert.True(t, strings.HasPrefix(pe.Path, target+string(filepath.Separator)), "fails inside the created module directory: %s", pe.Path)
-	assert.NoDirExists(t, target, "the half-generated module is removed")
-	assert.DirExists(t, filepath.Join(dir, "internal", "module", "hello"), "the rest of the project is kept")
+	assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the module directory is removed")
+	assert.Equal(t, main, readText(t, dir, "cmd/app/main.go"))
+	entries, err := os.ReadDir(filepath.Join(dir, ".drugox/tmp"))
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the stage directory is removed")
+	assert.NoFileExists(t, filepath.Join(dir, pendingDir, "module-product.json"), "the record is removed after a rollback")
+
+	require.NoError(t, os.Chmod(migrations, 0o755))
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+	require.NoError(t, err, "it works once the directory is writable")
 }

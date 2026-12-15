@@ -1,8 +1,11 @@
-["  drugox new myshop\n  drugox new myapp --profile hello --mod-path github.com/acme/myapp\n  drugox new ./demo -m example.com/demo --replace ~/src/drugox   # use a local drugox"]
-other = "  drugox new myshop\n  drugox new myapp --profile hello --mod-path github.com/acme/myapp\n  drugox new ./demo -m example.com/demo --replace ~/src/drugox   # 使用本地的 drugox"
+["  drugox new myshop\n  drugox new myshop --tenant -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example import\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox"]
+other = "  drugox new myshop\n  drugox new myshop --tenant -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example import\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox"
 
-["--profile {{.Flag}} does not match profile {{.Profile}} recorded in {{.File}}; the template of another profile may not build in this project"]
-other = "--profile {{.Flag}} 和 {{.File}} 记录的 profile {{.Profile}} 不一致；别的 profile 的样板在本项目里可能编译不过"
+["--queue {{.Queue}} (a queue is required)"]
+other = "--queue {{.Queue}}（需要消息队列）"
+
+["--tenant (required)"]
+other = "--tenant（必需）"
 
 ["<dir>"]
 other = "<目录>"
@@ -16,11 +19,14 @@ other = "<模块> <名字>"
 ["<name>"]
 other = "<名字>"
 
-["Available profiles:"]
-other = "可用的 profile："
+["Asynchronous import: submit books in a batch, a consumer stores them; invalid ISBNs go to the dead letter queue"]
+other = "异步导入：批量提交图书，由消费者入库；无效的 ISBN 进死信"
 
-["Batch book imports with a SQLite queue, ISBN deduplication and dead letters"]
-other = "使用 SQLite 队列批量导入图书，按 ISBN 去重并处理死信"
+["Availability notices: subscribers are notified once when a returned book becomes available, through an outbox and a consumer"]
+other = "可借提醒：还回的书变得可借时，通过发件箱和消费者给每位订阅者发一次提醒"
+
+["Could not register the module in {{.File}} ({{.Err}}); add it manually: {{.Code}}"]
+other = "无法在 {{.File}} 里注册模块（{{.Err}}），请手动加上：{{.Code}}"
 
 ["Create migration files in the project's migrations directory"]
 other = "在项目的迁移目录里生成迁移文件"
@@ -31,35 +37,41 @@ other = "生成的迁移文件："
 ["Error: {{.Err}}"]
 other = "错误：{{.Err}}"
 
-["Generate a new module from the profile's template module"]
-other = "按 profile 的样板模块生成新模块"
+["Examples (drugox new <dir> --example <name>):"]
+other = "图书示例（drugox new <目录> --example <名字>）："
 
-["Generate a new project from a profile"]
-other = "用 profile 生成新项目"
+["Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant;\nthe defaults need no external services (SQLite, no cache, no queue, one business database).\nThe project has no business modules; add them with go tool drugox module new <name> in the project.\nWith --example it also includes a book example; the example fills in the capabilities it needs.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file."]
+other = "在 <dir> 生成一个新的 Go 项目。用 --db、--cache、--queue 和 --tenant 选择运行能力；\n默认值不需要任何外部服务（SQLite、不缓存、没有队列、一个业务库）。\n项目里没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n加 --example 时还会带上一个图书示例，示例需要的能力会自动补上。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。"
 
-["Generate a new project in <dir> from an embedded profile (project template): copy the\nprofile's files, replace import paths with --mod-path, replace the app name and library name with\n--name, render go.mod, then run go mod tidy.\nIt fails if <dir> already exists and is not empty, and never overwrites any file."]
-other = "用内嵌的 profile（项目模板）在<目录>里生成新项目：复制 profile 的文件，\n把导入路径换成 --mod-path，把应用名、库名换成 --name，渲染 go.mod，然后执行 go mod tidy。\n<目录>已存在且不为空时报错，不覆盖任何文件。"
+["Generate a new module in the current project"]
+other = "在当前项目里生成一个新模块"
 
-["Generated module {{.Dir}} from template {{.Template}} of profile {{.Profile}}:"]
-other = "已按 {{.Profile}} profile 的样板 {{.Template}} 生成模块 {{.Dir}}："
+["Generate a new project with the chosen capabilities"]
+other = "按选择的能力生成一个新项目"
 
-["Generated project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
-other = "已用 {{.Profile}} profile 生成项目 {{.Name}}：{{.Dir}}（module {{.Module}}，drugox {{.Version}}）"
+["Generated module {{.Name}} in {{.Dir}} ({{.Count}} files)"]
+other = "已生成模块 {{.Name}}：{{.Dir}}（{{.Count}} 个文件）"
 
-["HTTP, configuration, logging and multi-language support only; no MySQL or Redis needed"]
-other = "仅提供 HTTP、配置、日志和多语言支持，无需 MySQL 或 Redis"
+["Generated project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "已生成项目 {{.Name}}，带示例 {{.Example}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
+
+["Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "已生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
+
+["Independent branches: lending and notices with a database per branch (tenant), isolated cache, deduplication and replay"]
+other = "多馆独立运营：每个馆（租户）一个库的借阅和提醒，缓存、去重和重放按馆隔离"
 
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
-["List available project profiles"]
-other = "列出可用的 profile（项目模板）"
+["Lending: readers borrow and return books; concurrent borrows of the last copy, rollback and a consistent cache"]
+other = "单馆借阅：读者借书、还书；并发借最后一册、中途失败回滚、缓存和提交结果一致"
 
-["List the profiles available for drugox new. Running drugox profile without a subcommand is equivalent to drugox profile list."]
-other = "列出 drugox new 可用的项目模板。直接运行 drugox profile 等同于运行 drugox profile list。"
+["List the book examples drugox new can include"]
+other = "列出 drugox new 可以带上的图书示例"
 
-["Local document search and grounded answers with PostgreSQL, pgvector and Ollama"]
-other = "使用 PostgreSQL、pgvector 和 Ollama 检索本地文档，回答问题时引用原文"
+["List the book examples that drugox new --example can include. Each example covers one scenario,\nruns from an empty directory and picks the capabilities it needs. Running drugox example without a\nsubcommand is equivalent to drugox example list."]
+other = "列出 drugox new --example 可以带上的图书示例。每个示例覆盖一个场景，\n从空目录就能运行，并选好它需要的能力。不带子命令执行 drugox example\n等同于 drugox example list。"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
@@ -73,14 +85,20 @@ other = "下一步："
 ["No default language is saved"]
 other = "没有保存默认语言"
 
+["Not registered (--no-register); to register it, add to {{.File}}: {{.Code}}"]
+other = "没有注册（--no-register）；要注册时在 {{.File}} 里加上：{{.Code}}"
+
 ["Note: {{.Var}}={{.Value}} is set and takes precedence"]
 other = "注意：已设置 {{.Var}}={{.Value}}，它优先于保存的默认语言"
 
-["Plus with multi-tenancy, a database per tenant, a tenant-scoped cache and the tenant carried through the queue"]
-other = "在 plus 基础上支持多租户：每个租户有独立数据库，缓存按租户隔离，队列消息携带租户 ID"
-
 ["Print the drugox version"]
 other = "打印 drugox 的版本"
+
+["README.md describes the project and what to try next"]
+other = "README.md 介绍了项目和接下来可以做什么"
+
+["Registered the module in {{.File}}:"]
+other = "已在 {{.File}} 里注册模块："
 
 ["Remove the saved default language and follow the system language"]
 other = "删除保存的默认语言，改为跟随系统语言"
@@ -88,11 +106,14 @@ other = "删除保存的默认语言，改为跟随系统语言"
 ["Removed the saved default language; drugox follows the system language again"]
 other = "已删除保存的默认语言，drugox 重新跟随系统语言"
 
-["Run it in the project root (the directory with go.mod). It copies the template module of the\nproject's profile (module_template in profile.yaml, e.g. internal/module/hello for hello) to <--dir>/<name>,\nreplaces every name form of the template (Hello → OrderItem, hellos → order_items, hello → order_item)\nand replaces import paths with the module path of this project.\n\nThe template can come from another profile (e.g. lite:internal/module/article). Only migrations\nfor the template module are copied from that source profile's migrations/<group>/ to the same group\nin the project. They are renamed, numbered after the last migration of the group and dated today (UTC).\n\nThe name may only use lowercase letters, digits and underscores, e.g. order_item. It does not modify\ncmd/app/main.go; register the module manually as the output suggests.\n\nThe profile is the one recorded in .drugox.yaml in the project root, which drugox new writes. Projects\nwithout .drugox.yaml need --profile; otherwise --profile must match the recorded profile."]
-other = "在项目根目录（有 go.mod 的目录）执行：复制项目所用 profile 指定的样板模块（profile.yaml 的 module_template，\n如 hello 的 internal/module/hello）到 <--dir>/<名字>，\n把样板名的各个词形换成新名字（Hello → OrderItem、hellos → order_items、hello → order_item），\n导入路径换成本项目的 module 路径。\n\n样板可以来自其他 profile（例如 lite:internal/module/article）。只从源 profile 的 migrations/<分组>/ 复制属于样板模块的迁移，\n放入项目的同名分组。文件按新模块名改名，序号接在这个分组最后一个迁移后面，日期是今天（UTC）。\n\n名字只能用小写字母、数字和下划线，如 order_item。不会修改 cmd/app/main.go，按提示手动注册模块。\n\nprofile 用项目根目录下 .drugox.yaml 记录的那个（drugox new 写入）。没有 .drugox.yaml 的项目要传 --profile；\n有的话 --profile 必须和记录的一致。"
+["Rolled back the interrupted module new {{.Name}}: removed {{.Dir}} and its migrations {{.Files}}"]
+other = "已回滚上次中断的 module new {{.Name}}：删除了 {{.Dir}} 和它的迁移 {{.Files}}"
 
-["Run it in the project root (the directory with go.mod). It creates empty migration files in\nmigrations/<--group>/, named <number>_<date>_<name>.<module>.<driver>.sql: the number is the largest\nnumber in the group plus 1, the date is today (UTC), and the module only labels the file.\n\nWithout --driver it creates one file for every database, with _ as the driver. With --driver it creates\none file per driver sharing the number; add _ to also create a file for the other databases.\n\nWrite the SQL in the files, then run make migrate (or go run ./cmd/app migrate up). Do not change\nmigrations that have been applied; to undo a change, create a new migration."]
-other = "在项目根目录（有 go.mod 的目录）执行：在 migrations/<--group>/ 下生成空的迁移文件，\n文件名是 <序号>_<日期>_<名字>.<模块>.<驱动>.sql：序号是这个分组里最大的序号加 1，日期是今天（UTC），\n模块只是给文件做标记。\n\n不传 --driver 时生成一个所有数据库通用的文件，驱动写 _。传了 --driver 时每个驱动生成一个文件，共用同一个序号；\n再加上 _ 可以同时给其他数据库生成一个通用文件。\n\n在文件里写好 SQL，再执行 make migrate（或 go run ./cmd/app migrate up）。已经执行过的迁移不要改，\n要撤销改动就再生成一个新的迁移。"
+["Run it in the project root (the directory with go.mod). It creates empty migration files in\nmigrations/<--group>/ (business by default, where the modules keep their tables), named\n<number>_<date>_<name>.<module>.<driver>.sql: the number is the largest\nnumber in the group plus 1, the date is today (UTC), and the module only labels the file.\n\nWithout --driver it creates one file for every database, with _ as the driver. With --driver it creates\none file per driver sharing the number; add _ to also create a file for the other databases.\n\nWrite the SQL in the files, then run make init (or go run ./cmd/app migrate up). Do not change\nmigrations that have been applied; to undo a change, create a new migration."]
+other = "在项目根目录（go.mod 所在的目录）执行。它在 migrations/<--group>/（默认 business，模块的表都在这里）\n创建空的迁移文件，文件名是 <序号>_<日期>_<名字>.<模块>.<驱动>.sql：序号是这个分组里最大的\n序号加 1，日期是今天（UTC），模块只用来标记文件。\n\n不带 --driver 时创建一个适用于所有数据库的文件，驱动写 _。带 --driver 时每个驱动创建一个文件，\n序号相同；再加上 _ 可以同时给其他数据库创建一个文件。\n\n在文件里写好 SQL，再执行 make init（或者 go run ./cmd/app migrate up）。已经执行过的迁移不要改；\n要撤销改动时新建一个迁移。"
+
+["Run it in the project root as go tool drugox module new <name>: the project's go.mod pins drugox as a\ntool, so the module is generated by the same drugox version the project depends on.\n\nIt generates internal/module/<name> from the template module product: HTTP create, read, update, delete and\npagination, command line create and read, input validation, translations and tests. Its data goes to the\nbusiness database through internal/infra/bizdb: the tenant's database in a project with a database per tenant.\nIt adds the module's migration to migrations/business/ after the existing ones and registers the module\nin cmd/app/main.go. It does not change other modules, the configuration or existing migrations, and adds\nno topics, consumer groups or jobs.\n\nWhat it needs comes from the project: the module path in go.mod, db and tenant in .drugox.yaml, and\nconfig/config.yaml (database.business, cache.bins.default, and the tenant section with a database per tenant).\nFiles are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run\nremoves what it left and starts again.\n\nThe name may only use lowercase letters, digits and underscores, e.g. order_item."]
+other = "在项目根目录执行 go tool drugox module new <名字>：项目的 go.mod 把 drugox 固定为 tool，\n所以模块由项目依赖的同一个 drugox 版本生成。\n\n它按模板模块 product 生成 internal/module/<名字>：HTTP 增删改查和分页、命令行新建和查询、\n输入校验、翻译和测试。数据通过 internal/infra/bizdb 存进业务库：每个租户一个库的项目里是租户的库。\n它在 migrations/business/ 已有迁移的后面加上模块的迁移，并在 cmd/app/main.go 里注册模块。\n它不改其他模块、配置和已有的迁移，也不加 topic、消费组或任务。\n\n需要的信息来自项目：go.mod 里的模块路径，.drugox.yaml 里的 db 和 tenant，以及\nconfig/config.yaml（database.business、cache.bins.default，每个租户一个库时还有 tenant 段）。\n文件先写到 .drugox/tmp，最后再移到位。中途中断时，下次执行会先清掉上次留下的文件再重新开始。\n\n名字只能用小写字母、数字和下划线，如 order_item。"
 
 ["Running go mod tidy (dependencies are downloaded the first time)..."]
 other = "执行 go mod tidy（第一次会下载依赖）……"
@@ -118,17 +139,11 @@ other = "查看或设置 drugox 的语言"
 ["Show the language of drugox and where it comes from.\n\nThe language is the first one set of:\n  1. the --lang flag, for one command\n  2. the {{.Var}} environment variable\n  3. the default language saved with drugox lang set\n  4. the system language: LC_ALL, LC_MESSAGES or LANG, then the OS language settings on macOS and Windows\n  5. English\n\nSupported languages: {{.Supported}}"]
 other = "查看 drugox 当前使用的语言和它的来源。\n\n语言取下面第一个设置了的：\n  1. --lang 参数，只对一条命令生效\n  2. {{.Var}} 环境变量\n  3. 用 drugox lang set 保存的默认语言\n  4. 系统语言：LC_ALL、LC_MESSAGES 或 LANG，macOS 和 Windows 上再看系统的语言设置\n  5. 英语\n\n支持的语言：{{.Supported}}"
 
-["Single-database project with MySQL, Redis, cache and an example CRUD module"]
-other = "使用单个 MySQL 业务库和 Redis 缓存，包含增删改查示例模块"
-
-["Single-host article CRUD with SQLite; no cache or external services"]
-other = "使用 SQLite 实现单机文章增删改查，无需缓存或外部服务"
+["Single-library catalog: register books from the command line, query, update and delete them over HTTP; ISBNs are normalized and unique"]
+other = "单馆藏书：命令行登记图书，HTTP 查询、修改和删除；ISBN 规范化后唯一"
 
 ["Skipped go mod tidy; run it manually in {{.Dir}} later"]
 other = "已跳过 go mod tidy，之后在 {{.Dir}} 里手动执行"
-
-["Standard plus a message queue, with an example consumer on Kafka and one on MySQL"]
-other = "在 standard 基础上增加消息队列，包含 Kafka 和 MySQL 两种消费者示例"
 
 ["Supported: {{.Supported}}"]
 other = "支持的语言：{{.Supported}}"
@@ -136,14 +151,35 @@ other = "支持的语言：{{.Supported}}"
 ["Warning: {{.Msg}}"]
 other = "警告：{{.Msg}}"
 
-["add {{.File}} to embed the migrations (//go:embed */*.sql) and pass its FS as Migrations in app.Options in cmd/app/main.go"]
-other = "添加 {{.File}} 把迁移嵌入程序（//go:embed */*.sql），并在 cmd/app/main.go 里把它的 FS 传给 app.Options 的 Migrations"
+["a business database per tenant, chosen by the x-tenant-id header or --tenant"]
+other = "每个租户一个业务库，由请求头 x-tenant-id 或 --tenant 选择"
+
+["add your first module"]
+other = "添加第一个模块"
+
+["add {{.File}} to embed the migrations (//go:embed *) and pass its FS as Migrations in app.Options in cmd/app/main.go"]
+other = "添加 {{.File}} 嵌入迁移（//go:embed *），并在 cmd/app/main.go 的 app.Options 里把它的 FS 传给 Migrations"
+
+["apply migrations, create topics and consumer groups; safe to repeat"]
+other = "执行迁移，建 topic 和消费组；可以重复执行"
+
+["apply migrations; safe to repeat"]
+other = "执行迁移；可以重复执行"
+
+["apply the new migration"]
+other = "执行新的迁移"
+
+["business database: sqlite or mysql (default sqlite)"]
+other = "业务库：sqlite 或 mysql（默认 sqlite）"
+
+["cache: none, memory or redis (default none)"]
+other = "缓存：none、memory 或 redis（默认 none）"
 
 ["cannot find the user config directory: {{.Err}}"]
 other = "找不到用户配置目录：{{.Err}}"
 
-["comments and translation files that describe the template {{.Template}} are not replaced automatically; edit them for the new module"]
-other = "注释和翻译文件里描述样板 {{.Template}} 的文字没有自动替换，按新模块修改"
+["capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant={{.Tenant}}"]
+other = "能力：--db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant={{.Tenant}}"
 
 ["create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"]
 other = "每个驱动生成一个文件，如 mysql；可以重复传，也可以用逗号分隔（默认生成一个所有数据库通用的文件）"
@@ -151,14 +187,17 @@ other = "每个驱动生成一个文件，如 mysql；可以重复传，也可�
 ["database group of the migration, a group in the database configuration"]
 other = "迁移所属的数据库分组，即 database 配置里的分组"
 
+["do not register the module in cmd/app/main.go"]
+other = "不在 cmd/app/main.go 里注册模块"
+
 ["do not run go mod tidy after generation"]
 other = "生成后不执行 go mod tidy"
 
 ["drugox is a development build and has no release version; set --drugox-version or --replace"]
 other = "drugox 是开发构建，没有发布版本；请设置 --drugox-version 或 --replace"
 
-["drugox is the command line of the drugox scaffold:\n  drugox profile [list]         list available project profiles\n  drugox new <dir>              generate a new project from an embedded profile (project template)\n  drugox module new <name>      generate a new module from the profile's template module in a project\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox version                print the version"]
-other = "drugox 是 drugox 脚手架的命令行：\n  drugox profile [list]         列出可用的 profile（项目模板）\n  drugox new <目录>             用内嵌的 profile（项目模板）生成新项目\n  drugox module new <名字>      在项目里按 profile 的样板模块生成新模块\n  drugox migrate new <模块> <名字>\n                                在项目的迁移目录里生成迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox version                打印版本"
+["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project with the chosen capabilities, optionally with a book example\n  drugox example [list]         list the book examples\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox version                print the version"]
+other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的能力生成新项目，可以带上图书示例\n  drugox example [list]         列出图书示例\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox version                打印版本"
 
 ["drugox scaffold: generate projects and modules"]
 other = "drugox 脚手架：生成项目和模块"
@@ -168,6 +207,15 @@ other = "go.mod 里依赖的 drugox 版本（默认是本命令的版本）"
 
 ["duplicate --driver \"{{.Driver}}\""]
 other = "--driver \"{{.Driver}}\" 重复了"
+
+["example {{.Name}} needs a database per tenant; remove --tenant=false"]
+other = "示例 {{.Name}} 需要每个租户一个库；去掉 --tenant=false"
+
+["example {{.Name}} needs a message queue; use --queue database or --queue kafka"]
+other = "示例 {{.Name}} 需要消息队列；用 --queue database 或 --queue kafka"
+
+["example {{.Name}} uses a single business database; remove --tenant, or use --example branches for a database per tenant"]
+other = "示例 {{.Name}} 只用一个业务库；去掉 --tenant，或者用 --example branches（每个租户一个库）"
 
 ["go command not found; install Go and run go mod tidy in {{.Dir}}"]
 other = "没有找到 go 命令，安装 Go 后在 {{.Dir}} 里执行 go mod tidy"
@@ -187,11 +235,8 @@ other = "忽略保存的默认语言：{{.Err}}"
 ["ignoring {{.Var}}={{.Value}}: unsupported language; supported: {{.Supported}}"]
 other = "忽略 {{.Var}}={{.Value}}：不支持这种语言，支持的语言：{{.Supported}}"
 
-["in cmd/app/main.go, import {{.Import}} and add {{.Name}}.Module() to Modules in app.Options"]
-other = "在 cmd/app/main.go 里导入 {{.Import}}，并在 app.Options 的 Modules 里加上 {{.Name}}.Module()"
-
-["invalid --dir \"{{.Dir}}\": want a relative path inside the project"]
-other = "--dir \"{{.Dir}}\" 无效：要用项目内的相对路径"
+["include a book example (see drugox example list)"]
+other = "带上一个图书示例（见 drugox example list）"
 
 ["invalid --driver \"{{.Driver}}\": use lowercase letters and digits like mysql, or _ for every database"]
 other = "--driver \"{{.Driver}}\" 不合法：只能用小写字母和数字，如 mysql，或者用 _ 表示所有数据库"
@@ -199,14 +244,20 @@ other = "--driver \"{{.Driver}}\" 不合法：只能用小写字母和数字，�
 ["invalid --drugox-version \"{{.Value}}\": want a module version like v0.1.0"]
 other = "--drugox-version \"{{.Value}}\" 无效：要用 v0.1.0 这样的 module 版本"
 
-["invalid --group \"{{.Group}}\": use lowercase letters, digits and underscores, like default"]
-other = "--group \"{{.Group}}\" 不合法：只能用小写字母、数字和下划线，如 default"
+["invalid --group \"{{.Group}}\": use lowercase letters, digits and underscores, like business"]
+other = "--group \"{{.Group}}\" 不合法：用小写字母、数字和下划线，如 business"
 
 ["invalid --lang \"{{.Value}}\": unsupported language; supported: {{.Supported}}"]
 other = "--lang \"{{.Value}}\" 无效：不支持这种语言，支持的语言：{{.Supported}}"
 
+["invalid --plural \"{{.Name}}\": use lowercase letters, digits and single underscores, starting with a letter"]
+other = "--plural \"{{.Name}}\" 不合法：用小写字母、数字和单个下划线，以字母开头"
+
 ["invalid --replace \"{{.Dir}}\": no go.mod in it"]
 other = "--replace \"{{.Dir}}\" 无效：目录里没有 go.mod"
+
+["invalid --{{.Flag}} \"{{.Value}}\", available: {{.Choices}}"]
+other = "--{{.Flag}} \"{{.Value}}\" 不合法，可选：{{.Choices}}"
 
 ["invalid migration name \"{{.Name}}\": use lowercase letters, digits and underscores, like add_articles_slug"]
 other = "迁移名 \"{{.Name}}\" 不合法：只能用小写字母、数字和下划线，如 add_articles_slug"
@@ -220,14 +271,23 @@ other = "module 路径 \"{{.Path}}\" 无效，用 --mod-path 设置，如 exampl
 ["invalid name \"{{.Name}}\": it is a Go keyword"]
 other = "名字 \"{{.Name}}\" 无效：它是 Go 关键字"
 
-["invalid name \"{{.Name}}\": use lowercase letters, digits and single underscores, starting with a letter, like order_item"]
-other = "名字 \"{{.Name}}\" 无效：只能用小写字母、数字和单个下划线，以字母开头，如 order_item"
+["invalid name \"{{.Name}}\": it is used by the app (a core config section or a built-in command)"]
+other = "名字 \"{{.Name}}\" 不能用：应用已经用了它（核心配置段或内置命令）"
+
+["invalid name \"{{.Name}}\": use lowercase letters, digits and single underscores, starting with a letter, at most 64 characters, like order_item"]
+other = "名字 \"{{.Name}}\" 不合法：用小写字母、数字和单个下划线，以字母开头，最长 64 个字符，如 order_item"
 
 ["invalid project name \"{{.Name}}\": use lowercase letters, digits, '-' and '_'; set it with --name"]
 other = "项目名 \"{{.Name}}\" 无效：只能用小写字母、数字、'-' 和 '_'，用 --name 设置"
 
 ["language of the output, such as en or zh-CN (default: the system language)"]
 other = "输出的语言，如 en、zh-CN（默认是系统语言）"
+
+["message queue: none, database or kafka (default none)"]
+other = "消息队列：none、database 或 kafka（默认 none）"
+
+["migrations of module {{.Name}} already exist: {{.Files}}; choose another name, or remove them if they were never applied"]
+other = "模块 {{.Name}} 的迁移已经存在：{{.Files}}；换一个名字，或者在它们从没执行过时删掉"
 
 ["module directory already exists: {{.Dir}}"]
 other = "模块目录已存在：{{.Dir}}"
@@ -238,11 +298,11 @@ other = "go.mod 里没有找到 module 路径"
 ["module path of the new project (default: <dir>)"]
 other = "新项目的 module 路径（默认等于<目录>）"
 
+["modules: {{.Modules}}"]
+other = "模块：{{.Modules}}"
+
 ["no language is set or detected"]
 other = "没有设置语言，也没有识别出系统语言"
-
-["parent directory of the module, relative to the project root"]
-other = "模块的上级目录，相对项目根目录"
 
 ["path of a local drugox repository; adds a replace to go.mod (for developing drugox and end-to-end tests)"]
 other = "本地 drugox 仓库的路径，在 go.mod 里加 replace（开发 drugox、端到端测试用）"
@@ -250,29 +310,32 @@ other = "本地 drugox 仓库的路径，在 go.mod 里加 replace（开发 drug
 ["plural of the name, used in table names and routes (generated by English rules by default, e.g. category → categories)"]
 other = "名字的复数，用在表名、路由里（默认按英文规则生成，如 category → categories）"
 
-["profile to use"]
-other = "使用的 profile"
-
 ["project generated in {{.Dir}}, but {{.Err}}; fix it and run go mod tidy there"]
 other = "项目已生成在 {{.Dir}}，但 {{.Err}}；修复后在该目录执行 go mod tidy"
 
 ["project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"]
 other = "项目名：应用名、可执行文件名、镜像名，连字符换成下划线后是库名（默认是<目录>的最后一段）"
 
-["project profile (default: the profile recorded in .drugox.yaml)"]
-other = "项目的 profile（默认用 .drugox.yaml 记录的 profile）"
+["rolling back the interrupted module new {{.Name}} failed: {{.Err}}; fix it and run again, the record is {{.File}}"]
+other = "回滚上次中断的 module new {{.Name}} 失败：{{.Err}}；处理后再执行一次，记录在 {{.File}}"
 
-["run make migrate (or go run ./cmd/app migrate up) to apply the migrations"]
-other = "执行 make migrate（或 go run ./cmd/app migrate up）执行迁移"
+["run make init (or go run ./cmd/app migrate up) to apply the migrations"]
+other = "用 make init（或者 go run ./cmd/app migrate up）执行迁移"
 
-["run make migrate (or go run ./cmd/app migrate up) to apply the new module's database migrations"]
-other = "执行 make migrate（或 go run ./cmd/app migrate up），运行新模块的数据库迁移"
+["start the HTTP server on :8080"]
+other = "启动 HTTP 服务，监听 :8080"
+
+["start {{.Services}}"]
+other = "启动 {{.Services}}"
 
 ["target directory is not empty: {{.Dir}}"]
 other = "目标目录不为空：{{.Dir}}"
 
 ["the --lang flag"]
 other = "--lang 参数"
+
+["the routes use the plural: /{{.Plural}}"]
+other = "路由用复数：/{{.Plural}}"
 
 ["the saved default language"]
 other = "保存的默认语言"
@@ -283,17 +346,47 @@ other = "系统语言"
 ["the {{.Var}} environment variable"]
 other = "{{.Var}} 环境变量"
 
-["unknown profile \"{{.Name}}\", available: {{.Available}}"]
-other = "未知的 profile \"{{.Name}}\"，可用的有：{{.Available}}"
+["then change the fields in biz, data, service and the migration; once the migration is applied, add new ones with go tool drugox migrate new {{.Name}} <name>"]
+other = "然后修改 biz、data、service 和迁移里的字段；迁移执行过之后，用 go tool drugox migrate new {{.Name}} <名字> 新增迁移"
+
+["this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module new {{.Name}} in the project to use the project's version"]
+other = "项目依赖 drugox {{.Project}}，这个命令是 drugox {{.Version}}；在项目里执行 go tool drugox module new {{.Name}}，用项目的版本"
+
+["unknown example \"{{.Name}}\", available: {{.Available}}"]
+other = "没有示例 \"{{.Name}}\"，可选：{{.Available}}"
 
 ["unsupported language \"{{.Value}}\"; supported: {{.Supported}}"]
 other = "不支持语言 \"{{.Value}}\"，支持的语言：{{.Supported}}"
 
+["with make run in another terminal"]
+other = "在另一个终端运行 make run 时"
+
 ["write the SQL in the files, ending every statement with a semicolon"]
 other = "在文件里写 SQL，每条语句以分号结尾"
 
-["{{.File}} has no profile"]
-other = "{{.File}} 里没有 profile"
+["{{.Dir}} not found; modules reach the business database through it (generate a project with drugox new to see it)"]
+other = "找不到 {{.Dir}}：模块通过它访问业务库（用 drugox new 生成一个项目可以看到它）"
 
-["{{.File}} not found in the project root, so the profile of this project is unknown; pass --profile with the profile the project was generated from"]
-other = "项目根目录下没有 {{.File}}，不知道本项目的 profile；用 --profile 传入生成项目时用的 profile"
+["{{.File}} already imports module {{.Name}}"]
+other = "{{.File}} 已经导入了模块 {{.Name}}"
+
+["{{.File}} has no cache.bins.default; modules cache details in it (use driver: \"null\" to turn caching off)"]
+other = "{{.File}} 里没有 cache.bins.default：模块把详情缓存在这里（不想缓存时用 driver: \"null\"）"
+
+["{{.File}} has no connections in database.business; modules keep their data in the business database group"]
+other = "{{.File}} 的 database.business 里没有连接：模块的数据存在业务库分组里"
+
+["{{.File}} has no tenant section; with a database per tenant ({{.Project}} says tenant: true) it reads the tenant ID from requests"]
+other = "{{.File}} 里没有 tenant 段：每个租户一个库时（{{.Project}} 里是 tenant: true）要用它从请求里读出租户 ID"
+
+["{{.File}} not found"]
+other = "找不到 {{.File}}"
+
+["{{.File}} not found in the project root; run this command in the root of a project generated by drugox new, or write {{.File}} with db: sqlite or mysql and tenant: true or false"]
+other = "项目根目录里没有 {{.File}}：在 drugox new 生成的项目根目录执行这个命令，或者自己写一个 {{.File}}，填上 db: sqlite 或 mysql 和 tenant: true 或 false"
+
+["{{.File}}: database.business.{{.Conn}} uses driver {{.Driver}}, but {{.Project}} says db: {{.DB}}; make them match, the migration of the new module is written for {{.DB}}"]
+other = "{{.File}}：database.business.{{.Conn}} 用的驱动是 {{.Driver}}，但 {{.Project}} 里是 db: {{.DB}}；让两者一致，新模块的迁移是按 {{.DB}} 写的"
+
+["{{.File}}: invalid db \"{{.Value}}\", available: {{.Choices}}"]
+other = "{{.File}}：db \"{{.Value}}\" 不合法，可选：{{.Choices}}"

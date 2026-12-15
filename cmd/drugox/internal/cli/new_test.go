@@ -2,8 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -11,13 +9,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
-	"github.com/qq1060656096/drugox/profiles"
+	"github.com/qq1060656096/drugox/mmigrate"
 )
 
 // run 用 drugox 版本 version 执行命令行 args，返回标准输出和标准错误合在一起的内容。
@@ -32,42 +30,36 @@ func run(t *testing.T, version string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-// fakeProfile 是测试里代替内嵌 profile 的 profile 和它的文件。
-type fakeProfile struct {
-	profiles.Profile
-	files fs.FS
-}
-
-// useProfiles 在测试期间把内嵌的 profile 换成 list（按给出的顺序列出），结束时恢复。
-// 改的是包级变量，用它的测试不能并行。
-func useProfiles(t *testing.T, list ...fakeProfile) {
-	t.Helper()
-	savedList, savedLookup := listProfiles, lookupProfile
-	t.Cleanup(func() { listProfiles, lookupProfile = savedList, savedLookup })
-	listProfiles = func() ([]profiles.Profile, error) {
-		var ps []profiles.Profile
-		for _, f := range list {
-			ps = append(ps, f.Profile)
-		}
-		return ps, nil
-	}
-	lookupProfile = func(name string) (profiles.Profile, fs.FS, error) {
-		for _, f := range list {
-			if f.Name == name {
-				return f.Profile, f.files, nil
-			}
-		}
-		return profiles.Profile{}, nil, fmt.Errorf("%w: %q", profiles.ErrNotFound, name)
-	}
-}
-
-// newProject 用 profile 在临时目录里生成 module 为 example.com/demo 的项目（不执行 go mod tidy），返回项目目录。
-func newProject(t *testing.T, profile string) string {
+// newProject 在临时目录里生成 module 为 example.com/demo 的项目（不执行 go mod tidy），args 是其他参数，返回项目目录。
+func newProject(t *testing.T, args ...string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "demo")
-	_, err := run(t, "v0.1.0", "new", dir, "--profile", profile, "--mod-path", "example.com/demo", "--no-tidy")
+	_, err := run(t, "v0.1.0", append([]string{"new", dir, "--mod-path", "example.com/demo", "--no-tidy"}, args...)...)
 	require.NoError(t, err)
 	return dir
+}
+
+// readText 返回项目 dir 里文件 name（/ 分隔）的内容。
+func readText(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+	require.NoError(t, err)
+	return string(data)
+}
+
+// migrationFiles 返回项目 dir 里 migrations/<group>/ 下的迁移文件名，按名字排序。
+func migrationFiles(t *testing.T, dir, group string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(dir, "migrations", group))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
 
 // listFiles 返回目录 dir 下所有文件的相对路径（/ 分隔）。
@@ -120,159 +112,233 @@ func TestVersion(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	list, err := profiles.List()
+	dir := filepath.Join(t.TempDir(), "demo")
+	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy")
 	require.NoError(t, err)
-	for _, p := range list {
-		t.Run(p.Name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "demo")
-			out, err := run(t, "v0.1.0", "new", dir, "--profile", p.Name, "--mod-path", "example.com/demo", "--no-tidy")
-			require.NoError(t, err)
-			assert.Contains(t, out, "cd "+dir+"\n", "notes are printed with {{.Dir}} rendered")
+	assert.Contains(t, out, "Generated project demo: "+dir+" (module example.com/demo, drugox v0.1.0)\n")
+	assert.Contains(t, out, "  capabilities: --db sqlite --cache none --queue none --tenant=false\n")
+	assert.Contains(t, out, "  make init    # apply migrations; safe to repeat\n")
+	assert.Contains(t, out, "  make module name=product   # add your first module\n")
+	assert.NotContains(t, out, "cp .env.example .env", "nothing to configure")
+	assert.NotContains(t, out, "make up")
 
-			// 文件齐全：profile 的所有文件，去掉 profile.yaml，go.mod.tmpl 换成 go.mod，再加上 .drugox.yaml
-			_, src, err := profiles.Get(p.Name)
-			require.NoError(t, err)
-			want := []string{projectFile}
-			require.NoError(t, fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
-				switch {
-				case err != nil || d.IsDir() || name == profiles.InfoFile:
-				case name == profiles.GoModTemplate:
-					want = append(want, "go.mod")
-				default:
-					want = append(want, name)
-				}
-				return err
-			}))
-			got := listFiles(t, dir)
-			assert.ElementsMatch(t, want, got)
-			assert.NotContains(t, got, profiles.InfoFile)
-			assert.Contains(t, got, ".env.example")
-			assert.Contains(t, got, "runtime/.gitkeep")
-			info, ok, err := readProjectInfo(t.Context(), dir)
-			require.NoError(t, err)
-			require.True(t, ok)
-			assert.Equal(t, p.Name, info.Profile, "the profile is recorded")
-
-			gomod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(string(gomod), "module example.com/demo\n"), string(gomod))
-			assert.Contains(t, string(gomod), "\nrequire github.com/qq1060656096/drugox v0.1.0\n")
-			assert.NotContains(t, string(gomod), "{{")
-			assert.NotContains(t, string(gomod), "replace")
-
-			// 所有文件里不再有导入前缀和占位词
-			for _, name := range got {
-				data, err := os.ReadFile(filepath.Join(dir, name))
-				require.NoError(t, err)
-				for _, s := range []string{"drugox/profiles/", "drugox-" + p.Name, "drugox_" + p.Name} {
-					assert.NotContains(t, string(data), s, name)
-				}
+	files := listFiles(t, dir)
+	for _, f := range []string{
+		"go.mod", ".drugox.yaml", "Makefile", "Dockerfile", "README.md", "README.en.md", "AGENTS.md", "CLAUDE.md",
+		".gitignore", ".air.toml", ".env.example", "config/config.yaml", "cmd/app/main.go", "cmd/app/main_test.go",
+		"internal/infra/bizdb/doc.go", "internal/infra/bizdb/single.go", "internal/infra/bizdb/bizdbtest/sqlite.go",
+		"migrations/embed.go", "runtime/.gitkeep",
+	} {
+		assert.Contains(t, files, f)
+	}
+	for _, f := range []string{
+		"internal/infra/bizdb/tenant.go", "internal/infra/bizdb/bizdbtest/mysql.go", "docker-compose.yml",
+		"translations/zh-CN.toml", "go.mod.tmpl",
+	} {
+		assert.NotContains(t, files, f)
+	}
+	for _, f := range files {
+		assert.NotContains(t, f, "internal/module/", "a project without an example has no modules")
+		assert.False(t, strings.HasSuffix(f, ".tmpl"), f)
+		if isText(f) {
+			text := readText(t, dir, f)
+			for _, s := range []string{"drugox-project", "drugox_project", "drugox/templates", "//go:build drugox_", "{{", "placeholder"} {
+				assert.NotContains(t, text, s, "%s contains %q", f, s)
 			}
-			main, err := os.ReadFile(filepath.Join(dir, "cmd/app/main.go"))
-			require.NoError(t, err)
-			assert.Contains(t, string(main), `"example.com/demo/internal/`)
-
-			stat, err := os.Stat(filepath.Join(dir, "Makefile"))
-			require.NoError(t, err)
-			assert.Equal(t, fs.FileMode(0o644), stat.Mode().Perm())
-		})
-	}
-}
-
-// TestProfileListing 检查 profile 和 new --help 显示同一份列表，但读取失败时只有 profile 命令报错退出。
-func TestProfileListing(t *testing.T) {
-	t.Run("lists the profiles", func(t *testing.T) {
-		useProfiles(t,
-			fakeProfile{Profile: profiles.Profile{Name: "alpha", Description: "First profile"}},
-			fakeProfile{Profile: profiles.Profile{Name: "beta", Description: "Second profile"}},
-		)
-		listing, err := run(t, "v0.1.0", "profile", "list")
-		require.NoError(t, err)
-		assert.Equal(t, "Available profiles:\n  alpha      First profile\n  beta       Second profile\n", listing)
-
-		defaultListing, err := run(t, "v0.1.0", "profile")
-		require.NoError(t, err)
-		assert.Equal(t, listing, defaultListing, "profile defaults to list")
-
-		out, err := run(t, "v0.1.0", "new", "--help")
-		require.NoError(t, err)
-		assert.Contains(t, out, listing)
-	})
-	t.Run("list fails", func(t *testing.T) {
-		saved := listProfiles
-		t.Cleanup(func() { listProfiles = saved })
-		listProfiles = func() ([]profiles.Profile, error) { return nil, errors.New("profiles: broken profile.yaml") }
-
-		for _, args := range [][]string{{"profile"}, {"profile", "list"}} {
-			stdout, stderr, code := execCLI(t, testLangEnv(t, nil), args...)
-			assert.Equal(t, 1, code)
-			assert.Empty(t, stdout)
-			assert.Contains(t, stderr, "Error: profiles: broken profile.yaml")
 		}
+	}
+	assert.Empty(t, migrationFiles(t, dir, "business"), "no example migrations")
+	assert.Empty(t, migrationFiles(t, dir, "queue"))
 
-		out, err := run(t, "v0.1.0", "new", "--help")
-		require.NoError(t, err, "the help is still printed")
-		assert.Contains(t, out, "Available profiles:\n  profiles: broken profile.yaml\n", "the error takes the place of the list")
-	})
+	gomod := readText(t, dir, "go.mod")
+	assert.True(t, strings.HasPrefix(gomod, "module example.com/demo\n"), gomod)
+	assert.Contains(t, gomod, "require github.com/qq1060656096/drugox v0.1.0\n")
+	assert.Contains(t, gomod, "tool github.com/qq1060656096/drugox/cmd/drugox\n")
+	s, err := readStack(t.Context(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none"}, s)
+
+	config := readText(t, dir, "config/config.yaml")
+	assert.Contains(t, config, "  name: demo")
+	assert.Contains(t, config, "driver: \"null\"")
+	assert.NotContains(t, config, "\nqueue:")
+	assert.NotContains(t, config, "\ntenant:")
+	assert.NotContains(t, config, "\nredis:")
+	assert.Contains(t, readText(t, dir, "Makefile"), "APP_NAME := demo\n")
+	readme := readText(t, dir, "README.md")
+	assert.Contains(t, readme, "简体中文 | [English](README.en.md)")
+	assert.NotContains(t, readme, "## 示例")
+	assert.NotContains(t, readme, "## 租户")
+	assert.Contains(t, readText(t, dir, "README.en.md"), "[简体中文](README.md) | English")
+	assert.Contains(t, readText(t, dir, "internal/infra/bizdb/single.go"), "package bizdb")
 }
 
-// TestNewReservedFiles 检查 profile 里已有 go.mod 或 .drugox.yaml（由 drugox new 写的文件）时生成失败，
-// 不覆盖，删掉生成了一半的项目。
-func TestNewReservedFiles(t *testing.T) {
-	const gomod = "module {{.ModulePath}}\n"
-	for _, name := range []string{"go.mod/keep", projectFile} {
-		t.Run(name, func(t *testing.T) {
-			files := fstest.MapFS{profiles.GoModTemplate: {Data: []byte(gomod)}, name: {Data: []byte("x\n")}}
-			useProfiles(t, fakeProfile{Profile: profiles.Profile{Name: "reserved", ModuleTemplate: "internal/module/hello"}, files: files})
-			dir := filepath.Join(t.TempDir(), "demo")
-			_, err := run(t, "v0.1.0", "new", dir, "--profile", "reserved", "--mod-path", "example.com/demo", "--no-tidy")
-			require.ErrorIs(t, err, fs.ErrExist)
-			assert.NoDirExists(t, dir, "the half-generated project is removed")
-		})
-	}
-}
-
-// TestNewBrokenProfile 用有问题的 profile 生成项目：go.mod.tmpl 缺失或渲染失败时什么都不生成，
-// notes 渲染失败时项目已经生成，保留下来。
-func TestNewBrokenProfile(t *testing.T) {
-	// files 返回 profile broken 的文件，go.mod.tmpl 的内容是 gomod，为空时没有 go.mod.tmpl
-	files := func(gomod string) fstest.MapFS {
-		fsys := fstest.MapFS{"README.md": {Data: []byte("broken\n")}}
-		if gomod != "" {
-			fsys[profiles.GoModTemplate] = &fstest.MapFile{Data: []byte(gomod)}
-		}
-		return fsys
-	}
-	const (
-		gomod = "module {{.ModulePath}}\n\nrequire github.com/qq1060656096/drugox {{.DrugoxVersion}}\n"
-		notes = "cd {{.Dir}}\n"
-	)
+func TestNewCapabilities(t *testing.T) {
 	tests := []struct {
-		name      string
-		files     fstest.MapFS
-		notes     string
-		wantErr   string
-		generated bool // 出错时项目已经生成
+		name     string
+		args     []string
+		files    []string          // 要有的文件
+		absent   []string          // 不能有的文件
+		contains map[string]string // 文件 → 要包含的内容
+		excludes map[string]string // 文件 → 不能包含的内容
+		out      []string          // 输出要包含的内容
 	}{
-		{name: "no go.mod template", files: files(""), notes: notes, wantErr: "profile broken: open go.mod.tmpl: file does not exist"},
-		{name: "invalid go.mod template", files: files("module {{.Path}}\n"), notes: notes, wantErr: "profile broken: render template go.mod: "},
-		{name: "invalid notes", files: files(gomod), notes: "cd {{.Path}}\n", wantErr: "render template profile.yaml notes: ", generated: true},
+		{
+			name:   "tenant",
+			args:   []string{"--tenant"},
+			files:  []string{"internal/infra/bizdb/tenant.go", "translations/zh-CN.toml"},
+			absent: []string{"internal/infra/bizdb/single.go", "docker-compose.yml"},
+			contains: map[string]string{
+				"config/config.yaml": "    tenant_b:\n",
+				"README.md":          "## 租户",
+				"README.en.md":       "## Tenants",
+				"internal/infra/bizdb/bizdbtest/sqlite.go": "package bizdbtest",
+			},
+			out: []string{"--tenant=true"},
+		},
+		{
+			name:   "mysql redis kafka",
+			args:   []string{"--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+			files:  []string{"docker-compose.yml", "internal/infra/bizdb/bizdbtest/mysql.go"},
+			absent: []string{"internal/infra/bizdb/bizdbtest/sqlite.go", "docker/mysql/01-tenants.sql"},
+			contains: map[string]string{
+				"config/config.yaml": "driver: kafka",
+				".env.example":       "KAFKA_BOOTSTRAP_SERVERS",
+				"docker-compose.yml": "redis",
+				"Dockerfile":         "CGO_ENABLED=0",
+				"Makefile":           "consumer:",
+			},
+			excludes: map[string]string{"Makefile": "CGO_ENABLED := 1"},
+			out:      []string{"cp .env.example .env", "make up      # start MySQL, Redis, Kafka", "create topics and consumer groups"},
+		},
+		{
+			name:     "database queue",
+			args:     []string{"--queue", "database"},
+			absent:   []string{"docker-compose.yml"},
+			contains: map[string]string{"config/config.yaml": "runtime/queue.db", "Makefile": "queue topic create --all", "Dockerfile": "CGO_ENABLED=1"},
+		},
+		{
+			name:     "mysql tenant",
+			args:     []string{"--db", "mysql", "--tenant"},
+			files:    []string{"docker/mysql/01-tenants.sql", "internal/infra/bizdb/tenant.go"},
+			contains: map[string]string{"config/config.yaml": "db_names: [tenant_a, tenant_b]", "docker/mysql/01-tenants.sql": "tenant_b"},
+		},
+		{
+			name:     "memory cache",
+			args:     []string{"--cache", "memory"},
+			contains: map[string]string{"config/config.yaml": "driver: memory"},
+			excludes: map[string]string{"config/config.yaml": "scope: tenant"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			useProfiles(t, fakeProfile{Profile: profiles.Profile{Name: "broken", ModuleTemplate: "internal/module/hello", Notes: tt.notes}, files: tt.files})
 			dir := filepath.Join(t.TempDir(), "demo")
-			out, err := run(t, "v0.1.0", "new", dir, "--profile", "broken", "--mod-path", "example.com/demo", "--no-tidy")
-			require.ErrorContains(t, err, tt.wantErr)
-			if !tt.generated {
-				assert.Empty(t, out)
-				assert.NoDirExists(t, dir, "nothing is generated")
-				return
+			out, err := run(t, "v0.1.0", append([]string{"new", dir, "--mod-path", "example.com/demo", "--no-tidy"}, tt.args...)...)
+			require.NoError(t, err)
+			files := listFiles(t, dir)
+			for _, f := range tt.files {
+				assert.Contains(t, files, f)
 			}
-			assert.Contains(t, out, "Generated project demo from profile broken")
-			assert.NotContains(t, out, "Next steps:")
-			assert.Equal(t, []string{projectFile, "README.md", "go.mod"}, listFiles(t, dir), "the generated project is kept")
+			for _, f := range tt.absent {
+				assert.NotContains(t, files, f)
+			}
+			for f, s := range tt.contains {
+				assert.Contains(t, readText(t, dir, f), s, f)
+			}
+			for f, s := range tt.excludes {
+				assert.NotContains(t, readText(t, dir, f), s, f)
+			}
+			for _, s := range tt.out {
+				assert.Contains(t, out, s)
+			}
 		})
+	}
+
+	queue := newProject(t, "--queue", "database", "--db", "mysql")
+	assert.Equal(t, []string{"000001_" + today() + "_create_mqueue_tables.mqueue.mysql.sql"}, migrationFiles(t, queue, "queue"))
+	assert.Empty(t, migrationFiles(t, newProject(t, "--queue", "kafka"), "queue"), "kafka keeps no tables")
+}
+
+// today 返回今天（UTC）的日期，迁移文件名里的格式。
+func today() string { return time.Now().UTC().Format("20060102") }
+
+func TestNewExamples(t *testing.T) {
+	for _, ex := range examples {
+		t.Run(ex.Name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "demo")
+			out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--example", ex.Name, "--no-tidy")
+			require.NoError(t, err)
+			assert.Contains(t, out, "Generated project demo with example "+ex.Name+": ")
+			assert.NotContains(t, out, "make module", "the example already has modules")
+
+			s, err := readStack(t.Context(), dir)
+			require.NoError(t, err)
+			want, err := resolveStack(t.Context(), newOptions{}, false, &ex)
+			require.NoError(t, err)
+			assert.Equal(t, want, s)
+
+			main := readText(t, dir, "cmd/app/main.go")
+			for i, mod := range ex.Modules {
+				assert.DirExists(t, filepath.Join(dir, "internal/module", mod))
+				assert.NoDirExists(t, filepath.Join(dir, "internal/module", mod, "_templates"))
+				assert.Contains(t, main, "\t\"example.com/demo/internal/module/"+mod+"\"\n")
+				assert.Contains(t, main, "\t\t\t"+ex.Register[i]+",\n")
+			}
+			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
+
+			// 业务迁移按模块注册顺序从 1 编号，模块标签和数据库都对
+			var modules []string
+			for i, name := range migrationFiles(t, dir, "business") {
+				f, ok := mmigrate.ParseFile(name)
+				require.True(t, ok, name)
+				assert.Equal(t, i+1, f.Version, name)
+				assert.Equal(t, "sqlite", f.Driver, name)
+				if len(modules) == 0 || modules[len(modules)-1] != f.Module {
+					modules = append(modules, f.Module)
+				}
+			}
+			assert.Equal(t, ex.Modules[:len(modules)], modules)
+			assert.Equal(t, ex.Queue == "database", len(migrationFiles(t, dir, "queue")) == 1)
+
+			config := readText(t, dir, "config/config.yaml")
+			if ex.NeedsQueue {
+				assert.Contains(t, config, "\n    topics:\n")
+				assert.Contains(t, config, "\n    consumers:\n")
+			} else {
+				assert.NotContains(t, config, "\nqueue:")
+			}
+			readme, readmeEn := readText(t, dir, "README.md"), readText(t, dir, "README.en.md")
+			assert.Contains(t, readme, "## 示例："+ex.Name)
+			assert.Contains(t, readmeEn, "## Example: "+ex.Name)
+			for _, text := range []string{readme, readmeEn} {
+				assert.NotContains(t, text, "{{")
+				assert.NotContains(t, text, "placeholder")
+			}
+		})
+	}
+
+	// 各示例的配置片段：book.importer 的消费组、notice 的配置段
+	dir := newProject(t, "--example", "notify")
+	config := readText(t, dir, "config/config.yaml")
+	assert.Contains(t, config, "      - group_id: notice.notifier")
+	assert.Contains(t, config, "\nnotice:\n  publish_after_commit: true")
+	assert.Contains(t, config, "\nlending:\n  fail_return: false")
+	assert.NotContains(t, config, "book.import", "only the example's own modules")
+	dir = newProject(t, "--example", "import", "--db", "mysql")
+	config = readText(t, dir, "config/config.yaml")
+	assert.Contains(t, config, "      - name: book.import ")
+	assert.Contains(t, config, "      - name: bookimport ")
+	for _, name := range migrationFiles(t, dir, "business") {
+		assert.True(t, strings.HasSuffix(name, ".mysql.sql"), name)
+	}
+	assert.NotContains(t, config, "acks:", "the database queue has no Kafka settings")
+
+	// Kafka 的生产者还要 acks、enable_idempotence、compression_type
+	for _, ex := range []string{"import", "notify"} {
+		config = readText(t, newProject(t, "--example", ex, "--queue", "kafka"), "config/config.yaml")
+		for _, line := range []string{"\n        acks: all ", "\n        enable_idempotence: true ", "\n        compression_type: zstd "} {
+			assert.Contains(t, config, line, ex)
+		}
 	}
 }
 
@@ -289,41 +355,25 @@ func TestNewModulePath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(t.TempDir()) // 目录用相对路径，默认的 module 路径才是 my-shop
-			args := append([]string{"new", "my-shop", "--profile", "hello", "--no-tidy"}, tt.args...)
-			_, err := run(t, "v0.1.0", args...)
+			_, err := run(t, "v0.1.0", append([]string{"new", "my-shop", "--no-tidy"}, tt.args...)...)
 			require.NoError(t, err)
-
-			gomod, err := os.ReadFile(filepath.Join("my-shop", "go.mod"))
-			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(string(gomod), tt.want), "go.mod starts with %q: %s", tt.want, gomod)
+			assert.True(t, strings.HasPrefix(readText(t, "my-shop", "go.mod"), tt.want))
 		})
 	}
 }
 
 func TestNewName(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    []string
-		appName string // config.yaml、Makefile 里的应用名
-	}{
-		{name: "default from directory", appName: "my-shop"},
-		{name: "flag", args: []string{"--name", "shop_api"}, appName: "shop_api"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "my-shop")
-			args := append([]string{"new", dir, "--profile", "hello", "--mod-path", "example.com/shop", "--no-tidy"}, tt.args...)
-			_, err := run(t, "v0.1.0", args...)
-			require.NoError(t, err)
+	dir := filepath.Join(t.TempDir(), "my-shop")
+	_, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/shop", "--no-tidy")
+	require.NoError(t, err)
+	assert.Contains(t, readText(t, dir, "config/config.yaml"), "  name: my-shop")
+	assert.Contains(t, readText(t, dir, "config/config.yaml"), "${CACHE_PREFIX:-my-shop}")
 
-			config, err := os.ReadFile(filepath.Join(dir, "config/config.yaml"))
-			require.NoError(t, err)
-			assert.Contains(t, string(config), "name: "+tt.appName+" ")
-			makefile, err := os.ReadFile(filepath.Join(dir, "Makefile"))
-			require.NoError(t, err)
-			assert.Contains(t, string(makefile), "APP_NAME := "+tt.appName+"\n")
-		})
-	}
+	dir = filepath.Join(t.TempDir(), "my-shop")
+	_, err = run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/shop", "--name", "shop-api", "--db", "mysql", "--no-tidy")
+	require.NoError(t, err)
+	assert.Contains(t, readText(t, dir, "Makefile"), "APP_NAME := shop-api\n")
+	assert.Contains(t, readText(t, dir, ".env.example"), "/shop_api?", "the library name replaces hyphens")
 }
 
 func TestNewReplace(t *testing.T) {
@@ -344,14 +394,12 @@ func TestNewReplace(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
-			args := append([]string{"new", dir, "--profile", "hello", "--mod-path", "example.com/demo", "--replace", drugox, "--no-tidy"}, tt.args...)
+			args := append([]string{"new", dir, "--mod-path", "example.com/demo", "--replace", drugox, "--no-tidy"}, tt.args...)
 			_, err := run(t, tt.version, args...)
 			require.NoError(t, err)
-
-			gomod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-			require.NoError(t, err)
-			assert.Contains(t, string(gomod), "\nrequire github.com/qq1060656096/drugox "+tt.want+"\n")
-			assert.Contains(t, string(gomod), "\nreplace github.com/qq1060656096/drugox => \""+drugox+"\"\n")
+			gomod := readText(t, dir, "go.mod")
+			assert.Contains(t, gomod, "\nrequire github.com/qq1060656096/drugox "+tt.want+"\n")
+			assert.Contains(t, gomod, "\nreplace github.com/qq1060656096/drugox => \""+drugox+"\"\n")
 		})
 	}
 }
@@ -368,7 +416,9 @@ func TestNewErrors(t *testing.T) {
 	}{
 		{name: "devel without replace", version: "(devel)", args: []string{"--mod-path", "example.com/demo"}, target: errDevelVersion},
 		{name: "invalid drugox version", version: "(devel)", args: []string{"--mod-path", "example.com/demo", "--drugox-version", "0.1.0"}, wantErr: "invalid --drugox-version"},
-		{name: "unknown profile", version: "v0.1.0", args: []string{"--profile", "nope"}, wantErr: `unknown profile "nope", available: hello`},
+		{name: "unknown example", version: "v0.1.0", args: []string{"--example", "nope"}, target: errUnknownExample},
+		{name: "invalid db", version: "v0.1.0", args: []string{"--db", "postgres"}, wantErr: `invalid --db "postgres"`},
+		{name: "example conflict", version: "v0.1.0", args: []string{"--example", "import", "--queue", "none"}, wantErr: "needs a message queue"},
 		{name: "invalid name", version: "v0.1.0", args: []string{"--mod-path", "example.com/demo", "--name", "My App"}, wantErr: "invalid project name"},
 		{name: "module from absolute directory", version: "v0.1.0", wantErr: "set it with --mod-path"},
 		{name: "invalid module", version: "v0.1.0", args: []string{"--mod-path", "example.com//demo"}, wantErr: "invalid module path"},
@@ -396,35 +446,12 @@ func TestNewNotEmpty(t *testing.T) {
 	_, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy")
 	require.ErrorIs(t, err, errNotEmpty)
 	assert.Equal(t, []string{"README.md"}, listFiles(t, dir), "no file is written")
-	data, err := os.ReadFile(keep)
-	require.NoError(t, err)
-	assert.Equal(t, "mine", string(data))
-}
-
-func TestNewDefaultModule(t *testing.T) {
-	t.Chdir(t.TempDir())
-	out, err := run(t, "v0.1.0", "new", "./apps/myshop", "--no-tidy")
-	require.NoError(t, err)
-	assert.Contains(t, out, "cd ./apps/myshop\n")
-	info, ok, err := readProjectInfo(t.Context(), "apps/myshop")
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, "lite", info.Profile, "new projects default to the lite profile")
-	assert.FileExists(t, "apps/myshop/internal/module/article/module.go")
-	assert.DirExists(t, "apps/myshop/runtime", "SQLite needs its parent directory before the first serve")
-	assert.NoFileExists(t, "apps/myshop/runtime/app.db", "new must not ship a database")
-
-	gomod, err := os.ReadFile("apps/myshop/go.mod")
-	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(gomod), "module apps/myshop\n"), "module defaults to the directory: %s", gomod)
-	config, err := os.ReadFile("apps/myshop/config/config.yaml")
-	require.NoError(t, err)
-	assert.Contains(t, string(config), "name: myshop ", "name defaults to the last element of the directory")
+	assert.Equal(t, "mine", readText(t, dir, "README.md"))
 }
 
 func TestNewEmptyDir(t *testing.T) {
 	dir := t.TempDir() // 已存在的空目录可以用
-	_, err := run(t, "v0.1.0", "new", dir, "--profile", "hello", "--mod-path", "example.com/demo", "--name", "demo", "--no-tidy")
+	_, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--name", "demo", "--no-tidy")
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(dir, "go.mod"))
 }
@@ -438,7 +465,7 @@ func TestNewTargetIsFile(t *testing.T) {
 	assert.NotErrorIs(t, err, errNotEmpty)
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)
-	assert.Equal(t, "mine", string(data), "the file is not touched")
+	assert.Equal(t, "mine", string(data))
 }
 
 func TestNewTidy(t *testing.T) {
@@ -500,23 +527,6 @@ func TestTidy(t *testing.T) {
 	})
 }
 
-func TestIndent(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{name: "blank lines are not indented", in: "cd demo\n\nmake run\n", want: "  cd demo\n\n  make run\n"},
-		{name: "adds the final newline", in: "cd demo\nmake run", want: "  cd demo\n  make run\n"},
-		{name: "empty", in: "", want: "\n"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, indent(tt.in))
-		})
-	}
-}
-
 func TestResolveVersion(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -552,28 +562,14 @@ func TestResolveVersion(t *testing.T) {
 
 func TestRenderGoMod(t *testing.T) {
 	tmpl := []byte("module {{.ModulePath}}\n\nrequire github.com/qq1060656096/drugox {{.DrugoxVersion}}\n")
-	data := goModData{ModulePath: "example.com/demo", DrugoxVersion: "v0.1.0"}
-	tests := []struct {
-		name    string
-		replace string
-		want    string
-	}{
-		{name: "no replace", want: "module example.com/demo\n\nrequire github.com/qq1060656096/drugox v0.1.0\n"},
-		{
-			name:    "replace",
-			replace: "/src/my drugox",
-			want:    "module example.com/demo\n\nrequire github.com/qq1060656096/drugox v0.1.0\n\nreplace github.com/qq1060656096/drugox => \"/src/my drugox\"\n",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := renderGoMod(tmpl, data, tt.replace)
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, string(got))
-		})
-	}
-
-	_, err := renderGoMod([]byte("module {{.Path}}\n"), data, "")
+	data := projectData{ModulePath: "example.com/demo", DrugoxVersion: "v0.1.0"}
+	got, err := renderGoMod(tmpl, data, "")
+	require.NoError(t, err)
+	assert.Equal(t, "module example.com/demo\n\nrequire github.com/qq1060656096/drugox v0.1.0\n", string(got))
+	got, err = renderGoMod(tmpl, data, "/src/my drugox")
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(string(got), "\nreplace github.com/qq1060656096/drugox => \"/src/my drugox\"\n"), string(got))
+	_, err = renderGoMod([]byte("module {{.Path}}\n"), data, "")
 	require.Error(t, err, "unknown field")
 }
 
@@ -595,7 +591,8 @@ func TestIsText(t *testing.T) {
 		{".gitignore", true},
 		{".dockerignore", true},
 		{"static/logo.png", false},
-		{"go.mod.tmpl", false},
+		{"go.mod.tmpl", true},
+		{"README.md.tmpl", true},
 		{".env", false},
 	}
 	for _, tt := range tests {
