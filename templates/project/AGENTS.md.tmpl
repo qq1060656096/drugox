@@ -1,0 +1,19 @@
+# {{.Name}} 开发约定
+
+本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}{{if .Tenant}}（每个租户一个库）{{end}}，缓存 {{.Cache}}，队列 {{.Queue}}。
+
+## 开发与验证
+
+- 在项目根目录执行命令。第一次：{{if or .Compose (eq .DB "mysql")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`，再 `make run`。
+- 提交前执行 `make check`。单元测试用 `internal/infra/bizdb/bizdbtest` 建临时库，不要读写开发库。
+
+## 新增业务模块
+
+1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。
+2. 保持 `entry → service → biz ← data` 的依赖方向：`entry` 接 HTTP 和命令行，`service` 校验输入，`biz` 是业务对象和存取接口，`data` 用 GORM 实现。
+3. 数据层只通过 `internal/infra/bizdb` 访问业务库{{if .Tenant}}（它按 ctx 里的租户切库，认不出租户时返回 `bizdb.ErrUnknownTenant`，不要绕过它直接用 `a.DB`）{{end}}，缓存用 `cache.bins.default`，修改、删除后删除缓存。
+4. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（默认在 `migrations/business/`），已经执行过的迁移不要改。
+5. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
+{{- if ne .Queue "none"}}
+6. 新模块不会自动加队列资源。要发消息或消费时，在 `config/config.yaml` 的 `queue` 段声明 topic、生产者和消费组，再 `make init`。
+{{- end}}

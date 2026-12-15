@@ -1,0 +1,139 @@
+package entry
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mvalid"
+
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
+	"github.com/qq1060656096/drugox/templates/project/internal/module/product/service"
+)
+
+// Command 返回本模块的命令行入口，在模块的 Commands 里注册。命令名是模块名：
+//
+//	product create --name <name> [--description <text>] [--status active|inactive]   新建，打印新记录（JSON）
+//	product get <id>                                                                 打印一条记录（JSON）
+//	product list [--page 1] [--size 20]                                              打印一页记录（JSON）
+//
+// 多租户项目的命令还要加 --tenant <租户 ID>（bizdb.Flags），在这个租户的库上执行。
+// 构造命令时应用还没有 Boot、ProductService 还没创建，所以传入取 service 的函数 svc，执行命令时再调用。
+// 输入走和 HTTP 接口相同的 service 方法，校验规则也相同。出错时返回给 app.Main 打印到标准错误、退出码 1，
+// 提示语按 lang.default_language 翻译（app 执行模块命令时把翻译器放进了 cmd.Context()）。
+func Command(svc func() *service.ProductService) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "product",
+		Short: "Create, get and list records of this module",
+	}
+	bizdb.Flags(cmd)
+	cmd.AddCommand(createCommand(svc), getCommand(svc), listCommand(svc))
+	return cmd
+}
+
+// createCommand 返回 create 子命令：用 flag 新建记录，打印新记录。--name 必填由 service 校验，
+// 不用 cobra 的 MarkFlagRequired，和 HTTP 接口得到同样的提示语。
+func createCommand(svc func() *service.ProductService) *cobra.Command {
+	var in service.Input
+	cmd := &cobra.Command{
+		Use:   "create",
+		Short: "Create a record and print it as JSON",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, err := bizdb.CommandContext(cmd)
+			if err != nil {
+				return err
+			}
+			out, err := svc().Create(ctx, in)
+			if err != nil {
+				return cmdError(ctx, err)
+			}
+			return printJSON(cmd, out)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&in.Name, "name", "", "name, required, at most 100 characters")
+	f.StringVar(&in.Description, "description", "", "description, at most 2000 characters")
+	f.StringVar(&in.Status, "status", "", "status: active or inactive (default active)")
+	return cmd
+}
+
+// getCommand 返回 get 子命令：按 ID 取一条记录，打印成 JSON。
+func getCommand(svc func() *service.ProductService) *cobra.Command {
+	return &cobra.Command{
+		Use:   "get <id>",
+		Short: "Print a record as JSON",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, err := bizdb.CommandContext(cmd)
+			if err != nil {
+				return err
+			}
+			id, err := strconv.ParseUint(args[0], 10, 64)
+			if err != nil || id == 0 {
+				return errors.New(mlang.T(ctx, "Invalid ID"))
+			}
+			out, err := svc().Get(ctx, id)
+			if err != nil {
+				return cmdError(ctx, err)
+			}
+			return printJSON(cmd, out)
+		},
+	}
+}
+
+// listCommand 返回 list 子命令：按 ID 倒序打印一页记录。
+func listCommand(svc func() *service.ProductService) *cobra.Command {
+	var q service.ListQuery
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "Print a page of records as JSON",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, err := bizdb.CommandContext(cmd)
+			if err != nil {
+				return err
+			}
+			out, err := svc().List(ctx, q)
+			if err != nil {
+				return cmdError(ctx, err)
+			}
+			return printJSON(cmd, out)
+		},
+	}
+	cmd.Flags().IntVar(&q.Page, "page", 0, "page number, starting at 1 (default 1)")
+	cmd.Flags().IntVar(&q.Size, "size", 0, "records per page, 1 to 100 (default 20)")
+	return cmd
+}
+
+// cmdError 把 service 返回的错误转成命令行的错误：校验失败时是各字段的提示语，用 "; " 连接；
+// 记录不存在时是 "Record not found"；租户不存在时是 "Unknown tenant"；其他错误原样返回。
+func cmdError(ctx context.Context, err error) error {
+	var ve *mvalid.Error
+	switch {
+	case errors.As(err, &ve):
+		msgs := make([]string, len(ve.Fields))
+		for i, f := range ve.Fields {
+			msgs[i] = f.Message
+		}
+		return errors.New(strings.Join(msgs, "; "))
+	case errors.Is(err, biz.ErrNotFound):
+		return errors.New(mlang.T(ctx, "Record not found"))
+	case errors.Is(err, bizdb.ErrUnknownTenant):
+		return errors.New(mlang.T(ctx, "Unknown tenant"))
+	}
+	return err
+}
+
+// printJSON 把 v 编码成缩进的 JSON，写到命令的标准输出。
+func printJSON(cmd *cobra.Command, v any) error {
+	enc := json.NewEncoder(cmd.OutOrStdout())
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
