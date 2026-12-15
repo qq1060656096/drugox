@@ -640,7 +640,10 @@ func TestTakeOverExpiredLock(t *testing.T) {
 		claims, stop := consume(t, c, "g", 600*time.Millisecond)
 		nextClaim(t, claims)
 		assert.False(t, c.clock.now().Before(expires), "partition taken before the dead member expired")
-		assert.Zero(t, count(t, c, "SELECT COUNT(*) FROM mqueue_members WHERE member_id = 'dead'"), "the expired member is removed")
+		// 过期成员的行在下一次续期时删除，可能比拿到分区锁晚一点
+		assert.Eventually(t, func() bool {
+			return count(t, c, "SELECT COUNT(*) FROM mqueue_members WHERE member_id = 'dead'") == 0
+		}, time.Second, 20*time.Millisecond, "the expired member is removed")
 		require.NoError(t, stop())
 	})
 }
