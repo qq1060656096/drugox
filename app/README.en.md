@@ -677,10 +677,10 @@ Available Commands:
 - A command left out is neither shown in the help nor runnable: running it fails with `unknown command`, as for a command that does not exist. Modules still cannot use its name; see the build tag below.
 - The modules' own commands are not affected and are always attached.
 - An unknown name makes `Command` and `Main` panic, listing the names you can use.
-- Built with the build tag `drugox_all_commands`, `BuiltinCommands` is ignored and every built-in command is attached. An application with databases or queues still runs `migrate up`, `queue topic create` and the like in development and deployment; run them with a binary built with the tag. The binary you ship is built without it and has only the listed commands:
+- Built with the build tag `drugox_app_all_commands`, `BuiltinCommands` is ignored and every built-in command is attached. An application with databases or queues still runs `migrate up`, `queue topic create` and the like in development and deployment; run them with a binary built with the tag. The binary you ship is built without it and has only the listed commands:
 
 ```bash
-go run -tags drugox_all_commands ./cmd/agent migrate up   # for development and operations, with every built-in command
+go run -tags drugox_app_all_commands ./cmd/agent migrate up   # for development and operations, with every built-in command
 go build -o bin/agent ./cmd/agent                          # the binary you ship, with only version
 ```
 

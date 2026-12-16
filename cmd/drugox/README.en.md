@@ -85,7 +85,7 @@ drugox new agent --mod-path example.com/agent --no-commands
 ```
 
 - `--commands` takes only real built-in command names, comma-separated: `serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`, `completion`; `help` is always there. The list goes into `BuiltinCommands` in `cmd/app/main.go` (see [app](../../app/README.en.md#attaching-only-the-built-in-commands-you-need)) and is kept there only. The two flags cannot be used together, nor with `--example`.
-- The app you ship (`make build`, `make docker-build`) has only the listed built-in commands, plus all the modules' commands. `make init`, `make lang`, `make consumer` and the other development and operations targets build with `-tags drugox_all_commands` and have every built-in command; `make build-ops` builds such a binary, `bin/<project name>-ops`, to run migrations and the like in deployment.
+- The app you ship (`make build`, `make docker-build`) has only the listed built-in commands, plus all the modules' commands. `make init`, `make lang`, `make consumer` and the other development and operations targets build with `-tags drugox_app_all_commands` and have every built-in command; `make build-ops` builds such a binary, `bin/<project name>-ops`, to run migrations and the like in deployment.
 - Without `serve` the project has no HTTP server: no `make run`, no `.air.toml`, no `http` config section, no default command in the Dockerfile, and `module new` generates no HTTP API.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:

@@ -677,10 +677,10 @@ Available Commands:
 - 没挂的命令既不在帮助里显示，也不能执行，执行时和不存在的命令一样报 `unknown command`。它的名字模块也不能用，见下面的构建标签。
 - 模块自己的命令不受影响，总是挂上。
 - 写了不认识的名字时 `Command`、`Main` panic，列出能写的名字。
-- 编译时带上构建标签 `drugox_all_commands` 时不管 `BuiltinCommands`，自带命令全部挂上。用了数据库、队列的应用开发和部署时还要执行 `migrate up`、`queue topic create` 等，用带标签编译的程序执行；发布的程序不带标签，只有列出的命令：
+- 编译时带上构建标签 `drugox_app_all_commands` 时不管 `BuiltinCommands`，自带命令全部挂上。用了数据库、队列的应用开发和部署时还要执行 `migrate up`、`queue topic create` 等，用带标签编译的程序执行；发布的程序不带标签，只有列出的命令：
 
 ```bash
-go run -tags drugox_all_commands ./cmd/agent migrate up   # 开发、运维用，自带命令都有
+go run -tags drugox_app_all_commands ./cmd/agent migrate up   # 开发、运维用，自带命令都有
 go build -o bin/agent ./cmd/agent                          # 发布的程序，只有 version
 ```
 

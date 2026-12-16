@@ -165,7 +165,7 @@
 // migrate status、migrate up 和 queue 的其他子命令只 New 不 Boot（模块的 Boot 可能要用到迁移建的表），结束后 Shutdown。模块的 Commands 返回的命令也挂到根命令下。
 //
 // 这些自带命令和 completion 默认都挂上。只有命令的应用用 Options.BuiltinCommands 只挂需要的，按顶层命令名写，
-// 如 []string{"version"}，空切片一个都不挂；没挂的命令不在帮助里，也不能执行。编译时带上 drugox_all_commands 标签时
+// 如 []string{"version"}，空切片一个都不挂；没挂的命令不在帮助里，也不能执行。编译时带上 drugox_app_all_commands 标签时
 // 不管 BuiltinCommands，全部挂上，给开发、运维用（执行 migrate up 等）。模块的命令总是挂上，但不能用任何自带命令的名字
 // （没挂的也不行），这样两种编译出来的模块命令一样；只有 completion 可以由模块自己提供。
 //

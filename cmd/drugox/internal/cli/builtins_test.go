@@ -61,7 +61,7 @@ func TestSetBuiltinCommands(t *testing.T) {
 		got, err := setBuiltinCommands([]byte(mainSrc("")), []string{"job", "version"})
 		require.NoError(t, err)
 		assert.Contains(t, string(got), "\t\tModules: []app.Module{},\n"+
-			"\t\t// 发布的程序只挂这些自带命令；make init 等开发、运维用的目标带 -tags drugox_all_commands 编译，挂上全部\n"+
+			"\t\t// 发布的程序只挂这些自带命令；make init 等开发、运维用的目标带 -tags drugox_app_all_commands 编译，挂上全部\n"+
 			"\t\tBuiltinCommands: []string{\"job\", \"version\"},\n\t}\n")
 		// 之后还能注册模块
 		got, err = register(got, []registration{{Import: "example.com/demo/internal/module/product", Expr: "product.Module()"}})

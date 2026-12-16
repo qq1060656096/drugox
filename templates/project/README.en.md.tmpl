@@ -151,10 +151,10 @@ outbox instead.
 ## Built-in commands
 
 The app you ship (`make build`, `make docker-build`) has {{if .Commands}}only the built-in commands {{range $i, $c := .Commands}}{{if $i}}, {{end}}`{{$c}}`{{end}}{{else}}only the modules' own commands and no built-in command{{end}}, see `BuiltinCommands` in `cmd/app/main.go`; the modules' commands are all there.
-`make init`, `make lang` and the other development and operations targets build with `-tags drugox_all_commands` and have every built-in command; add the tag too when you need another built-in command:
+`make init`, `make lang` and the other development and operations targets build with `-tags drugox_app_all_commands` and have every built-in command; add the tag too when you need another built-in command:
 
 ```bash
-go run -tags drugox_all_commands ./cmd/app config check
+go run -tags drugox_app_all_commands ./cmd/app config check
 ```
 
 - Change `BuiltinCommands` to change the built-in commands of the app you ship; `go tool drugox module new` follows it from then on: without `serve` it generates no HTTP API, and without `job` or `queue` it refuses `--with-job` or `--with-queue`. What is already generated (the Makefile, the Dockerfile, the configuration and the modules) does not follow: if you add `serve` later, add `make run` and the modules' HTTP APIs yourself.

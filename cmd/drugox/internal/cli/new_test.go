@@ -269,18 +269,18 @@ func TestNewCommands(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
 	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy", "--commands", "version,job", "--queue", "database")
 	require.NoError(t, err)
-	assert.Contains(t, out, "  built-in commands: job, version (make init and the other development targets build with -tags drugox_all_commands to get all of them)\n")
+	assert.Contains(t, out, "  built-in commands: job, version (make init and the other development targets build with -tags drugox_app_all_commands to get all of them)\n")
 	assert.Contains(t, out, "  go run ./cmd/app --help   # list the commands of the app\n")
 	assert.NotContains(t, out, "make run")
 
 	assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\tBuiltinCommands: []string{\"job\", \"version\"},\n")
 	makefile := readText(t, dir, "Makefile")
 	for _, s := range []string{
-		"\tgo run -tags drugox_all_commands ./cmd/app migrate up\n",
-		"\tgo run -tags drugox_all_commands ./cmd/app queue topic create --all\n",
-		"\tgo run -tags drugox_all_commands ./cmd/app queue consumer run --all\n",
-		"\tgo run -tags drugox_all_commands ./cmd/app lang extract\n",
-		"build-ops:\n\tgo build -trimpath -tags drugox_all_commands -o bin/$(APP_NAME)-ops ./cmd/app\n",
+		"\tgo run -tags drugox_app_all_commands ./cmd/app migrate up\n",
+		"\tgo run -tags drugox_app_all_commands ./cmd/app queue topic create --all\n",
+		"\tgo run -tags drugox_app_all_commands ./cmd/app queue consumer run --all\n",
+		"\tgo run -tags drugox_app_all_commands ./cmd/app lang extract\n",
+		"build-ops:\n\tgo build -trimpath -tags drugox_app_all_commands -o bin/$(APP_NAME)-ops ./cmd/app\n",
 		"\tgo build -trimpath -o bin/$(APP_NAME) ./cmd/app\n",
 	} {
 		assert.Contains(t, makefile, s)

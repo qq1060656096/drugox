@@ -16,7 +16,7 @@ export CGO_ENABLED := 1
 {{- if .Filtered}}
 
 # 发布的程序只有 cmd/app/main.go 里 BuiltinCommands 列出的自带命令。init、lang 等开发、运维用的目标
-# 带 -tags drugox_all_commands 编译，挂上全部自带命令；make build-ops 编译这样的程序，部署时执行迁移等用
+# 带 -tags drugox_app_all_commands 编译，挂上全部自带命令；make build-ops 编译这样的程序，部署时执行迁移等用
 {{- end}}
 
 # 开发工具固定版本，装到项目的 ./bin，不依赖全局环境

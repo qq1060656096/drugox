@@ -140,10 +140,10 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 ## 自带命令
 
 发布的程序（`make build`、`make docker-build`）只有{{if .Commands}} {{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}} 这些自带命令{{else}}模块自己的命令，没有自带命令{{end}}，见 `cmd/app/main.go` 里的 `BuiltinCommands`；模块的命令都在。
-`make init`、`make lang` 等开发、运维用的目标带 `-tags drugox_all_commands` 编译，自带命令都有；临时要用别的自带命令时也加上这个标签：
+`make init`、`make lang` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有；临时要用别的自带命令时也加上这个标签：
 
 ```bash
-go run -tags drugox_all_commands ./cmd/app config check
+go run -tags drugox_app_all_commands ./cmd/app config check
 ```
 
 - 改 `BuiltinCommands` 就能改发布的程序有哪些自带命令，之后 `go tool drugox module new` 也按它生成：没有 `serve` 时不生成 HTTP 接口，没有 `job`、`queue` 时不能加 `--with-job`、`--with-queue`。已经生成的 Makefile、Dockerfile、配置和模块不会跟着改，比如后来加上 `serve`，要自己补上 `make run` 和模块的 HTTP 接口。

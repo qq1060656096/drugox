@@ -520,7 +520,7 @@ func TestUnknownCommand(t *testing.T) {
 }
 
 // TestBuiltinCommands 检查 Options.BuiltinCommands 只挂列出的自带命令：没挂的不在帮助里、不能执行，名字也不能给模块用。
-// 测试按编译时有没有 drugox_all_commands 标签（allCommands）检查，两种都要跑。
+// 测试按编译时有没有 drugox_app_all_commands 标签（allCommands）检查，两种都要跑。
 func TestBuiltinCommands(t *testing.T) {
 	// names 返回根命令下的命令名，排好序
 	names := func(opts Options) []string {
@@ -534,7 +534,7 @@ func TestBuiltinCommands(t *testing.T) {
 	all := []string{"completion", "config", "help", "job", "lang", "migrate", "module", "queue", "route", "serve", "version"}
 	assert.Equal(t, all, names(Options{}), "nil mounts every built-in command")
 
-	// 不认识的名字、模块用了自带命令的名字（没挂的也算：带 drugox_all_commands 编译时它会挂上），两种编译都 panic
+	// 不认识的名字、模块用了自带命令的名字（没挂的也算：带 drugox_app_all_commands 编译时它会挂上），两种编译都 panic
 	assert.PanicsWithValue(t, `app: unknown built-in command "jobs" in BuiltinCommands; `+
 		`choose from completion, config, job, lang, migrate, module, queue, route, serve, version`, func() {
 		Command(Options{BuiltinCommands: []string{"version", "jobs"}})
@@ -548,7 +548,7 @@ func TestBuiltinCommands(t *testing.T) {
 	only := Options{Modules: []Module{agent}, BuiltinCommands: []string{"version"}}
 	if allCommands {
 		withAsk := append([]string{"ask"}, all...)
-		assert.Equal(t, withAsk, names(only), "built with drugox_all_commands, BuiltinCommands is ignored")
+		assert.Equal(t, withAsk, names(only), "built with drugox_app_all_commands, BuiltinCommands is ignored")
 		assert.Equal(t, withAsk, names(Options{Modules: []Module{agent}, BuiltinCommands: []string{}}))
 		return
 	}

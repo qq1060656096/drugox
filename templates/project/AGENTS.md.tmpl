@@ -2,7 +2,7 @@
 
 本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}{{if .TenantDBs}}（另有每个租户一个的租户库）{{end}}，缓存 {{.Cache}}，队列 {{.Queue}}。
 {{- if .Filtered}}
-发布的程序只有 `cmd/app/main.go` 里 `BuiltinCommands` 列出的自带命令（{{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}}）；`make init` 等开发、运维用的目标带 `-tags drugox_all_commands` 编译，自带命令都有，要用别的自带命令时也加上这个标签。模块的命令不能用自带命令的名字。
+发布的程序只有 `cmd/app/main.go` 里 `BuiltinCommands` 列出的自带命令（{{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}}）；`make init` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有，要用别的自带命令时也加上这个标签。模块的命令不能用自带命令的名字。
 {{- end}}
 
 ## 开发与验证

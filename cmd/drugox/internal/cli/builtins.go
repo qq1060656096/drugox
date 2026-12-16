@@ -24,7 +24,7 @@ import (
 var builtinCommands = []string{"serve", "lang", "config", "module", "route", "job", "migrate", "queue", "version", "completion"}
 
 // allCommandsTag 是挂上全部自带命令的构建标签：带它编译时 app 不管 Options.BuiltinCommands。
-const allCommandsTag = "drugox_all_commands"
+const allCommandsTag = "drugox_app_all_commands"
 
 // errInvalidCommands 表示 drugox new 的 --commands、--no-commands 写得不对。
 var errInvalidCommands = errors.New("invalid --commands")

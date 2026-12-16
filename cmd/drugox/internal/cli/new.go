@@ -71,7 +71,7 @@ With --example it also includes a book example; the example fills in the capabil
 
 By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
 the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
-commands. make init and the other development targets build with -tags drugox_all_commands, which brings
+commands. make init and the other development targets build with -tags drugox_app_all_commands, which brings
 all of them back; make build-ops builds such a binary for migrations in deployment. Without serve the
 project has no HTTP server: no make run, no http config, and module new generates no HTTP interface.
 
@@ -129,7 +129,7 @@ type projectData struct {
 	Example       string   // 示例名，没有示例时为空
 	Commands      []string // 发布的程序挂的自带命令，Filtered 为 false 时为 nil
 	Filtered      bool     // 用了 --commands 或 --no-commands：发布的程序只挂 Commands 里的自带命令
-	Tags          string   // 开发、运维时 go run、go build 要加的参数：Filtered 时是 " -tags drugox_all_commands"，否则为空
+	Tags          string   // 开发、运维时 go run、go build 要加的参数：Filtered 时是 " -tags drugox_app_all_commands"，否则为空
 	Modules       []string // 示例的模块，注册顺序
 	Compose       bool     // 有要用 docker compose 启动的服务
 	Services      string   // 要启动的服务，如 "MySQL, Redis"

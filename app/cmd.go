@@ -87,7 +87,7 @@ func cliContext() context.Context {
 //	version              打印应用和 drugox 的版本
 //
 // 这些命令和 cobra 的 completion 默认都挂上；opts 的 BuiltinCommands 不为 nil 时只挂其中列出的，写了不认识的名字时 panic。
-// 编译时带了 drugox_all_commands 标签时不管 BuiltinCommands，全部挂上，给开发、运维用。
+// 编译时带了 drugox_app_all_commands 标签时不管 BuiltinCommands，全部挂上，给开发、运维用。
 // 模块的 Commands 返回的命令也挂到根命令下，和内置命令（不管挂没挂）或别的模块的命令重名时 panic；只有 completion 可以由模块
 // 自己提供，这时 cobra 不再加。模块的 Jobs 返回的任务名不合法
 // 或者重复时也 panic。
@@ -134,7 +134,7 @@ func command(lctx context.Context, opts Options) *cobra.Command {
 			continue
 		}
 		for _, c := range m.Commands(a) {
-			// 没挂的自带命令也算：带 drugox_all_commands 编译时它们都会挂上，两种编译的模块命令要一样
+			// 没挂的自带命令也算：带 drugox_app_all_commands 编译时它们都会挂上，两种编译的模块命令要一样
 			if slices.ContainsFunc(builtins, func(b *cobra.Command) bool { return b.Name() == c.Name() }) {
 				panic(fmt.Sprintf("app: command %q of module %s has the name of a built-in command", c.Name(), m.Name))
 			}
@@ -172,7 +172,7 @@ func command(lctx context.Context, opts Options) *cobra.Command {
 const completionCommand = "completion"
 
 // mountedBuiltins 返回判断自带命令 name 要不要挂的函数：names 是 Options.BuiltinCommands，为 nil 或 all 为 true
-// （带 drugox_all_commands 编译）时全部挂。builtins 是 drugox 的自带命令，加上 completion 就是 names 里能写的名字；
+// （带 drugox_app_all_commands 编译）时全部挂。builtins 是 drugox 的自带命令，加上 completion 就是 names 里能写的名字；
 // 有不认识的名字时 panic，all 为 true 时也检查。
 func mountedBuiltins(names []string, builtins []*cobra.Command, all bool) func(name string) bool {
 	if names == nil {

@@ -92,7 +92,7 @@ type Options struct {
 	// BuiltinCommands 是要挂到根命令下的自带命令，见 Command 的命令列表，按顶层命令名写：serve、lang、config、module、
 	// route、job、migrate、queue、version、completion。为 nil 时全部挂上；不为 nil 时只挂列出的，空切片表示一个都不挂。
 	// 没挂的命令既不在帮助里显示也不能执行，名字也不能给模块的命令用。只有命令的应用用它只留需要的，如 []string{"version"}。
-	// 编译时带上 drugox_all_commands 标签时不管它，全部挂上：开发、部署要执行 migrate up 等命令时用带标签编译的程序。
+	// 编译时带上 drugox_app_all_commands 标签时不管它，全部挂上：开发、部署要执行 migrate up 等命令时用带标签编译的程序。
 	// 名字不认识时 Command panic。
 	BuiltinCommands []string
 	// LookupEnv 替换读取环境变量的函数，默认 os.LookupEnv，测试用。

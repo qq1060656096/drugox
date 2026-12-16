@@ -85,7 +85,7 @@ drugox new agent --mod-path example.com/agent --no-commands
 ```
 
 - `--commands` 只接受真实的自带命令名：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`，用逗号分隔；`help` 总是有。列表写进 `cmd/app/main.go` 的 `BuiltinCommands`（见 [app](../../app/README.md#只挂需要的自带命令)），只记在这一个地方。两个参数不能一起用，也不能和 `--example` 一起用。
-- 发布的程序（`make build`、`make docker-build`）只有列出的自带命令，模块的命令都在。`make init`、`make lang`、`make consumer` 等开发、运维用的目标带 `-tags drugox_all_commands` 编译，自带命令都有；`make build-ops` 编译这样的程序 `bin/<项目名>-ops`，部署时执行迁移等用。
+- 发布的程序（`make build`、`make docker-build`）只有列出的自带命令，模块的命令都在。`make init`、`make lang`、`make consumer` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有；`make build-ops` 编译这样的程序 `bin/<项目名>-ops`，部署时执行迁移等用。
 - 没有 `serve` 时项目没有 HTTP 服务：没有 `make run`、`.air.toml`、`http` 配置段，Dockerfile 没有默认命令，`module new` 也不生成 HTTP 接口。
 
 如果要测试对 **drugox 源码**的修改，可改在 drugox 仓库根目录运行以下命令。此时生成项目的 `go.mod` 会引用当前本地目录，而不是下载公开版本：
