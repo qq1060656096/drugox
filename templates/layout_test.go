@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,9 +16,26 @@ import (
 // 模块里有几个资源时前面加资源名（如 order_item_http.go），测试是同名的 _test.go。
 var entryFile = regexp.MustCompile(`^(doc|([a-z][a-z0-9_]*_)?(http|cmd|consumer))(_test)?\.go$`)
 
-// TestModuleEntryLayout 检查样板和示例的每个模块的 entry 包用同样的文件组织：包文档只写在 doc.go，
-// 每种调用方一个文件，见仓库 AGENTS.md 的“项目骨架和示例”。
-func TestModuleEntryLayout(t *testing.T) {
+// layerFile 是 biz、data、service 里按名字放代码的文件：<名字>.go 放名字是 <名字> 的用例、仓储或服务，
+// 如 order_item.go 放 OrderItemUsecase；值返回这个文件里必须有的声明。
+var layerFile = map[string]func(camel string) string{
+	"biz":     func(camel string) string { return "\ntype " + camel + "Usecase struct" },
+	"data":    func(camel string) string { return "\nfunc New" + camel + "Repo(" },
+	"service": func(camel string) string { return "\ntype " + camel + "Service struct" },
+}
+
+// layerShared 是各层里不按名字分的文件：data.go 放各仓储共用的 Data，event.go 放发消息、处理消息的选项和方法。
+var layerShared = map[string][]string{
+	"data":    {"data.go"},
+	"service": {"event.go"},
+}
+
+// TestModuleLayout 检查样板和示例的每个模块的 entry、service、biz、data 包用同样的文件组织，
+// 见仓库 AGENTS.md 的“项目骨架和示例”：
+//   - 包文档只写在 doc.go；
+//   - entry 每种调用方一个文件；
+//   - biz、data、service 按用例、仓储、服务的名字分文件，如 OrderItemService 在 service/order_item.go。
+func TestModuleLayout(t *testing.T) {
 	project := Project()
 	modules, err := fs.ReadDir(project, "internal/module")
 	require.NoError(t, err)
@@ -27,24 +45,57 @@ func TestModuleEntryLayout(t *testing.T) {
 			continue
 		}
 		t.Run(m.Name(), func(t *testing.T) {
-			dir := path.Join("internal/module", m.Name(), "entry")
-			files, err := fs.ReadDir(project, dir)
-			require.NoError(t, err, "every module has an entry package")
-			names := make([]string, 0, len(files))
-			for _, f := range files {
-				names = append(names, f.Name())
-			}
-			assert.Contains(t, names, "doc.go", "the package doc of entry is in doc.go")
-			for _, name := range names {
-				assert.Regexp(t, entryFile, name, "entry has one file per kind of caller: http.go, cmd.go, consumer.go")
-				if !strings.HasSuffix(name, ".go") {
-					continue
+			for _, layer := range []string{"entry", "service", "biz", "data"} {
+				dir := path.Join("internal/module", m.Name(), layer)
+				files, err := fs.ReadDir(project, dir)
+				if layer != "entry" && err != nil {
+					continue // 不是每个模块都有 biz、data（如只发消息的模块）
 				}
-				b, err := fs.ReadFile(project, path.Join(dir, name))
-				require.NoError(t, err)
-				hasDoc := strings.Contains(string(b), "// Package entry ")
-				assert.Equal(t, name == "doc.go", hasDoc, "%s: the package doc is in doc.go and only there", name)
+				require.NoError(t, err, "every module has an entry package")
+				checkLayer(t, project, dir, layer, files)
 			}
 		})
 	}
+}
+
+// checkLayer 检查模块的一层 dir 里的文件 files，见 TestModuleLayout。
+func checkLayer(t *testing.T, project fs.FS, dir, layer string, files []fs.DirEntry) {
+	t.Helper()
+	var hasDoc bool
+	for _, f := range files {
+		name := f.Name()
+		if f.IsDir() || !strings.HasSuffix(name, ".go") {
+			continue // 子包（如 biz/biztest）是测试替身，不检查
+		}
+		b, err := fs.ReadFile(project, path.Join(dir, name))
+		require.NoError(t, err)
+		text := string(b)
+		pkgDoc := strings.HasPrefix(text, "// Package ") || strings.Contains(text, "\n// Package ")
+		assert.Equal(t, name == "doc.go", pkgDoc, "%s/%s: the package doc is in doc.go and only there", dir, name)
+		hasDoc = hasDoc || name == "doc.go"
+		if name == "doc.go" || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if layer == "entry" {
+			assert.Regexp(t, entryFile, name, "%s: one file per kind of caller: http.go, cmd.go, consumer.go", dir)
+			continue
+		}
+		if slices.Contains(layerShared[layer], name) {
+			continue
+		}
+		want := layerFile[layer](camel(strings.TrimSuffix(name, ".go")))
+		assert.Contains(t, text, want, "%s/%s: a file is named after the usecase, repo or service in it", dir, name)
+	}
+	assert.True(t, hasDoc, "%s has doc.go", dir)
+}
+
+// camel 把蛇形的 order_item 转成 OrderItem。
+func camel(snake string) string {
+	var b strings.Builder
+	for word := range strings.SplitSeq(snake, "_") {
+		if word != "" {
+			b.WriteString(strings.ToUpper(word[:1]) + word[1:])
+		}
+	}
+	return b.String()
 }
