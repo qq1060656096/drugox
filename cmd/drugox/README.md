@@ -103,7 +103,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 
 它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。
 
-`--with-queue` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
+`--with-queue` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。应用实际用的配置不在 `config/config.yaml` 时（如按环境分了几份、放在配置中心），加 `--no-save-config`：不改也不检查这个文件，改为打印要加的内容；`.drugox.yaml` 照样检查。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
 
 用 `drugox` 而不是 `go tool drugox` 运行时，版本要和项目依赖的 drugox 一致，不一致会报错并提示改用 `go tool drugox`。
 

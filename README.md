@@ -142,12 +142,13 @@ go run ./cmd/app product create --tenant a --name Desk
 curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # make run 运行时
 ```
 
-模块名和注册的几种写法：
+模块名、注册和配置的几种写法：
 
 ```bash
-go tool drugox module new order_item                # 多个单词用下划线：表和路由是 order_items
-go tool drugox module new person --plural people    # 不规则的复数：表和路由是 people
-go tool drugox module new audit --no-register       # 不改 main.go，只打印要加的 import 和 audit.Module()
+go tool drugox module new order_item                            # 多个单词用下划线：表和路由是 order_items
+go tool drugox module new person --plural people                # 不规则的复数：表和路由是 people
+go tool drugox module new audit --no-register                   # 不改 main.go，只打印要加的 import 和 audit.Module()
+go tool drugox module new order --with-queue --no-save-config   # 不改 config/config.yaml，只打印要加的队列配置
 ```
 
 ### 给已有的模块加消息队列

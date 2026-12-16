@@ -142,12 +142,13 @@ go run ./cmd/app product create --tenant a --name Desk
 curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # while make run is running
 ```
 
-Module names and registration:
+Module names, registration and configuration:
 
 ```bash
-go tool drugox module new order_item                # words joined by underscores: the table and route are order_items
-go tool drugox module new person --plural people    # an irregular plural: the table and route are people
-go tool drugox module new audit --no-register       # leaves main.go alone and prints the import and audit.Module() to add
+go tool drugox module new order_item                            # words joined by underscores: the table and route are order_items
+go tool drugox module new person --plural people                # an irregular plural: the table and route are people
+go tool drugox module new audit --no-register                   # leaves main.go alone and prints the import and audit.Module() to add
+go tool drugox module new order --with-queue --no-save-config   # leaves config/config.yaml alone and prints the queue settings to add
 ```
 
 ### Add a message queue to an existing module

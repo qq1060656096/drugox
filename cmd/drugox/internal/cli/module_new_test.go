@@ -253,6 +253,11 @@ func TestModuleNewErrors(t *testing.T) {
 		}, target: errMissingConfig, wantErr: "has no connections in database.tenant"},
 		{name: "queue without a queue", opts: moduleNewOptions{Queue: true}, target: errMissingConfig,
 			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
+		// --no-save-config 只跳过 config/config.yaml，.drugox.yaml 里的能力照样检查
+		{name: "queue without a queue, not saving the config", opts: moduleNewOptions{Queue: true, NoSaveConfig: true}, target: errMissingConfig,
+			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
+		{name: "no tenant databases, not saving the config", opts: moduleNewOptions{TenantDBs: true, NoSaveConfig: true}, target: errMissingConfig,
+			wantErr: "--with-tenant-dbs needs tenant databases, but .drugox.yaml says tenant_dbs: false"},
 		{name: "module directory exists", setup: func(t *testing.T, dir string) { writeText(t, dir, "internal/module/product/notes.md", "mine") },
 			target: errModuleExists, wantErr: "module directory already exists: internal/module/product"},
 		{name: "migration exists", setup: func(t *testing.T, dir string) {
@@ -468,6 +473,31 @@ func TestModuleNewQueueVariants(t *testing.T) {
 			"the app does not start until you add these under the queue connection main:\n    topics:\n      - name: order.created ")
 		assert.Contains(t, out, "    consumers:\n      - group_id: order.audit ")
 		assert.DirExists(t, filepath.Join(dir, "internal/module/order"), "the module is still generated")
+	})
+	t.Run("no save config", func(t *testing.T) {
+		// 应用的配置不在 config/config.yaml 时：不检查、不改它，打印要加的内容
+		dir := newProject(t, "--queue", "database")
+		require.NoError(t, os.Remove(filepath.Join(dir, "config/config.yaml")))
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true, TenantRows: true, NoSaveConfig: true}, "v0.1.0")
+		require.NoError(t, err)
+		assert.NoFileExists(t, filepath.Join(dir, "config/config.yaml"))
+		assert.FileExists(t, filepath.Join(dir, "internal/module/order/module.go"))
+		assert.Contains(t, out, "Not saved to config/config.yaml (--no-save-config); "+
+			"the app does not start until its configuration has these under the queue connection main:\n    topics:\n      - name: order.created ")
+		assert.Contains(t, out, "    producers:\n      - name: order ")
+		assert.Contains(t, out, "    consumers:\n      - group_id: order.audit ")
+		assert.NotContains(t, out, "Added to the queue connection")
+	})
+	t.Run("no save config keeps the config file", func(t *testing.T) {
+		// 已有的同名配置也不检查：配置文件不是应用用的那份
+		dir := newProject(t, "--queue", "database")
+		config := readText(t, dir, "config/config.yaml")
+		config = strings.Replace(config, "      poll_interval: 200ms", "      poll_interval: 200ms\n    producers:\n      - name: order\n        delivery_timeout: 5s", 1)
+		writeText(t, dir, "config/config.yaml", config)
+		t.Chdir(dir)
+		_, err := run(t, "v0.1.0", "module", "new", "order", "--with-queue", "--no-save-config")
+		require.NoError(t, err)
+		assert.Equal(t, config, readText(t, dir, "config/config.yaml"))
 	})
 	t.Run("errors", func(t *testing.T) {
 		dir := newProject(t, "--queue", "database")
