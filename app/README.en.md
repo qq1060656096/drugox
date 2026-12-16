@@ -1076,6 +1076,11 @@ go:     go1.27.0
 
 Versions come from build info (`debug.ReadBuildInfo`): `app` is the main module's path and version, and `drugox` is the version of drugox among the dependencies (the replacement's, if there is a `replace`). With `go run`, or a `replace` pointing at a local directory, it shows `(devel)`.
 
+To ship a binary whose versions can be traced:
+
+- `app`: build with `go build` (`make build`) inside a git repository, and Go records the version in the binary. On a tagged commit it is the tag, such as `v1.2.0`; on an untagged commit it is a pseudo-version with the commit time and hash, such as `v0.0.0-20261216235847-c6b135f556fa`; with uncommitted changes `+dirty` is appended. Outside a git repository, with `go run`, or with `-buildvcs=false` it is `(devel)`. So commit and tag before building a release: `git tag v1.2.0 && make build`.
+- `drugox`: the version of drugox in the project's `go.mod`; `go list -m github.com/qq1060656096/drugox` shows it. A project generated with `drugox new --replace` points a `replace` at a local drugox and shows `(devel)`; before a release, drop the `replace` and depend on a released version, see [Upgrading drugox](../docs/guides/upgrade.en.md).
+
 ## Drivers
 
 app blank-imports the drivers that ship with the framework, so you can write the matching `driver` in the config directly:
