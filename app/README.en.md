@@ -775,7 +775,7 @@ article  user      translations, boot, routes  article
 | --- | --- |
 | `NAME` | The module name |
 | `REQUIRES` | The modules in `Requires` |
-| `PROVIDES` | Which fields the module sets: `translations`, `boot`, `routes`, `jobs`, `shutdown`, in the order the lifecycle uses them |
+| `PROVIDES` | Which fields the module sets: `translations`, `boot`, `routes`, `jobs`, `consumers`, `shutdown`, in the order the lifecycle uses them |
 | `COMMANDS` | The names of the commands `Commands` adds to the root command |
 
 Empty columns show `-`. After listing, it checks module names and `Requires` the same way `New` does; if there is a problem, the list is still printed, then an error is returned with a non-zero exit code. With no modules registered it prints `no modules registered` to standard error.

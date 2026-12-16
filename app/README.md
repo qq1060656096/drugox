@@ -775,7 +775,7 @@ article  user      translations, boot, routes  article
 | --- | --- |
 | `NAME` | 模块名 |
 | `REQUIRES` | `Requires` 里的模块 |
-| `PROVIDES` | 模块设置了哪些字段：`translations`、`boot`、`routes`、`jobs`、`shutdown`，按生命周期里用到的顺序排 |
+| `PROVIDES` | 模块设置了哪些字段：`translations`、`boot`、`routes`、`jobs`、`consumers`、`shutdown`，按生命周期里用到的顺序排 |
 | `COMMANDS` | `Commands` 加到根命令下的命令名 |
 
 空的列显示 `-`。列完后和 `New` 一样检查模块名和 `Requires`，有问题时列表照常打印，再返回错误、退出码非零。没有注册模块时在标准错误打印 `no modules registered`。
