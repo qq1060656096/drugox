@@ -74,7 +74,8 @@ func getCommand(svc func() *service.ProductService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			id, err := strconv.ParseUint(args[0], 10, 64)
+			// 位数取 63：ID 在库里是有符号的 64 位整数，再大的数驱动传不进去
+			id, err := strconv.ParseUint(args[0], 10, 63)
 			if err != nil || id == 0 {
 				return errors.New(mlang.T(ctx, "Invalid ID"))
 			}

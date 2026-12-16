@@ -79,12 +79,14 @@ func TestHTTP(t *testing.T) {
 		{name: "list bad page", method: http.MethodGet, target: "/products?page=x", status: http.StatusBadRequest,
 			detail: "查询参数 page 必须是整数"},
 		{name: "list invalid size", method: http.MethodGet, target: "/products?size=500", status: http.StatusUnprocessableEntity},
+		{name: "list page too large", method: http.MethodGet, target: "/products?page=461168601842738793&size=20", status: http.StatusUnprocessableEntity},
 		{name: "get", method: http.MethodGet, target: "/products/2", status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
 				assert.Equal(t, "Second", decode[service.Product](t, rec).Name)
 			}},
 		{name: "get missing", method: http.MethodGet, target: "/products/9", status: http.StatusNotFound, detail: "记录不存在"},
 		{name: "get bad id", method: http.MethodGet, target: "/products/abc", status: http.StatusBadRequest, detail: "ID 不合法"},
+		{name: "get id over int64", method: http.MethodGet, target: "/products/9223372036854775808", status: http.StatusBadRequest, detail: "ID 不合法"},
 		{name: "create", method: http.MethodPost, target: "/products", body: `{"name":"Pen"}`, status: http.StatusCreated,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
 				out := decode[service.Product](t, rec)

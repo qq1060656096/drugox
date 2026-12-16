@@ -176,6 +176,14 @@ func TestRepoPurgeInactive(t *testing.T) {
 	n, err = repo.PurgeInactive(ctx, now().Add(time.Second), 2)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
+
+	// before 不是 UTC 时按同一时刻比较：一小时前停用的记录不早于东八区的“两小时前”
+	_, err = repo.Save(ctx, &biz.Product{Name: "recent inactive", Status: biz.StatusInactive})
+	require.NoError(t, err)
+	east := time.FixedZone("UTC+8", 8*60*60)
+	n, err = repo.PurgeInactive(ctx, now().Add(-2*time.Hour).In(east), 2)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a non-UTC before is compared as the same instant")
 }
 
 //drugox:end

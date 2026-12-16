@@ -55,8 +55,9 @@ type GetProductRequest struct {
 
 // ListProductRequest 是 ListProduct 的请求：分页的条件。
 type ListProductRequest struct {
-	// Page 是页码，从 1 开始，为 0 时是 1。
-	Page int `json:"page" validate:"omitempty,min=1"`
+	// Page 是页码，1~1000000，为 0 时是 1。有上限是为了算偏移量 (Page-1)*Size 时不溢出，
+	// 页码太大时溢出成负数，数据库会忽略偏移量，又返回第一页。
+	Page int `json:"page" validate:"omitempty,min=1,max=1000000"`
 	// Size 是每页条数，1~100，为 0 时是 20。
 	Size int `json:"size" validate:"omitempty,min=1,max=100"`
 }

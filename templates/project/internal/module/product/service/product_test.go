@@ -52,6 +52,8 @@ func TestListProduct(t *testing.T) {
 
 	_, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: -1, Size: 101})
 	assert.Equal(t, []string{"page:min", "size:max"}, fieldErrors(t, err))
+	_, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: 461168601842738793, Size: 20})
+	assert.Equal(t, []string{"page:max"}, fieldErrors(t, err), "a page whose offset would overflow is rejected")
 }
 
 // TestCreateProduct 检查新建时的去空白、默认状态和请求校验。
@@ -60,9 +62,10 @@ func TestCreateProduct(t *testing.T) {
 	req := &CreateProductRequest{Name: "  Pen  ", Description: " blue "}
 	reply, err := svc.CreateProduct(t.Context(), req)
 	require.NoError(t, err)
-	assert.Equal(t, "Pen", reply.Name)
-	assert.Equal(t, "blue", reply.Description)
-	assert.Equal(t, biz.StatusActive, reply.Status)
+	// 字段经 reply.Product 读：模块名和字段同名时（如 status），reply.Status 是嵌入的整条记录，不是状态
+	assert.Equal(t, "Pen", reply.Product.Name)
+	assert.Equal(t, "blue", reply.Product.Description)
+	assert.Equal(t, biz.StatusActive, reply.Product.Status)
 	assert.Equal(t, uint64(4), reply.ID)
 	assert.Equal(t, "  Pen  ", req.Name, "the caller's request is not changed")
 
@@ -88,10 +91,10 @@ func TestUpdateGetDeleteProduct(t *testing.T) {
 	ctx := t.Context()
 	updated, err := svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "Renamed", Status: biz.StatusInactive})
 	require.NoError(t, err)
-	assert.Equal(t, "Renamed", updated.Name)
+	assert.Equal(t, "Renamed", updated.Product.Name)
 	got, err := svc.GetProduct(ctx, &GetProductRequest{ID: 1})
 	require.NoError(t, err)
-	assert.Equal(t, biz.StatusInactive, got.Status)
+	assert.Equal(t, biz.StatusInactive, got.Product.Status)
 
 	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 99, Name: "x"})
 	require.ErrorIs(t, err, biz.ErrNotFound)

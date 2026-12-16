@@ -70,6 +70,8 @@ func TestCommand(t *testing.T) {
 	assert.Contains(t, err.Error(), "name", "the validation message names the field")
 	_, err = runCommand(t, repo, "get", "abc")
 	require.EqualError(t, err, "ID 不合法")
+	_, err = runCommand(t, repo, "get", "9223372036854775808")
+	require.EqualError(t, err, "ID 不合法", "IDs over int64 are rejected")
 	_, err = runCommand(t, repo, "get", "99")
 	require.EqualError(t, err, "记录不存在")
 	_, err = runCommand(t, repo, "list", "--size", "101")

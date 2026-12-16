@@ -213,6 +213,9 @@ func (r *productRepo) Delete(ctx context.Context, id uint64) error {
 // 再删掉它们的缓存，直到不满一批为止；返回删除的条数。在每个业务库上执行一遍（DB.Each）：
 // 多库多租户时是每个租户的库，其他时候是共享业务库，处理所有租户的行。
 func (r *productRepo) PurgeInactive(ctx context.Context, before time.Time, batch int) (int64, error) {
+	// 表里的时间是 UTC（见 now），比较前把 before 也换成 UTC：SQLite 把时间按原时区存成文本、按文本比较，
+	// 不换的话东八区的 before 会比同一时刻的 UTC 时间大，没到期的记录也会被删
+	before = before.UTC()
 	var total int64
 	err := r.data.db.Each(ctx, func(ctx context.Context) error {
 		for {

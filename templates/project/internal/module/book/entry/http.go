@@ -114,9 +114,10 @@ func (h *HTTP) delete(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// PathID 解析路径参数 id，不是正整数时返回 400。借阅、提醒模块的接口也用它。
+// PathID 解析路径参数 id，不是正整数或超出 int64 时返回 400。借阅、提醒模块的接口也用它。
 func PathID(r *http.Request) (uint64, error) {
-	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	// 位数取 63：ID 在库里是有符号的 64 位整数，再大的数驱动传不进去
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 63)
 	if err != nil || id == 0 {
 		return 0, mhttpx.BadRequest(mlang.T(r.Context(), "Invalid ID"))
 	}
