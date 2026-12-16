@@ -43,7 +43,7 @@ func (j Job) Validate() error {
 }
 
 // Run 执行一次 j：开始时记一条 info 日志 job started，成功时记 job finished，失败时记一条 error 日志 job failed，
-// 都带 duration。Run 拿到的 ctx 里加上了日志字段 job=<j.Name>，任务里按 ctx 记的日志也带着它。
+// 后两条带 duration。Run 拿到的 ctx 里加上了日志字段 job=<j.Name>，任务里按 ctx 记的日志也带着它。
 // Run 不检查 j.Name，app 传入的 j.Name 是完整的任务名 <模块名>:<任务名>，日志和错误里也是完整的任务名。
 //
 // j.Run 返回错误时返回 "mjob: job <名字>: <原错误>"，可以用 errors.Is、errors.As 取到原错误；

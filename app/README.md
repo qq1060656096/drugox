@@ -826,7 +826,7 @@ time=... level=INFO msg="deleted drafts" channel=article count=3 job=article:cle
 time=... level=INFO msg="job finished" channel=job duration=206.125µs job=article:clean_drafts
 ```
 
-- 开始、结束、失败各一条日志，用 `job` 日志通道，带耗时 `duration`；任务拿到的 ctx 里带着 `job=<模块名>:<任务名>` 和 `a.Lang`，任务里按 ctx 记的日志也带 `job`。
+- 开始、结束、失败各一条日志，用 `job` 日志通道，结束和失败的带耗时 `duration`；任务拿到的 ctx 里带着 `job=<模块名>:<任务名>` 和 `a.Lang`，任务里按 ctx 记的日志也带 `job`。
 - 任务返回错误或 panic 时记 `job failed`，`job run` 以状态码 1 退出，定时任务那边可以据此报警。panic 会被恢复，日志里带调用栈。
 - 收到 SIGINT、SIGTERM 时取消任务的 ctx，任务应当尽快返回；任务返回后照常 `Shutdown`。
 - 任务名要写完整，只写 `clean_drafts` 找不到；任务不存在时不启动应用，直接返回错误。`Boot` 失败时不执行任务。

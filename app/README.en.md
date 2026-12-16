@@ -826,7 +826,7 @@ time=... level=INFO msg="deleted drafts" channel=article count=3 job=article:cle
 time=... level=INFO msg="job finished" channel=job duration=206.125µs job=article:clean_drafts
 ```
 
-- One log record each for start, end and failure, on the `job` log channel, with the `duration`; the job's ctx carries `job=<module>:<job>` and `a.Lang`, so records the job logs through its ctx carry `job` too.
+- One log record each for start, end and failure, on the `job` log channel; the end and failure records carry the `duration`; the job's ctx carries `job=<module>:<job>` and `a.Lang`, so records the job logs through its ctx carry `job` too.
 - When the job returns an error or panics, it logs `job failed` and `job run` exits with status 1, so the scheduler can alert. Panics are recovered and logged with the stack.
 - SIGINT and SIGTERM cancel the job's ctx, and the job should return soon; after it returns, `Shutdown` runs as usual.
 - The job name must be the full name; `clean_drafts` alone is not found. An unknown job returns an error without starting the application. If `Boot` fails, the job is not run.

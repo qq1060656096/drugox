@@ -22,7 +22,7 @@
 //
 //	err := mjob.Run(ctx, logger, job)
 //
-// Run 开始时记 job started，成功时记 job finished，失败时记 job failed（error 级别），都带 duration；
+// Run 开始时记 job started，成功时记 job finished，失败时记 job failed（error 级别），后两条带 duration；
 // 任务拿到的 ctx 里加上了日志字段 job=<任务名>。任务返回的错误包装成 "mjob: job <名字>: ..." 返回，
 // panic 时恢复并返回 "mjob: job <名字> panicked: ..."，日志里带调用栈。
 //

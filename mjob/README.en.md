@@ -19,7 +19,7 @@ Projects started with the `app` package do not call `Run` directly: modules retu
 
 - **Scheduling is left to the system**: the run time lives in crontab or a Kubernetes CronJob, so the application needs no resident scheduler and instances do not compete to run a job.
 - **Each job runs on its own**: one job, one schedule, and a failure only affects that job; a run never calls every module's jobs at once.
-- **Uniform logs**: one log record each for start, end and failure, with the duration; every record the job logs through its ctx carries `job=<job name>`.
+- **Uniform logs**: one log record each for start, end and failure, the last two with the duration; every record the job logs through its ctx carries `job=<job name>`.
 - **Failures are visible**: when the job returns an error or panics, `Run` returns an error and `job run` exits with a non-zero code, so the scheduler can alert.
 
 ## Quick start
@@ -72,7 +72,7 @@ A job name starts with a lowercase letter and contains only lowercase letters, d
 
 ## Logs
 
-`Run` logs three messages, each with `duration`:
+`Run` logs three messages; `job finished` and `job failed` carry `duration` (how long the job ran):
 
 | Message | Level | When |
 | --- | --- | --- |
