@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -244,7 +245,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	}
 
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
-	fmt.Fprintf(out, "  cd %s\n", opts.Dir)
+	fmt.Fprintf(out, "  cd %s\n", shellQuote(opts.Dir))
 	if s.DB != "sqlite" || data.Compose {
 		fmt.Fprintln(out, "  cp .env.example .env")
 	}
@@ -266,6 +267,19 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	}
 	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "README.md describes the project and what to try next"))
 	return nil
+}
+
+// shellQuote 返回可以原样粘贴到 shell 里的 s：只有字母、数字、非 ASCII 字符和 _ . / - + = : , @ % 时原样返回，
+// 否则（如目录名里有空格）用单引号括起来，里面的单引号转义成 \' 并在前后断开引号。
+func shellQuote(s string) string {
+	safe := func(r rune) bool {
+		return r >= utf8.RuneSelf || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' ||
+			strings.ContainsRune("_./-+=:,@%", r)
+	}
+	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !safe(r) }) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // previewProject 实现 drugox new --dry-run：在临时目录里生成项目，把会生成的文件写到 out，再删掉临时目录。

@@ -829,3 +829,27 @@ func TestNewDryRun(t *testing.T) {
 	_, err = run(t, "v0.1.0", append(args, "--dry-run")...)
 	require.ErrorIs(t, err, errNotEmpty, "the checks still run")
 }
+
+func TestShellQuote(t *testing.T) {
+	tests := map[string]string{
+		"demo":                "demo",
+		"./a/b-c_d.e":         "./a/b-c_d.e",
+		"中文站点":                "中文站点",
+		"my shop":             "'my shop'",
+		"it's":                `'it'\''s'`,
+		"a$b":                 "'a$b'",
+		"/tmp/x (copy)":       "'/tmp/x (copy)'",
+		"":                    "''",
+		"C:/Users/me/project": "C:/Users/me/project",
+	}
+	for in, want := range tests {
+		assert.Equal(t, want, shellQuote(in), in)
+	}
+}
+
+func TestNewQuotesDirInNextSteps(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my shop")
+	out, err := run(t, "v0.1.0", "new", dir, "--name", "my_shop", "--mod-path", "example.com/shop", "--no-tidy")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\n  cd '"+dir+"'\n", "the directory can be pasted into a shell")
+}
