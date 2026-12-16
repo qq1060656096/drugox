@@ -1,5 +1,5 @@
-["  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox"]
-other = "  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox"
+["  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox\n  drugox new myshop --queue kafka --dry-run   # list the files without creating them"]
+other = "  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox\n  drugox new myshop --queue kafka --dry-run   # 只列出会生成的文件，不建目录"
 
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
@@ -55,8 +55,8 @@ other = "错误：{{.Err}}"
 ["Examples (drugox new <dir> --example <name>):"]
 other = "图书示例（drugox new <目录> --example <名字>）："
 
-["Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant-dbs;\nthe defaults need no external services (SQLite, no cache, no queue, no tenant databases).\nEvery project has a shared business database. --tenant-dbs adds a database per tenant for the modules\ngenerated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database\n(--with-tenant-rows) need no project flag.\nThe project has no business modules; add them with go tool drugox module new <name> in the project.\nWith --example it also includes a book example; the example fills in the capabilities it needs.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file."]
-other = "在 <dir> 生成一个新的 Go 项目。用 --db、--cache、--queue 和 --tenant-dbs 选择运行能力；\n默认值不需要任何外部服务（SQLite、不缓存、没有队列、没有租户库）。\n每个项目都有一个共享业务库。--tenant-dbs 再加上每个租户一个的租户库，给用\ngo tool drugox module new <名字> --with-tenant-dbs 生成的模块用；单库多租户（--with-tenant-rows）\n不需要项目参数。\n项目里没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n加 --example 时还会带上一个图书示例，示例需要的能力会自动补上。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。"
+["Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant-dbs;\nthe defaults need no external services (SQLite, no cache, no queue, no tenant databases).\nEvery project has a shared business database. --tenant-dbs adds a database per tenant for the modules\ngenerated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database\n(--with-tenant-rows) need no project flag.\nThe project has no business modules; add them with go tool drugox module new <name> in the project.\nWith --example it also includes a book example; the example fills in the capabilities it needs.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
+other = "在 <dir> 生成一个新的 Go 项目。用 --db、--cache、--queue 和 --tenant-dbs 选择运行能力；\n默认值不需要任何外部服务（SQLite、不缓存、没有队列、没有租户库）。\n每个项目都有一个共享业务库。--tenant-dbs 再加上每个租户一个的租户库，给用\ngo tool drugox module new <名字> --with-tenant-dbs 生成的模块用；单库多租户（--with-tenant-rows）\n不需要项目参数。\n项目里没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n加 --example 时还会带上一个图书示例，示例需要的能力会自动补上。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
 
 ["Generate a new module in the current project"]
 other = "在当前项目里生成一个新模块"
@@ -178,6 +178,19 @@ other = "警告：{{.Msg}}"
 ["Would create migration files:"]
 other = "会生成的迁移文件："
 
+["Would create {{.Count}} files:"]
+one = "会生成 {{.Count}} 个文件："
+other = "会生成 {{.Count}} 个文件："
+
+["Would generate project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "会生成项目 {{.Name}}，带示例 {{.Example}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
+
+["Would generate project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "会生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
+
+["Would run go mod tidy in {{.Dir}}"]
+other = "会在 {{.Dir}} 执行 go mod tidy"
+
 ["a database per tenant (the project needs drugox new --tenant-dbs)"]
 other = "多库多租户：每个租户一个库（项目要用 drugox new --tenant-dbs 生成）"
 
@@ -225,6 +238,9 @@ other = "能力：--db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-db
 
 ["change nothing: print the file names that would be created"]
 other = "什么都不改：打印会生成的文件名"
+
+["change nothing: print the files that would be generated"]
+other = "什么都不改：打印会生成的文件"
 
 ["create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"]
 other = "每个驱动生成一个文件，如 mysql；可以重复传，也可以用逗号分隔（默认生成一个所有数据库通用的文件）"

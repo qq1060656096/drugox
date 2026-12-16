@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -726,4 +727,26 @@ func TestIsText(t *testing.T) {
 			assert.Equal(t, tt.want, isText(tt.name))
 		})
 	}
+}
+
+// TestNewDryRun 检查 --dry-run 不建目录，列出的文件和真正生成的一样；目录不为空时照样报错。
+func TestNewDryRun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	args := []string{"new", dir, "--mod-path", "example.com/demo", "--queue", "kafka", "--example", "lite"}
+	out, err := run(t, "v0.1.0", append(args, "--dry-run")...)
+	require.NoError(t, err)
+	assert.NoDirExists(t, dir)
+	assert.Contains(t, out, "Would generate project demo with example lite: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
+		"  capabilities: --db sqlite --cache none --queue kafka --tenant-dbs=false\n")
+	assert.Contains(t, out, "Would run go mod tidy in "+dir)
+	assert.NotContains(t, out, "Next steps")
+
+	_, err = run(t, "v0.1.0", append(args, "--no-tidy")...)
+	require.NoError(t, err)
+	files := listFiles(t, dir)
+	assert.Contains(t, out, fmt.Sprintf("Would create %d files:\n  %s\n", len(files), strings.Join(files, "\n  ")),
+		"the listed files are the generated ones")
+
+	_, err = run(t, "v0.1.0", append(args, "--dry-run")...)
+	require.ErrorIs(t, err, errNotEmpty, "the checks still run")
 }

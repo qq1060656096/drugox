@@ -48,6 +48,7 @@ type newOptions struct {
 	DrugoxVersion string // go.mod 里 drugox 的版本，为空时见 resolveVersion
 	Replace       string // 本地 drugox 仓库的路径，不为空时在 go.mod 里加 replace
 	NoTidy        bool   // 生成后不执行 go mod tidy
+	DryRun        bool   // --dry-run：不建目录，打印会生成的文件
 }
 
 // newCommand 返回 new 命令，version 是 drugox 自己的版本。
@@ -66,13 +67,15 @@ With --example it also includes a book example; the example fills in the capabil
 
 The project depends on the released drugox module and pins this command as a go tool, so
 go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
-exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleListing(ctx),
+exists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the
+files it would generate.`) + "\n\n" + exampleListing(ctx),
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myshop --tenant-dbs -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka
   drugox new myshop --db postgres --tenant-dbs
   drugox new lib --example lite
-  drugox new ./demo --replace ~/src/drugox   # use a local drugox`),
+  drugox new ./demo --replace ~/src/drugox   # use a local drugox
+  drugox new myshop --queue kafka --dry-run   # list the files without creating them`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Dir = args[0]
@@ -90,6 +93,7 @@ exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleList
 	f.StringVar(&opts.DrugoxVersion, "drugox-version", "", mlang.T(ctx, "drugox version to depend on in go.mod (default: the version of this command)"))
 	f.StringVar(&opts.Replace, "replace", "", mlang.T(ctx, "path of a local drugox repository; adds a replace to go.mod (for developing drugox and end-to-end tests)"))
 	f.BoolVar(&opts.NoTidy, "no-tidy", false, mlang.T(ctx, "do not run go mod tidy after generation"))
+	f.BoolVar(&opts.DryRun, "dry-run", false, mlang.T(ctx, "change nothing: print the files that would be generated"))
 	return cmd
 }
 
@@ -181,6 +185,9 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	if err != nil {
 		return err
 	}
+	if opts.DryRun {
+		return previewProject(ctx, out, opts, data, s, ex, gomod, now)
+	}
 
 	if err := generateProject(opts.Dir, src, data, s, ex, gomod, now); err != nil {
 		if !exists {
@@ -223,6 +230,46 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 		fmt.Fprintf(out, "  make module name=product   # %s\n", mlang.T(ctx, "add your first module"))
 	}
 	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "README.md describes the project and what to try next"))
+	return nil
+}
+
+// previewProject 实现 drugox new --dry-run：在临时目录里生成项目，把会生成的文件写到 out，再删掉临时目录。
+// 参数同 runNew 里调用 generateProject 时的参数。
+func previewProject(ctx context.Context, out io.Writer, opts newOptions, data projectData, s stack, ex *example, gomod []byte, now time.Time) error {
+	tmp, err := os.MkdirTemp("", "drugox-new-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := generateProject(tmp, templates.Project(), data, s, ex, gomod, now); err != nil {
+		return err
+	}
+	var files []string
+	err = filepath.WalkDir(tmp, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			files = append(files, relSlash(tmp, p))
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	vars := map[string]any{"Name": data.Name, "Dir": opts.Dir, "Module": data.ModulePath, "Version": data.DrugoxVersion, "Count": len(files)}
+	if ex != nil {
+		vars["Example"] = ex.Name
+		fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
+	} else {
+		fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
+	}
+	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-dbs={{.TenantDBs}}",
+		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "TenantDBs": s.TenantDBs}))
+	fmt.Fprintln(out, mlang.FormatPlural(ctx, len(files), "Would create {{.Count}} file:", "Would create {{.Count}} files:", vars))
+	for _, f := range files {
+		fmt.Fprintf(out, "  %s\n", f)
+	}
+	if !opts.NoTidy {
+		fmt.Fprintln(out, mlang.T(ctx, "Would run go mod tidy in {{.Dir}}", vars))
+	}
 	return nil
 }
 
