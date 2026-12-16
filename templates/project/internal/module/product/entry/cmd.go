@@ -23,16 +23,15 @@ import (
 //	product get <id>                                                                 打印一条记录（JSON）
 //	product list [--page 1] [--size 20]                                              打印一页记录（JSON）
 //
-// 多租户项目的命令还要加 --tenant <租户 ID>（bizdb.Flags），在这个租户的库上执行。
+// 分租户时模块在 module.go 里用 bizdb.Flags 给它加上 --tenant <租户 ID>，各子命令用 bizdb.CommandContext 把租户放进 ctx。
 // 构造命令时应用还没有 Boot、ProductService 还没创建，所以传入取 service 的函数 svc，执行命令时再调用。
-// 输入走和 HTTP 接口相同的 service 方法，校验规则也相同。出错时返回给 app.Main 打印到标准错误、退出码 1，
+// 请求走和 HTTP 接口相同的 service 方法，校验规则也相同。出错时返回给 app.Main 打印到标准错误、退出码 1，
 // 提示语按 lang.default_language 翻译（app 执行模块命令时把翻译器放进了 cmd.Context()）。
 func Command(svc func() *service.ProductService) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "product",
 		Short: "Create, get and list records of this module",
 	}
-	bizdb.Flags(cmd)
 	cmd.AddCommand(createCommand(svc), getCommand(svc), listCommand(svc))
 	return cmd
 }
@@ -40,7 +39,7 @@ func Command(svc func() *service.ProductService) *cobra.Command {
 // createCommand 返回 create 子命令：用 flag 新建记录，打印新记录。--name 必填由 service 校验，
 // 不用 cobra 的 MarkFlagRequired，和 HTTP 接口得到同样的提示语。
 func createCommand(svc func() *service.ProductService) *cobra.Command {
-	var in service.Input
+	var req service.CreateProductRequest
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a record and print it as JSON",
@@ -50,17 +49,17 @@ func createCommand(svc func() *service.ProductService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().Create(ctx, in)
+			reply, err := svc().CreateProduct(ctx, &req)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
-			return printJSON(cmd, out)
+			return printJSON(cmd, reply)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&in.Name, "name", "", "name, required, at most 100 characters")
-	f.StringVar(&in.Description, "description", "", "description, at most 2000 characters")
-	f.StringVar(&in.Status, "status", "", "status: active or inactive (default active)")
+	f.StringVar(&req.Name, "name", "", "name, required, at most 100 characters")
+	f.StringVar(&req.Description, "description", "", "description, at most 2000 characters")
+	f.StringVar(&req.Status, "status", "", "status: active or inactive (default active)")
 	return cmd
 }
 
@@ -79,18 +78,18 @@ func getCommand(svc func() *service.ProductService) *cobra.Command {
 			if err != nil || id == 0 {
 				return errors.New(mlang.T(ctx, "Invalid ID"))
 			}
-			out, err := svc().Get(ctx, id)
+			reply, err := svc().GetProduct(ctx, &service.GetProductRequest{ID: id})
 			if err != nil {
 				return cmdError(ctx, err)
 			}
-			return printJSON(cmd, out)
+			return printJSON(cmd, reply)
 		},
 	}
 }
 
 // listCommand 返回 list 子命令：按 ID 倒序打印一页记录。
 func listCommand(svc func() *service.ProductService) *cobra.Command {
-	var q service.ListQuery
+	var req service.ListProductRequest
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "Print a page of records as JSON",
@@ -100,15 +99,15 @@ func listCommand(svc func() *service.ProductService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().List(ctx, q)
+			reply, err := svc().ListProduct(ctx, &req)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
-			return printJSON(cmd, out)
+			return printJSON(cmd, reply)
 		},
 	}
-	cmd.Flags().IntVar(&q.Page, "page", 0, "page number, starting at 1 (default 1)")
-	cmd.Flags().IntVar(&q.Size, "size", 0, "records per page, 1 to 100 (default 20)")
+	cmd.Flags().IntVar(&req.Page, "page", 0, "page number, starting at 1 (default 1)")
+	cmd.Flags().IntVar(&req.Size, "size", 0, "records per page, 1 to 100 (default 20)")
 	return cmd
 }
 

@@ -13,7 +13,6 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/service"
@@ -31,17 +30,8 @@ func zhContext(t *testing.T) context.Context {
 }
 
 // runCommand 用 repo 组装 service，执行 Command 的子命令 args，返回标准输出和错误。
-// 多租户项目自动加上 --tenant a。
+// 测试里不加 --tenant（bizdb.Flags）：内存里的 repo 不分租户。
 func runCommand(t *testing.T, repo biz.ProductRepo, args ...string) (string, error) {
-	t.Helper()
-	if bizdb.MultiTenant {
-		args = append(args, "--tenant", "a")
-	}
-	return execute(t, repo, args...)
-}
-
-// execute 执行 Command 的子命令 args，不加任何参数。
-func execute(t *testing.T, repo biz.ProductRepo, args ...string) (string, error) {
 	t.Helper()
 	svc := service.NewProductService(biz.NewProductUsecase(repo))
 	cmd := Command(func() *service.ProductService { return svc })
@@ -59,7 +49,7 @@ func TestCommand(t *testing.T) {
 
 	out, err := runCommand(t, repo, "create", "--name", " Pen ", "--description", "blue")
 	require.NoError(t, err)
-	var created service.Output
+	var created service.Product
 	require.NoError(t, json.Unmarshal([]byte(out), &created), out)
 	assert.Equal(t, "Pen", created.Name)
 	assert.Equal(t, uint64(4), created.ID)
@@ -70,7 +60,7 @@ func TestCommand(t *testing.T) {
 
 	out, err = runCommand(t, repo, "list", "--size", "2")
 	require.NoError(t, err)
-	var page service.ListOutput
+	var page service.ListProductReply
 	require.NoError(t, json.Unmarshal([]byte(out), &page), out)
 	assert.Equal(t, int64(4), page.Total)
 	assert.Len(t, page.Items, 2)
@@ -84,17 +74,4 @@ func TestCommand(t *testing.T) {
 	require.EqualError(t, err, "记录不存在")
 	_, err = runCommand(t, repo, "list", "--size", "101")
 	require.Error(t, err)
-}
-
-// TestCommandTenant 在多租户项目里检查命令必须用 --tenant 指定租户；单库项目跳过。
-func TestCommandTenant(t *testing.T) {
-	if !bizdb.MultiTenant {
-		t.Skip("single-database project")
-	}
-	repo := biztest.NewRepo(seed...)
-	for _, args := range [][]string{{"get", "1"}, {"get", "1", "--tenant", "A B"}} {
-		_, err := execute(t, repo, args...)
-		require.Error(t, err, args)
-		assert.Contains(t, err.Error(), "--tenant")
-	}
 }

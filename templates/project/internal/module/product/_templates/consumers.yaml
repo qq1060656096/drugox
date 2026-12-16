@@ -1,5 +1,5 @@
-      - group_id: ticket.audit              # 处理新建事件；上线后不要改名，改名相当于换一个新的消费组
-        topics: [ticket.created]
+      - group_id: product.audit             # 处理新建事件；上线后不要改名，改名相当于换一个新的消费组
+        topics: [product.created]
         auto_offset_reset: earliest         # 新消费组从还保留着的最早一条开始读
         session_timeout: 45s
         auto_commit_interval: 1s
@@ -7,5 +7,5 @@
         attempts: 5                         # 处理函数返回错误时原地重试，一共处理 5 次
         backoff: 1s                         # 两次之间等 1s，每次翻倍
         on_exhausted: dead_letter           # 次数用完、或处理函数返回 mqueue.Permanent 时进死信
-        dead_letter_topic: ticket.audit.dlq
-        dead_letter_group_id: ticket.audit.dead-letter
+        dead_letter_topic: product.audit.dlq
+        dead_letter_group_id: product.audit.dead-letter

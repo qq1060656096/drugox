@@ -1,39 +1,58 @@
 // Package templates 内嵌 drugox new 和 drugox module new 使用的项目骨架、模块样板和图书示例。
 //
 // project/ 是唯一的一份骨架，本身是 drugox module 里能编译、能测试的真代码，导入路径前缀是 ImportPath。
-// 生成项目时按运行能力（数据库、缓存、队列、是否每个租户一个库）从里面挑文件，规则如下，生成器据此工作：
+// 生成项目时按运行能力（数据库、缓存、队列、有没有租户库）从里面挑文件，规则如下，生成器据此工作：
 //
 //   - 文本文件里的 ImportPath 换成新项目的 module 路径，占位词 AppPlaceholder、LibPlaceholder 换成项目名和库名。
 //   - 以 .tmpl 结尾的文件用 text/template 渲染后去掉 .tmpl，字段见 drugox 命令行 cli 包的 projectData；
 //     渲染结果只有空白时不生成这个文件（如不需要服务的项目没有 docker-compose.yml）。
-//   - Go 文件开头的 //go:build 只用 drugox_tenant（每个租户一个库）和 drugox_mysql（MySQL）两个标签时，
-//     生成器按项目的能力求值：为假时不复制，为真时复制并去掉这一行。用到别的标签的约束原样保留。
-//     所以在本仓库里要用 -tags drugox_tenant、-tags drugox_mysql 各编译、测试一遍。
-//   - internal/module/<模块>/ 下是模块：product 和 ticket 是 drugox module new 的样板，分别对应模板 crud
-//     （TemplateModule）和 queue（QueueTemplateModule），只在 module new 时复制；book、bookimport、lending、notice
-//     是图书示例的模块，只在 drugox new --example 时复制。
+//   - Go 文件开头的 //go:build 只用 drugox_mysql（MySQL）这个标签时，生成器按项目的数据库求值：为假时不复制，
+//     为真时复制并去掉这一行。用到别的标签的约束原样保留。所以在本仓库里要用 -tags drugox_mysql 再编译、测试一遍。
+//   - internal/module/<模块>/ 下是模块：product 是 drugox module new 的样板（SampleModule），只在 module new 时复制；
+//     book、bookimport、lending、notice 是图书示例的模块，只在 drugox new --example 时复制。
 //     模块目录里的 _templates/ 不复制，放模块要合并进项目配置的片段（模板）：config.yaml 是模块的配置段，
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组。
 //     drugox new 用它们渲染新项目的配置，module new 把渲染结果插进已有项目的 config/config.yaml。
-//   - ticket 是 product 加上新建事件和消费者：两者共有的文件（biz、data、HTTP 和命令行入口、测试、迁移）
-//     换掉模块名后要完全相同，改 product 时同样改 ticket，drugox 命令行的测试会检查。
-//   - migrations/<分组>/ 下的迁移按文件名里的模块挑选：骨架只带队列需要的 mqueue（queue 分组，数据库队列时），
-//     模块的迁移在 business 分组（BusinessGroup），只取项目数据库的那份（.sqlite.sql 或 .mysql.sql），
-//     复制时按模块的注册顺序重新编号、日期换成当天。
+//   - migrations/<分组>/ 下的迁移按文件名里的模块挑选：骨架只带队列需要的 mqueue（queue 分组，数据库队列时）；
+//     模块的迁移都放在 business 分组（BusinessGroup），只取项目数据库的那份（.sqlite.sql 或 .mysql.sql），
+//     复制到模块的租户方式对应的分组（多库多租户是 TenantGroup，其他是 BusinessGroup），
+//     按模块的注册顺序重新编号、日期换成当天。
+//
+// # 功能标记
+//
+// 模块的可选功能（Features）用标记写在样板和示例的源码里，生成时按打开的功能留下或去掉：
+// module new 按 --with-queue、--with-job、--with-tenant、--with-tenant-dbs 打开，图书示例只按 tenant_dbs（saas）。
+// 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
+//
+//	//drugox:file queue               第一行：条件为假时不生成这个文件
+//	//drugox:if tenant || tenant_dbs  条件为真时留下到下一个标记之间的行
+//	//drugox:elif job
+//	//drugox:else
+//	//drugox:end
+//
+// 块可以嵌套。标记行本身都去掉，去掉后多出来的连续空行合并成一行。源码就是打开 SourceFeatures 时生成的样子：
+// 这些功能的代码是正常的代码，在本仓库里编译、测试；源码里条件为假的那段（如 tenant_dbs 的代码）每行用注释符号
+// 注释掉，生成时选中它就去掉一层注释符号（外层的段注释掉时，里面的段也只多注释一层）。只有某个功能用到的 import
+// 也要放进标记里，否则生成的代码有多余的 import。注释掉的代码只在生成的项目里编译，drugox 命令行的单元测试
+// （TestSourceMarkers）检查标记的写法，端到端测试生成各种组合编译、测试。
+//
+// Go 文件里的标记不要写在文档注释里，也不要紧挨着文档注释：gofmt 会把紧挨着的 //drugox: 行挪到注释末尾。
+// 标记和文档注释之间空一行；注释掉的段里的文档注释写成 // // 开头。
 //
 // guides/ 是五个示例的启动和操作说明，渲染后插进新项目的 README。
 //
-// 模块样板和示例的数据层只通过 internal/infra/bizdb 读写业务库：单库项目是 business 分组的 default 连接，
-// 多租户项目是 ctx 里租户的库 tenant_<id>，认不出租户时返回 bizdb.ErrUnknownTenant，不回退到其他库。
-// 所以同一份模块代码在所有能力组合下都能用，drugox module new 不用知道项目选了哪些能力。
+// 模块样板和示例的数据层只通过 internal/infra/bizdb 读写业务库，按 data 包里的常量 Tenancy 选库：
+// 不分租户和单库多租户是共享业务库，多库多租户是 ctx 里租户的库 tenant_<id>，认不出租户时返回
+// bizdb.ErrUnknownTenant，不回退到别的租户的数据。
 //
 // # 修改骨架或示例
 //
-//  1. 改 project/ 里的代码，运行 go test ./templates/...，再加 -tags drugox_tenant、-tags drugox_mysql 各跑一遍
+//  1. 改 project/ 里的代码，运行 go test ./templates/...，再加 -tags drugox_mysql 跑一遍
 //     （MySQL 的数据层测试要设置 BIZDB_TEST_MYSQL_DSN，见 bizdbtest 包）。
 //  2. 改了界面文字时更新模块的 translations/zh-CN.toml：生成的项目里用 make lang（go run ./cmd/app lang extract）提取，
 //     在本仓库里可以先生成一个带这个模块的项目，提取后把译文抄回来。
-//  3. 运行 go test ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...：端到端测试生成各种项目并编译、测试、运行。
+//  3. 运行 go test ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...：端到端测试生成各种项目和模块组合，
+//     编译、测试、运行。
 package templates
 
 // 骨架的约定，生成器和测试共用。
@@ -46,16 +65,16 @@ const (
 	LibPlaceholder = "drugox_project"
 	// ModuleRoot 是模块所在的目录。
 	ModuleRoot = "internal/module"
-	// TemplateModule 是 drugox module new 默认模板 crud 的样板模块名。
-	TemplateModule = "product"
-	// QueueTemplateModule 是 drugox module new 模板 queue 的样板模块名。
-	QueueTemplateModule = "ticket"
+	// SampleModule 是 drugox module new 的样板模块名。
+	SampleModule = "product"
 	// MetaDir 是模块目录里放配置片段的目录名，不复制到项目。
 	MetaDir = "_templates"
 	// MigrationsDir 是迁移目录，每个子目录是一个数据库分组。
 	MigrationsDir = "migrations"
-	// BusinessGroup 是业务库的分组，模块的迁移都在这里。
+	// BusinessGroup 是共享业务库的分组，骨架里模块的迁移都在这里。
 	BusinessGroup = "business"
+	// TenantGroup 是租户库的分组，多库多租户的模块的迁移生成到这里。
+	TenantGroup = "tenant"
 	// QueueGroup 是数据库队列的分组，只有 mqueue 的迁移。
 	QueueGroup = "queue"
 	// QueueModule 是数据库队列的迁移在文件名里的模块。
@@ -71,3 +90,21 @@ const (
 	// QueueConnection 是骨架里消息队列连接的名字，模块的 topic、生产者和消费组都在它下面。
 	QueueConnection = "main"
 )
+
+// 模块的可选功能，名字用在功能标记里，见包文档。
+const (
+	// FeatureQueue 是 --with-queue：新建记录后发新建事件，模块的消费组处理它。
+	FeatureQueue = "queue"
+	// FeatureJob 是 --with-job：清理停用记录的后台任务。
+	FeatureJob = "job"
+	// FeatureTenant 是 --with-tenant：单库多租户，表有 tenant_id 列。
+	FeatureTenant = "tenant"
+	// FeatureTenantDBs 是 --with-tenant-dbs：多库多租户，每个租户一个库。
+	FeatureTenantDBs = "tenant_dbs"
+)
+
+// Features 是所有可选功能。
+var Features = []string{FeatureQueue, FeatureJob, FeatureTenant, FeatureTenantDBs}
+
+// SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能生成的模块。
+var SourceFeatures = []string{FeatureQueue, FeatureJob, FeatureTenant}

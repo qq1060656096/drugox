@@ -3,6 +3,9 @@ package service
 import (
 	"strings"
 	"testing"
+	//drugox:if job
+	"time"
+	//drugox:end
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,91 +35,117 @@ func fieldErrors(t *testing.T, err error) []string {
 	return got
 }
 
-// TestList 检查分页默认值、倒序和查询参数校验。
-func TestList(t *testing.T) {
+// TestListProduct 检查分页默认值、倒序和请求校验。
+func TestListProduct(t *testing.T) {
 	svc, _ := newService(t)
-	out, err := svc.List(t.Context(), ListQuery{})
+	reply, err := svc.ListProduct(t.Context(), &ListProductRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), out.Total)
-	assert.Equal(t, []int{1, 20}, []int{out.Page, out.Size})
-	require.Len(t, out.Items, 3)
-	assert.Equal(t, uint64(3), out.Items[0].ID, "newest first")
+	assert.Equal(t, int64(3), reply.Total)
+	assert.Equal(t, []int{1, 20}, []int{reply.Page, reply.Size})
+	require.Len(t, reply.Items, 3)
+	assert.Equal(t, uint64(3), reply.Items[0].ID, "newest first")
 
-	out, err = svc.List(t.Context(), ListQuery{Page: 9})
+	reply, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: 9})
 	require.NoError(t, err)
-	require.NotNil(t, out.Items, "items is an empty array, not null, when there are none")
-	assert.Empty(t, out.Items)
+	require.NotNil(t, reply.Items, "items is an empty array, not null, when there are none")
+	assert.Empty(t, reply.Items)
 
-	_, err = svc.List(t.Context(), ListQuery{Page: -1, Size: 101})
+	_, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: -1, Size: 101})
 	assert.Equal(t, []string{"page:min", "size:max"}, fieldErrors(t, err))
 }
 
-// TestCreate 检查新建时的去空白、默认状态和输入校验。
-func TestCreate(t *testing.T) {
+// TestCreateProduct 检查新建时的去空白、默认状态和请求校验。
+func TestCreateProduct(t *testing.T) {
 	svc, _ := newService(t)
-	out, err := svc.Create(t.Context(), Input{Name: "  Pen  ", Description: " blue "})
+	req := &CreateProductRequest{Name: "  Pen  ", Description: " blue "}
+	reply, err := svc.CreateProduct(t.Context(), req)
 	require.NoError(t, err)
-	assert.Equal(t, "Pen", out.Name)
-	assert.Equal(t, "blue", out.Description)
-	assert.Equal(t, biz.StatusActive, out.Status)
-	assert.Equal(t, uint64(4), out.ID)
+	assert.Equal(t, "Pen", reply.Name)
+	assert.Equal(t, "blue", reply.Description)
+	assert.Equal(t, biz.StatusActive, reply.Status)
+	assert.Equal(t, uint64(4), reply.ID)
+	assert.Equal(t, "  Pen  ", req.Name, "the caller's request is not changed")
 
 	for _, tt := range []struct {
 		name string
-		in   Input
+		req  *CreateProductRequest
 		want []string
 	}{
-		{"name missing", Input{Name: "   "}, []string{"name:required"}},
-		{"name too long", Input{Name: strings.Repeat("x", 101)}, []string{"name:max"}},
-		{"bad status", Input{Name: "Pen", Status: "gone"}, []string{"status:oneof"}},
+		{"name missing", &CreateProductRequest{Name: "   "}, []string{"name:required"}},
+		{"name too long", &CreateProductRequest{Name: strings.Repeat("x", 101)}, []string{"name:max"}},
+		{"bad status", &CreateProductRequest{Name: "Pen", Status: "gone"}, []string{"status:oneof"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := svc.Create(t.Context(), tt.in)
+			_, err := svc.CreateProduct(t.Context(), tt.req)
 			assert.Equal(t, tt.want, fieldErrors(t, err))
 		})
 	}
 }
 
-// TestUpdateGetDelete 检查修改、读取和删除，以及记录不存在时的错误。
-func TestUpdateGetDelete(t *testing.T) {
+// TestUpdateGetDeleteProduct 检查修改、读取和删除，以及记录不存在时的错误。
+func TestUpdateGetDeleteProduct(t *testing.T) {
 	svc, _ := newService(t)
 	ctx := t.Context()
-	out, err := svc.Update(ctx, 1, Input{Name: "Renamed", Status: biz.StatusInactive})
+	updated, err := svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "Renamed", Status: biz.StatusInactive})
 	require.NoError(t, err)
-	assert.Equal(t, "Renamed", out.Name)
-	got, err := svc.Get(ctx, 1)
+	assert.Equal(t, "Renamed", updated.Name)
+	got, err := svc.GetProduct(ctx, &GetProductRequest{ID: 1})
 	require.NoError(t, err)
 	assert.Equal(t, biz.StatusInactive, got.Status)
 
-	_, err = svc.Update(ctx, 99, Input{Name: "x"})
+	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 99, Name: "x"})
 	require.ErrorIs(t, err, biz.ErrNotFound)
-	_, err = svc.Update(ctx, 1, Input{})
+	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1})
 	assert.Equal(t, []string{"name:required"}, fieldErrors(t, err))
 
-	require.NoError(t, svc.Delete(ctx, 1))
-	_, err = svc.Get(ctx, 1)
+	_, err = svc.DeleteProduct(ctx, &DeleteProductRequest{ID: 1})
+	require.NoError(t, err)
+	_, err = svc.GetProduct(ctx, &GetProductRequest{ID: 1})
 	require.ErrorIs(t, err, biz.ErrNotFound)
-	require.ErrorIs(t, svc.Delete(ctx, 1), biz.ErrNotFound)
+	_, err = svc.DeleteProduct(ctx, &DeleteProductRequest{ID: 1})
+	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 
 // TestStorageErrors 检查数据库故障原样返回。
 func TestStorageErrors(t *testing.T) {
 	svc, repo := newService(t)
-	for _, op := range []string{"list", "get", "create", "update", "delete"} {
+	ctx := t.Context()
+	for _, op := range []string{"save", "update", "delete", "find", "list"} {
 		repo.FailOn = op
 		var err error
 		switch op {
-		case "list":
-			_, err = svc.List(t.Context(), ListQuery{})
-		case "get":
-			_, err = svc.Get(t.Context(), 1)
-		case "create":
-			_, err = svc.Create(t.Context(), Input{Name: "x"})
+		case "save":
+			_, err = svc.CreateProduct(ctx, &CreateProductRequest{Name: "x"})
 		case "update":
-			_, err = svc.Update(t.Context(), 1, Input{Name: "x"})
+			_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "x"})
 		case "delete":
-			err = svc.Delete(t.Context(), 1)
+			_, err = svc.DeleteProduct(ctx, &DeleteProductRequest{ID: 1})
+		case "find":
+			_, err = svc.GetProduct(ctx, &GetProductRequest{ID: 1})
+		case "list":
+			_, err = svc.ListProduct(ctx, &ListProductRequest{})
 		}
 		assert.ErrorIs(t, err, biztest.ErrStorage, op)
 	}
 }
+
+//drugox:if job
+
+// TestPurgeInactiveProducts 检查清理停用超过 30 天的记录。
+func TestPurgeInactiveProducts(t *testing.T) {
+	svc, repo := newService(t)
+	ctx := t.Context()
+	_, err := svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "First", Status: biz.StatusInactive})
+	require.NoError(t, err)
+	repo.SetUpdatedAt(1, time.Now().Add(-31*24*time.Hour))
+	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 2, Name: "Second", Status: biz.StatusInactive})
+	require.NoError(t, err)
+
+	reply, err := svc.PurgeInactiveProducts(ctx, &PurgeInactiveProductsRequest{})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, reply.Deleted, "only the record inactive for more than 30 days")
+	_, err = svc.GetProduct(ctx, &GetProductRequest{ID: 1})
+	require.ErrorIs(t, err, biz.ErrNotFound)
+}
+
+//drugox:end

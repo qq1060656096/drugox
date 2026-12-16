@@ -1,6 +1,6 @@
-      - name: ticket.created                # 新建事件，key 是记录 ID
+      - name: product.created               # 新建事件，key 是记录 ID
         partitions: 3                       # 同一个 key 的消息在同一个分区里按顺序处理
         retention: 168h                     # 保留 7 天
-      - name: ticket.audit.dlq              # ticket.audit 的死信：无法解码和重试次数用完的事件
+      - name: product.audit.dlq             # product.audit 的死信：无法解码和重试次数用完的事件
         partitions: 1
         retention: 720h                     # 死信保留 30 天

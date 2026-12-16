@@ -18,7 +18,7 @@ var ErrStorage = errors.New("storage unavailable")
 
 // Repo 是内存里的 biz.ProductRepo，可以并发使用。
 type Repo struct {
-	// FailOn 是要模拟故障的操作：list、get、create、update、delete，这个操作返回 ErrStorage；为空时都正常执行。
+	// FailOn 是要模拟故障的操作：save、update、find、list、delete、purge，这个操作返回 ErrStorage；为空时都正常执行。
 	FailOn string
 
 	mu     sync.Mutex
@@ -31,14 +31,62 @@ var _ biz.ProductRepo = (*Repo)(nil)
 // NewRepo 创建 Repo，并按顺序插入 items（ID 从 1 开始）。
 func NewRepo(items ...biz.Product) *Repo {
 	r := &Repo{items: map[uint64]biz.Product{}}
-	for _, a := range items {
-		_ = r.Create(context.Background(), &a)
+	for _, p := range items {
+		_, _ = r.Save(context.Background(), &p)
 	}
 	return r
 }
 
+// Save 保存 p 的副本，填上 ID、CreatedAt、UpdatedAt 后返回。
+func (r *Repo) Save(_ context.Context, p *biz.Product) (*biz.Product, error) {
+	if r.FailOn == "save" {
+		return nil, ErrStorage
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := *p
+	r.nextID++
+	c.ID = r.nextID
+	c.CreatedAt = time.Now().Truncate(time.Millisecond)
+	c.UpdatedAt = c.CreatedAt
+	r.items[c.ID] = c
+	return &c, nil
+}
+
+// Update 按 p.ID 替换记录，返回修改后的整条记录；不存在时返回 biz.ErrNotFound。
+func (r *Repo) Update(_ context.Context, p *biz.Product) (*biz.Product, error) {
+	if r.FailOn == "update" {
+		return nil, ErrStorage
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur, ok := r.items[p.ID]
+	if !ok {
+		return nil, biz.ErrNotFound
+	}
+	c := *p
+	c.CreatedAt = cur.CreatedAt
+	c.UpdatedAt = time.Now().Truncate(time.Millisecond)
+	r.items[c.ID] = c
+	return &c, nil
+}
+
+// FindByID 返回 ID 为 id 的记录的副本，不存在时返回 biz.ErrNotFound。
+func (r *Repo) FindByID(_ context.Context, id uint64) (*biz.Product, error) {
+	if r.FailOn == "find" {
+		return nil, ErrStorage
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, ok := r.items[id]
+	if !ok {
+		return nil, biz.ErrNotFound
+	}
+	return &p, nil
+}
+
 // List 按 ID 倒序返回第 page 页的 size 条记录，以及记录总数。
-func (r *Repo) List(_ context.Context, page, size int) ([]biz.Product, int64, error) {
+func (r *Repo) List(_ context.Context, page, size int) ([]*biz.Product, int64, error) {
 	if r.FailOn == "list" {
 		return nil, 0, ErrStorage
 	}
@@ -47,53 +95,11 @@ func (r *Repo) List(_ context.Context, page, size int) ([]biz.Product, int64, er
 	all := slices.SortedFunc(maps.Values(r.items), func(a, b biz.Product) int { return cmp.Compare(b.ID, a.ID) })
 	start := min((page-1)*size, len(all))
 	end := min(start+size, len(all))
-	return all[start:end], int64(len(all)), nil
-}
-
-// Get 返回 ID 为 id 的记录，不存在时返回 biz.ErrNotFound。
-func (r *Repo) Get(_ context.Context, id uint64) (biz.Product, error) {
-	if r.FailOn == "get" {
-		return biz.Product{}, ErrStorage
+	items := make([]*biz.Product, 0, end-start)
+	for _, p := range all[start:end] {
+		items = append(items, &p)
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	a, ok := r.items[id]
-	if !ok {
-		return biz.Product{}, biz.ErrNotFound
-	}
-	return a, nil
-}
-
-// Create 保存 a，填上 ID、CreatedAt、UpdatedAt。
-func (r *Repo) Create(_ context.Context, a *biz.Product) error {
-	if r.FailOn == "create" {
-		return ErrStorage
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.nextID++
-	a.ID = r.nextID
-	a.CreatedAt = time.Now().Truncate(time.Millisecond)
-	a.UpdatedAt = a.CreatedAt
-	r.items[a.ID] = *a
-	return nil
-}
-
-// Update 按 a.ID 替换记录，并把 a 更新成修改后的整条记录；不存在时返回 biz.ErrNotFound。
-func (r *Repo) Update(_ context.Context, a *biz.Product) error {
-	if r.FailOn == "update" {
-		return ErrStorage
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	cur, ok := r.items[a.ID]
-	if !ok {
-		return biz.ErrNotFound
-	}
-	a.CreatedAt = cur.CreatedAt
-	a.UpdatedAt = time.Now().Truncate(time.Millisecond)
-	r.items[a.ID] = *a
-	return nil
+	return items, int64(len(all)), nil
 }
 
 // Delete 删除 ID 为 id 的记录，不存在时返回 biz.ErrNotFound。
@@ -109,3 +115,33 @@ func (r *Repo) Delete(_ context.Context, id uint64) error {
 	delete(r.items, id)
 	return nil
 }
+
+//drugox:if job
+
+// PurgeInactive 删除状态是停用、最后修改时间早于 before 的记录，返回删除的条数；不分批。
+func (r *Repo) PurgeInactive(_ context.Context, before time.Time, _ int) (int64, error) {
+	if r.FailOn == "purge" {
+		return 0, ErrStorage
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var n int64
+	for id, p := range r.items {
+		if p.Status == biz.StatusInactive && p.UpdatedAt.Before(before) {
+			delete(r.items, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
+// SetUpdatedAt 把记录 id 的最后修改时间改成 at，测试清理停用记录时用。
+func (r *Repo) SetUpdatedAt(id uint64, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.items[id]
+	p.UpdatedAt = at
+	r.items[id] = p
+}
+
+//drugox:end

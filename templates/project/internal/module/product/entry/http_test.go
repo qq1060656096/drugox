@@ -71,7 +71,7 @@ func TestHTTP(t *testing.T) {
 	}{
 		{name: "list", method: http.MethodGet, target: "/products?size=2", status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				out := decode[service.ListOutput](t, rec)
+				out := decode[service.ListProductReply](t, rec)
 				assert.Equal(t, int64(3), out.Total)
 				require.Len(t, out.Items, 2)
 				assert.Equal(t, uint64(3), out.Items[0].ID, "newest first")
@@ -81,13 +81,13 @@ func TestHTTP(t *testing.T) {
 		{name: "list invalid size", method: http.MethodGet, target: "/products?size=500", status: http.StatusUnprocessableEntity},
 		{name: "get", method: http.MethodGet, target: "/products/2", status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				assert.Equal(t, "Second", decode[service.Output](t, rec).Name)
+				assert.Equal(t, "Second", decode[service.Product](t, rec).Name)
 			}},
 		{name: "get missing", method: http.MethodGet, target: "/products/9", status: http.StatusNotFound, detail: "记录不存在"},
 		{name: "get bad id", method: http.MethodGet, target: "/products/abc", status: http.StatusBadRequest, detail: "ID 不合法"},
 		{name: "create", method: http.MethodPost, target: "/products", body: `{"name":"Pen"}`, status: http.StatusCreated,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				out := decode[service.Output](t, rec)
+				out := decode[service.Product](t, rec)
 				assert.Equal(t, uint64(4), out.ID)
 				assert.Equal(t, biz.StatusActive, out.Status)
 				assert.Equal(t, "/products/4", rec.Header().Get("Location"))
@@ -99,7 +99,7 @@ func TestHTTP(t *testing.T) {
 		{name: "create unknown field", method: http.MethodPost, target: "/products", body: `{"title":"x"}`, status: http.StatusBadRequest},
 		{name: "update", method: http.MethodPut, target: "/products/1", body: `{"name":"Renamed","status":"inactive"}`, status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				out := decode[service.Output](t, rec)
+				out := decode[service.Product](t, rec)
 				assert.Equal(t, "Renamed", out.Name)
 				assert.Equal(t, biz.StatusInactive, out.Status)
 			}},
@@ -124,7 +124,7 @@ func TestHTTP(t *testing.T) {
 // TestHTTPStorageError 检查数据库故障响应 500，不把内部错误写给调用方。
 func TestHTTPStorageError(t *testing.T) {
 	repo := biztest.NewRepo(seed...)
-	repo.FailOn = "get"
+	repo.FailOn = "find"
 	rec := serve(newTestRouter(t, repo), http.MethodGet, "/products/1", "")
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.NotContains(t, rec.Body.String(), biztest.ErrStorage.Error())

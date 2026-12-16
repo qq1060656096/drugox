@@ -24,7 +24,8 @@ import (
 //	PUT    /products/{id}     整体替换
 //	DELETE /products/{id}     删除，响应 204
 //
-// 请求体、响应体就是 service 的输入输出类型。请求体只用 mhttpx.ReadJSON 解码，校验在 service 里做；
+// 请求体、响应体就是 service 的请求和返回类型（如 service.CreateProductRequest、service.CreateProductReply）。
+// 请求体只用 mhttpx.ReadJSON 解码，校验在 service 里做；
 // 校验失败返回的 *mvalid.Error 由 mhttpx.WriteError 写成 422，错误的转换见 httpError。
 type HTTP struct {
 	svc *service.ProductService
@@ -47,20 +48,20 @@ func (h *HTTP) Routes(r chi.Router) {
 // list 处理 GET /products?page=1&size=20。
 func (h *HTTP) list(w http.ResponseWriter, r *http.Request) error {
 	var (
-		q   service.ListQuery
+		req service.ListProductRequest
 		err error
 	)
-	if q.Page, err = queryInt(r, "page"); err != nil {
+	if req.Page, err = queryInt(r, "page"); err != nil {
 		return err
 	}
-	if q.Size, err = queryInt(r, "size"); err != nil {
+	if req.Size, err = queryInt(r, "size"); err != nil {
 		return err
 	}
-	out, err := h.svc.List(r.Context(), q)
+	reply, err := h.svc.ListProduct(r.Context(), &req)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // get 处理 GET /products/{id}。
@@ -69,25 +70,25 @@ func (h *HTTP) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out, err := h.svc.Get(r.Context(), id)
+	reply, err := h.svc.GetProduct(r.Context(), &service.GetProductRequest{ID: id})
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // create 处理 POST /products：成功时响应 201 和新记录，Location 头是新记录的地址。
 func (h *HTTP) create(w http.ResponseWriter, r *http.Request) error {
-	var in service.Input
-	if err := mhttpx.ReadJSON(r, &in); err != nil {
+	var req service.CreateProductRequest
+	if err := mhttpx.ReadJSON(r, &req); err != nil {
 		return err // 请求体有问题响应 400
 	}
-	out, err := h.svc.Create(r.Context(), in)
+	reply, err := h.svc.CreateProduct(r.Context(), &req)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	w.Header().Set("Location", "/products/"+strconv.FormatUint(out.ID, 10))
-	return mhttpx.WriteJSON(w, http.StatusCreated, out)
+	w.Header().Set("Location", "/products/"+strconv.FormatUint(reply.ID, 10))
+	return mhttpx.WriteJSON(w, http.StatusCreated, reply)
 }
 
 // update 处理 PUT /products/{id}：整体替换，响应修改后的记录。
@@ -96,15 +97,16 @@ func (h *HTTP) update(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var in service.Input
-	if err := mhttpx.ReadJSON(r, &in); err != nil {
+	var req service.UpdateProductRequest
+	if err := mhttpx.ReadJSON(r, &req); err != nil {
 		return err
 	}
-	out, err := h.svc.Update(r.Context(), id, in)
+	req.ID = id
+	reply, err := h.svc.UpdateProduct(r.Context(), &req)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // delete 处理 DELETE /products/{id}：成功时响应 204，没有响应体。
@@ -113,7 +115,7 @@ func (h *HTTP) delete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := h.svc.Delete(r.Context(), id); err != nil {
+	if _, err := h.svc.DeleteProduct(r.Context(), &service.DeleteProductRequest{ID: id}); err != nil {
 		return httpError(r.Context(), err)
 	}
 	w.WriteHeader(http.StatusNoContent)
