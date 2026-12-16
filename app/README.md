@@ -825,6 +825,15 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=de
 - 收到 SIGINT、SIGTERM 时，在两个迁移之间停下。
 - 新租户的库写进配置的 `db_names` 后，可以只给它执行：`migrate up --group business --database tenant_6`。
 - `Options.Migrations` 为 `nil` 时在标准错误打印 `no migrations registered`，不读配置；没配 `database` 段时返回错误。
+- `--dry-run` 什么都不执行，也不建记录表：和 `migrate status` 一样只读数据库，在标准输出按执行顺序列出每个目标库上要执行的文件。没有要执行的迁移时和真的执行一样什么都不打印；数据库比代码新的目标库真的执行时会跳过，在标准错误提示 `would skip <目标库>: the database is ahead of the files (...)`。检查和出错跟真的执行一样：
+
+  ```text
+  $ go run ./cmd/shop migrate up --dry-run
+  would apply 1 migration on default.default:
+    000003_20261212_add_articles_slug.article._.sql
+  would apply 1 migration on business.cluster_1.tenant_1:
+    000001_20261210_create_tenants.tenant._.sql
+  ```
 
 ### queue 命令
 
@@ -968,6 +977,15 @@ PARTITION  COUNT  NEXT_OFFSET
 - `replay` 要 `Boot` 应用，处理函数和 `queue consumer run` 里的一样；`skip` 只 `New`。消费者运行时也可以执行。
 - 收到 SIGINT、SIGTERM 时停下：已经移过游标的算处理完，正在处理的那条处理完才停，剩下的仍然待处理。
 - 消费组是 `drop` 的返回包装 `mqueue.ErrNoDeadLetter` 的错误，`--offset` 的死信不存在时返回包装 `mqueue.ErrDeadLetterNotFound` 的错误，`replay` 停在一条失败的死信上时返回 `*mqueue.DeadLetterError`。
+- `--dry-run` 什么都不改：按同样的 `--all`、`--limit`、`--partition` 选出死信，在标准输出打印总结和每条死信在死信 topic 上的分区、位置和写进去的时间（再用 `show --partition --offset` 查看某一条），不调用处理函数，也不移动游标。检查和出错跟真的执行一样，`replay --dry-run` 也照样 `Boot` 应用：
+
+  ```text
+  $ go run ./cmd/shop queue dead-letter skip order.inventory --limit 2 --dry-run
+  would skip 2 dead letters of order.inventory
+  TOPIC                PARTITION  OFFSET  TIME
+  order.inventory.dlq  0          0       2026-12-15T10:18:14.628+08:00
+  order.inventory.dlq  0          1       2026-12-15T10:18:15.102+08:00
+  ```
 
 ### lang extract
 
@@ -981,12 +999,22 @@ go run ./cmd/shop lang extract --src . --module-root internal/module --lang zh-C
 | `--module-root` | `internal/module` | 模块所在的目录 |
 | `--lang` | 配置里 `lang.languages` 除源语言外的所有语言 | 要生成翻译文件的语言 |
 | `--prune` | `false` | 删除代码里已经不用的条目 |
+| `--dry-run` | `false` | 不写文件，只打印每个文件和其中的条目会怎样变 |
 
 扫描源码里的 `mlang.T`、`TC`、`FormatPlural`，`<module-root>/<模块>/` 下的文本写进 `<module-root>/<模块>/translations/<语言>.toml`，模块外的写进项目的 `translations/<语言>.toml`。已有的翻译保留，新文本写成空占位，文件里的注释不保留：
 
 ```text
 $ go run ./cmd/shop lang extract
 internal/module/article/translations/zh-CN.toml: 1 added, 1 kept, 0 obsolete, 0 pruned
+```
+
+加 `--dry-run` 时什么文件都不写：每个文件打印一行，说明它会新建（`would create`）、更新（`would update`）还是不变（`would leave ... unchanged`），条数和真的执行时一样；下面每行一个新增的（`added`）和代码里不再使用的（`obsolete`，加 `--prune` 时是 `pruned`）条目，原文写成带引号的字符串，换行等字符转义。只是格式不同、多了注释的文件真的执行时也会整个重写，所以也算更新：
+
+```text
+$ go run ./cmd/shop lang extract --dry-run --prune
+would update internal/module/article/translations/zh-CN.toml: 1 added, 1 kept, 1 obsolete, 1 pruned
+  added: "Article not found"
+  pruned: "Old title"
 ```
 
 没传 `--lang` 时才读取配置；配置里只有源语言时提示 `no target languages` 并直接返回。扫描规则和警告见 [mlang](../mlang/README.md#提取翻译文本)。

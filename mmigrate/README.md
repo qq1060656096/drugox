@@ -250,6 +250,7 @@ err = m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_2"}) // 只
 statuses, err := m.Status(ctx, mmigrate.Filter{Group: "business"})
 for _, s := range statuses {
 	fmt.Println(s.Target.Database, s.Driver, s.Version, s.Latest, s.Pending)
+	fmt.Println(s.PendingFiles) // 待执行的文件名，和 Pending 一一对应
 }
 ```
 
@@ -286,6 +287,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 | `Check(fsys, dialects...) error` | 不连数据库检查迁移目录，见[检查](#检查) |
 | `Generic` | 驱动段的 `_`，表示所有数据库通用 |
 | `Create(dir, module, name, now, drivers...) ([]string, error)` | 在分组目录里生成下一个序号的空迁移文件，传了驱动名时每种数据库一个 |
+| `PlanCreate(dir, module, name, now, drivers...) ([]string, error)` | 返回 `Create` 会生成的文件路径，不建目录也不建文件，用来预先显示 |
 | `New(db, fsys, opts...) *Migrator` | 创建 `Migrator`，`fsys` 是迁移目录，每个子目录是一个分组 |
 | `WithLogger(l)` | `New` 的选项，设置日志输出到的 logger，默认 `slog.Default()` |
 | `Filter` | 按分组、连接、库选择目标，字段为空表示不过滤 |

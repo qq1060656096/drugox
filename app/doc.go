@@ -114,9 +114,10 @@
 // --env-file（默认 Options.EnvFile，为空时是 .env；文件不存在时忽略）。
 //
 //	serve                                     New → Boot → Run，收到 SIGINT、SIGTERM 后用 http.shutdown_timeout 调用 Shutdown
-//	lang extract   [--src .] [--module-root internal/module] [--lang ...] [--prune]
+//	lang extract   [--src .] [--module-root internal/module] [--lang ...] [--prune] [--dry-run]
 //	                                          提取待翻译文本写进 <module-root>/<模块>/translations/<语言>.toml，
-//	                                          模块外的写进 translations/<语言>.toml；--lang 默认是配置里除源语言外的所有语言
+//	                                          模块外的写进 translations/<语言>.toml；--lang 默认是配置里除源语言外的所有语言。
+//	                                          --dry-run 不写文件，只打印每个文件会新建、更新还是不变，以及新增和不再使用的条目
 //	config check                              加载并校验配置，打印生效的配置（敏感值打码），失败返回非零
 //	module list                               按注册顺序列出模块（名字、Requires、提供的部分、命令），
 //	                                          再检查模块名和 Requires，有问题时返回非零；不读配置
@@ -127,8 +128,9 @@
 //	                                          收到 SIGINT、SIGTERM 时取消任务的 ctx
 //	migrate status [--group] [--conn] [--database]
 //	                                          列出每个目标库执行到的序号、最大序号和待执行的序号
-//	migrate up     [--group] [--conn] [--database]
-//	                                          按顺序执行还没执行的迁移，出错就停；不加锁，只从一个地方执行
+//	migrate up     [--group] [--conn] [--database] [--dry-run]
+//	                                          按顺序执行还没执行的迁移，出错就停；不加锁，只从一个地方执行。
+//	                                          --dry-run 什么都不执行，只按顺序打印每个目标库上要执行的文件
 //	queue topic list [topic...] [--connection]
 //	                                          列出声明的 topic（默认所有）：配置的分区数、保留时间，后端里实际的，以及状态
 //	                                          （ok、missing、partitions_mismatch、retention_mismatch）；只有缺 topic 时返回非零
@@ -150,11 +152,12 @@
 //	                                          列出有死信的消费组（默认所有）在死信 topic 各分区上待处理的条数和最早一条的时间
 //	queue dead-letter show <group_id> [--connection] [--partition] [--limit] [--offset]
 //	                                          查看待处理的死信（默认最早的 10 条），或者按分区、位置查看一条
-//	queue dead-letter replay <group_id> (--all | --limit n) [--connection] [--partition]
+//	queue dead-letter replay <group_id> (--all | --limit n) [--connection] [--partition] [--dry-run]
 //	                                          New → Boot 后把待处理的死信一条一条交给消费组的处理函数，成功一条游标移过一条，
-//	                                          失败就停在那条上；不往任何 topic 写
-//	queue dead-letter skip <group_id> (--all | --limit n) [--connection] [--partition]
-//	                                          不处理，只把游标移过待处理的死信
+//	                                          失败就停在那条上；不往任何 topic 写。--dry-run 照样 Boot，只打印选中的死信，
+//	                                          不调用处理函数，也不移动游标
+//	queue dead-letter skip <group_id> (--all | --limit n) [--connection] [--partition] [--dry-run]
+//	                                          不处理，只把游标移过待处理的死信。--dry-run 只打印选中的死信
 //	version                                   打印应用（主模块）、drugox 和 Go 的版本
 //
 // lang extract、config check、module list、job list 不创建组件，也不启动 HTTP。route list、job run 和模块的

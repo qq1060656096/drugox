@@ -149,6 +149,7 @@ go tool drugox module new order_item                            # 多个单词�
 go tool drugox module new person --plural people                # 不规则的复数：表和路由是 people
 go tool drugox module new audit --no-register                   # 不改 main.go，只打印要加的 import 和 audit.Module()
 go tool drugox module new order --with-queue --no-save-config   # 不改 config/config.yaml，只打印要加的队列配置
+go tool drugox module new order --with-queue --dry-run          # 什么都不改，只打印会生成的文件和会做的修改
 ```
 
 ### 给已有的模块加消息队列

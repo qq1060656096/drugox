@@ -149,6 +149,7 @@ go tool drugox module new order_item                            # words joined b
 go tool drugox module new person --plural people                # an irregular plural: the table and route are people
 go tool drugox module new audit --no-register                   # leaves main.go alone and prints the import and audit.Module() to add
 go tool drugox module new order --with-queue --no-save-config   # leaves config/config.yaml alone and prints the queue settings to add
+go tool drugox module new order --with-queue --dry-run          # changes nothing and prints the files and changes it would make
 ```
 
 ### Add a message queue to an existing module

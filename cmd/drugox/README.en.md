@@ -113,6 +113,10 @@ go tool drugox migrate new order_item add_status
 
 This creates an empty SQL file without connecting to a database, in the group that already has the module's migrations (`migrations/tenant/` for a module with a database per tenant), or in `migrations/business/` if there is none. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to choose the database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver sqlite`. After filling in the SQL, run `make init` (or `go run ./cmd/app migrate up`).
 
+## Dry runs
+
+Commands that change something take `--dry-run`: they change nothing and print what they would do; the checks and errors are the same as in a real run, so a script can try a command first. `drugox new` lists the files it would generate; `module new` lists the files and migrations it would generate and the changes it would make to `cmd/app/main.go` and `config/config.yaml`; `migrate new` prints the file names it would create; `lang set` and `lang unset` print what they would save or remove. Read-only commands do not have this flag.
+
 ## CLI language
 
 The CLI supports `en` and `zh-CN`. `drugox lang` shows the active language and its source; `drugox lang set zh-CN` saves a default, and `drugox lang unset` clears it. To switch for one command, run `drugox --lang en new --help`.

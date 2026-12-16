@@ -250,6 +250,7 @@ err = m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_2"}) // one
 statuses, err := m.Status(ctx, mmigrate.Filter{Group: "business"})
 for _, s := range statuses {
 	fmt.Println(s.Target.Database, s.Driver, s.Version, s.Latest, s.Pending)
+	fmt.Println(s.PendingFiles) // the pending file names, one per entry in Pending
 }
 ```
 
@@ -286,6 +287,7 @@ Check them with `errors.Is`. When a migration fails, the database driver's error
 | `Check(fsys, dialects...) error` | Checks a migrations directory without a database; see [Checks](#checks) |
 | `Generic` | The `_` driver part, meaning every database |
 | `Create(dir, module, name, now, drivers...) ([]string, error)` | Creates empty migration files with the next number in a group directory, one per database when driver names are given |
+| `PlanCreate(dir, module, name, now, drivers...) ([]string, error)` | Returns the paths `Create` would create, without creating the directory or the files, to show them first |
 | `New(db, fsys, opts...) *Migrator` | Creates a `Migrator`; `fsys` is the migrations directory, one subdirectory per group |
 | `WithLogger(l)` | Option for `New` that sets the logger; defaults to `slog.Default()` |
 | `Filter` | Selects targets by group, connection and database; empty fields do not filter |

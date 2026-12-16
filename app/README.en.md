@@ -825,6 +825,15 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=de
 - On SIGINT or SIGTERM it stops between two migrations.
 - After a new tenant's database is added to `db_names` in the configuration, run it for that database only: `migrate up --group business --database tenant_6`.
 - If `Options.Migrations` is `nil`, it prints `no migrations registered` to standard error and does not read the configuration. It fails when there is no `database` section.
+- `--dry-run` applies nothing and creates no history table: like `migrate status` it only reads the databases, and it lists on standard output the files that would be applied on each target database, in order. With nothing pending it prints nothing, as the real run does; a target whose database is newer than the code, which the real run skips, is noted on standard error with `would skip <target>: the database is ahead of the files (...)`. Checks and errors are the same as in the real run:
+
+  ```text
+  $ go run ./cmd/shop migrate up --dry-run
+  would apply 1 migration on default.default:
+    000003_20261212_add_articles_slug.article._.sql
+  would apply 1 migration on business.cluster_1.tenant_1:
+    000001_20261210_create_tenants.tenant._.sql
+  ```
 
 ### queue commands
 
@@ -968,6 +977,15 @@ PARTITION  COUNT  NEXT_OFFSET
 - `replay` boots the application, the handlers are the same as in `queue consumer run`; `skip` only does `New`. Both can run while consumers are running.
 - On SIGINT or SIGTERM they stop: dead letters the cursor moved past are done, the one being handled finishes first, and the rest stay pending.
 - A `drop` group returns an error wrapping `mqueue.ErrNoDeadLetter`, a missing dead letter at `--offset` an error wrapping `mqueue.ErrDeadLetterNotFound`, and `replay` stopping at a failing dead letter returns a `*mqueue.DeadLetterError`.
+- `--dry-run` changes nothing: it picks the dead letters with the same `--all`, `--limit` and `--partition`, and prints on standard output the summary and, for each dead letter, its partition and offset on the dead letter topic and when it was written there (look at one with `show --partition --offset`), without calling the handler or moving the cursor. Checks and errors are the same as in the real run, and `replay --dry-run` still boots the application:
+
+  ```text
+  $ go run ./cmd/shop queue dead-letter skip order.inventory --limit 2 --dry-run
+  would skip 2 dead letters of order.inventory
+  TOPIC                PARTITION  OFFSET  TIME
+  order.inventory.dlq  0          0       2026-12-15T10:18:14.628+08:00
+  order.inventory.dlq  0          1       2026-12-15T10:18:15.102+08:00
+  ```
 
 ### lang extract
 
@@ -981,12 +999,22 @@ go run ./cmd/shop lang extract --src . --module-root internal/module --lang zh-C
 | `--module-root` | `internal/module` | Directory that holds the modules |
 | `--lang` | All languages in `lang.languages` except the source language | Languages to generate translation files for |
 | `--prune` | `false` | Remove entries no longer used in code |
+| `--dry-run` | `false` | Write no file, only print what would happen to each file and its entries |
 
 It scans the source for `mlang.T`, `TC`, and `FormatPlural`. Text under `<module-root>/<module>/` is written to `<module-root>/<module>/translations/<language>.toml`, and text outside modules is written to the project's `translations/<language>.toml`. Existing translations are kept, new text is written as empty placeholders, and comments in the files are not preserved:
 
 ```text
 $ go run ./cmd/shop lang extract
 internal/module/article/translations/zh-CN.toml: 1 added, 1 kept, 0 obsolete, 0 pruned
+```
+
+With `--dry-run` no file is written: each file gets one line saying whether it would be created (`would create`), updated (`would update`) or left unchanged (`would leave ... unchanged`), with the same counts as the real run, followed by one line per entry that would be added (`added`) or is no longer used in code (`obsolete`, or `pruned` with `--prune`), the text written as a quoted string with newlines and the like escaped. A file that differs only in formatting or has comments is rewritten as a whole by the real run, so it counts as updated too:
+
+```text
+$ go run ./cmd/shop lang extract --dry-run --prune
+would update internal/module/article/translations/zh-CN.toml: 1 added, 1 kept, 1 obsolete, 1 pruned
+  added: "Article not found"
+  pruned: "Old title"
 ```
 
 The config is read only when `--lang` is not given; if the config has only the source language, it prints `no target languages` and returns. For the scanning rules and warnings see [mlang](../mlang/README.en.md#extract-translation-text).
