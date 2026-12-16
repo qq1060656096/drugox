@@ -34,9 +34,9 @@ func writeText(t *testing.T, dir, name, content string) {
 // productFiles 是样板 product 生成的文件，相对模块目录。
 var productFiles = []string{
 	"module.go",
-	"biz/product.go", "biz/product_test.go", "biz/biztest/repo.go", "biz/biztest/repo_test.go",
-	"data/data.go", "data/product.go", "data/product_test.go",
-	"service/product.go", "service/product_test.go", "service/imports_test.go",
+	"biz/doc.go", "biz/product.go", "biz/product_test.go", "biz/biztest/repo.go", "biz/biztest/repo_test.go",
+	"data/doc.go", "data/data.go", "data/product.go", "data/product_test.go",
+	"service/doc.go", "service/product.go", "service/product_test.go", "service/imports_test.go",
 	"entry/doc.go", "entry/http.go", "entry/http_test.go", "entry/cmd.go", "entry/cmd_test.go",
 	"translations/zh-CN.toml",
 }
@@ -67,7 +67,7 @@ func TestModuleNew(t *testing.T) {
 	assert.Contains(t, main, "\t\"example.com/demo/internal/module/product\"\n")
 	assert.Contains(t, main, "\t\t\tproduct.Module(),\n")
 
-	assert.Contains(t, out, "Generated module product in internal/module/product (17 files)\n")
+	assert.Contains(t, out, "Generated module product in internal/module/product (20 files)\n")
 	assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_"+today()+"_create_products.product.sqlite.sql\n")
 	assert.Contains(t, out, "Registered the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/product\"\n  + product.Module(),\n")
 	assert.Contains(t, out, "  go run ./cmd/app product create --name test\n")
@@ -414,7 +414,7 @@ func TestModuleNewQueue(t *testing.T) {
 	}, existingQueueNames(cfg, "main"))
 	assert.Equal(t, "order.audit.dlq", lookup(lookup(cfg, "queue").([]any)[0], "consumers").([]any)[0].(map[string]any)["dead_letter_topic"])
 
-	assert.Contains(t, out, "Generated module order in internal/module/order (21 files)\n")
+	assert.Contains(t, out, "Generated module order in internal/module/order (24 files)\n")
 	assert.Contains(t, out, "Added to the queue connection main in config/config.yaml:\n"+
 		"  + topics: order.created, order.audit.dlq\n  + producers: order\n  + consumers: order.audit\n")
 	assert.Contains(t, out, "  make init      # apply the new migration, create the topics and the consumer group\n")
