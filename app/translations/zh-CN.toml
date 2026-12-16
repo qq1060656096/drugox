@@ -31,8 +31,8 @@ other = "建出后端里还没有的 topic"
 ["Error: {{.Err}}"]
 other = "错误：{{.Err}}"
 
-["Extract translatable texts (T, TC, FormatPlural) from source code and merge them into\n<module-root>/<module>/translations/<lang>.toml, texts outside modules go to translations/<lang>.toml.\nExisting translations are kept, new texts get empty placeholders. Comments in the files are not kept."]
-other = "从源码提取待翻译的文字（T、TC、FormatPlural），合并进\n<module-root>/<module>/translations/<lang>.toml，模块外的文字写进 translations/<lang>.toml。\n已有的译文保留，新文字写空值占位。文件里的注释不会保留。"
+["Extract translatable texts (T, TC, FormatPlural) from source code and merge them into\n<module-root>/<module>/translations/<lang>.toml, texts outside modules go to translations/<lang>.toml.\nExisting translations are kept, new texts get empty placeholders. Comments in the files are not kept.\nWith --dry-run nothing is changed: for each file it prints whether it would be created,\nupdated or left unchanged, the entries that would be added, and the entries no longer used\nin code (pruned with --prune)."]
+other = "从源码提取待翻译的文字（T、TC、FormatPlural），合并进\n<module-root>/<module>/translations/<lang>.toml，模块外的文字写进 translations/<lang>.toml。\n已有的译文保留，新文字写空值占位。文件里的注释不会保留。\n加 --dry-run 时什么都不改：对每个文件打印它会新建、更新还是保持不变，会新增的条目，\n以及代码里不再使用的条目（加 --prune 时会删除）。"
 
 ["Extract translatable texts from source code into TOML translation files"]
 other = "从源码提取待翻译的文字，写进 TOML 翻译文件"
@@ -169,6 +169,9 @@ other = "把没有声明的 topic 加进配置文件"
 ["added topic {{.Name}} to connection {{.Connection}} in {{.File}}"]
 other = "已把 topic {{.Name}} 加进 {{.File}} 里连接 {{.Connection}} 的 topics"
 
+["added: {{.ID}}"]
+other = "新增：{{.ID}}"
+
 ["app: --all and --limit cannot be used together"]
 other = "--all 和 --limit 不能同时使用"
 
@@ -293,6 +296,9 @@ other = "什么都不改：打印会跳过的死信"
 ["change nothing: print the migrations that would be applied on each target database"]
 other = "什么都不改：打印每个目标库上要执行的迁移"
 
+["change nothing: print what would happen to each file and its entries"]
+other = "什么都不改：打印每个文件和其中的条目会怎样变"
+
 ["config file"]
 other = "配置文件"
 
@@ -360,6 +366,9 @@ other = "没有目标语言：在 lang.languages 里加上语言，或者用 --l
 ["no topics declared"]
 other = "没有声明 topic"
 
+["obsolete: {{.ID}}"]
+other = "不再使用：{{.ID}}"
+
 ["only the targets of this connection"]
 other = "只处理这个连接上的目标库"
 
@@ -374,6 +383,9 @@ other = "只处理这个库，它是某个连接的 db_names 之一"
 
 ["partitions of a topic that is not declared"]
 other = "没有声明的 topic 的分区数"
+
+["pruned: {{.ID}}"]
+other = "删除：{{.ID}}"
 
 ["remove entries no longer used in code"]
 other = "删除代码里不再使用的条目"
@@ -429,6 +441,12 @@ other = "将把 topic {{.Name}} 加进 {{.File}} 里连接 {{.Connection}} 的 t
 one = "将在 {{.Target}} 上执行 {{.Count}} 个迁移："
 other = "将在 {{.Target}} 上执行 {{.Count}} 个迁移："
 
+["would create {{.Path}}: {{.Added}} added, {{.Kept}} kept, {{.Obsolete}} obsolete, {{.Pruned}} pruned"]
+other = "将新建 {{.Path}}：新增 {{.Added}} 条，保留 {{.Kept}} 条，不再使用 {{.Obsolete}} 条，删除 {{.Pruned}} 条"
+
+["would leave {{.Path}} unchanged: {{.Added}} added, {{.Kept}} kept, {{.Obsolete}} obsolete, {{.Pruned}} pruned"]
+other = "{{.Path}} 将保持不变：新增 {{.Added}} 条，保留 {{.Kept}} 条，不再使用 {{.Obsolete}} 条，删除 {{.Pruned}} 条"
+
 ["would replay {{.Count}} dead letters of {{.GroupID}}"]
 one = "将重新处理 {{.GroupID}} 的 {{.Count}} 条死信"
 other = "将重新处理 {{.GroupID}} 的 {{.Count}} 条死信"
@@ -439,6 +457,9 @@ other = "将跳过 {{.GroupID}} 的 {{.Count}} 条死信"
 
 ["would skip {{.Target}}: the database is ahead of the files (version {{.Version}}, latest {{.Latest}})"]
 other = "将跳过 {{.Target}}：数据库比代码新（执行到 {{.Version}}，文件里最大是 {{.Latest}}）"
+
+["would update {{.Path}}: {{.Added}} added, {{.Kept}} kept, {{.Obsolete}} obsolete, {{.Pruned}} pruned"]
+other = "将更新 {{.Path}}：新增 {{.Added}} 条，保留 {{.Kept}} 条，不再使用 {{.Obsolete}} 条，删除 {{.Pruned}} 条"
 
 ["{{.Path}}: {{.Added}} added, {{.Kept}} kept, {{.Obsolete}} obsolete, {{.Pruned}} pruned"]
 other = "{{.Path}}：新增 {{.Added}} 条，保留 {{.Kept}} 条，不再使用 {{.Obsolete}} 条，删除 {{.Pruned}} 条"

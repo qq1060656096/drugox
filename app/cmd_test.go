@@ -163,6 +163,50 @@ func TestLangExtract(t *testing.T) {
 		})
 	}
 
+	t.Run("dry-run", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		writeFile(t, "config/config.yaml", base)
+		writeFile(t, "go.mod", "module example.com/shop\n")
+		writeFile(t, "main.go", "package main\n\nfunc main() { mlang.T(ctx, \"Project text\"); mlang.T(ctx, \"Two\\nlines\") }\n")
+		writeFile(t, "internal/module/hello/handler.go", "package hello\n\nfunc f() { mlang.T(ctx, \"Hello from module\") }\n")
+		const project = "[\"Old text\"]\nother = \"旧文字\"\n\n[\"Project text\"]\nother = \"项目文字\"\n"
+		writeFile(t, "translations/zh-CN.toml", project)
+		projectFile := filepath.FromSlash("translations/zh-CN.toml")
+		moduleFile := filepath.FromSlash("internal/module/hello/translations/zh-CN.toml")
+
+		out, _, err := execute(t, testContext(t), nil, "lang", "extract", "--dry-run")
+		require.NoError(t, err)
+		assert.Equal(t, ""+
+			"would update "+projectFile+": 1 added, 1 kept, 1 obsolete, 0 pruned\n"+
+			"  added: \"Two\\nlines\"\n"+
+			"  obsolete: \"Old text\"\n"+
+			"would create "+moduleFile+": 1 added, 0 kept, 0 obsolete, 0 pruned\n"+
+			"  added: \"Hello from module\"\n", out)
+		out, _, err = execute(t, testContext(t), nil, "lang", "extract", "--dry-run", "--prune")
+		require.NoError(t, err)
+		assert.Contains(t, out, "would update "+projectFile+": 1 added, 1 kept, 1 obsolete, 1 pruned\n"+
+			"  added: \"Two\\nlines\"\n"+
+			"  pruned: \"Old text\"\n")
+		b, err := os.ReadFile(projectFile)
+		require.NoError(t, err)
+		assert.Equal(t, project, string(b), "the dry run writes nothing")
+		assert.NoFileExists(t, moduleFile)
+		assert.Equal(t, []string{"zh-CN.toml"}, dirNames(t, "translations"), "nothing else is written there")
+
+		// 真的执行之后没有要改的；只是多了注释也会重写文件，注释不保留
+		_, _, err = execute(t, testContext(t), nil, "lang", "extract", "--prune")
+		require.NoError(t, err)
+		out, _, err = execute(t, testContext(t), nil, "lang", "extract", "--dry-run", "--prune", "--lang", "zh-CN")
+		require.NoError(t, err)
+		assert.Contains(t, out, "would leave "+projectFile+" unchanged: 0 added, 2 kept, 0 obsolete, 0 pruned\n")
+		b, err = os.ReadFile(projectFile)
+		require.NoError(t, err)
+		writeFile(t, projectFile, "# translated by hand\n"+string(b))
+		out, _, err = execute(t, testContext(t), nil, "lang", "extract", "--dry-run", "--lang", "zh-CN")
+		require.NoError(t, err)
+		assert.Contains(t, out, "would update "+projectFile+": 0 added, 2 kept, 0 obsolete, 0 pruned\n")
+	})
+
 	t.Run("no target languages", func(t *testing.T) {
 		cfg, env := writeConfig(t, "app: {name: x}\nlog: {level: error}\n")
 		t.Chdir(t.TempDir())
@@ -199,6 +243,15 @@ func TestLangExtractErrors(t *testing.T) {
 			},
 			args: []string{"--lang", "zh-CN"},
 			want: "extract: parse " + filepath.Join("translations", "zh-CN.toml"),
+		},
+		{
+			name: "invalid translation file with --dry-run",
+			files: map[string]string{
+				"main.go":                 "package main\n\nfunc main() { mlang.T(ctx, \"Project text\") }\n",
+				"translations/zh-CN.toml": "[\"Project text\"\n",
+			},
+			args: []string{"--lang", "zh-CN", "--dry-run"},
+			want: "extract: parse " + filepath.Join("translations", "zh-CN.toml") + ": ",
 		},
 	}
 	for _, tt := range tests {
@@ -506,6 +559,18 @@ func TestMainExitsOnError(t *testing.T) {
 	require.ErrorAs(t, err, &exitErr, stderr.String())
 	assert.Equal(t, 1, exitErr.ExitCode())
 	assert.Contains(t, stderr.String(), `Error: unknown command "nope" for "app"`)
+}
+
+// dirNames 返回目录 dir 下的文件名，按名字排序。
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names
 }
 
 // writeFile 在当前目录下写文件 name，目录不存在时创建。
