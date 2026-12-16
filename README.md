@@ -46,7 +46,7 @@ curl -s -H 'Accept-Language: en' localhost:8080/books/1
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 | `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块（`module new --with-tenant-dbs`）用 | 没有租户库 |
 
-每个项目都有一个共享业务库，不分租户和单库多租户（`module new --with-tenant`）的模块的表都在这里。不带 `--example` 时项目里没有业务模块，也没有示例的路由、数据、迁移或队列资源。需要 MySQL、PostgreSQL、SQL Server、Oracle、Redis 或 Kafka 时会生成 `docker-compose.yml`，`make up` 启动它们。PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 和 SQLite 一样要 cgo，运行时还要装 Oracle Instant Client。
+每个项目都有一个共享业务库，不分租户和单库多租户（`module new --with-tenant-rows`）的模块的表都在这里。不带 `--example` 时项目里没有业务模块，也没有示例的路由、数据、迁移或队列资源。需要 MySQL、PostgreSQL、SQL Server、Oracle、Redis 或 Kafka 时会生成 `docker-compose.yml`，`make up` 启动它们。PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 和 SQLite 一样要 cgo，运行时还要装 Oracle Instant Client。
 
 ## 图书示例
 
@@ -83,17 +83,17 @@ go run ./cmd/app product create --name Desk
 | --- | --- | --- |
 | `--with-queue` | 消息队列 | 生产者、消费者、重试、死信 |
 | `--with-job` | 后台任务 | 任务注册、执行、批量处理 |
-| `--with-tenant` | 共享库多租户 | `tenant_id` 数据隔离 |
+| `--with-tenant-rows` | 共享库多租户 | `tenant_id` 数据隔离 |
 | `--with-tenant-dbs` | 独立库多租户 | 每个租户独立数据库 |
 
 ```bash
-go tool drugox module new order --with-queue --with-job --with-tenant
+go tool drugox module new order --with-queue --with-job --with-tenant-rows
 # 也可以用 make module name=order with="queue job tenant"
 ```
 
 - `--with-queue`：新建记录后把事件发到 topic `order.created`，消费组 `order.audit` 处理它，失败时重试，次数用完进死信 `order.audit.dlq`；这些 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`，原有的配置和注释不动。项目要带着队列（`--queue database` 或 `kafka`）。
 - `--with-job`：注册任务 `order:purge_inactive`，每批 500 条删除停用超过 30 天的记录并删掉缓存。用 `go run ./cmd/app job run order:purge_inactive` 执行一次，定时交给 crontab 或 K8s CronJob。
-- `--with-tenant`：表在共享业务库里，多一列 `tenant_id`，所有读写都按当前租户过滤。
+- `--with-tenant-rows`：表在共享业务库里，多一列 `tenant_id`，所有读写都按当前租户过滤。
 - `--with-tenant-dbs`：每个租户一个库，表建在每个租户库里，迁移在 `migrations/tenant/`。项目要用 `drugox new --tenant-dbs` 生成。
 
 两个租户参数只能选一个。分租户的模块用请求头 `x-tenant-id` 或命令行的 `--tenant` 指定租户，没有租户时拒绝（HTTP 400）；不分租户的模块不看租户，同一个项目里可以混用。
@@ -127,7 +127,7 @@ make consumer                                          # 另开终端运行，�
 
 ```bash
 # 共享库多租户：任何项目都能用
-go tool drugox module new product --with-tenant
+go tool drugox module new product --with-tenant-rows
 make init                                               # products 表多一列 tenant_id
 go run ./cmd/app product create --tenant a --name Desk
 go run ./cmd/app product list --tenant b                # "total": 0：租户 b 看不到租户 a 的数据

@@ -361,7 +361,7 @@ func TestNewDatabases(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, schema, readText(t, dir, "migrations/queue/"+queue[0]))
 
-			_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item", Tenant: true}, "v0.1.0")
+			_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item", TenantRows: true}, "v0.1.0")
 			require.NoError(t, err)
 			name := "000001_" + today() + "_create_order_items.order_item." + tt.db + ".sql"
 			assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))

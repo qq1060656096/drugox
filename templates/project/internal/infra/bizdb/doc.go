@@ -3,7 +3,7 @@
 // 每个模块在自己的 data 包里用常量 Tenancy 声明数据怎么按租户分开，drugox module new 按参数生成：
 //
 //	NoTenant    不分租户（默认）：数据在共享业务库里，所有请求看到同一份。
-//	TenantRows  单库多租户（--with-tenant）：数据在共享业务库里，表有 tenant_id 列，
+//	TenantRows  单库多租户（--with-tenant-rows）：数据在共享业务库里，表有 tenant_id 列，
 //	            模块读写时用 TenantID 取 ctx 里的租户、按 tenant_id 过滤。
 //	TenantDBs   多库多租户（--with-tenant-dbs）：每个租户一个库 tenant_<租户 ID>，
 //	            按 ctx 里的租户找到这个库，表里不用 tenant_id 列。

@@ -79,7 +79,7 @@ Flags add features and can be combined, e.g. `make module name=order with="queue
 | --- | --- |
 | `--with-queue` | after a record is created, a created event is sent and the module's own consumer group handles it, retrying on failure and moving it to a dead letter topic when the attempts run out; the topics, the producer and the consumer group are added to the `queue` section of `config/config.yaml`{{if eq .Queue "none"}} (the project needs a message queue; this one has none){{end}} |
 | `--with-job` | the job `<name>:purge_inactive` deletes the records inactive for more than 30 days in batches; run it with `go run ./cmd/app job run <name>:purge_inactive`, schedule it with crontab or a Kubernetes CronJob |
-| `--with-tenant` | tenants in one database: the table is in the shared business database with a `tenant_id` column, and every read and write is filtered by the current tenant |
+| `--with-tenant-rows` | tenants in one database: the table is in the shared business database with a `tenant_id` column, and every read and write is filtered by the current tenant |
 | `--with-tenant-dbs` | a database per tenant: the table is created in every tenant database{{if not .TenantDBs}} (the project must be generated with `drugox new --tenant-dbs`; this one has no tenant databases){{end}} |
 
 Only one of the two tenant flags can be used; without either, the data is not split by tenant. It does not
@@ -119,7 +119,7 @@ outbox instead.
 
 ## Tenants
 
-- Modules with tenants (`--with-tenant`, `--with-tenant-dbs`) choose the tenant with the `x-tenant-id` header in HTTP requests and `--tenant` in commands. Without a tenant, with an invalid tenant ID{{if .TenantDBs}} or a tenant without a database{{end}}, the operation is refused (HTTP 400) and never touches the data of another tenant. Modules without tenants ignore it.
+- Modules with tenants (`--with-tenant-rows`, `--with-tenant-dbs`) choose the tenant with the `x-tenant-id` header in HTTP requests and `--tenant` in commands. Without a tenant, with an invalid tenant ID{{if .TenantDBs}} or a tenant without a database{{end}}, the operation is refused (HTTP 400) and never touches the data of another tenant. Modules without tenants ignore it.
 - The header is set by the client and only selects the tenant; **it is not authorization**: before going live, check in your code that the current user may access the tenant (for example in a middleware that compares it with the signed-in user's tenant).
 {{- if .TenantDBs}}
 - New tenant: {{if eq .DB "sqlite"}}add a connection `tenant_<id>` under `database.tenant` in `config/config.yaml`{{else if eq .DB "postgres"}}create the schema `tenant_<id>` in the database (`CREATE SCHEMA tenant_<id>`) and add it to `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}create the schema `tenant_<id>` (`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`) and add it to `database.tenant.cluster_1.db_names`{{else}}create the database `tenant_<id>` in {{.DBName}} and add it to `database.tenant.cluster_1.db_names`{{end}}, then run `make init` to create the tables.

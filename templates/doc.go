@@ -23,11 +23,11 @@
 // # 功能标记
 //
 // 模块的可选功能（Features）用标记写在样板和示例的源码里，生成时按打开的功能留下或去掉：
-// module new 按 --with-queue、--with-job、--with-tenant、--with-tenant-dbs 打开，图书示例只按 tenant_dbs（saas）。
+// module new 按 --with-queue、--with-job、--with-tenant-rows、--with-tenant-dbs 打开，图书示例只按 tenant_dbs（saas）。
 // 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
 //
-//	//drugox:file queue               第一行：条件为假时不生成这个文件
-//	//drugox:if tenant || tenant_dbs  条件为真时留下到下一个标记之间的行
+//	//drugox:file queue                    第一行：条件为假时不生成这个文件
+//	//drugox:if tenant_rows || tenant_dbs  条件为真时留下到下一个标记之间的行
 //	//drugox:elif job
 //	//drugox:else
 //	//drugox:end
@@ -99,14 +99,14 @@ const (
 	FeatureQueue = "queue"
 	// FeatureJob 是 --with-job：清理停用记录的后台任务。
 	FeatureJob = "job"
-	// FeatureTenant 是 --with-tenant：单库多租户，表有 tenant_id 列。
-	FeatureTenant = "tenant"
+	// FeatureTenantRows 是 --with-tenant-rows：单库多租户，表有 tenant_id 列。
+	FeatureTenantRows = "tenant_rows"
 	// FeatureTenantDBs 是 --with-tenant-dbs：多库多租户，每个租户一个库。
 	FeatureTenantDBs = "tenant_dbs"
 )
 
 // Features 是所有可选功能。
-var Features = []string{FeatureQueue, FeatureJob, FeatureTenant, FeatureTenantDBs}
+var Features = []string{FeatureQueue, FeatureJob, FeatureTenantRows, FeatureTenantDBs}
 
 // SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能生成的模块。
-var SourceFeatures = []string{FeatureQueue, FeatureJob, FeatureTenant}
+var SourceFeatures = []string{FeatureQueue, FeatureJob, FeatureTenantRows}

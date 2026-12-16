@@ -112,7 +112,7 @@ func TestModuleNew(t *testing.T) {
 func TestModuleNewVariants(t *testing.T) {
 	t.Run("mysql with tenant", func(t *testing.T) {
 		dir := newProject(t, "--db", "mysql")
-		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product", Tenant: true}, "v0.1.0")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product", TenantRows: true}, "v0.1.0")
 		require.NoError(t, err)
 		name := "000001_" + today() + "_create_products.product.mysql.sql"
 		assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
@@ -130,7 +130,7 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
 
 		// 同一个项目里的其他模块：不分租户的、单库多租户的在 business，多库多租户的接在 tenant 后面
-		_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", Tenant: true}, "v0.1.0")
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", TenantRows: true}, "v0.1.0")
 		require.NoError(t, err)
 		_, err = moduleNew(t, dir, moduleNewOptions{Name: "setting"}, "v0.1.0")
 		require.NoError(t, err)
@@ -238,14 +238,14 @@ func TestModuleNewErrors(t *testing.T) {
 		{name: "no default cache bin", setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", "database:\n  business:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    other: {}\n")
 		}, target: errMissingConfig, wantErr: "has no cache.bins.default"},
-		{name: "no tenant cache bin", opts: moduleNewOptions{Tenant: true}, setup: func(t *testing.T, dir string) {
+		{name: "no tenant cache bin", opts: moduleNewOptions{TenantRows: true}, setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", okConfig+"tenant:\n  header: x-tenant-id\n")
 		}, target: errMissingConfig, wantErr: "has no cache.bins.tenant"},
-		{name: "no tenant section", opts: moduleNewOptions{Tenant: true}, setup: func(t *testing.T, dir string) {
+		{name: "no tenant section", opts: moduleNewOptions{TenantRows: true}, setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", okConfig+"    tenant:\n      driver: \"null\"\n")
 		}, target: errMissingConfig, wantErr: "has no tenant section"},
-		{name: "both tenant flags", opts: moduleNewOptions{Tenant: true, TenantDBs: true},
-			wantErr: "--with-tenant and --with-tenant-dbs cannot be used together"},
+		{name: "both tenant flags", opts: moduleNewOptions{TenantRows: true, TenantDBs: true},
+			wantErr: "--with-tenant-rows and --with-tenant-dbs cannot be used together"},
 		{name: "no tenant databases", opts: moduleNewOptions{TenantDBs: true}, target: errMissingConfig,
 			wantErr: "--with-tenant-dbs needs tenant databases, but .drugox.yaml says tenant_dbs: false"},
 		{name: "no tenant database connections", opts: moduleNewOptions{TenantDBs: true}, setup: func(t *testing.T, dir string) {
@@ -424,7 +424,7 @@ func TestModuleNewQueue(t *testing.T) {
 	_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", Queue: true}, "v0.1.0")
 	require.NoError(t, err)
 	config = readText(t, dir, "config/config.yaml")
-	_, err = moduleNew(t, dir, moduleNewOptions{Name: "product", Job: true, Tenant: true}, "v0.1.0")
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "product", Job: true, TenantRows: true}, "v0.1.0")
 	require.NoError(t, err)
 	assert.Equal(t, config, readText(t, dir, "config/config.yaml"), "a module without --with-queue does not change the config")
 	cfg, err = readYAML(filepath.Join(dir, "config/config.yaml"))
@@ -439,7 +439,7 @@ func TestModuleNewQueue(t *testing.T) {
 func TestModuleNewQueueVariants(t *testing.T) {
 	t.Run("kafka with tenant", func(t *testing.T) {
 		dir := newProject(t, "--queue", "kafka")
-		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true, Tenant: true}, "v0.1.0")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true, TenantRows: true}, "v0.1.0")
 		require.NoError(t, err)
 		config := readText(t, dir, "config/config.yaml")
 		assert.Contains(t, config, "      - name: order                         # 生产者名，代码里用它取生产者\n        delivery_timeout: 5s")
@@ -483,7 +483,7 @@ func TestModuleNewQueueVariants(t *testing.T) {
 	t.Run("command", func(t *testing.T) {
 		dir := newProject(t, "--queue", "database")
 		t.Chdir(dir)
-		out, err := run(t, "v0.1.0", "module", "new", "order", "--with-queue", "--with-job", "--with-tenant")
+		out, err := run(t, "v0.1.0", "module", "new", "order", "--with-queue", "--with-job", "--with-tenant-rows")
 		require.NoError(t, err)
 		assert.Contains(t, out, "Added to the queue connection main in config/config.yaml:")
 	})
@@ -500,8 +500,8 @@ func TestModuleNewFeatures(t *testing.T) {
 	}{
 		{name: "crud", group: "business", tenancy: "NoTenant"},
 		{name: "queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Queue: true, Job: true}, group: "business", tenancy: "NoTenant"},
-		{name: "tenant", opts: moduleNewOptions{Tenant: true}, group: "business", tenancy: "TenantRows"},
-		{name: "tenant queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Tenant: true, Queue: true, Job: true}, group: "business", tenancy: "TenantRows"},
+		{name: "tenant", opts: moduleNewOptions{TenantRows: true}, group: "business", tenancy: "TenantRows"},
+		{name: "tenant queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{TenantRows: true, Queue: true, Job: true}, group: "business", tenancy: "TenantRows"},
 		{name: "tenant databases", project: []string{"--tenant-dbs"}, opts: moduleNewOptions{TenantDBs: true}, group: "tenant", tenancy: "TenantDBs"},
 		{name: "tenant databases queue job", project: []string{"--tenant-dbs", "--queue", "kafka"}, opts: moduleNewOptions{TenantDBs: true, Queue: true, Job: true}, group: "tenant", tenancy: "TenantDBs"},
 	}
@@ -525,12 +525,12 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
 			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = bizdb."+tt.tenancy+"\n")
 			data := readText(t, module, "data/order.go")
-			assert.Equal(t, opts.Tenant, strings.Contains(data, "tenant_id = ?"), "rows filtered by tenant")
+			assert.Equal(t, opts.TenantRows, strings.Contains(data, "tenant_id = ?"), "rows filtered by tenant")
 
 			migrations := migrationFiles(t, dir, tt.group)
 			require.Len(t, migrations, 1)
 			sql := readText(t, dir, "migrations/"+tt.group+"/"+migrations[0])
-			assert.Equal(t, opts.Tenant, strings.Contains(sql, "tenant_id"), "tenant_id column")
+			assert.Equal(t, opts.TenantRows, strings.Contains(sql, "tenant_id"), "tenant_id column")
 			assert.NotContains(t, sql, "drugox:")
 		})
 	}

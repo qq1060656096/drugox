@@ -1,7 +1,7 @@
 package data
 
 import (
-	//drugox:if (tenant || tenant_dbs) && job
+	//drugox:if (tenant_rows || tenant_dbs) && job
 	"context"
 	//drugox:end
 	"testing"
@@ -17,7 +17,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mcache"
 
-	//drugox:if tenant || tenant_dbs
+	//drugox:if tenant_rows || tenant_dbs
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	//drugox:end
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
@@ -90,7 +90,7 @@ func TestRepoCache(t *testing.T) {
 	require.ErrorIs(t, err, biz.ErrNotFound, "delete removes the cached value")
 }
 
-//drugox:if tenant || tenant_dbs
+//drugox:if tenant_rows || tenant_dbs
 
 // TestRepoTenants 检查租户之间互不可见（缓存也按租户隔离）：租户 b 用租户 a 的记录 ID 读不到 a 的记录；
 // ctx 里没有租户时拒绝操作。
@@ -179,7 +179,7 @@ func TestRepoPurgeInactive(t *testing.T) {
 }
 
 //drugox:end
-//drugox:if (tenant || tenant_dbs) && job
+//drugox:if (tenant_rows || tenant_dbs) && job
 
 // TestRepoPurgeInactiveTenants 检查清理处理所有租户的记录，缓存按记录的租户删除。
 func TestRepoPurgeInactiveTenants(t *testing.T) {

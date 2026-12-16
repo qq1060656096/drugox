@@ -22,7 +22,7 @@
   | `data.Tenancy` | 生成参照时加 |
   | --- | --- |
   | `bizdb.NoTenant` | 不加 |
-  | `bizdb.TenantRows` | `--with-tenant` |
+  | `bizdb.TenantRows` | `--with-tenant-rows` |
   | `bizdb.TenantDBs` | `--with-tenant-dbs` |
 
 - 项目的运行能力在 `.drugox.yaml`：`db`（数据库）、`tenant_dbs`（有没有租户库）、`queue`（队列）。

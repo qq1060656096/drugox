@@ -60,7 +60,7 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 the defaults need no external services (SQLite, no cache, no queue, no tenant databases).
 Every project has a shared business database. --tenant-dbs adds a database per tenant for the modules
 generated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database
-(--with-tenant) need no project flag.
+(--with-tenant-rows) need no project flag.
 The project has no business modules; add them with go tool drugox module new <name> in the project.
 With --example it also includes a book example; the example fills in the capabilities it needs.
 

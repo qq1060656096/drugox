@@ -78,7 +78,7 @@ HTTP 增删改查和分页、命令行新建和查询、输入校验、多语言
 | --- | --- |
 | `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有）{{end}} |
 | `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob |
-| `--with-tenant` | 单库多租户：表在共享业务库里，有 `tenant_id` 列，读写都按当前租户过滤 |
+| `--with-tenant-rows` | 单库多租户：表在共享业务库里，有 `tenant_id` 列，读写都按当前租户过滤 |
 | `--with-tenant-dbs` | 多库多租户：每个租户一个库，表建在每个租户库里{{if not .TenantDBs}}（项目要用 `drugox new --tenant-dbs` 生成，本项目没有租户库）{{end}} |
 
 两个租户参数只能选一个，都不加时数据不分租户。它不改其他模块和已有的迁移，只有 `--with-queue` 会改配置。
@@ -108,7 +108,7 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 
 ## 租户
 
-- 分租户的模块（`--with-tenant`、`--with-tenant-dbs`）用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant`。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作（HTTP 400），不会碰到别的租户的数据。不分租户的模块不看租户。
+- 分租户的模块（`--with-tenant-rows`、`--with-tenant-dbs`）用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant`。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作（HTTP 400），不会碰到别的租户的数据。不分租户的模块不看租户。
 - 请求头由客户端填写，只用来选择租户，**不是访问授权**：上线前要在业务里检查当前用户能不能访问这个租户（如在中间件里核对登录用户所属的租户）。
 {{- if .TenantDBs}}
 - 新租户：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.tenant` 照着加一个连接 `tenant_<id>`{{else if eq .DB "postgres"}}在库里建 schema `tenant_<id>`（`CREATE SCHEMA tenant_<id>`），写进 `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}建 schema `tenant_<id>`（`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`），写进 `database.tenant.cluster_1.db_names`{{else}}在 {{.DBName}} 里建库 `tenant_<id>`，写进 `database.tenant.cluster_1.db_names`{{end}}，再执行 `make init` 建表。

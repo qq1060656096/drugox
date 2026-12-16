@@ -33,7 +33,7 @@ lang:
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
 # 数据库：分组 → 连接，每个连接一个连接池。模块都通过 internal/infra/bizdb 读写业务库。
-# business 分组是共享业务库：不分租户和单库多租户（--with-tenant）的模块的表在这里，迁移在 migrations/business/。
+# business 分组是共享业务库：不分租户和单库多租户（--with-tenant-rows）的模块的表在这里，迁移在 migrations/business/。
 database:
   business:
 {{- if eq .DB "sqlite"}}
@@ -115,7 +115,7 @@ database:
 {{- end}}
 
 # 租户识别：从请求头 x-tenant-id 取租户 ID 放进 ctx，只作用于模块的路由（/healthz、/readyz 不受影响）。
-# 不强制带租户：不分租户的模块用不到；分租户的模块（--with-tenant、--with-tenant-dbs）在 ctx 里没有租户时返回 400。
+# 不强制带租户：不分租户的模块用不到；分租户的模块（--with-tenant-rows、--with-tenant-dbs）在 ctx 里没有租户时返回 400。
 # 请求头是客户端随意填写的，只用来选择租户，不能当作访问授权：业务里还要检查当前用户能不能访问这个租户。
 tenant:
   resolvers: [header]           # 按顺序尝试：header / subdomain / query / path
@@ -134,7 +134,7 @@ redis:
 cache:
   prefix: "${CACHE_PREFIX:-{{.Name}}}"  # key 前缀；多个应用或环境共用一个 Redis 时要不同
   bins:
-    # 不分租户的模块读 default；分租户的模块（--with-tenant、--with-tenant-dbs）读 tenant，见 bizdb.Tenancy.CacheBin
+    # 不分租户的模块读 default；分租户的模块（--with-tenant-rows、--with-tenant-dbs）读 tenant，见 bizdb.Tenancy.CacheBin
     default:
 {{- if eq .Cache "none"}}
       driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）

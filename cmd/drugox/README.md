@@ -51,7 +51,7 @@ drugox new myshop --mod-path example.com/myshop
 | `--queue` | `none`、`database`、`kafka` | `none` |
 | `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块用 | 没有租户库 |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。其他数据库由 `make up` 用 docker compose 启动；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。其他数据库由 `make up` 用 docker compose 启动；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant-rows`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
 
 `--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example queue --queue none`）。查看示例列表：
 
@@ -87,7 +87,7 @@ go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 
 ```bash
 go tool drugox module new order_item
-go tool drugox module new order --with-queue --with-job --with-tenant
+go tool drugox module new order --with-queue --with-job --with-tenant-rows
 ```
 
 `module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有 `OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`，方法如 `CreateOrderItem(ctx, *CreateOrderItemRequest) (*CreateOrderItemReply, error)`。用参数在上面加功能，参数可以组合：
@@ -96,7 +96,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant
 | --- | --- | --- | --- |
 | `--with-queue` | 消息队列 | 新建后把事件发到 topic `<名字>.created`（生产者），消费组 `<名字>.audit` 处理它（消费者），失败时重试，次数用完进死信 `<名字>.audit.dlq` | 消息队列（`--queue database` 或 `kafka`） |
 | `--with-job` | 后台任务 | 注册任务 `<名字>:purge_inactive`，用 `job run` 执行，每批 500 条删除停用超过 30 天的记录，并删掉它们的缓存 | 无 |
-| `--with-tenant` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
+| `--with-tenant-rows` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
 | `--with-tenant-dbs` | 独立库多租户 | 每个租户一个库，按当前租户选库，表建在每个租户库里 | `drugox new --tenant-dbs`，以及 `tenant` 段、`cache.bins.tenant` |
 
 两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant`；任务自己处理所有租户，不用 `--tenant`。新生成的项目这些配置都有。

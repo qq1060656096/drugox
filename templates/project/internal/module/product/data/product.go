@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mcache"
-	//drugox:if tenant && job
+	//drugox:if tenant_rows && job
 	"github.com/qq1060656096/drugox/mtenant"
 	//drugox:end
 
@@ -30,7 +30,7 @@ const (
 // 表结构、缓存格式和领域对象可以各自变化。
 type record struct {
 	ID uint64 `json:"id"`
-	//drugox:if tenant
+	//drugox:if tenant_rows
 	TenantID string `json:"-"` // 租户 ID，读写时按它过滤，不放进缓存
 	//drugox:end
 	Name        string    `json:"name"`
@@ -81,7 +81,7 @@ func NewProductRepo(data *Data) biz.ProductRepo {
 // rows 返回在 tx 上读写表 products 的查询，本模块的读写都从它开始。
 func rows(tx *gorm.DB) *gorm.DB {
 	q := tx.Model(&record{})
-	//drugox:if tenant
+	//drugox:if tenant_rows
 	// 只读写 ctx 里的租户的行；ctx 里没有租户时查询返回 bizdb.ErrUnknownTenant，不会碰到别的租户的行
 	id, err := bizdb.TenantID(tx.Statement.Context)
 	if err != nil {
@@ -99,7 +99,7 @@ func (r *productRepo) Save(ctx context.Context, p *biz.Product) (*biz.Product, e
 	rec.CreatedAt = now()
 	rec.UpdatedAt = rec.CreatedAt // 时间不是零值时 gorm 不会再自动设置
 	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		//drugox:if tenant
+		//drugox:if tenant_rows
 		id, err := bizdb.TenantID(ctx)
 		if err != nil {
 			return err
@@ -240,7 +240,7 @@ func (r *productRepo) PurgeInactive(ctx context.Context, before time.Time, batch
 			}
 			total += deleted
 			for _, rec := range recs {
-				//drugox:if tenant
+				//drugox:if tenant_rows
 				// 缓存按租户隔离，删缓存时 ctx 要带上这条记录的租户
 				err = r.forget(mtenant.WithID(ctx, rec.TenantID), rec.ID)
 				//drugox:else

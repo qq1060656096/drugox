@@ -60,7 +60,7 @@ func TestFileMaker(t *testing.T) {
 		"sqlite.go":                  {Data: []byte("//go:build !drugox_mysql\n\n// Package b 用 SQLite。\npackage b\n")},
 		"mysql.go":                   {Data: []byte("//go:build drugox_mysql\n\npackage b\n")},
 		"queue.go":                   {Data: []byte("//drugox:file queue\n\npackage b\n")},
-		"rows.go":                    {Data: []byte("package b\n\n//drugox:if tenant\n\nconst T = 1\n\n//drugox:else\n\n// const T = 0\n\n//drugox:end\n")},
+		"rows.go":                    {Data: []byte("package b\n\n//drugox:if tenant_rows\n\nconst T = 1\n\n//drugox:else\n\n// const T = 0\n\n//drugox:end\n")},
 		"marker.go":                  {Data: []byte("package b\n\n//drugox:if unknown\n//drugox:end\n")},
 		"other.go":                   {Data: []byte("//go:build linux\n\npackage b\n")},
 		"broken.go":                  {Data: []byte("package b\nfunc {\n")},

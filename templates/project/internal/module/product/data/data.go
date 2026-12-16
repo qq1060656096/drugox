@@ -11,7 +11,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 )
 
-//drugox:if tenant
+//drugox:if tenant_rows
 
 // Tenancy 是本模块的数据按租户分开的方式：单库多租户。表在共享业务库里，有 tenant_id 列，
 // 每次读写都按 ctx 里的租户过滤（见 rows），新建时填上 ctx 里的租户；ctx 里没有租户时返回 bizdb.ErrUnknownTenant。

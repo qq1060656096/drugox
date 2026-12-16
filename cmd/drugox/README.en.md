@@ -51,7 +51,7 @@ Choose what the project runs on with these flags. The choice is recorded in the 
 | `--queue` | `none`, `database`, `kafka` | `none` |
 | `--tenant-dbs` | add tenant databases, one per tenant, for modules with a database per tenant | no tenant databases |
 
-The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. The other databases are started with docker compose by `make up`; on PostgreSQL and Oracle the tenant databases are schemas in one database; the Oracle driver uses cgo too and needs Oracle Instant Client at run time. Every project has a shared business database (`database.business`); modules with tenants in one database (`module new --with-tenant`) use it too and need no project flag. Without `--example` the project has no business modules.
+The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. The other databases are started with docker compose by `make up`; on PostgreSQL and Oracle the tenant databases are schemas in one database; the Oracle driver uses cgo too and needs Oracle Instant Client at run time. Every project has a shared business database (`database.business`); modules with tenants in one database (`module new --with-tenant-rows`) use it too and need no project flag. Without `--example` the project has no business modules.
 
 `--example` includes a book example. Capabilities the example needs are filled in, and flags that conflict with it are rejected (for example `--example queue --queue none`). List the examples:
 
@@ -87,7 +87,7 @@ Run the following commands from the **generated project root**, the directory co
 
 ```bash
 go tool drugox module new order_item
-go tool drugox module new order --with-queue --with-job --with-tenant
+go tool drugox module new order --with-queue --with-job --with-tenant-rows
 ```
 
 `module new` generates `internal/module/<name>/` from the sample `product`: a table with HTTP create, read, update, delete and pagination, command line, validation, translations and tests. The layers are named as in Kratos; for `order_item`, `data` has `NewData` and the repository `orderItemRepo` (`NewOrderItemRepo`, with `Save`, `Update`, `FindByID`, `List` and `Delete`), `biz` has the `OrderItemRepo` interface and `OrderItemUsecase`, and `service` has `OrderItemService` with methods such as `CreateOrderItem(ctx, *CreateOrderItemRequest) (*CreateOrderItemReply, error)`. Flags add features on top and can be combined:
@@ -96,7 +96,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant
 | --- | --- | --- | --- |
 | `--with-queue` | Message queue | Each create sends an event to topic `<name>.created` (producer); consumer group `<name>.audit` handles it (consumer), retrying on failure and moving it to the dead letter topic `<name>.audit.dlq` when the attempts run out | A message queue (`--queue database` or `kafka`) |
 | `--with-job` | Background job | Registers the job `<name>:purge_inactive`, run with `job run`, which deletes the records inactive for more than 30 days in batches of 500 and removes them from the cache | Nothing |
-| `--with-tenant` | Tenants in a shared database | The table is in the shared business database with a `tenant_id` column; every read and write is filtered by the current tenant | The `tenant` section, `cache.bins.tenant` |
+| `--with-tenant-rows` | Tenants in a shared database | The table is in the shared business database with a `tenant_id` column; every read and write is filtered by the current tenant | The `tenant` section, `cache.bins.tenant` |
 | `--with-tenant-dbs` | A database per tenant | Each tenant has its own database, chosen by the current tenant; the table is created in every tenant database | `drugox new --tenant-dbs`, the `tenant` section, `cache.bins.tenant` |
 
 Only one of the two tenant flags can be used; without either, the data is not split by tenant and the cache is `cache.bins.default`. Modules with tenants take the tenant from the `x-tenant-id` header, or `--tenant` on the command line; the job handles every tenant itself and takes no `--tenant`. Newly generated projects have all of this configuration.

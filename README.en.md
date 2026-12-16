@@ -46,7 +46,7 @@ The flags of `drugox new` decide what the project runs on. They are recorded in 
 | `--queue` | `none`; `database`: messages stored in the database; `kafka` | `none` |
 | `--tenant-dbs` | add tenant databases, one per tenant, for modules with a database per tenant (`module new --with-tenant-dbs`) | no tenant databases |
 
-Every project has a shared business database; the tables of modules without tenants and with tenants in one database (`module new --with-tenant`) live there. Without `--example` the project has no business modules, and no example routes, data, migrations or queue resources. With MySQL, PostgreSQL, SQL Server, Oracle, Redis or Kafka it gets a `docker-compose.yml`, and `make up` starts them. On PostgreSQL and Oracle the tenant databases are schemas in one database; Oracle, like SQLite, needs cgo, and it also needs Oracle Instant Client at run time.
+Every project has a shared business database; the tables of modules without tenants and with tenants in one database (`module new --with-tenant-rows`) live there. Without `--example` the project has no business modules, and no example routes, data, migrations or queue resources. With MySQL, PostgreSQL, SQL Server, Oracle, Redis or Kafka it gets a `docker-compose.yml`, and `make up` starts them. On PostgreSQL and Oracle the tenant databases are schemas in one database; Oracle, like SQLite, needs cgo, and it also needs Oracle Instant Client at run time.
 
 ## Book examples
 
@@ -83,17 +83,17 @@ Flags add features on top of create, read, update and delete, and can be combine
 | --- | --- | --- |
 | `--with-queue` | Message queue | Producer, consumer, retries, dead letters |
 | `--with-job` | Background job | Job registration, running, batch processing |
-| `--with-tenant` | Tenants in a shared database | Data isolated by `tenant_id` |
+| `--with-tenant-rows` | Tenants in a shared database | Data isolated by `tenant_id` |
 | `--with-tenant-dbs` | A database per tenant | Each tenant has its own database |
 
 ```bash
-go tool drugox module new order --with-queue --with-job --with-tenant
+go tool drugox module new order --with-queue --with-job --with-tenant-rows
 # or make module name=order with="queue job tenant"
 ```
 
 - `--with-queue`: after a record is created, an event is sent to topic `order.created`; consumer group `order.audit` handles it, retrying on failure and moving it to the dead letter topic `order.audit.dlq` when the attempts run out. The topics, the producer and the consumer group are added to the queue connection `main` in `config/config.yaml`, keeping the existing settings and comments. The project needs a queue (`--queue database` or `kafka`).
 - `--with-job`: registers the job `order:purge_inactive`, which deletes the records inactive for more than 30 days in batches of 500 and removes them from the cache. Run it once with `go run ./cmd/app job run order:purge_inactive`; schedule it with crontab or a Kubernetes CronJob.
-- `--with-tenant`: the table is in the shared business database with an extra `tenant_id` column, and every read and write is filtered by the current tenant.
+- `--with-tenant-rows`: the table is in the shared business database with an extra `tenant_id` column, and every read and write is filtered by the current tenant.
 - `--with-tenant-dbs`: each tenant has its own database; the table is created in every tenant database and the migration goes to `migrations/tenant/`. The project must be generated with `drugox new --tenant-dbs`.
 
 Only one of the two tenant flags can be used. Modules with tenants take the tenant from the `x-tenant-id` header or `--tenant` on the command line, and refuse requests without one (HTTP 400); modules without tenants ignore it, and one project can mix both.
@@ -127,7 +127,7 @@ Both kinds of multi-tenancy keep each tenant's data to itself:
 
 ```bash
 # Tenants in a shared database: works in any project
-go tool drugox module new product --with-tenant
+go tool drugox module new product --with-tenant-rows
 make init                                               # the products table gets a tenant_id column
 go run ./cmd/app product create --tenant a --name Desk
 go run ./cmd/app product list --tenant b                # "total": 0: tenant b does not see tenant a's data
