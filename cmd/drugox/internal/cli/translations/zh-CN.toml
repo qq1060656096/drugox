@@ -353,8 +353,8 @@ other = "忽略 {{.Var}}={{.Value}}：不支持这种语言，支持的语言：
 ["in another terminal: handle the created events"]
 other = "在另一个终端运行：处理新建事件"
 
-["include a book example (see drugox example list)"]
-other = "带上一个图书示例（见 drugox example list）"
+["include a book example (see drugox example list); the examples use all the built-in commands, so not with --commands or --no-commands"]
+other = "带上一个图书示例（见 drugox example list）；示例要用全部自带命令，不能和 --commands、--no-commands 一起用"
 
 ["invalid --driver \"{{.Driver}}\": use lowercase letters and digits like mysql, or _ for every database"]
 other = "--driver \"{{.Driver}}\" 不合法：只能用小写字母和数字，如 mysql，或者用 _ 表示所有数据库"

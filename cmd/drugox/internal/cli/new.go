@@ -101,7 +101,7 @@ files it would generate.`) + "\n\n" + exampleListing(ctx),
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
 	f.BoolVar(&opts.TenantDBs, "tenant-dbs", false, mlang.T(ctx, "add tenant databases, one per tenant, for modules generated with --with-tenant-dbs"))
-	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list)"))
+	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list); the examples use all the built-in commands, so not with --commands or --no-commands"))
 	f.StringSliceVar(&opts.Commands, "commands", nil, mlang.T(ctx, "built-in commands of the app, comma-separated: serve, lang, config, module, route, job, migrate, queue, version, completion (default all)"))
 	f.BoolVar(&opts.NoCommands, "no-commands", false, mlang.T(ctx, "the app has no built-in commands, only the modules' commands"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
