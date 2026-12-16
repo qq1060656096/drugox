@@ -1,5 +1,5 @@
-// Package bizdbtest 给模块的测试准备业务库和缓存：建临时库、执行项目 migrations 里 business 分组的迁移，
-// 按项目是单库还是多租户给出 ctx。模块的测试只用本包，两种项目里不用改。
+// Package bizdbtest 给模块的测试准备业务库和缓存：按模块的 bizdb.Tenancy 建临时库、执行项目 migrations 里
+// 对应分组的迁移，给出带租户的 ctx 和隔离范围相同的缓存。模块的测试只用本包，传入自己 data 包的 Tenancy。
 //
 // SQLite 项目用临时文件，不需要外部服务。MySQL 项目要设置环境变量 BIZDB_TEST_MYSQL_DSN
 // （不带库名、能建库删库的 DSN，如 root:secret@tcp(127.0.0.1:3306)/?parseTime=true），没设置时跳过用到数据库的测试；
@@ -22,62 +22,59 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/migrations"
 )
 
-// Tenants 返回测试用的租户：多租户项目是 a、b；单库项目是一个空 ID，表示不带租户。
-func Tenants() []string {
-	if bizdb.MultiTenant {
-		return []string{"a", "b"}
-	}
-	return []string{""}
-}
+// Tenants 是测试用的租户：TenantDBs 每个租户一个库，Context 用第一个。
+var Tenants = []string{"a", "b"}
 
-// Config 返回测试用的业务库配置（database 段里 business 分组的部分），库已经建好、还没有表。
-// 多租户项目每个租户（Tenants）一个连接 tenant_<id>；单库项目一个连接 default。
+// Config 返回 tenancy 的模块测试用的数据库配置（database 段的一个分组），库已经建好、还没有表：
+// NoTenant、TenantRows 是 business 分组的连接 default；TenantDBs 是 tenant 分组里每个租户（Tenants）一个连接 tenant_<id>。
 // MySQL 项目没设置 BIZDB_TEST_MYSQL_DSN 时跳过测试。
-func Config(t testing.TB) mdb.Config {
-	t.Helper()
+func Config(tb testing.TB, tenancy bizdb.Tenancy) mdb.Config {
+	tb.Helper()
+	if tenancy != bizdb.TenantDBs {
+		return mdb.Config{bizdb.Group: {"default": connConfig(tb, "default")}}
+	}
 	conns := make(map[string]mdb.ConnConfig)
-	for _, id := range Tenants() {
-		name := "default"
-		if id != "" {
-			name = "tenant_" + id
-		}
-		conns[name] = connConfig(t, name)
+	for _, id := range Tenants {
+		name := "tenant_" + id
+		conns[name] = connConfig(tb, name)
 	}
-	return mdb.Config{bizdb.Group: conns}
+	return mdb.Config{bizdb.TenantGroup: conns}
 }
 
-// Open 用 Config 建库、执行项目的迁移，返回库管理器和业务库；测试结束时关闭。
-func Open(t testing.TB) (*mdb.Manager, *bizdb.DB) {
-	t.Helper()
-	dbs, err := mdb.New(Config(t))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
-	require.NoError(t, mmigrate.New(dbs, migrations.FS).Up(t.Context(), mmigrate.Filter{Group: bizdb.Group}))
-	return dbs, bizdb.New(dbs)
+// Open 用 Config 建库、执行项目里 tenancy 的分组（tenancy.Group）的迁移，返回库管理器和模块用的业务库；
+// 测试结束时关闭。
+func Open(tb testing.TB, tenancy bizdb.Tenancy) (*mdb.Manager, *bizdb.DB) {
+	tb.Helper()
+	dbs, err := mdb.New(Config(tb, tenancy))
+	require.NoError(tb, err)
+	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
+	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: tenancy.Group()}))
+	return dbs, bizdb.New(dbs, tenancy)
 }
 
-// Context 返回测试用的 ctx：多租户项目带着第一个租户 a，单库项目不带租户。
-func Context(t testing.TB) context.Context {
-	return WithTenant(t.Context(), Tenants()[0])
+// Context 返回 tenancy 的模块测试用的 ctx：分租户时带着第一个租户 a，NoTenant 不带租户。
+func Context(tb testing.TB, tenancy bizdb.Tenancy) context.Context {
+	if tenancy == bizdb.NoTenant {
+		return tb.Context()
+	}
+	return WithTenant(tb.Context(), Tenants[0])
 }
 
-// WithTenant 把租户 id 放进 ctx；id 为空（单库项目）时原样返回。
+// WithTenant 把租户 id 放进 ctx。
 func WithTenant(ctx context.Context, id string) context.Context {
-	if id == "" {
-		return ctx
-	}
 	return mtenant.WithID(ctx, id)
 }
 
-// Cache 返回测试用的进程内缓存 bin，隔离范围和项目的 bin default 一致：多租户项目按租户隔离。
-func Cache(t testing.TB) mcache.Cache {
-	t.Helper()
+// Cache 返回 tenancy 的模块测试用的进程内缓存，隔离范围和项目里的 bin（tenancy.CacheBin）一致：分租户时按租户隔离。
+func Cache(tb testing.TB, tenancy bizdb.Tenancy) mcache.Cache {
+	tb.Helper()
 	bin := mcache.BinConfig{Driver: "memory"}
-	if bizdb.MultiTenant {
+	if tenancy != bizdb.NoTenant {
 		bin.Scope = mcache.ScopeTenant
 	}
-	m, err := mcache.New(mcache.Config{Bins: map[string]mcache.BinConfig{"default": bin}}, mcache.Env{})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	return m.MustBin("default")
+	name := tenancy.CacheBin()
+	m, err := mcache.New(mcache.Config{Bins: map[string]mcache.BinConfig{name: bin}}, mcache.Env{})
+	require.NoError(tb, err)
+	tb.Cleanup(func() { require.NoError(tb, m.Close()) })
+	return m.MustBin(name)
 }

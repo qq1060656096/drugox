@@ -1,4 +1,2 @@
-{{- if .Tenant -}}
 ["Invalid or missing tenant; pass it with --tenant"]
 other = "租户不合法或者没有指定，用 --tenant 指定"
-{{end -}}

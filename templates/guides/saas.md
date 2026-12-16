@@ -47,7 +47,7 @@ for i in 1 2; do for t in a b; do curl -s -H "x-tenant-id: $t" localhost:8080/bo
 # "title":"Branch a: Clean Code"
 # "title":"Branch b: Clean Code"
 # ……（重复一遍，结果相同）
-curl -s localhost:8080/books/1                        # 400，"detail":"租户无效或缺失"
+curl -s localhost:8080/books/1                        # 400，"detail":"租户不存在"：没带租户
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400，"detail":"租户不存在"：不会落到别的馆
 ```
 

@@ -11,7 +11,7 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE}             # 第一次启动时创建的库
     volumes:
       - mysql-data:/var/lib/mysql
-{{- if .Tenant}}
+{{- if .TenantDBs}}
       # 第一次启动（数据卷为空）时执行里面的 .sql，建租户库；之后再加租户见 01-tenants.sql
       - ./docker/mysql:/docker-entrypoint-initdb.d:ro
 {{- end}}

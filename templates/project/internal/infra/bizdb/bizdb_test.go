@@ -1,0 +1,189 @@
+package bizdb_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mtenant"
+
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
+)
+
+// TestTenancy 检查每种方式的分组和缓存 bin。
+func TestTenancy(t *testing.T) {
+	for _, tc := range []struct {
+		tenancy          bizdb.Tenancy
+		name, group, bin string
+	}{
+		{bizdb.NoTenant, "NoTenant", "business", "default"},
+		{bizdb.TenantRows, "TenantRows", "business", "tenant"},
+		{bizdb.TenantDBs, "TenantDBs", "tenant", "tenant"},
+	} {
+		assert.Equal(t, tc.name, tc.tenancy.String())
+		assert.Equal(t, tc.group, tc.tenancy.Group(), tc.name)
+		assert.Equal(t, tc.bin, tc.tenancy.CacheBin(), tc.name)
+	}
+	assert.Equal(t, "Tenancy(9)", bizdb.Tenancy(9).String())
+}
+
+// mark 在 tx 的库里建表 marks 并写入一行 v，用来分辨 Use 用的是哪个库。
+func mark(t *testing.T, db *bizdb.DB, ctx context.Context, v string) {
+	t.Helper()
+	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
+		if err := tx.Exec("CREATE TABLE IF NOT EXISTS marks (v TEXT)").Error; err != nil {
+			return err
+		}
+		return tx.Exec("INSERT INTO marks (v) VALUES (?)", v).Error
+	}))
+}
+
+// marks 返回 ctx 对应的库里表 marks 的所有值。
+func marks(t *testing.T, db *bizdb.DB, ctx context.Context) []string {
+	t.Helper()
+	var vs []string
+	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error { return tx.Raw("SELECT v FROM marks ORDER BY v").Scan(&vs).Error }))
+	return vs
+}
+
+// TestShared 检查 NoTenant、TenantRows 都用共享业务库，不看 ctx 里的租户，Each 只调用一次。
+func TestShared(t *testing.T) {
+	for _, tenancy := range []bizdb.Tenancy{bizdb.NoTenant, bizdb.TenantRows} {
+		t.Run(tenancy.String(), func(t *testing.T) {
+			_, db := bizdbtest.Open(t, tenancy)
+			assert.Equal(t, tenancy, db.Tenancy())
+			mark(t, db, t.Context(), "none")
+			mark(t, db, mtenant.WithID(t.Context(), "a"), "a")
+			assert.Equal(t, []string{"a", "none"}, marks(t, db, mtenant.WithID(t.Context(), "b")))
+
+			calls := 0
+			require.NoError(t, db.Each(t.Context(), func(ctx context.Context) error {
+				calls++
+				_, ok := mtenant.IDFromContext(ctx)
+				assert.False(t, ok, "the ctx is passed as it is")
+				return nil
+			}))
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
+// TestTenantDBs 检查每个租户用自己的库，认不出租户时不落到别的库，Each 对每个租户调用一次。
+func TestTenantDBs(t *testing.T) {
+	dbs, db := bizdbtest.Open(t, bizdb.TenantDBs)
+	a := mtenant.WithID(t.Context(), "a")
+	b := mtenant.WithID(t.Context(), "b")
+	mark(t, db, a, "a")
+	mark(t, db, b, "b")
+	assert.Equal(t, []string{"a"}, marks(t, db, a))
+	assert.Equal(t, []string{"b"}, marks(t, db, b))
+
+	for name, ctx := range map[string]context.Context{
+		"no tenant":      t.Context(),
+		"unknown tenant": mtenant.WithID(t.Context(), "zzz"),
+		"invalid tenant": mtenant.WithID(t.Context(), "A-1"),
+	} {
+		err := db.Use(ctx, func(*gorm.DB) error { return nil })
+		assert.ErrorIs(t, err, bizdb.ErrUnknownTenant, name)
+	}
+
+	ids, err := bizdb.Tenants(dbs)
+	require.NoError(t, err)
+	assert.Equal(t, bizdbtest.Tenants, ids)
+	var seen []string
+	err = db.Each(t.Context(), func(ctx context.Context) error {
+		id, _ := mtenant.IDFromContext(ctx)
+		seen = append(seen, id)
+		if id == "a" {
+			return assert.AnError
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, assert.AnError)
+	assert.Contains(t, err.Error(), "tenant a: ")
+	assert.Equal(t, []string{"a", "b"}, seen, "a failing tenant does not stop the others")
+}
+
+// TestTenantsWithoutGroup 检查没配 tenant 分组时 Tenants 和 TenantDBs 的 Each 返回错误。
+func TestTenantsWithoutGroup(t *testing.T) {
+	dbs, _ := bizdbtest.Open(t, bizdb.NoTenant)
+	_, err := bizdb.Tenants(dbs)
+	require.Error(t, err)
+	err = bizdb.New(dbs, bizdb.TenantDBs).Each(t.Context(), func(context.Context) error { return nil })
+	require.Error(t, err)
+}
+
+// TestTenantID 检查 TenantID 只接受 ctx 里合规的租户 ID。
+func TestTenantID(t *testing.T) {
+	id, err := bizdb.TenantID(mtenant.WithID(t.Context(), "Shop-1"))
+	require.NoError(t, err)
+	assert.Equal(t, "Shop-1", id)
+	_, err = bizdb.TenantID(t.Context())
+	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+	_, err = bizdb.TenantID(mtenant.WithID(t.Context(), "a b"))
+	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+}
+
+// TestCacheError 检查缓存里没有租户的错误换成 ErrUnknownTenant，其他错误原样返回。
+func TestCacheError(t *testing.T) {
+	err := bizdb.CacheError(fmt.Errorf("get: %w", mcache.ErrNoTenant))
+	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+	require.ErrorIs(t, err, mcache.ErrNoTenant)
+	other := errors.New("redis down")
+	assert.Equal(t, other, bizdb.CacheError(other))
+	assert.NoError(t, bizdb.CacheError(nil))
+}
+
+// TestDatabase 检查租户 ID 到库名的映射只接受小写字母、数字和下划线。
+func TestDatabase(t *testing.T) {
+	name, err := bizdb.Database("shop_1")
+	require.NoError(t, err)
+	assert.Equal(t, "tenant_shop_1", name)
+	for _, id := range []string{"", "A", "a-b", string(bytes.Repeat([]byte("a"), 60))} {
+		_, err := bizdb.Database(id)
+		assert.ErrorIs(t, err, bizdb.ErrUnknownTenant, id)
+	}
+}
+
+// TestCommandContext 检查分租户的命令要用 --tenant 指定租户，NoTenant 的命令没有这个参数。
+func TestCommandContext(t *testing.T) {
+	run := func(tenancy bizdb.Tenancy, args ...string) (string, error) {
+		var got string
+		root := &cobra.Command{Use: "m"}
+		bizdb.Flags(root, tenancy)
+		root.AddCommand(&cobra.Command{Use: "x", RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, err := bizdb.CommandContext(cmd)
+			if err != nil {
+				return err
+			}
+			got, _ = mtenant.IDFromContext(ctx)
+			return nil
+		}})
+		root.SilenceErrors, root.SilenceUsage = true, true
+		root.SetArgs(append([]string{"x"}, args...))
+		return got, root.ExecuteContext(t.Context())
+	}
+	for _, tenancy := range []bizdb.Tenancy{bizdb.TenantRows, bizdb.TenantDBs} {
+		got, err := run(tenancy, "--tenant", "a")
+		require.NoError(t, err, tenancy)
+		assert.Equal(t, "a", got, tenancy)
+		_, err = run(tenancy)
+		require.Error(t, err, tenancy)
+		_, err = run(tenancy, "--tenant", "a b")
+		require.Error(t, err, tenancy)
+	}
+	got, err := run(bizdb.NoTenant)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	_, err = run(bizdb.NoTenant, "--tenant", "a")
+	require.Error(t, err, "no --tenant flag without tenants")
+}

@@ -52,7 +52,7 @@ for i in 1 2; do for t in a b; do curl -s -H "x-tenant-id: $t" localhost:8080/bo
 # "title":"Branch a: Clean Code"
 # "title":"Branch b: Clean Code"
 # ... (the same again)
-curl -s localhost:8080/books/1                        # 400, "detail":"Invalid or missing tenant"
+curl -s localhost:8080/books/1                        # 400, "detail":"Unknown tenant": no tenant given
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400, "detail":"Unknown tenant": never another library's data
 ```
 
