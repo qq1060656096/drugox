@@ -100,11 +100,15 @@ func TestMigrate(t *testing.T) {
 	assert.Empty(t, out)
 	assert.Equal(t, "would skip local.default: the database is ahead of the files (version 000002, latest 000001)\n", errOut)
 
-	// 过滤后没有目标库
-	out, errOut, err = run(t, all, "status", "--database", "tenant_1")
-	require.NoError(t, err)
-	assert.Empty(t, out)
-	assert.Equal(t, "no matching target databases\n", errOut)
+	// 过滤后没有目标库：报错，部署脚本不会以为执行成功了
+	for _, args := range [][]string{{"status"}, {"up"}, {"up", "--dry-run"}} {
+		out, _, err = run(t, all, append(args, "--group", "missing")...)
+		require.ErrorIs(t, err, mmigrate.ErrNoTarget, args)
+		assert.EqualError(t, err, `mmigrate: no target database matches group "missing"`, args)
+		assert.Empty(t, out, args)
+	}
+	_, _, err = run(t, all, "status", "--database", "tenant_1")
+	require.ErrorIs(t, err, mmigrate.ErrNoTarget)
 }
 
 func TestMigrateErrors(t *testing.T) {

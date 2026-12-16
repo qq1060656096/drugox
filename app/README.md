@@ -833,7 +833,7 @@ time=... level=INFO msg="job finished" channel=job duration=206.125µs job=artic
 
 ### migrate status 和 migrate up
 
-两个命令执行 `Options.Migrations` 里的[迁移](#数据库迁移)，只 `New`、不 `Boot`：模块的 `Boot` 可能要用到迁移建的表。都可以用 `--group`、`--conn`、`--database` 缩小范围。一个分组只有一条序号线，不能只执行某个模块的迁移。
+两个命令执行 `Options.Migrations` 里的[迁移](#数据库迁移)，只 `New`、不 `Boot`：模块的 `Boot` 可能要用到迁移建的表。都可以用 `--group`、`--conn`、`--database` 缩小范围；给了条件却一个目标库都没选中时（多半是名字写错了）报 `mmigrate: no target database matches …`、退出码 1。一个分组只有一条序号线，不能只执行某个模块的迁移。
 
 `migrate status` 列出每个目标库的迁移状态，只读，不建记录表：
 

@@ -381,8 +381,8 @@ func testSkipUnconfiguredGroup(t *testing.T, b backend) {
 	require.NoError(t, err)
 	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 4, Latest: 4}}, statuses)
 
-	// 明确指定没有配置的分组也只是跳过
-	require.NoError(t, m.Up(ctx, Filter{Group: "business"}))
+	// 明确指定没有配置的分组时没有目标库，报错，部署脚本不会以为迁移成功了
+	require.ErrorIs(t, m.Up(ctx, Filter{Group: "business"}), ErrNoTarget)
 }
 
 func testStatementBlock(t *testing.T, b backend) {

@@ -241,7 +241,7 @@ mmigrate: up mysql business.cluster_1.tenant_2 version 000002 (000002_20261211_a
 
 Each finished migration logs one info record (`msg="mmigrate applied"`, with group, connection, database, number, module, file and duration).
 
-`Filter` narrows the scope by group, connection or database; an empty field means no filtering on it. A group has a single sequence, so you cannot run just one module's migrations:
+`Filter` narrows the scope by group, connection or database; an empty field means no filtering on it. When it has conditions but selects no target database (usually a misspelled name), `ErrNoTarget` is returned, such as `mmigrate: no target database matches group "tenat"`, so a deployment script does not take it for a successful migration. A group has a single sequence, so you cannot run just one module's migrations:
 
 ```go
 err := m.Up(ctx, mmigrate.Filter{})                                       // everything
@@ -267,7 +267,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 
 ## Groups missing from the configuration
 
-If the migrations directory has a `business/` directory but the configuration has no `business` group, the directory is skipped with a warning (`mmigrate skipped: group not configured`). This is not an error, and the migrations do not run in another group (such as `default`) instead.
+If the migrations directory has a `business/` directory but the configuration has no `business` group, the directory is skipped with a warning (`mmigrate skipped: group not configured`). This is not an error, and the migrations do not run in another group (such as `default`) instead. A `Filter` that names this group explicitly has no target database and returns `ErrNoTarget`.
 
 ## Errors
 
@@ -276,6 +276,7 @@ If the migrations directory has a `business/` directory but the configuration ha
 | `ErrInvalidName` | An invalid migration name, module name or driver name for `Create` |
 | `ErrInvalidMigration` | Invalid files in the migrations directory; see [Checks](#checks) |
 | `ErrUnsupportedDriver` | A migration does not support some target's database |
+| `ErrNoTarget` | The `Filter` has conditions but selects no target database |
 
 Check them with `errors.Is`. When a migration fails, the database driver's error is returned, wrapped with the database, target, number, file and statement.
 

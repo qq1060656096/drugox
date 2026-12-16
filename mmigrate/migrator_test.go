@@ -178,18 +178,26 @@ func TestPlanFilter(t *testing.T) {
 		name   string
 		filter Filter
 		want   []mdb.Target
+		err    string // 没有选中目标库时的错误
 	}{
 		{name: "all", filter: Filter{}, want: []mdb.Target{defaultTarget}},
 		{name: "group", filter: Filter{Group: "default"}, want: []mdb.Target{defaultTarget}},
-		{name: "unconfigured group", filter: Filter{Group: "business"}},
-		{name: "unknown group", filter: Filter{Group: "nope"}},
+		{name: "unconfigured group", filter: Filter{Group: "business"}, err: `mmigrate: no target database matches group "business"`},
+		{name: "unknown group", filter: Filter{Group: "nope"}, err: `mmigrate: no target database matches group "nope"`},
 		{name: "conn", filter: Filter{Conn: "default"}, want: []mdb.Target{defaultTarget}},
-		{name: "other conn", filter: Filter{Conn: "nope"}},
-		{name: "database", filter: Filter{Database: "tenant_1"}}, // 单库目标的 Database 为空
+		{name: "other conn", filter: Filter{Group: "default", Conn: "nope"}, err: `mmigrate: no target database matches group "default", conn "nope"`},
+		// 单库目标的 Database 为空
+		{name: "database", filter: Filter{Database: "tenant_1"}, err: `mmigrate: no target database matches database "tenant_1"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			statuses, err := m.Status(ctx, tt.filter)
+			if tt.err != "" {
+				require.ErrorIs(t, err, ErrNoTarget)
+				assert.EqualError(t, err, tt.err)
+				assert.ErrorIs(t, m.Up(ctx, tt.filter), ErrNoTarget)
+				return
+			}
 			require.NoError(t, err)
 			var got []mdb.Target
 			for _, s := range statuses {
@@ -198,6 +206,21 @@ func TestPlanFilter(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestPlanFilterWithoutMigrations 验证选中了配置里的目标库、只是分组还没有迁移文件时不报错。
+func TestPlanFilterWithoutMigrations(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend) // 只有 default 分组，迁移只有 business 分组的
+	m, _ := newMigrator(mgr, fstest.MapFS{
+		"business/000001_20261210_create_orders.order._.sql": {Data: []byte("CREATE TABLE orders (id INTEGER PRIMARY KEY);")},
+	})
+
+	statuses, err := m.Status(ctx, Filter{Group: "default"})
+	require.NoError(t, err)
+	assert.Empty(t, statuses)
+	require.NoError(t, m.Up(ctx, Filter{Group: "default", Conn: "default"}))
+	require.ErrorIs(t, m.Up(ctx, Filter{Group: "default", Conn: "nope"}), ErrNoTarget)
 }
 
 // TestUpLogs 验证每执行完一个迁移记一条 info 日志，带上文件名里的模块。

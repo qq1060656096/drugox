@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -21,7 +22,12 @@ var builtinDrivers = []string{"mysql", "oracle", "postgres", "sqlite", "sqlserve
 // ErrUnsupportedDriver 表示某个目标库的数据库不支持：某个序号既没有这种数据库的 .<驱动>.sql，也没有通用的 ._.sql。
 var ErrUnsupportedDriver = errors.New("mmigrate: unsupported driver")
 
+// ErrNoTarget 表示 Filter 给了条件，配置里却一个目标库都没选中，多半是分组、连接或库名写错了，
+// 也可能是分组没有配置。选中的目标库没有迁移要处理（如分组还没有迁移文件）不算错误。
+var ErrNoTarget = errors.New("mmigrate: no target database matches")
+
 // Filter 选出要处理的目标库，字段为空表示不按这个字段过滤。
+// 有字段不为空、配置里却一个目标库都没选中时，Up 和 Status 返回 ErrNoTarget。
 type Filter struct {
 	// Group 是分组名。
 	Group string
@@ -29,6 +35,17 @@ type Filter struct {
 	Conn string
 	// Database 是库名，只匹配 Database 等于它的目标（登记了库的连接上的库）。
 	Database string
+}
+
+// describe 返回 f 里不为空的条件，如 group "tenant", conn "tenant_1"。
+func (f Filter) describe() string {
+	var parts []string
+	for _, c := range []struct{ name, value string }{{"group", f.Group}, {"conn", f.Conn}, {"database", f.Database}} {
+		if c.value != "" {
+			parts = append(parts, fmt.Sprintf("%s %q", c.name, c.value))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Option 是 New 的可选参数。
@@ -101,7 +118,7 @@ func (t task) String() string {
 }
 
 // plan 计算要处理的目标库：按分组名排序，每个分组取 Targets，每个目标配上这个分组的迁移，再按 f 过滤。
-// 配置里没有的分组跳过并记一条 warn，不报错。
+// 配置里没有的分组跳过并记一条 warn，不报错。f 有条件、配置里却一个目标库都没选中时返回 ErrNoTarget。
 //
 // 还没连数据库就检查完所有选中分组的迁移：文件名里的驱动名是否认识（ErrInvalidMigration），
 // 每个目标库的方言在每个序号下是否都有文件（ErrUnsupportedDriver），文件能否拆成语句（ErrInvalidMigration）。
@@ -152,7 +169,35 @@ func (m *Migrator) plan(ctx context.Context, f Filter) ([]task, error) {
 			tasks = append(tasks, tk)
 		}
 	}
+	if len(tasks) == 0 && f != (Filter{}) {
+		found, err := m.anyTarget(f)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("%w %s", ErrNoTarget, f.describe())
+		}
+	}
 	return tasks, nil
+}
+
+// anyTarget 报告配置里有没有 f 选中的目标库，不管它的分组有没有迁移文件。
+func (m *Migrator) anyTarget(f Filter) (bool, error) {
+	for _, g := range m.db.Groups() {
+		if !match(f.Group, g) {
+			continue
+		}
+		targets, err := m.db.Targets(g)
+		if err != nil {
+			return false, fmt.Errorf("mmigrate: targets of group %s: %w", g, err)
+		}
+		for _, t := range targets {
+			if match(f.Conn, t.Conn) && match(f.Database, t.Database) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // checkDrivers 检查迁移文件名里的驱动名都认识：内置的驱动名，或者配置里某个连接的方言。

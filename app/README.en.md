@@ -833,7 +833,7 @@ time=... level=INFO msg="job finished" channel=job duration=206.125µs job=artic
 
 ### migrate status and migrate up
 
-Both commands run the [migrations](#database-migrations) in `Options.Migrations`, doing `New` but not `Boot`: modules' `Boot` may need the tables the migrations create. Both accept `--group`, `--conn` and `--database` to narrow the scope. A group has a single sequence, so you cannot run just one module's migrations.
+Both commands run the [migrations](#database-migrations) in `Options.Migrations`, doing `New` but not `Boot`: modules' `Boot` may need the tables the migrations create. Both accept `--group`, `--conn` and `--database` to narrow the scope; when they select no target database (usually a misspelled name), they fail with `mmigrate: no target database matches â¦` and exit status 1. A group has a single sequence, so you cannot run just one module's migrations.
 
 `migrate status` lists the migration status of each target database. It only reads and does not create the history table:
 

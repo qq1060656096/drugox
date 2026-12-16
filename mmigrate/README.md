@@ -241,7 +241,7 @@ mmigrate: up mysql business.cluster_1.tenant_2 version 000002 (000002_20261211_a
 
 每执行完一个迁移记一条 info 日志（`msg="mmigrate applied"`，带分组、连接、库、序号、模块、文件名和耗时）。
 
-`Filter` 可以按分组、连接、库缩小范围，字段为空表示不过滤。一个分组只有一条序号线，所以不能只执行某个模块的迁移：
+`Filter` 可以按分组、连接、库缩小范围，字段为空表示不过滤。给了条件却一个目标库都没选中时（多半是名字写错了）返回 `ErrNoTarget`，如 `mmigrate: no target database matches group "tenat"`，部署脚本不会以为迁移成功了。一个分组只有一条序号线，所以不能只执行某个模块的迁移：
 
 ```go
 err := m.Up(ctx, mmigrate.Filter{})                                       // 全部
@@ -267,7 +267,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 
 ## 没有配置的分组
 
-迁移目录有 `business/` 目录、但配置里没有 `business` 分组时，跳过这个目录并记一条 warn（`mmigrate skipped: group not configured`），不报错，也不会改去别的分组（如 `default`）执行。
+迁移目录有 `business/` 目录、但配置里没有 `business` 分组时，跳过这个目录并记一条 warn（`mmigrate skipped: group not configured`），不报错，也不会改去别的分组（如 `default`）执行。用 `Filter` 明确指定这个分组时没有目标库，返回 `ErrNoTarget`。
 
 ## 错误处理
 
@@ -276,6 +276,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 | `ErrInvalidName` | `Create` 的迁移名、模块名或驱动名不合法 |
 | `ErrInvalidMigration` | 迁移目录里的文件不合法，见[检查](#检查) |
 | `ErrUnsupportedDriver` | 某个目标库的数据库，某个迁移不支持 |
+| `ErrNoTarget` | `Filter` 给了条件，却一个目标库都没选中 |
 
 用 `errors.Is` 判断。迁移执行失败时返回数据库驱动的错误，外面包一层数据库、目标库、序号、文件名和第几条语句。
 
