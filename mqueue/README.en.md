@@ -76,8 +76,8 @@ func Module() app.Module {
 			orders = q.MustProducer("order")
 			return nil
 		},
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection("main").MustConsumer("order.inventory", reserveStock)
+		Consumers: func(*app.App) []app.Consumer {
+			return []app.Consumer{{Connection: "main", GroupID: "order.inventory", Handler: reserveStock}}
 		},
 	}
 }
@@ -172,7 +172,7 @@ Database: `database_group` and `database_connection` refer to a database of the 
 | `dead_letter_topic` | Dead letter topic, required with `dead_letter`, not allowed with `drop`. Belongs to this group only |
 | `dead_letter_group_id` | Dead letter group, same conditions. Belongs to this group only and cannot be another `group_id` |
 
-The consumer groups in the config and the consumers registered in code must match one to one: a `group_id` missing from the config fails at the `MustConsumer` call, and a group in the config without a registered consumer is reported by `CheckConsumers` (`app` calls it in `New`).
+The consumer groups in the config and the consumers registered in code must match one to one: a `group_id` missing from the config fails at the registering call (`Connection.Consumer`), and a group in the config without a registered consumer is reported by `CheckConsumers`. With `app`, it registers the consumers modules return and calls `CheckConsumers`, and `New` reports all the errors at once.
 
 ### Validation
 

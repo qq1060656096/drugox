@@ -320,7 +320,7 @@ func TestConsumerRegistration(t *testing.T) {
 	err = m.CheckConsumers()
 	assert.Equal(t, []string{
 		"mqueue: invalid consumer: queue[events].consumers[order.inventory] is configured, but no consumer is registered for it: " +
-			"register one with Connection.MustConsumer or remove it from the config",
+			"register a consumer for it or remove it from the config",
 	}, errorLines(err))
 
 	events.MustConsumer("order.inventory", noop)

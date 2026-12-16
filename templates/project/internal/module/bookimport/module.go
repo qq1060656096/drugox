@@ -46,8 +46,11 @@ func Module() app.Module {
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		// Consumers 在 Boot 之前调用，处理消息时应用已经 Boot，那时再取 svc
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection(connection).MustConsumer(groupImporter, entry.Consumer(func() *service.BookImportService { return svc }))
+		Consumers: func(*app.App) []app.Consumer {
+			c := entry.NewConsumer(func() *service.BookImportService { return svc })
+			return []app.Consumer{
+				{Connection: connection, GroupID: groupImporter, Handler: c.BookImport},
+			}
 		},
 	}
 }

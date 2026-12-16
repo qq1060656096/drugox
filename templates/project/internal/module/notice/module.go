@@ -73,8 +73,11 @@ func Module() app.Module {
 			}}
 		},
 		// Consumers 在 Boot 之前调用，处理消息时应用已经 Boot，那时再取 svc
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection(connection).MustConsumer(groupNotifier, entry.Consumer(func() *service.NoticeService { return svc }))
+		Consumers: func(*app.App) []app.Consumer {
+			c := entry.NewConsumer(func() *service.NoticeService { return svc })
+			return []app.Consumer{
+				{Connection: connection, GroupID: groupNotifier, Handler: c.BookAvailable},
+			}
 		},
 	}
 }

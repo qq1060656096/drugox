@@ -79,12 +79,14 @@ type ProductService struct {
 			return nil
 		},
 		// 在 app.Module 里加 Consumers：
-		Consumers: func(a *app.App) {
+		Consumers: func(a *app.App) []app.Consumer {
 			log := a.Log.Channel("product")
-			a.Queue.MustConnection("main").MustConsumer("product.audit", func(ctx context.Context, msg mqueue.TopicMessage) error {
-				log.InfoContext(ctx, "product created", "key", msg.Key, "value", string(msg.Value))
-				return nil
-			})
+			return []app.Consumer{
+				{Connection: "main", GroupID: "product.audit", Handler: func(ctx context.Context, msg mqueue.TopicMessage) error {
+					log.InfoContext(ctx, "product created", "key", msg.Key, "value", string(msg.Value))
+					return nil
+				}},
+			}
 		},
 ```
 

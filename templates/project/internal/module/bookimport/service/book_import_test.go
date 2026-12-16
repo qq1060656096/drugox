@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
@@ -59,17 +60,20 @@ func TestImportScenario(t *testing.T) {
 	assert.Zero(t, total, "submitting does not store books")
 
 	var errs []error
-	for i, m := range p.sent {
+	for _, m := range p.sent {
+		var it Item
+		require.NoError(t, json.Unmarshal(m.Value, &it))
 		for range 2 { // 每条投递两次：重复投递不能多登记
-			errs = append(errs, s.HandleBookImport(ctx, mqueue.TopicMessage{Message: m, Offset: int64(i), Attempt: 1}))
+			errs = append(errs, s.HandleBookImport(ctx, &it))
 		}
 	}
 	for _, err := range errs[:4] {
 		require.NoError(t, err)
 	}
 	for _, err := range errs[4:] {
-		require.True(t, mqueue.IsPermanent(err), "invalid ISBN goes to the dead letter queue: %v", err)
-		assert.Contains(t, err.Error(), "invalid", "the error explains why")
+		ve, ok := errors.AsType[*mvalid.Error](err)
+		require.True(t, ok, "an invalid ISBN fails validation: %v", err)
+		assert.Equal(t, "isbn", ve.Fields[0].Field)
 	}
 	items, total, err := books.ListBook(ctx, 1, 20)
 	require.NoError(t, err)
@@ -78,7 +82,7 @@ func TestImportScenario(t *testing.T) {
 	assert.Equal(t, "9780132350884", items[0].ISBN)
 }
 
-// TestImportFailures 检查批次大小的校验、发送失败，以及无法解码的消息直接进死信。
+// TestImportFailures 检查批次大小的校验和发送失败。
 func TestImportFailures(t *testing.T) {
 	_, db := bizdbtest.Open(t, bookdata.Tenancy)
 	p := &fakeProducer{err: errors.New("queue down")}
@@ -89,8 +93,4 @@ func TestImportFailures(t *testing.T) {
 	require.Error(t, err)
 	_, err = s.ImportBooks(ctx, &ImportBooksRequest{Books: []Item{{ISBN: "9780132350884", Title: "x"}}})
 	require.ErrorIs(t, err, p.err)
-
-	bad, _ := json.Marshal("not an object")
-	err = s.HandleBookImport(ctx, mqueue.TopicMessage{Message: mqueue.Message{Value: bad}})
-	assert.True(t, mqueue.IsPermanent(err))
 }

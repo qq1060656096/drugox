@@ -185,7 +185,7 @@ time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http me
 | `Shutdown func(ctx) error` | 关闭时释放 `Boot` 里申请的资源，按注册顺序的倒序调用，只调用 `Boot` 成功的模块 |
 | `Commands func(a) []*cobra.Command` | 模块自己的子命令，挂到根命令下，见[模块命令](#模块命令) |
 | `Jobs func(a) []mjob.Job` | 模块的任务，跑完就结束，由系统定时任务调用 `job run` 执行，见[模块任务](#模块任务) |
-| `Consumers func(a)` | 给模块的消费组注册处理函数，由 `queue consumer run` 在常驻进程里运行，见[模块消费者](#模块消费者) |
+| `Consumers func(a) []Consumer` | 模块的消费者：配置里的消费组和处理它的函数，由 `queue consumer run` 在常驻进程里运行，见[模块消费者](#模块消费者) |
 
 模块显式写在 `Options.Modules` 里传给 `Main`，不做自动发现。一个模块依赖另一个模块时，在 `Requires` 里写上它，并把它注册在前面。模块不带数据库迁移，迁移是项目级的，见[数据库迁移](#数据库迁移)。
 
@@ -324,7 +324,7 @@ Jobs: func(a *app.App) []mjob.Job {
 
 ### 模块消费者
 
-`Consumers` 给模块的消费组注册处理函数（[mqueue](../mqueue/README.md) 的 `Connection.MustConsumer`）。发送消息用 `a.Queue` 上的生产者，消费者在 `queue consumer run` 常驻进程里运行：
+`Consumers` 返回模块的消费者（`app.Consumer`）：连接名、消费组 ID 和处理函数（[mqueue](../mqueue/README.md) 的 `Handler`），由 app 注册到各自的连接上。发送消息用 `a.Queue` 上的生产者，消费者在 `queue consumer run` 常驻进程里运行：
 
 ```go
 func Module() app.Module {
@@ -336,18 +336,23 @@ func Module() app.Module {
 			svc = newService(a.DB.MustDefault(), q.MustProducer("order")) // 发送用的生产者
 			return nil
 		},
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection("main").MustConsumer("order.mail", func(ctx context.Context, msg mqueue.TopicMessage) error {
-				return svc.sendEmail(ctx, msg) // 执行时已经 Boot；同一条消息可能处理多次，必须能重复执行
-			})
+		Consumers: func(*app.App) []app.Consumer {
+			return []app.Consumer{
+				// 处理函数执行时已经 Boot；同一条消息可能处理多次，必须能重复执行
+				{Connection: "main", GroupID: "order.mail", Handler: func(ctx context.Context, msg mqueue.TopicMessage) error {
+					return svc.sendEmail(ctx, msg)
+				}},
+			}
 		},
 	}
 }
 ```
 
 - 代码只给 `group_id` 和处理函数，订阅的 topic、超时、重试、死信都写在配置的 `queue[<连接>].consumers` 里，配置的写法见 [mqueue](../mqueue/README.md#配置)。
-- 配置里的消费组和代码里注册的一一对应：配置里没有的 `group_id`、同一个消费组注册两次，`New` 返回 `app: module <模块>: ...`；配置里有而没有模块注册的，`New` 也报错。
-- `New` 创建队列时调用 `Consumers`，这时日志、数据库等组件已经创建，还没有 `Boot`；处理函数执行时 `a` 已经 `Boot`。有模块设了 `Consumers` 时必须配 `queue` 段。
+- 配置里的消费组和模块返回的一一对应：连接名或 `group_id` 不在配置里、同一个消费组返回两次、处理函数为 nil，`New` 返回 `app: module <模块>: ...`；配置里有而没有模块返回的，`New` 也报错。这些错误一次全部报出来。
+- 要给某个消费者加限流、去重、计时等，用 `func(mqueue.Handler) mqueue.Handler` 形式的函数包一层：`Handler: limit(c.OrderCreated)`，和 HTTP 中间件的写法一样。
+- 生成的模块把处理函数写在 `entry/consumer.go` 的 `Consumer` 上，每个消费组一个方法：解码消息、调用 service，把再试也不会成功的错误包成 `mqueue.Permanent`；`module.go` 里只列出哪个消费组交给哪个方法。
+- 和 `Commands` 一样，`New` 创建队列时调用 `Consumers`，这时日志、数据库等组件已经创建，还没有 `Boot`；处理函数执行时 `a` 已经 `Boot`，所以用到 `Boot` 里创建的服务时，在处理函数里再取。有模块设了 `Consumers` 时必须配 `queue` 段。
 - `serve` 不运行消费者：HTTP 服务和消费者分开部署、分开扩容，消费者用 `queue consumer run` 运行，见 [queue 命令](#queue-命令)。
 
 ## 数据库迁移
@@ -1138,6 +1143,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | `(*App).Shutdown(ctx) error` | 关闭 HTTP 服务、模块和组件 |
 | `(*App).Handler() http.Handler` | 装配好的根路由，测试里交给 `httptest` |
 | `Module` | 模块声明：`Name`、`Requires`、`Translations`、`Boot`、`Routes`、`Shutdown`、`Commands`、`Jobs`、`Consumers` |
+| `Consumer` | 模块的一个消费者：`Connection`、`GroupID`、`Handler`，见[模块消费者](#模块消费者) |
 | `HTTPConfig` | `http` 段 |
 | `EnvDev`、`EnvTest`、`EnvProd` | `app.env` 的取值 |
 | `ErrInvalidModule` | 模块名不合法 |

@@ -89,23 +89,27 @@ func newQueueFixture(t *testing.T) *queueFixture {
 			f.booted.Store(true)
 			return nil
 		},
-		Consumers: func(a *App) {
-			main := a.Queue.MustConnection("main")
-			main.MustConsumer("order.inventory", func(_ context.Context, msg mqueue.TopicMessage) error {
-				if !f.booted.Load() {
-					return errors.New("handler called before Boot")
-				}
-				if f.failing.Load() && !strings.HasPrefix(string(msg.Value), "ok") {
-					return fmt.Errorf("cannot reserve %s", msg.Value)
-				}
-				f.handled <- msg
-				return nil
-			})
-			main.MustConsumer("order.statistics", noopHandler)
-			a.Queue.MustConnection("events").MustConsumer("audit", noopHandler)
+		Consumers: func(*App) []Consumer {
+			return []Consumer{
+				{Connection: "main", GroupID: "order.inventory", Handler: f.reserve},
+				{Connection: "main", GroupID: "order.statistics", Handler: noopHandler},
+				{Connection: "events", GroupID: "audit", Handler: noopHandler},
+			}
 		},
 	}}}
 	return f
+}
+
+// reserve 是 order.inventory 的处理函数。
+func (f *queueFixture) reserve(_ context.Context, msg mqueue.TopicMessage) error {
+	if !f.booted.Load() {
+		return errors.New("handler called before Boot")
+	}
+	if f.failing.Load() && !strings.HasPrefix(string(msg.Value), "ok") {
+		return fmt.Errorf("cannot reserve %s", msg.Value)
+	}
+	f.handled <- msg
+	return nil
 }
 
 // run 执行 queue 的一个子命令。
@@ -186,12 +190,15 @@ func table(out string) [][]string {
 }
 
 func TestNewQueue(t *testing.T) {
+	// register 返回一个模块，消费者是 groups 里的各个 <连接>/<消费组>。
 	register := func(groups ...string) Module {
-		return Module{Name: "order", Consumers: func(a *App) {
-			for _, g := range groups {
+		return Module{Name: "order", Consumers: func(*App) []Consumer {
+			cs := make([]Consumer, len(groups))
+			for i, g := range groups {
 				conn, id, _ := strings.Cut(g, "/")
-				a.Queue.MustConnection(conn).MustConsumer(id, noopHandler)
+				cs[i] = Consumer{Connection: conn, GroupID: id, Handler: noopHandler}
 			}
+			return cs
 		}}
 	}
 	all := []string{"main/order.inventory", "main/order.statistics", "events/audit"}
@@ -246,7 +253,30 @@ func TestNewQueue(t *testing.T) {
 		_, err := newApp(t, queueConfig(newStore(t)), register(append([]string{"main/order.shipping"}, all...)...))
 		require.ErrorIs(t, err, mqueue.ErrGroupNotFound)
 		assert.ErrorContains(t, err, `app: module order: mqueue: consumer group not found: "order.shipping" is not in queue[main].consumers`)
-		assert.NotContains(t, err.Error(), "no consumer is registered", "the groups the module did not get to are not reported")
+		assert.NotContains(t, err.Error(), "no consumer is registered", "the consumers after a mistake are still registered")
+	})
+
+	t.Run("every mistake is reported at once", func(t *testing.T) {
+		_, err := newApp(t, queueConfig(newStore(t)), register("kafka/order.inventory", "main/order.shipping", "main/order.statistics"))
+		require.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
+		require.ErrorIs(t, err, mqueue.ErrGroupNotFound)
+		assert.ErrorContains(t, err, `app: module order: mqueue: connection not found: "kafka" is not in the queue section`)
+		assert.ErrorContains(t, err, `"order.shipping" is not in queue[main].consumers`)
+		assert.ErrorContains(t, err, "queue[main].consumers[order.inventory] is configured, but no consumer is registered for it")
+		assert.ErrorContains(t, err, "queue[events].consumers[audit] is configured, but no consumer is registered for it")
+	})
+
+	t.Run("a nil handler", func(t *testing.T) {
+		m := register(all...)
+		consumers := m.Consumers
+		m.Consumers = func(a *App) []Consumer {
+			cs := consumers(a)
+			cs[0].Handler = nil
+			return cs
+		}
+		_, err := newApp(t, queueConfig(newStore(t)), m)
+		require.ErrorIs(t, err, mqueue.ErrInvalidConsumer)
+		assert.ErrorContains(t, err, "app: module order: mqueue: invalid consumer: the handler of consumer group order.inventory on connection main is nil")
 	})
 
 	t.Run("a group registered twice", func(t *testing.T) {
@@ -260,12 +290,6 @@ func TestNewQueue(t *testing.T) {
 	t.Run("a connection that is not configured", func(t *testing.T) {
 		_, err := newApp(t, queueConfig(newStore(t)), register("kafka/order.inventory"))
 		assert.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
-	})
-
-	t.Run("other panics are not swallowed", func(t *testing.T) {
-		assert.PanicsWithValue(t, "boom", func() {
-			_, _ = newApp(t, queueConfig(newStore(t)), Module{Name: "order", Consumers: func(*App) { panic("boom") }})
-		})
 	})
 
 	t.Run("invalid config reports every mistake", func(t *testing.T) {

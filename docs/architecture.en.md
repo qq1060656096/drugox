@@ -49,7 +49,7 @@ A module is declared with an `app.Module`: its name, the modules it requires, it
 | `Routes` | After every module's `Boot` | Registers HTTP endpoints on the module's own route group |
 | `Commands` | When the command line is built | Returns the module's subcommands |
 | `Jobs` | `job list`, `job run` | Returns the module's jobs |
-| `Consumers` | When the message queue is created | Registers handlers for the module's consumer groups |
+| `Consumers` | When the message queue is created | Returns the module's consumers: consumer groups of the config and the functions that handle them, registered by app |
 | `Shutdown` | At shutdown, in reverse registration order | Releases what `Boot` acquired |
 
 The app's lifecycle has four steps ([app: Lifecycle](../app/README.en.md#lifecycle)):

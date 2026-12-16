@@ -76,8 +76,8 @@ func Module() app.Module {
 			orders = q.MustProducer("order")
 			return nil
 		},
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection("main").MustConsumer("order.inventory", reserveStock)
+		Consumers: func(*app.App) []app.Consumer {
+			return []app.Consumer{{Connection: "main", GroupID: "order.inventory", Handler: reserveStock}}
 		},
 	}
 }
@@ -172,7 +172,7 @@ Kafka：`bootstrap_servers`、`client_id`、`security_protocol`；`SASL_` 开头
 | `dead_letter_topic` | 死信 topic，`dead_letter` 时必填，`drop` 时不可以写。只属于这个消费组 |
 | `dead_letter_group_id` | 死信消费组，填写条件同上。只属于这个消费组，不可以是别的 `group_id` |
 
-配置里的消费组要和代码里注册的一一对应：配置里没有的 `group_id` 在 `MustConsumer` 那一句失败，配置里有而没有注册的由 `CheckConsumers` 报出（`app` 在 `New` 里调用）。
+配置里的消费组要和代码里注册的一一对应：配置里没有的 `group_id` 在注册的那一句（`Connection.Consumer`）失败，配置里有而没有注册的由 `CheckConsumers` 报出。用 `app` 时由它注册模块返回的消费者、调用 `CheckConsumers`，错误在 `New` 里一次报全。
 
 ### 校验
 

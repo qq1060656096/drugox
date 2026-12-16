@@ -107,9 +107,11 @@ func Module() app.Module {
 		},
 		//drugox:if queue
 		// Consumers 在 Boot 之前调用，处理消息时应用已经 Boot，那时再取 svc
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection(connection).MustConsumer(groupAudit,
-				entry.Consumer(a.Log.Channel("product"), func() *service.ProductService { return svc }))
+		Consumers: func(a *app.App) []app.Consumer {
+			c := entry.NewConsumer(a.Log.Channel("product"), func() *service.ProductService { return svc })
+			return []app.Consumer{
+				{Connection: connection, GroupID: groupAudit, Handler: c.ProductCreated},
+			}
 		},
 		//drugox:end
 		//drugox:if job

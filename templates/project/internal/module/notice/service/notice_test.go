@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
@@ -88,9 +90,13 @@ func (l *library) setDrill(d biz.Drill) {
 	l.svc.uc = biz.NewNoticeUsecase(l.repo, d, nil)
 }
 
-// deliver 把发出的第 i 条消息作为第 attempt 次处理交给 HandleBookAvailable。
+// deliver 像消费者一样把发出的第 i 条消息解码，作为第 attempt 次处理交给 HandleBookAvailable。
 func (l *library) deliver(ctx context.Context, i, attempt int) error {
-	return l.svc.HandleBookAvailable(ctx, mqueue.TopicMessage{Message: l.producer.sent[i], Topic: "notice.available", Attempt: attempt})
+	var ev BookAvailableEvent
+	if err := json.Unmarshal(l.producer.sent[i].Value, &ev); err != nil {
+		return err
+	}
+	return l.svc.HandleBookAvailable(ctx, &ev, attempt)
 }
 
 // outbox 返回发件箱里还没发的事件。
@@ -214,16 +220,18 @@ func TestOutbox(t *testing.T) {
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 }
 
-// TestInvalidMessage 检查内容不合法的消息直接进死信。
-func TestInvalidMessage(t *testing.T) {
+// TestInvalidEvent 检查不合法的事件返回 *mvalid.Error，由 entry 转成直接进死信。
+func TestInvalidEvent(t *testing.T) {
 	_, db := bizdbtest.Open(t, bookdata.Tenancy)
 	svc, _ := newNoticeService(db, &fakeProducer{}, Config{})
-	err := svc.HandleBookAvailable(bizdbtest.Context(t, bookdata.Tenancy), mqueue.TopicMessage{Message: mqueue.Message{Value: []byte("{}")}})
-	assert.True(t, mqueue.IsPermanent(err))
+	err := svc.HandleBookAvailable(bizdbtest.Context(t, bookdata.Tenancy), &BookAvailableEvent{}, 1)
+	ve, ok := errors.AsType[*mvalid.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Len(t, ve.Fields, 2)
 }
 
 // TestTenants 验证两个馆的图书、读者和借阅记录 ID 相同时，两次通知都完成，key 带租户，
-// 一个馆的去重不影响另一个馆；认不出的租户直接进死信。
+// 一个馆的去重不影响另一个馆；认不出的租户返回 bizdb.ErrUnknownTenant。
 func TestTenants(t *testing.T) {
 	if bookdata.Tenancy != bizdb.TenantDBs {
 		t.Skip("the module has no tenant databases")
@@ -246,5 +254,5 @@ func TestTenants(t *testing.T) {
 	assert.Equal(t, [3]int{1, 1, 0}, lb.notified(t, b))
 
 	err = la.deliver(bizdbtest.WithTenant(t.Context(), "zzz"), 0, 1)
-	assert.True(t, mqueue.IsPermanent(err), "unknown tenant: %v", err)
+	assert.ErrorIs(t, err, bizdb.ErrUnknownTenant)
 }

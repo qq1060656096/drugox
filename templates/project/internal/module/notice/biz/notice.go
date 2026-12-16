@@ -61,10 +61,12 @@ type OutboxEntry struct {
 	LastError string     // 最后一次发送失败的原因
 }
 
-// Available 是 topic notice.available 上的消息内容（JSON）：一本书从没有可借变成可借。
+// Available 是一本书从没有可借变成可借的事件，NotifySubscribers 处理它。队列里的消息格式见 service.BookAvailableEvent。
 type Available struct {
-	EventID string `json:"event_id"`
-	BookID  uint64 `json:"book_id"`
+	// EventID 是事件 ID，通知读者时按 (event_id, reader_id) 去重。
+	EventID string
+	// BookID 是变成可借的图书。
+	BookID uint64
 }
 
 // BookBecameAvailable 报告还书 ev 是否让这本书从没有可借变成可借（还回之后可借册数是 1），只有这时才提醒。

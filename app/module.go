@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/mjob"
+	"github.com/qq1060656096/drugox/mqueue"
 )
 
 var (
@@ -56,14 +57,25 @@ type Module struct {
 	// 执行。任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有
 	// 初始化，只能在任务的 Run 里使用 a；执行时 a 已经 New 并 Boot（不启动 HTTP），任务结束后 Shutdown。
 	Jobs func(a *App) []mjob.Job
-	// Consumers 注册模块的消费者：给配置里的消费组挂上处理函数，
-	// 如 a.Queue.MustConnection("main").MustConsumer("order.inventory", reserveStock)。
-	// 订阅哪些 topic、失败了怎么办都写在配置的 queue 段里，代码只给 group_id 和处理函数（mqueue.Handler）。
-	// 配置里的每个消费组都要有模块注册，注册的 group_id 也都要在配置里，多一个、少一个 New 都返回错误。
-	// 消费者由 queue consumer run 命令在常驻进程里运行，serve 不运行。
-	// New 创建队列后调用它，这时日志、数据库等组件已经创建，还没有 Boot；处理函数执行时 a 已经 Boot。
+	// Consumers 返回模块的消费者：给配置里的消费组挂上处理函数，见 Consumer。
+	// 配置里的每个消费组都要有模块返回，返回的消费组也都要在配置里、不能重复，多一个、少一个、重复一个 New 都返回错误，
+	// 所有错误一次报全。消费者由 queue consumer run 命令在常驻进程里运行，serve 不运行。
+	// 和 Commands 一样，New 创建队列后调用它，这时日志、数据库等组件已经创建，还没有 Boot；处理函数执行时 a 已经 Boot。
 	// 有模块设置了 Consumers 时必须配 queue 段。
-	Consumers func(a *App)
+	Consumers func(a *App) []Consumer
+}
+
+// Consumer 是模块的一个消费者：把 queue 段里连接 Connection 上的消费组 GroupID 收到的消息交给 Handler 处理，
+// 如 Consumer{Connection: "main", GroupID: "order.inventory", Handler: reserveStock}。
+// 订阅哪些 topic、失败了怎么办都写在配置里，代码只给连接名、消费组 ID 和处理函数。
+type Consumer struct {
+	// Connection 是 queue 段里的连接名，如 main。
+	Connection string
+	// GroupID 是这个连接上的消费组 ID，即配置里 consumers 的 group_id。
+	GroupID string
+	// Handler 处理消费组收到的消息，执行时应用已经 Boot，见 mqueue.Handler。
+	// 要给某个消费者加限流、去重等，用 func(mqueue.Handler) mqueue.Handler 形式的函数包一层。
+	Handler mqueue.Handler
 }
 
 // validateModules 检查模块名合法、不重复、不和核心配置段重名，Requires 里的模块都已注册在前面，所有错误一次返回。

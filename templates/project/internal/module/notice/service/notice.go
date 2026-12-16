@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -15,7 +14,6 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/event"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/biz"
 )
@@ -185,7 +183,7 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for i, e := range entries {
-		value, err := json.Marshal(biz.Available{EventID: e.EventID, BookID: e.BookID})
+		value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID})
 		if err != nil {
 			return i, err
 		}
@@ -212,19 +210,24 @@ func Key(ctx context.Context, bookID uint64) string {
 	return key
 }
 
-// HandleBookAvailable 处理一条可借消息（biz.NoticeUsecase.NotifySubscribers）：给在等这本书的每位读者发提醒。
-// 有读者发送失败时返回错误，由队列重试或进死信，重试和重放死信时只补发失败的读者。
-// 内容不合法、租户不存在时返回 mqueue.Permanent。
-func (s *NoticeService) HandleBookAvailable(ctx context.Context, msg mqueue.TopicMessage) error {
-	var av biz.Available
-	if err := json.Unmarshal(msg.Value, &av); err != nil || av.EventID == "" || av.BookID == 0 {
-		return mqueue.Permanent(fmt.Errorf("notice: invalid message %q", msg.Value))
+// BookAvailableEvent 是可借事件：FlushOutbox 把发件箱里的事件以 JSON 发到队列，本模块的消费组处理它。
+// json 标签名也是校验错误里的字段名。
+type BookAvailableEvent struct {
+	// EventID 是事件 ID，通知读者时按 (event_id, reader_id) 去重。
+	EventID string `json:"event_id" validate:"required"`
+	// BookID 是变成可借的图书。
+	BookID uint64 `json:"book_id" validate:"required"`
+}
+
+// HandleBookAvailable 处理一条可借事件（biz.NoticeUsecase.NotifySubscribers）：给在等这本书的每位读者发提醒。
+// attempt 是这条消息第几次处理（mqueue.TopicMessage 的 Attempt），演练开关按它模拟失败。消费者（entry.Consumer）
+// 把消息解码后调用它。事件不合法时返回 *mvalid.Error，租户不存在时返回 bizdb.ErrUnknownTenant，由 entry 转成
+// 直接进死信；有读者发送失败时返回错误，由队列重试或进死信，重试和重放死信时只补发失败的读者。
+func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailableEvent, attempt int) error {
+	if err := mvalid.Validate(ctx, ev); err != nil {
+		return err
 	}
-	err := s.uc.NotifySubscribers(ctx, &av, msg.Attempt)
-	if errors.Is(err, bizdb.ErrUnknownTenant) {
-		return mqueue.Permanent(err)
-	}
-	return err
+	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID}, attempt)
 }
 
 // ReturnHook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱

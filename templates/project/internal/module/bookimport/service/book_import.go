@@ -3,14 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	bookbiz "github.com/qq1060656096/drugox/templates/project/internal/module/book/biz"
 )
 
@@ -68,24 +65,11 @@ func (s *BookImportService) ImportBooks(ctx context.Context, req *ImportBooksReq
 	return &ImportBooksReply{Accepted: len(msgs)}, nil
 }
 
-// HandleBookImport 处理一条导入消息：校验后按 ISBN 登记（bookbiz.BookUsecase.RegisterBookIfAbsent），
-// 已登记的什么都不做（重复投递也一样）。内容或数据不合法、租户不存在时返回 mqueue.Permanent，不再重试，
-// 直接进死信，错误里写明原因；数据库故障原样返回，由队列按配置重试。
-func (s *BookImportService) HandleBookImport(ctx context.Context, msg mqueue.TopicMessage) error {
-	var it Item
-	if err := json.Unmarshal(msg.Value, &it); err != nil {
-		return mqueue.Permanent(fmt.Errorf("bookimport: decode message: %w", err))
-	}
+// HandleBookImport 处理一条导入消息里的图书 it：校验后按 ISBN 登记（bookbiz.BookUsecase.RegisterBookIfAbsent），
+// 已登记的什么都不做（重复投递也一样）。消费者（entry.Consumer）把消息解码后调用它。
+// 图书不合法时返回 *mvalid.Error，租户不存在时返回 bizdb.ErrUnknownTenant，由 entry 转成直接进死信；
+// 数据库故障原样返回，由队列按配置重试。
+func (s *BookImportService) HandleBookImport(ctx context.Context, it *Item) error {
 	_, err := s.books.RegisterBookIfAbsent(ctx, &bookbiz.Book{ISBN: it.ISBN, Title: it.Title, Copies: it.Copies})
-	if ve, ok := errors.AsType[*mvalid.Error](err); ok {
-		msgs := make([]string, len(ve.Fields))
-		for i, f := range ve.Fields {
-			msgs[i] = f.Message
-		}
-		return mqueue.Permanent(fmt.Errorf("bookimport: invalid book %q: %s", it.ISBN, strings.Join(msgs, "; ")))
-	}
-	if errors.Is(err, bizdb.ErrUnknownTenant) {
-		return mqueue.Permanent(err)
-	}
 	return err
 }

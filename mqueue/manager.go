@@ -122,7 +122,7 @@ func (m *Manager) CheckConsumers() error {
 		for _, g := range c.groups {
 			if !c.registered(g.id) {
 				errs = append(errs, fmt.Errorf("%w: queue[%s].consumers[%s] is configured, but no consumer is registered for it: "+
-					"register one with Connection.MustConsumer or remove it from the config", ErrInvalidConsumer, c.name, g.id))
+					"register a consumer for it or remove it from the config", ErrInvalidConsumer, c.name, g.id))
 			}
 		}
 	}

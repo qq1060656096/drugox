@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
 // Option 是 NewProductService 的选项。
@@ -25,8 +26,20 @@ type Producer interface {
 	Send(ctx context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error)
 }
 
+// ProductCreatedEvent 是新建事件：新建记录后以 JSON 发到队列，本模块的消费组处理它。
+// 它是队列里消息的格式，和接口返回的 Product 分开定义：改接口的返回时，不会悄悄改掉队列里的消息格式。
+// json 标签名也是校验错误里的字段名。
+type ProductCreatedEvent struct {
+	// ID 是新记录的 ID，也是消息的 key。
+	ID uint64 `json:"id" validate:"required"`
+	// Name 是新记录的名称。
+	Name string `json:"name" validate:"required"`
+	// Status 是新记录的状态。
+	Status string `json:"status"`
+}
+
 // publishCreated 把新建的记录 p 作为新建事件同步发到队列：key 是记录 ID，同一条记录的事件在同一个分区里
-// 按顺序处理；value 是 p 的 JSON。没有生产者时什么都不做。返回时事件已经持久化在队列里。
+// 按顺序处理；value 是 ProductCreatedEvent 的 JSON。没有生产者时什么都不做。返回时事件已经持久化在队列里。
 //
 // 事件在记录保存之后才发：发送失败时记录已经保存，调用方却收到错误。要保证写库和发事件都不丢，
 // 改成在同一个事务里把事件写进本地的发件箱表，再由任务转发到队列，见图书示例 plus 里的 notice 模块（drugox new --example plus）。
@@ -34,7 +47,7 @@ func (s *ProductService) publishCreated(ctx context.Context, p Product) error {
 	if s.producer == nil {
 		return nil
 	}
-	value, err := json.Marshal(p)
+	value, err := json.Marshal(ProductCreatedEvent{ID: p.ID, Name: p.Name, Status: p.Status})
 	if err != nil {
 		return err
 	}
@@ -45,15 +58,11 @@ func (s *ProductService) publishCreated(ctx context.Context, p Product) error {
 	return nil
 }
 
-// HandleProductCreated 处理一条新建事件，返回事件里的记录。消息无法解码时返回 mqueue.Permanent：
-// 重试也不会成功，不再重试，直接进死信。
+// HandleProductCreated 处理一条新建事件，事件不合法时返回 *mvalid.Error。消费者（entry.Consumer）把消息解码后调用它。
 //
-// 收到事件后要做的事写在这里，如发通知、同步到别的系统。返回普通错误时按消费组配置的 attempts、backoff
-// 重试；同一条消息可能处理不止一次（如处理完还没提交位置时进程退出），重复处理要得到同样的结果。
-func (s *ProductService) HandleProductCreated(_ context.Context, msg mqueue.TopicMessage) (*Product, error) {
-	var p Product
-	if err := json.Unmarshal(msg.Value, &p); err != nil {
-		return nil, mqueue.Permanent(fmt.Errorf("product: decode created event at offset %d: %w", msg.Offset, err))
-	}
-	return &p, nil
+// 收到事件后要做的事写在这里，如发通知、同步到别的系统。返回的错误由 entry 决定重试还是进死信：
+// 校验失败这类再试也不会成功的直接进死信，其他错误按消费组配置的 attempts、backoff 重试。
+// 同一条消息可能处理不止一次（如处理完还没提交位置时进程退出），重复处理要得到同样的结果。
+func (s *ProductService) HandleProductCreated(ctx context.Context, ev *ProductCreatedEvent) error {
+	return mvalid.Validate(ctx, ev)
 }

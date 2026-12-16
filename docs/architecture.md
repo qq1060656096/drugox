@@ -49,7 +49,7 @@ func main() {
 | `Routes` | 所有模块 `Boot` 之后 | 在模块自己的路由分组上注册 HTTP 接口 |
 | `Commands` | 构建命令行时 | 返回模块的子命令 |
 | `Jobs` | `job list`、`job run` | 返回模块的任务 |
-| `Consumers` | 创建消息队列时 | 给模块的消费组注册处理函数 |
+| `Consumers` | 创建消息队列时 | 返回模块的消费者：配置里的消费组和处理它的函数，由 app 注册 |
 | `Shutdown` | 关闭时，按注册顺序的倒序 | 释放 `Boot` 里申请的资源 |
 
 应用的生命周期分四步（[app：生命周期](../app/README.md#生命周期)）：

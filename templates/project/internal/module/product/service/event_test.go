@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz/biztest"
@@ -35,7 +36,7 @@ func (p *fakeProducer) Send(_ context.Context, topic string, msgs ...mqueue.Mess
 	return make([]mqueue.SendResult, len(msgs)), nil
 }
 
-// TestCreatePublishesEvent 检查新建后发一条新建事件：key 是记录 ID，value 是新记录；消费者能解码它。
+// TestCreatePublishesEvent 检查新建后发一条新建事件：key 是记录 ID，value 是 ProductCreatedEvent 的 JSON。
 func TestCreatePublishesEvent(t *testing.T) {
 	p := &fakeProducer{}
 	svc := NewProductService(biz.NewProductUsecase(biztest.NewRepo()), WithEvents(p, "product.created"))
@@ -45,13 +46,10 @@ func TestCreatePublishesEvent(t *testing.T) {
 	require.Len(t, p.sent, 1)
 	assert.Equal(t, []string{"product.created"}, p.topics)
 	assert.Equal(t, "1", p.sent[0].Key)
-	var got Product
+	var got ProductCreatedEvent
 	require.NoError(t, json.Unmarshal(p.sent[0].Value, &got))
-	assert.Equal(t, reply.Product, got)
-
-	handled, err := svc.HandleProductCreated(t.Context(), mqueue.TopicMessage{Message: p.sent[0]})
-	require.NoError(t, err)
-	assert.Equal(t, reply.Product, *handled)
+	assert.Equal(t, ProductCreatedEvent{ID: reply.ID, Name: "Pen", Status: reply.Status}, got)
+	require.NoError(t, svc.HandleProductCreated(t.Context(), &got), "the sent event is valid")
 
 	_, err = svc.CreateProduct(t.Context(), &CreateProductRequest{})
 	require.Error(t, err)
@@ -70,10 +68,11 @@ func TestCreateSendFails(t *testing.T) {
 	assert.Equal(t, "Pen", saved.Name)
 }
 
-// TestHandleProductCreatedInvalid 检查无法解码的消息返回 Permanent：不再重试，直接进死信。
+// TestHandleProductCreatedInvalid 检查不合法的事件返回 *mvalid.Error，由 entry 转成直接进死信。
 func TestHandleProductCreatedInvalid(t *testing.T) {
 	svc := NewProductService(biz.NewProductUsecase(biztest.NewRepo()))
-	_, err := svc.HandleProductCreated(t.Context(), mqueue.TopicMessage{Message: mqueue.Message{Value: []byte("{")}})
-	require.True(t, mqueue.IsPermanent(err), "an undecodable event goes to the dead letter queue: %v", err)
-	assert.Contains(t, err.Error(), "decode created event")
+	err := svc.HandleProductCreated(t.Context(), &ProductCreatedEvent{Name: "Pen"})
+	ve, ok := errors.AsType[*mvalid.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "id", ve.Fields[0].Field)
 }

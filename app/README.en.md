@@ -185,7 +185,7 @@ A module is a self-contained piece of business functionality, declared with a `M
 | `Shutdown func(ctx) error` | Releases the resources acquired in `Boot` at shutdown. Called in reverse registration order, and only for modules whose `Boot` succeeded |
 | `Commands func(a) []*cobra.Command` | The module's own subcommands, attached to the root command; see [Module commands](#module-commands) |
 | `Jobs func(a) []mjob.Job` | The module's jobs, which run to completion and are run by the system scheduler through `job run`; see [Module jobs](#module-jobs) |
-| `Consumers func(a)` | Registers handlers for the module's consumer groups, run by `queue consumer run` in a long-running process; see [Module consumers](#module-consumers) |
+| `Consumers func(a) []Consumer` | The module's consumers: consumer groups of the config and the functions that handle them, run by `queue consumer run` in a long-running process; see [Module consumers](#module-consumers) |
 
 Modules are listed explicitly in `Options.Modules` and passed to `Main`; there is no auto-discovery. If one module depends on another, list it in `Requires` and register it first. Modules do not carry database migrations; migrations belong to the project, see [Database migrations](#database-migrations).
 
@@ -324,7 +324,7 @@ Jobs: func(a *app.App) []mjob.Job {
 
 ### Module consumers
 
-`Consumers` registers handlers for the module's consumer groups (`Connection.MustConsumer` of [mqueue](../mqueue/README.en.md)). Messages are sent with a producer of `a.Queue`, and consumers run in the long-running `queue consumer run` process:
+`Consumers` returns the module's consumers (`app.Consumer`): a connection name, a consumer group ID and a handler (`Handler` of [mqueue](../mqueue/README.en.md)), which app registers on their connections. Messages are sent with a producer of `a.Queue`, and consumers run in the long-running `queue consumer run` process:
 
 ```go
 func Module() app.Module {
@@ -336,18 +336,23 @@ func Module() app.Module {
 			svc = newService(a.DB.MustDefault(), q.MustProducer("order")) // the producer used for sending
 			return nil
 		},
-		Consumers: func(a *app.App) {
-			a.Queue.MustConnection("main").MustConsumer("order.mail", func(ctx context.Context, msg mqueue.TopicMessage) error {
-				return svc.sendEmail(ctx, msg) // booted by the time it runs; a message can be handled more than once, so it must be safe to repeat
-			})
+		Consumers: func(*app.App) []app.Consumer {
+			return []app.Consumer{
+				// booted by the time the handler runs; a message can be handled more than once, so it must be safe to repeat
+				{Connection: "main", GroupID: "order.mail", Handler: func(ctx context.Context, msg mqueue.TopicMessage) error {
+					return svc.sendEmail(ctx, msg)
+				}},
+			}
 		},
 	}
 }
 ```
 
 - Code only gives the `group_id` and the handler; the topics subscribed to, timeouts, retries and dead letters are in `queue[<connection>].consumers` of the config, see [mqueue](../mqueue/README.en.md#config).
-- The consumer groups of the config and the ones registered in code match one to one: a `group_id` not in the config, or a group registered twice, makes `New` return `app: module <module>: ...`; a group in the config that no module registers also makes `New` fail.
-- `New` calls `Consumers` while creating the queue, when logging, databases and the other components exist but nothing is booted yet; by the time a handler runs, `a` is booted. A `queue` section is required when a module sets `Consumers`.
+- The consumer groups of the config and the ones modules return match one to one: a connection name or `group_id` not in the config, a group returned twice or a nil handler makes `New` return `app: module <module>: ...`; a group in the config that no module returns also makes `New` fail. All these errors are reported at once.
+- To add rate limiting, deduplication, timing and the like to one consumer, wrap its handler with a function of the form `func(mqueue.Handler) mqueue.Handler`: `Handler: limit(c.OrderCreated)`, the same way as HTTP middleware.
+- Generated modules put handlers on `Consumer` in `entry/consumer.go`, one method per consumer group: it decodes the message, calls the service and wraps errors that cannot succeed on retry in `mqueue.Permanent`; `module.go` only lists which group goes to which method.
+- Like `Commands`, `Consumers` is called by `New` while creating the queue, when logging, databases and the other components exist but nothing is booted yet; by the time a handler runs, `a` is booted, so services created in `Boot` are fetched inside the handler. A `queue` section is required when a module sets `Consumers`.
 - `serve` does not run consumers: the HTTP service and the consumers are deployed and scaled separately, consumers run with `queue consumer run`, see [queue commands](#queue-commands).
 
 ## Database migrations
@@ -1138,6 +1143,7 @@ Errors that modules return from `Boot` and `Shutdown` are wrapped as `app: boot 
 | `(*App).Shutdown(ctx) error` | Shuts down the HTTP server, modules, and components |
 | `(*App).Handler() http.Handler` | The assembled root router; hand it to `httptest` in tests |
 | `Module` | Module declaration: `Name`, `Requires`, `Translations`, `Boot`, `Routes`, `Shutdown`, `Commands`, `Jobs`, `Consumers` |
+| `Consumer` | One consumer of a module: `Connection`, `GroupID`, `Handler`; see [Module consumers](#module-consumers) |
 | `HTTPConfig` | The `http` section |
 | `EnvDev`, `EnvTest`, `EnvProd` | Values of `app.env` |
 | `ErrInvalidModule` | A module name is invalid |

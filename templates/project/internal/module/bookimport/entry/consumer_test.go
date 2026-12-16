@@ -1,0 +1,34 @@
+package entry
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mvalid"
+
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/module/bookimport/service"
+)
+
+// TestConsumerUndecodable 检查无法解码的消息直接进死信，不调用 service。
+func TestConsumerUndecodable(t *testing.T) {
+	c := NewConsumer(func() *service.BookImportService { panic("service must not be called") })
+	err := c.BookImport(t.Context(), mqueue.TopicMessage{Message: mqueue.Message{Value: []byte(`"not an object"`)}})
+	require.True(t, mqueue.IsPermanent(err), "%v", err)
+	assert.ErrorContains(t, err, "decode message")
+}
+
+// TestConsumeError 检查图书不合法、租户不存在时直接进死信，其他错误原样返回，由队列重试。
+func TestConsumeError(t *testing.T) {
+	for _, err := range []error{&mvalid.Error{}, bizdb.ErrUnknownTenant} {
+		wrapped := fmt.Errorf("bookimport: import book %q: %w", "x", err)
+		assert.True(t, mqueue.IsPermanent(consumeError(wrapped)), "%v", err)
+	}
+	down := errors.New("database down")
+	assert.Equal(t, down, consumeError(down))
+}

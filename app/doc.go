@@ -51,10 +51,11 @@
 //	Jobs          模块的任务（mjob.Job），跑完就结束，由系统定时任务调用 job run <模块名>:<任务名> 执行。
 //	              任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有初始化，
 //	              只能在任务的 Run 里使用 a。
-//	Consumers     注册模块的消息队列消费者：a.Queue.MustConnection("main").MustConsumer("<group_id>", 处理函数)。
-//	              订阅哪些 topic、失败了怎么办都写在配置的 queue 段里；配置里的消费组和注册的要一一对应，
-//	              多一个、少一个 New 都返回错误。消费者由 queue consumer run 在常驻进程里运行，serve 不运行。
-//	              New 创建队列后调用，这时组件已经创建、还没有 Boot；处理函数执行时 a 已经 Boot。
+//	Consumers     模块的消息队列消费者（Consumer）：连接名、消费组 ID 和处理函数，
+//	              如 {Connection: "main", GroupID: "<group_id>", Handler: 处理函数}。
+//	              订阅哪些 topic、失败了怎么办都写在配置的 queue 段里；配置里的消费组和返回的要一一对应，
+//	              多一个、少一个、重复一个 New 都返回错误。消费者由 queue consumer run 在常驻进程里运行，serve 不运行。
+//	              和 Commands 一样，New 创建队列后调用，这时组件已经创建、还没有 Boot；处理函数执行时 a 已经 Boot。
 //	              有模块设置了 Consumers 时必须配 queue 段。
 //
 // 模块不带数据库迁移。迁移是项目级的，见「数据库迁移」。
