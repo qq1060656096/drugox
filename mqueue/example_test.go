@@ -11,7 +11,7 @@ import (
 )
 
 // 示例用只给测试用的 memory 驱动，实际使用时 driver 写 kafka 或 database，配置从配置文件的 queue 段解码，
-// 在 app 里由 a.Queue 提供。
+// 在 app 里由 a.Queue 提供。不用 app、只用公开 API 的完整程序见 database 包的示例。
 func Example() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

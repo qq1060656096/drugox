@@ -105,7 +105,7 @@ app serve                       # HTTP 服务，只发送
 app queue consumer run --all    # 独立的进程运行消费者
 ```
 
-不用 `app` 时，自己解码配置后调用 `mqueue.New(cfg, env)`，注册完消费者调用 `CheckConsumers`，再用 `Run` 运行，见 [example_test.go](example_test.go)。
+不用 `app` 时，自己解码配置后调用 `mqueue.New(cfg, env)`，注册完消费者调用 `CheckConsumers`，再用 `Run` 运行。[database/example_test.go](database/example_test.go) 是一个完整的程序，只用公开的 API：用 `mconfig` 读配置、`mdb` 打开 SQLite 文件库，把 `mdb.Manager.Conn` 作为 `Env.DB` 交给 mqueue，用 `database.Schema` 建队列的表，再建 topic、消费组，发一条消息、处理它。
 
 ## 对象
 

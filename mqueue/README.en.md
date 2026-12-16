@@ -105,7 +105,7 @@ app serve                       # the HTTP service, only sends
 app queue consumer run --all    # consumers run in their own process
 ```
 
-Without `app`, decode the config yourself and call `mqueue.New(cfg, env)`, call `CheckConsumers` after registering consumers, then run them with `Run`; see [example_test.go](example_test.go).
+Without `app`, decode the config yourself and call `mqueue.New(cfg, env)`, call `CheckConsumers` after registering consumers, then run them with `Run`. [database/example_test.go](database/example_test.go) is a complete program that uses only the public API: it reads the config with `mconfig`, opens a SQLite file database with `mdb`, passes `mdb.Manager.Conn` to mqueue as `Env.DB`, creates the queue tables with `database.Schema`, then creates the topics and the consumer group, sends a message and handles it.
 
 ## Objects
 
