@@ -1,5 +1,10 @@
 # drugox 开发约定
 
+## 项目骨架和示例
+
+- `templates/project` 下的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织：`entry` 包的包文档只写在 `doc.go`，每种调用方一个文件（`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`）。`templates` 包的 `TestModuleEntryLayout` 检查这一点。
+- 改样板的文件组织或写法时，示例模块一起改；新加示例模块照样板写。
+
 ## 语言
 
 注释用中文；代码里的字符串用英文；文档默认用中文，并提供可以切换的英文版。
