@@ -38,13 +38,23 @@ func TestMigrate(t *testing.T) {
 		return executeOptions(t, testContext(t), opts, append([]string{"migrate"}, args...)...)
 	}
 
+	// --dry-run 按执行顺序列出要执行的文件，什么都不执行
+	all := migrations(files)
+	out, errOut, err := run(t, all, "up", "--dry-run")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"would apply 2 migrations on local.default:\n"+
+		"  000001_20261210_create_users.user._.sql\n"+
+		"  000002_20261211_create_articles.article._.sql\n", out)
+	assert.Empty(t, errOut)
+
 	// 先只有第一个迁移
 	first := migrations(map[string]string{"local/000001_20261210_create_users.user._.sql": files["local/000001_20261210_create_users.user._.sql"]})
-	out, errOut, err := run(t, first, "status")
+	out, errOut, err = run(t, first, "status")
 	require.NoError(t, err)
 	assert.Equal(t, ""+
 		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
-		"local.default  sqlite  -        000001  000001\n", out)
+		"local.default  sqlite  -        000001  000001\n", out, "the dry run applied nothing")
 	assert.Empty(t, errOut)
 
 	_, _, err = run(t, first, "up")
@@ -56,12 +66,14 @@ func TestMigrate(t *testing.T) {
 		"local.default  sqlite  000001   000001  -\n", out)
 
 	// 加了 article 的迁移，接在同一条序号线后面；执行全部，再执行一次没有变化
-	all := migrations(files)
 	out, _, err = run(t, all, "status")
 	require.NoError(t, err)
 	assert.Equal(t, ""+
 		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
 		"local.default  sqlite  000001   000002  000002\n", out)
+	out, _, err = run(t, all, "up", "--dry-run")
+	require.NoError(t, err)
+	assert.Equal(t, "would apply 1 migration on local.default:\n  000002_20261211_create_articles.article._.sql\n", out)
 	for range 2 {
 		_, _, err = run(t, all, "up")
 		require.NoError(t, err)
@@ -71,6 +83,11 @@ func TestMigrate(t *testing.T) {
 	assert.Equal(t, ""+
 		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
 		"local.default  sqlite  000002   000002  -\n", out)
+	// 没有要执行的迁移时和真的执行一样什么都不打印
+	out, errOut, err = run(t, all, "up", "--dry-run")
+	require.NoError(t, err)
+	assert.Empty(t, out)
+	assert.Empty(t, errOut)
 
 	// 数据库比代码新（滚动发布时的旧实例）
 	out, _, err = run(t, first, "status")
@@ -78,6 +95,10 @@ func TestMigrate(t *testing.T) {
 	assert.Equal(t, ""+
 		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
 		"local.default  sqlite  000002   000001  ahead of files\n", out)
+	out, errOut, err = run(t, first, "up", "--dry-run")
+	require.NoError(t, err)
+	assert.Empty(t, out)
+	assert.Equal(t, "would skip local.default: the database is ahead of the files (version 000002, latest 000001)\n", errOut)
 
 	// 过滤后没有目标库
 	out, errOut, err = run(t, all, "status", "--database", "tenant_1")
@@ -99,12 +120,12 @@ func TestMigrateErrors(t *testing.T) {
 	}
 
 	t.Run("no migrations", func(t *testing.T) {
-		for _, sub := range []string{"status", "up"} {
+		for _, args := range [][]string{{"status"}, {"up"}, {"up", "--dry-run"}} {
 			// 没有迁移时不读配置，配置文件不存在也能执行
-			out, errOut, err := run(t, nil, sub, "--config", missing)
-			require.NoError(t, err, sub)
-			assert.Empty(t, out, sub)
-			assert.Equal(t, "no migrations registered\n", errOut, sub)
+			out, errOut, err := run(t, nil, append(args, "--config", missing)...)
+			require.NoError(t, err, args)
+			assert.Empty(t, out, args)
+			assert.Equal(t, "no migrations registered\n", errOut, args)
 		}
 	})
 
@@ -125,9 +146,9 @@ func TestMigrateErrors(t *testing.T) {
 			"local/000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
 			"local/create_broken.sql":                       "CREATE TABLE broken (id INTEGER PRIMARY KEY);",
 		})
-		for _, sub := range []string{"up", "status"} {
-			_, _, err := run(t, broken, sub, "--config", cfg)
-			require.ErrorIs(t, err, mmigrate.ErrInvalidMigration, sub)
+		for _, args := range [][]string{{"up"}, {"up", "--dry-run"}, {"status"}} {
+			_, _, err := run(t, broken, append(args, "--config", cfg)...)
+			require.ErrorIs(t, err, mmigrate.ErrInvalidMigration, args)
 		}
 		out, _, err := run(t, users, "status", "--config", cfg)
 		require.NoError(t, err)

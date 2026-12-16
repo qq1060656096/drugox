@@ -7,8 +7,8 @@ other = "用 drugox 构建的应用"
 ["Apply the pending migrations"]
 other = "执行待执行的迁移"
 
-["Apply the pending migrations on every target database, in order, and log each one\non the migrate channel. Migrations only go forward; to undo a change, add a new migration.\nIt stops at the first error; fix it and run again to continue from the failed migration.\nDatabases are not locked: run it from one place, such as one step of a deployment,\nnot on every replica at startup. SIGINT and SIGTERM stop it between migrations."]
-other = "在每个目标库上按顺序执行待执行的迁移，每个迁移在 migrate 通道记一条日志。\n迁移只能往前；要撤销改动就新增一个迁移。\n出错就停；修好后重新执行，从失败的那个迁移接着执行。\n不给数据库加锁：只从一个地方执行，比如部署流程里的一步，不要写进每个副本的启动命令。\n收到 SIGINT、SIGTERM 时在两个迁移之间停下。"
+["Apply the pending migrations on every target database, in order, and log each one\non the migrate channel. Migrations only go forward; to undo a change, add a new migration.\nIt stops at the first error; fix it and run again to continue from the failed migration.\nDatabases are not locked: run it from one place, such as one step of a deployment,\nnot on every replica at startup. SIGINT and SIGTERM stop it between migrations.\nWith --dry-run nothing is changed: the files that would be applied on each target database\nare printed in order, and databases ahead of the files are noted on stderr."]
+other = "在每个目标库上按顺序执行待执行的迁移，每个迁移在 migrate 通道记一条日志。\n迁移只能往前；要撤销改动就新增一个迁移。\n出错就停；修好后重新执行，从失败的那个迁移接着执行。\n不给数据库加锁：只从一个地方执行，比如部署流程里的一步，不要写进每个副本的启动命令。\n收到 SIGINT、SIGTERM 时在两个迁移之间停下。\n加 --dry-run 时什么都不改：按顺序打印每个目标库上要执行的文件，数据库比代码新的目标库在 stderr 提示。"
 
 ["Boot the application without starting HTTP and give the pending dead letters of the consumer\ngroup, all of them or the first --limit in order of partition and offset, to the handler\nregistered for the group, one call each, in this process. The handler sees the original topic,\npartition, offset and time, and an attempt one more than recorded on the dead letter. The\ncursor moves past each dead letter that succeeds. Nothing is written to any topic, so other\nconsumer groups do not get the message again, and no consumer has to be running.\nWhen the handler fails, the command stops at that dead letter and reports its partition,\noffset and error: it is not retried and no new dead letter is written. Fix the cause and\nreplay again, skip it with skip --limit 1, or handle other partitions with --partition.\nOn SIGINT or SIGTERM the dead letter being handled is finished first."]
 other = "启动应用（不启动 HTTP），把消费组待处理的死信（全部，或者按分区、位置的顺序取前 --limit 条）\n在这个进程里交给这个消费组注册的处理函数，每条调用一次。处理函数看到的是原消息的 topic、分区、\n位置和时间，第几次处理是死信上记的次数加 1。成功一条，游标移过一条。\n不往任何 topic 写消息，所以别的消费组不会再收到这条消息，也不需要有消费者在运行。\n处理函数失败时命令停在这条死信上，报出它的分区、位置和错误：不重试，也不再写一条新的死信。\n修好原因后再执行一次，或者用 skip --limit 1 跳过它，或者用 --partition 先处理别的分区。\n收到 SIGINT、SIGTERM 时先把正在处理的那条处理完。"
@@ -284,6 +284,9 @@ other = "什么都不改：打印数据库连接上要执行的 SQL"
 ["change nothing: print the SQL for database connections and what --save-config would add"]
 other = "什么都不改：打印数据库连接上要执行的 SQL 和 --save-config 要加的内容"
 
+["change nothing: print the migrations that would be applied on each target database"]
+other = "什么都不改：打印每个目标库上要执行的迁移"
+
 ["config file"]
 other = "配置文件"
 
@@ -415,6 +418,13 @@ other = "queue 段里没有的消费组从哪里开始读：earliest 或 latest"
 
 ["would add topic {{.Name}} to connection {{.Connection}} in {{.File}}:"]
 other = "将把 topic {{.Name}} 加进 {{.File}} 里连接 {{.Connection}} 的 topics："
+
+["would apply {{.Count}} migrations on {{.Target}}:"]
+one = "将在 {{.Target}} 上执行 {{.Count}} 个迁移："
+other = "将在 {{.Target}} 上执行 {{.Count}} 个迁移："
+
+["would skip {{.Target}}: the database is ahead of the files (version {{.Version}}, latest {{.Latest}})"]
+other = "将跳过 {{.Target}}：数据库比代码新（执行到 {{.Version}}，文件里最大是 {{.Latest}}）"
 
 ["{{.Path}}: {{.Added}} added, {{.Kept}} kept, {{.Obsolete}} obsolete, {{.Pruned}} pruned"]
 other = "{{.Path}}：新增 {{.Added}} 条，保留 {{.Kept}} 条，不再使用 {{.Obsolete}} 条，删除 {{.Pruned}} 条"

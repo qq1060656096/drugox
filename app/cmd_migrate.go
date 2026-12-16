@@ -13,11 +13,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
 
-// migrateCommand 返回 migrate 命令及其子命令：status 查看迁移状态，up 执行还没执行的迁移。
+// migrateCommand 返回 migrate 命令及其子命令：status 查看迁移状态，up 执行还没执行的迁移（--dry-run 只打印要执行的）。
 // 两个子命令共用 --group、--conn、--database 过滤目标库。
 func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 	var f mmigrate.Filter
@@ -51,25 +52,38 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				return writeMigrations(cmd.OutOrStdout(), statuses)
 			})
 		},
-	}, &cobra.Command{
+	}, migrateUpCommand(lctx, opts, &f))
+	return cmd
+}
+
+// migrateUpCommand 返回 migrate up，f 是 migrate 的 --group、--conn、--database。
+func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *cobra.Command {
+	var dryRun bool
+	cmd := &cobra.Command{
 		Use:   "up",
 		Short: mlang.T(lctx, "Apply the pending migrations"),
 		Long: mlang.T(lctx, "Apply the pending migrations on every target database, in order, and log each one\n"+
 			"on the migrate channel. Migrations only go forward; to undo a change, add a new migration.\n"+
 			"It stops at the first error; fix it and run again to continue from the failed migration.\n"+
 			"Databases are not locked: run it from one place, such as one step of a deployment,\n"+
-			"not on every replica at startup. SIGINT and SIGTERM stop it between migrations."),
-		Example: "  migrate up\n  migrate up --group business --database tenant_6",
+			"not on every replica at startup. SIGINT and SIGTERM stop it between migrations.\n"+
+			"With --dry-run nothing is changed: the files that would be applied on each target database\n"+
+			"are printed in order, and databases ahead of the files are noted on stderr."),
+		Example: "  migrate up\n  migrate up --group business --database tenant_6\n  migrate up --dry-run",
 		Args:    clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			cmd.SetContext(ctx)
 			return withMigrator(lctx, cmd, opts, func(m *mmigrate.Migrator) error {
-				return m.Up(cmd.Context(), f)
+				if dryRun {
+					return previewMigrations(lctx, cmd, m, *f)
+				}
+				return m.Up(cmd.Context(), *f)
 			})
 		},
-	})
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, mlang.T(lctx, "change nothing: print the migrations that would be applied on each target database"))
 	return cmd
 }
 
@@ -95,16 +109,40 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, fn fu
 	return fn(mmigrate.New(a.DB, opts.Migrations, mmigrate.WithLogger(a.Log.Channel("migrate"))))
 }
 
+// previewMigrations 实现 migrate up 的 --dry-run：用只读的 Status 算出 f 选中的每个目标库待执行的迁移，
+// 按执行顺序在 stdout 打印每个目标库要执行的文件，什么都不执行，也不建记录表。没有待执行的迁移时和真的执行一样什么都不打印；
+// 数据库比代码新的目标库真的执行时会跳过，在 stderr 提示。
+func previewMigrations(lctx context.Context, cmd *cobra.Command, m *mmigrate.Migrator, f mmigrate.Filter) error {
+	statuses, err := m.Status(cmd.Context(), f)
+	if err != nil {
+		return err
+	}
+	for _, s := range statuses {
+		target := migrationTarget(s.Target)
+		if s.Version > s.Latest {
+			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "would skip {{.Target}}: the database is ahead of the files (version {{.Version}}, latest {{.Latest}})",
+				map[string]any{"Target": target, "Version": migrationNumber(s.Version), "Latest": migrationNumber(s.Latest)}))
+			continue
+		}
+		if len(s.Pending) == 0 {
+			continue
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), mlang.FormatPlural(lctx, len(s.PendingFiles),
+			"would apply {{.Count}} migration on {{.Target}}:",
+			"would apply {{.Count}} migrations on {{.Target}}:", map[string]any{"Target": target}))
+		for _, file := range s.PendingFiles {
+			fmt.Fprintln(cmd.OutOrStdout(), "  "+file)
+		}
+	}
+	return nil
+}
+
 // writeMigrations 把迁移状态按执行顺序写成对齐的表格：目标库 <分组>.<连接>[.<库>]、驱动、
 // 执行到的序号、最大序号和待执行的序号。还没执行过的序号写 "-"，数据库比代码新时待执行一栏写 ahead of files。
 func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TARGET\tDRIVER\tVERSION\tLATEST\tPENDING")
 	for _, s := range statuses {
-		target := s.Target.Group + "." + s.Target.Conn
-		if s.Target.Database != "" {
-			target += "." + s.Target.Database
-		}
 		pending := make([]string, len(s.Pending))
 		for i, v := range s.Pending {
 			pending[i] = migrationNumber(v)
@@ -113,9 +151,18 @@ func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 		if s.Version > s.Latest {
 			p = "ahead of files"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", target, s.Driver, migrationNumber(s.Version), migrationNumber(s.Latest), p)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", migrationTarget(s.Target), s.Driver, migrationNumber(s.Version), migrationNumber(s.Latest), p)
 	}
 	return tw.Flush()
+}
+
+// migrationTarget 把目标库写成 <分组>.<连接>[.<库>]。
+func migrationTarget(t mdb.Target) string {
+	s := t.Group + "." + t.Conn
+	if t.Database != "" {
+		s += "." + t.Database
+	}
+	return s
 }
 
 // migrationNumber 把迁移序号写成文件名里的 6 位数字，0（还没有）写 "-"。
