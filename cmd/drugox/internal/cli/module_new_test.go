@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -572,4 +573,43 @@ func readFS(t *testing.T, fsys fs.FS, name string) string {
 	data, err := fs.ReadFile(fsys, name)
 	require.NoError(t, err)
 	return string(data)
+}
+
+// TestModuleNewDryRun 检查 --dry-run 不改项目，列出的文件、迁移和对已有文件的修改和真正生成时一样。
+func TestModuleNewDryRun(t *testing.T) {
+	dir := newProject(t, "--queue", "database")
+	before := map[string]string{}
+	for _, f := range []string{"cmd/app/main.go", "config/config.yaml"} {
+		before[f] = readText(t, dir, f)
+	}
+	opts := moduleNewOptions{Name: "order", Queue: true, DryRun: true}
+	out, err := moduleNew(t, dir, opts, "v0.1.0")
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Join(dir, "internal/module/order"))
+	assert.Empty(t, migrationFiles(t, dir, "business"))
+	assert.NoDirExists(t, filepath.Join(dir, pendingDir))
+	for f, text := range before {
+		assert.Equal(t, text, readText(t, dir, f), f)
+	}
+	assert.Contains(t, out, "Would create migration files:\n  migrations/business/000001_"+today()+"_create_orders.order.sqlite.sql\n")
+	assert.Contains(t, out, "Would register the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/order\"\n  + order.Module(),\n")
+	assert.Contains(t, out, "Would add to the queue connection main in config/config.yaml:\n  + topics: order.created, order.audit.dlq\n")
+	assert.NotContains(t, out, "Next steps")
+
+	opts.DryRun = false
+	_, err = moduleNew(t, dir, opts, "v0.1.0")
+	require.NoError(t, err)
+	files := listFiles(t, filepath.Join(dir, "internal/module/order"))
+	var listed []string
+	for _, f := range files {
+		listed = append(listed, "  internal/module/order/"+f+"\n")
+	}
+	slices.Sort(listed)
+	assert.Contains(t, out, fmt.Sprintf("Would generate module order in internal/module/order (%d files):\n%s", len(files), strings.Join(listed, "")),
+		"the listed files are the generated ones")
+
+	// 检查照样做：重名时报错
+	opts.DryRun = true
+	_, err = moduleNew(t, dir, opts, "v0.1.0")
+	require.ErrorIs(t, err, errModuleExists)
 }
