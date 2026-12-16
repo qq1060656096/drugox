@@ -51,26 +51,26 @@ type OutputConfig struct {
 }
 
 // Validate 校验配置：至少一个输出，级别合法，format 只能是 text、json 或空，驱动已注册。
-// 所有错误用 errors.Join 一次返回。
+// 所有错误用 errors.Join 一次返回，每条错误以配置路径开头，如 log.outputs[1].level。
 func (c Config) Validate() error {
 	var errs []error
 	if len(c.Outputs) == 0 {
-		errs = append(errs, ErrNoOutputs)
+		errs = append(errs, fmt.Errorf("log.outputs: %w", ErrNoOutputs))
 	}
 	if _, err := parseLevel(c.Level, slog.LevelInfo); err != nil {
-		errs = append(errs, fmt.Errorf("%w: level %q", ErrInvalidLevel, c.Level))
+		errs = append(errs, fmt.Errorf("log.level: %w %q", ErrInvalidLevel, c.Level))
 	}
 	for i, o := range c.Outputs {
 		if _, ok := lookupDriver(o.Driver); !ok {
-			errs = append(errs, fmt.Errorf("%w: outputs[%d].driver %q", ErrUnknownDriver, i, o.Driver))
+			errs = append(errs, fmt.Errorf("log.outputs[%d].driver: %w %q", i, ErrUnknownDriver, o.Driver))
 		}
 		if _, err := parseLevel(o.Level, slog.LevelInfo); err != nil {
-			errs = append(errs, fmt.Errorf("%w: outputs[%d].level %q", ErrInvalidLevel, i, o.Level))
+			errs = append(errs, fmt.Errorf("log.outputs[%d].level: %w %q", i, ErrInvalidLevel, o.Level))
 		}
 		switch o.Format {
 		case "", formatText, formatJSON:
 		default:
-			errs = append(errs, fmt.Errorf("%w: outputs[%d].format %q", ErrInvalidFormat, i, o.Format))
+			errs = append(errs, fmt.Errorf("log.outputs[%d].format: %w %q", i, ErrInvalidFormat, o.Format))
 		}
 	}
 	return errors.Join(errs...)

@@ -66,7 +66,7 @@ typo: {a: 1}
 				"http.addr: required",
 				"http.read_timeout: must not be negative",
 				"http.shutdown_timeout: must be positive",
-				"mlog: invalid level",
+				`log.level: mlog: invalid level "loud"`,
 				`mlang: default_language "fr" is not in languages`,
 				`mtenant: resolvers[0]: unknown resolver "cookie"`,
 				"redis.default.addrs: required",

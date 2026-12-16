@@ -132,10 +132,10 @@ log:
 `Config.Validate` 校验级别、`driver` 和 `format`，所有错误一次返回，每条错误都带配置路径：
 
 ```text
-mlog: invalid level: level "verbose"
-mlog: unknown driver: outputs[0].driver "syslog"
-mlog: invalid level: outputs[1].level "notice"
-mlog: invalid format: outputs[1].format "xml"
+log.level: mlog: invalid level "verbose"
+log.outputs[0].driver: mlog: unknown driver "syslog"
+log.outputs[1].level: mlog: invalid level "notice"
+log.outputs[1].format: mlog: invalid format "xml"
 ```
 
 `New` 会先调用 `Validate`；`Config` 实现了 `mconfig.Validator`，也可以和其他组件的配置一起用 `mconfig.Validate` 校验，一次报出所有组件的错误。驱动参数在 `New` 创建输出时由驱动校验，错误里带输出的位置，如 `mlog: outputs[1] (file): path is required`。某个输出创建失败时，`New` 会关闭已经创建的输出再返回。

@@ -132,10 +132,10 @@ log:
 `Config.Validate` validates levels, `driver` and `format`, and returns all errors at once, each with its configuration path:
 
 ```text
-mlog: invalid level: level "verbose"
-mlog: unknown driver: outputs[0].driver "syslog"
-mlog: invalid level: outputs[1].level "notice"
-mlog: invalid format: outputs[1].format "xml"
+log.level: mlog: invalid level "verbose"
+log.outputs[0].driver: mlog: unknown driver "syslog"
+log.outputs[1].level: mlog: invalid level "notice"
+log.outputs[1].format: mlog: invalid format "xml"
 ```
 
 `New` calls `Validate` first. `Config` implements `mconfig.Validator`, so it can also be validated together with other components' configuration using `mconfig.Validate`, reporting the errors of all components at once. Driver options are validated by the driver when `New` creates the output, and the error carries the output's position, such as `mlog: outputs[1] (file): path is required`. If creating an output fails, `New` closes the outputs already created before returning.
