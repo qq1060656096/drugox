@@ -1,4 +1,4 @@
-# 给已有模块加 HTTP 接口
+{{if .Has "serve"}}# 给已有模块加 HTTP 接口
 
 适用于：模块还没有 HTTP 接口，或者要给模块里的某个资源加接口。先读 [module-reference.md](module-reference.md) 的公共步骤，下面只写这项功能特有的部分。
 
@@ -31,3 +31,4 @@ go tool drugox module new order_ref --no-register [租户参数]
 ## 检查
 
 `make check`；再 `make run`，在另一个终端用 `curl localhost:8080/orders` 试一下（分租户时带上 `-H 'x-tenant-id: a'`）。
+{{end}}

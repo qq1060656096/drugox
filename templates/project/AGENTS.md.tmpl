@@ -24,8 +24,8 @@
 
 | 要加的 | 说明 |
 | --- | --- |
-| HTTP 接口{{if not (.Has "serve")}}（发布的程序没有 `serve`，不能加）{{end}} | `docs/agent/module-http.md` |
+| HTTP 接口 | {{if .Has "serve"}}`docs/agent/module-http.md`{{else}}不能加：发布的程序没有 `serve`{{end}} |
 | 命令行子命令 | `docs/agent/module-cmd.md` |
-| 后台任务{{if not (.Has "job")}}（发布的程序没有 `job` 命令，不能加）{{end}} | `docs/agent/module-job.md` |
-| 发消息、处理消息{{if eq .Queue "none"}}（项目没有队列，不能加）{{else if not (.Has "queue")}}（发布的程序没有 `queue` 命令，不能加）{{end}} | `docs/agent/module-queue.md` |
+| 后台任务 | {{if .Has "job"}}`docs/agent/module-job.md`{{else}}不能加：发布的程序没有 `job` 命令{{end}} |
+| 发消息、处理消息 | {{if eq .Queue "none"}}不能加：项目没有队列{{else if not (.Has "queue")}}不能加：发布的程序没有 `queue` 命令{{else}}`docs/agent/module-queue.md`{{end}} |
 | 模块里再加一个资源（新表的增删改查） | `docs/agent/module-crud.md` |

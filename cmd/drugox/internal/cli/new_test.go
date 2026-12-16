@@ -308,7 +308,7 @@ func TestNewCommands(t *testing.T) {
 	assert.NotContains(t, readmeEn, "curl")
 	agents := readText(t, dir, "AGENTS.md")
 	assert.Contains(t, agents, "（`job`、`version`）")
-	assert.Contains(t, agents, "| HTTP 接口（发布的程序没有 `serve`，不能加） |")
+	assert.Contains(t, agents, "| HTTP 接口 | 不能加：发布的程序没有 `serve` |")
 	s, err := readStack(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "database"}, s, "the list lives in main.go only")

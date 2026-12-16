@@ -1,4 +1,4 @@
-# 给已有模块加功能：公共步骤
+{{$queue := and (ne .Queue "none") (.Has "queue")}}# 给已有模块加功能：公共步骤
 
 给已有的模块加 HTTP 接口、命令行、后台任务、消息，或者在模块里加一个资源（一张表的增删改查）时，不要凭记忆写，也不要去模块缓存里读 drugox 的样板：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，最后删掉参照。参照由项目 `go.mod` 里固定的那个 drugox 版本生成，写法、命名、数据库和租户方式都和项目一致。
 
@@ -6,11 +6,11 @@
 
 | 要加的 | 说明 |
 | --- | --- |
-| HTTP 接口 | [module-http.md](module-http.md) |
-| 命令行子命令 | [module-cmd.md](module-cmd.md) |
-| 后台任务 | [module-job.md](module-job.md) |
-| 发消息、处理消息 | [module-queue.md](module-queue.md) |
-| 模块里再加一个资源（新表的增删改查） | [module-crud.md](module-crud.md) |
+{{if .Has "serve"}}| HTTP 接口 | [module-http.md](module-http.md) |
+{{end}}| 命令行子命令 | [module-cmd.md](module-cmd.md) |
+{{if .Has "job"}}| 后台任务 | [module-job.md](module-job.md) |
+{{end}}{{if $queue}}| 发消息、处理消息 | [module-queue.md](module-queue.md) |
+{{end}}| 模块里再加一个资源（新表的增删改查） | [module-crud.md](module-crud.md) |
 
 全新的模块不走这里，直接用 `go tool drugox module new <名字>` 加参数生成，见 `AGENTS.md`。
 
@@ -66,7 +66,7 @@ grep -rnE "order_ref|OrderRef|orderRef" --exclude-dir=.git --exclude-dir=.drugox
 git status
 ```
 
-- 加了 `--with-queue` 的参照会在 `config/config.yaml` 里加队列的配置，这些配置改名后留给目标模块用，见 [module-queue.md](module-queue.md)；其他功能的参照不改配置。
+{{if $queue}}- 加了 `--with-queue` 的参照会在 `config/config.yaml` 里加队列的配置，这些配置改名后留给目标模块用，见 [module-queue.md](module-queue.md)；其他功能的参照不改配置。{{else}}- 参照不改配置。{{end}}
 - `git status` 里应该只剩目标模块、它新增的迁移和需要的配置改动。
 
 ## 5. 检查

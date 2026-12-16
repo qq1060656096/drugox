@@ -1,4 +1,4 @@
-# 给已有模块加消息
+{{if and (ne .Queue "none") (.Has "queue")}}# 给已有模块加消息
 
 适用于：模块要在某件事发生后发一条消息（事件），由本模块或别的模块异步处理，如新建订单后发通知、同步到别的系统。先读 [module-reference.md](module-reference.md) 的公共步骤，下面只写这项功能特有的部分。
 
@@ -43,3 +43,4 @@ go tool drugox module new order_ref --no-register --with-queue [租户参数]
 ## 检查
 
 `make check`；`make init` 建出 topic 和消费组；`make run` 和 `make consumer` 各开一个终端，触发一次发事件的操作，看消费者的日志。
+{{end}}

@@ -15,7 +15,8 @@ import (
 )
 
 // TestNewAgentDocs 检查生成项目里给 agent 看的 docs/agent 说明没有过期：AGENTS.md 和说明之间的链接都指向存在的文件，
-// 说明里用到的 module new 参数、drugox 命令和 make 目标都真实存在。
+// 说明里用到的 module new 参数、drugox 命令和 make 目标都真实存在。项目不能加的功能（没有队列、发布的程序没挂
+// serve、job、queue）不生成说明，AGENTS.md 里写明不能加。
 func TestNewAgentDocs(t *testing.T) {
 	docLink := regexp.MustCompile("`(docs/agent/[a-z-]+\\.md)`")
 	mdLink := regexp.MustCompile(`\]\(([a-z-]+\.md)\)`)
@@ -27,16 +28,40 @@ func TestNewAgentDocs(t *testing.T) {
 	moduleNewCmd, _, err := root.Find([]string{"module", "new"})
 	require.NoError(t, err)
 
-	for _, queue := range []string{"none", "database"} {
-		t.Run("queue "+queue, func(t *testing.T) {
-			dir := newProject(t, "--queue", queue)
+	tests := []struct {
+		name     string
+		args     []string
+		docs     []string // 按能力生成的说明；module-reference.md、module-cmd.md、module-crud.md 总是有
+		cannot   []string // AGENTS.md 里写明不能加的原因
+		hasQueue bool
+	}{
+		{name: "queue none", args: []string{"--queue", "none"}, docs: []string{"module-http.md", "module-job.md"}, cannot: []string{"项目没有队列"}},
+		{name: "queue database", args: []string{"--queue", "database"}, docs: []string{"module-http.md", "module-job.md", "module-queue.md"}, hasQueue: true},
+		{
+			name: "jobs only", args: []string{"--queue", "database", "--commands", "job,version"},
+			docs: []string{"module-job.md"}, cannot: []string{"发布的程序没有 `serve`", "发布的程序没有 `queue` 命令"}, hasQueue: true,
+		},
+		{
+			name: "migrations only", args: []string{"--commands", "migrate,version"},
+			cannot: []string{"发布的程序没有 `serve`", "发布的程序没有 `job` 命令", "项目没有队列"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			queue := map[bool]string{false: "none", true: "database"}[tt.hasQueue]
+			dir := newProject(t, tt.args...)
 			agents := readText(t, dir, "AGENTS.md")
 			indexed := docLink.FindAllStringSubmatch(agents, -1)
-			require.Len(t, indexed, 6, "AGENTS.md lists the common steps and the five features")
+			var listed []string
 			for _, m := range indexed {
 				assert.FileExists(t, filepath.Join(dir, m[1]))
+				listed = append(listed, filepath.Base(m[1]))
 			}
-			assert.Equal(t, queue == "none", strings.Contains(agents, "项目没有队列"), "the queue row says whether the project has a queue")
+			want := append([]string{"module-reference.md", "module-cmd.md", "module-crud.md"}, tt.docs...)
+			assert.ElementsMatch(t, want, listed, "AGENTS.md lists the common steps and the features the project can add")
+			for _, reason := range tt.cannot {
+				assert.Contains(t, agents, "不能加："+reason)
+			}
 
 			docs, err := filepath.Glob(filepath.Join(dir, "docs", "agent", "*.md"))
 			require.NoError(t, err)

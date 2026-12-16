@@ -7,7 +7,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `docs/agent/module-reference.md` | 公共步骤：看清目标模块的租户方式，用 `go tool drugox module new <实体>_ref --no-register` 生成临时的参照模块，照着改名、移代码，删掉参照，`make check` |
-| `docs/agent/module-http.md`、`module-cmd.md`、`module-job.md`、`module-queue.md`、`module-crud.md` | 每项功能：生成参照的参数、要移哪些部分、哪些要按业务写 |
+| `docs/agent/module-http.md`、`module-cmd.md`、`module-job.md`、`module-queue.md`、`module-crud.md` | 每项功能：生成参照的参数、要移哪些部分、哪些要按业务写。项目不能加的功能不生成说明：没有队列、发布的程序没挂 `serve`、`job`、`queue` 时，没有 `module-queue.md`、`module-http.md`、`module-job.md`，`AGENTS.md` 里写明不能加 |
 
 `AGENTS.md` 里有这些说明的索引（`CLAUDE.md` 引用了它），所以直接说要做什么就行，例如：
 

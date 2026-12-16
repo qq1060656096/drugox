@@ -1,4 +1,4 @@
-# 给已有模块加后台任务
+{{if .Has "job"}}# 给已有模块加后台任务
 
 适用于：要一个按需或定时执行的批处理，如清理过期数据、对账、补发。任务用 `go run ./cmd/app job run <模块>:<任务名>` 执行一次，定时执行交给 crontab 或 K8s CronJob，应用里没有调度器。先读 [module-reference.md](module-reference.md) 的公共步骤，下面只写这项功能特有的部分。
 
@@ -38,3 +38,4 @@ go tool drugox module new order_ref --no-register --with-job [租户参数]
 ## 检查
 
 `make check`；`go run ./cmd/app job list` 能看到任务；再 `go run ./cmd/app job run order:<任务名>` 执行一次。
+{{end}}

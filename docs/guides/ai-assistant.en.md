@@ -7,7 +7,7 @@
 | File | Contents |
 | --- | --- |
 | `docs/agent/module-reference.md` | Common steps: check the target module's tenancy, generate a temporary reference module with `go tool drugox module new <entity>_ref --no-register`, rename and move code after it, delete the reference, `make check` |
-| `docs/agent/module-http.md`, `module-cmd.md`, `module-job.md`, `module-queue.md`, `module-crud.md` | One per feature: the flags for the reference, what to move, and what to write for the business |
+| `docs/agent/module-http.md`, `module-cmd.md`, `module-job.md`, `module-queue.md`, `module-crud.md` | One per feature: the flags for the reference, what to move, and what to write for the business. Features the project cannot add get no guide: without a queue, or when the shipped binary leaves out `serve`, `job` or `queue`, there is no `module-queue.md`, `module-http.md` or `module-job.md`, and `AGENTS.md` says the feature cannot be added |
 
 `AGENTS.md` lists these guides (and `CLAUDE.md` includes it), so just say what you want, for example:
 

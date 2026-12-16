@@ -1,4 +1,4 @@
-# 在已有模块里加一个资源
+{{$queue := and (ne .Queue "none") (.Has "queue")}}{{$job := .Has "job"}}# 在已有模块里加一个资源
 
 适用于：模块里要再管一张表，如订单模块加订单行 `order_item`，有自己的增删改查。和主资源关系不大、需要单独注册的，用 `go tool drugox module new` 新建一个模块更简单，先问用户。先读 [module-reference.md](module-reference.md) 的公共步骤，下面只写这项功能特有的部分。
 
@@ -10,7 +10,7 @@
 go tool drugox module new order_item --no-register [租户参数]
 ```
 
-租户参数**必须和目标模块的 `data.Tenancy` 一致**：一个模块的表都在同一种库里，迁移放在同一个分组。要加消息、任务时再加 `--with-queue`、`--with-job`，并照 [module-queue.md](module-queue.md)、[module-job.md](module-job.md) 处理。
+租户参数**必须和目标模块的 `data.Tenancy` 一致**：一个模块的表都在同一种库里，迁移放在同一个分组。{{if and $queue $job}}要加消息、任务时再加 `--with-queue`、`--with-job`，并照 [module-queue.md](module-queue.md)、[module-job.md](module-job.md) 处理。{{else if $queue}}要加消息时再加 `--with-queue`，并照 [module-queue.md](module-queue.md) 处理。{{else if $job}}要加任务时再加 `--with-job`，并照 [module-job.md](module-job.md) 处理。{{end}}
 
 ## 移过来的部分
 
