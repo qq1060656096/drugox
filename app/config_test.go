@@ -26,6 +26,17 @@ func TestLoadSettingsErrors(t *testing.T) {
 			want:    []string{`"databse"`},
 		},
 		{
+			name:    "misspelled empty section",
+			content: baseConfig(t) + "databse: {}\n",
+			is:      ErrUnknownSection,
+			want:    []string{`"databse"`},
+		},
+		{
+			name:    "empty redis client",
+			content: baseConfig(t) + "redis:\n  default: {}\n",
+			want:    []string{"redis.default.addrs: required"},
+		},
+		{
 			name:    "section not registered as module",
 			content: baseConfig(t) + "article:\n  page_size: 10\n",
 			is:      ErrUnknownSection,

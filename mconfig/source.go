@@ -1,16 +1,17 @@
 package mconfig
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 )
 
 var (
@@ -48,6 +49,9 @@ func WithLookupEnv(fn func(string) (string, bool)) Option {
 // Source 是加载并展开好环境变量的配置源，可以按段解码成各组件的配置结构体。
 type Source struct {
 	v *viper.Viper
+	// settings 是展开后的整个配置，保留了空的段：viper 的 AllSettings 会丢掉空映射，
+	// 拼错的空段（如 typo: {}）就查不出来了
+	settings map[string]any
 }
 
 // Load 读取 YAML 配置文件 file，加载 env 文件，展开 ${VAR}，返回配置源。
@@ -80,14 +84,11 @@ func Load(file string, opts ...Option) (*Source, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mconfig: %w", err)
 	}
-	raw := viper.New()
-	raw.SetConfigType("yaml")
-	if err := raw.ReadConfig(bytes.NewReader(data)); err != nil {
+	// 先解析 YAML 再展开字符串，环境变量的值里有 #、": " 也不会破坏 YAML 结构
+	settings, err := parseYAML(data)
+	if err != nil {
 		return nil, fmt.Errorf("mconfig: parse %s: %w", file, err)
 	}
-
-	// 先解析 YAML 再展开字符串，环境变量的值里有 #、": " 也不会破坏 YAML 结构
-	settings := raw.AllSettings()
 	e := expander{lookup: lookup}
 	e.value(settings) // 就地展开
 	if err := e.err(); err != nil {
@@ -97,7 +98,42 @@ func Load(file string, opts ...Option) (*Source, error) {
 	v := viper.New()
 	// viper（v1.21）的 MergeConfigMap 总是返回 nil，签名里的 error 用不上
 	_ = v.MergeConfigMap(settings)
-	return &Source{v: v}, nil
+	return &Source{v: v, settings: settings}, nil
+}
+
+// parseYAML 解析 YAML 配置。key 统一成小写（和 viper 一样不区分大小写），空的映射原样保留。
+func parseYAML(data []byte) (map[string]any, error) {
+	var m map[string]any
+	if err := yaml.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	if m == nil { // 空文件
+		return map[string]any{}, nil
+	}
+	return normalize(m).(map[string]any), nil
+}
+
+// normalize 把映射的 key 转成小写字符串，key 不全是字符串的映射（如 1: x）也转成 map[string]any。
+func normalize(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(v))
+		for k, x := range v {
+			m[strings.ToLower(k)] = normalize(x)
+		}
+		return m
+	case map[any]any:
+		m := make(map[string]any, len(v))
+		for k, x := range v {
+			m[strings.ToLower(fmt.Sprint(k))] = normalize(x)
+		}
+		return m
+	case []any:
+		for i, x := range v {
+			v[i] = normalize(x)
+		}
+	}
+	return v
 }
 
 // readEnvFile 读取并解析 env 文件，path 为空或文件不存在时返回 nil。
@@ -148,9 +184,9 @@ func (s *Source) Has(key string) bool {
 	return s.v.IsSet(key)
 }
 
-// Keys 返回排好序的顶层 key。
+// Keys 返回排好序的顶层 key，包括空的段（如 cache: {}）。
 func (s *Source) Keys() []string {
-	return slices.Sorted(maps.Keys(s.v.AllSettings()))
+	return slices.Sorted(maps.Keys(s.settings))
 }
 
 // Viper 返回底层的 viper 实例，供本包没有覆盖到的场景兜底使用，不要修改它。

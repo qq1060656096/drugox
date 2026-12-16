@@ -1,6 +1,8 @@
 package mconfig
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -320,4 +322,29 @@ func TestDecodeError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLoadEmptySections(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	content := "app:\n  name: demo\ntypo: {}\nRedis:\n  Default: {}\nlog:\n"
+	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+
+	s, err := Load(file, WithLookupEnv(noEnv))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"app", "log", "redis", "typo"}, s.Keys(), "empty sections are kept")
+	assert.True(t, s.Has("typo"))
+	assert.True(t, s.Has("redis.default"))
+
+	var redis map[string]struct{ Addrs []string }
+	require.NoError(t, s.Decode("redis", &redis))
+	assert.Contains(t, redis, "default", "an empty client is decoded, so its validation reports the missing fields")
+}
+
+func TestLoadEmptyFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+	s, err := Load(file, WithLookupEnv(noEnv))
+	require.NoError(t, err)
+	assert.Empty(t, s.Keys())
 }
