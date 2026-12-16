@@ -1,4 +1,6 @@
-// Package service 是借阅的应用层：输入输出和校验，调用 biz.Repo。
+// Package service 是借阅的应用层（对应 Kratos 的 service）：各入口共用的请求和返回类型，校验请求，调用 biz.LendingUsecase。
+// 命名照 Kratos 用 proto 生成的服务：方法是动词加实体名，如 BorrowBook，收 *BorrowBookRequest、
+// 返回 *BorrowBookReply；嵌入的 Reader、Loan、Policy 在 JSON 里平铺。
 package service
 
 import (
@@ -11,33 +13,57 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/biz"
 )
 
-// ReaderInput 是登记读者的输入。
-type ReaderInput struct {
+// CreateReaderRequest 是 CreateReader 的请求。
+type CreateReaderRequest struct {
+	// Name 是读者姓名，去掉首尾空白后必填，最长 100 个字符。
 	Name string `json:"name" validate:"required,max=100"`
 }
 
-// BorrowInput 是借书的输入。
-type BorrowInput struct {
+// GetReaderRequest 是 GetReader 的请求。
+type GetReaderRequest struct {
+	// ID 是读者 ID。
+	ID uint64 `json:"id"`
+}
+
+// BorrowBookRequest 是 BorrowBook 的请求。
+type BorrowBookRequest struct {
 	ReaderID uint64 `json:"reader_id" validate:"required"`
 	BookID   uint64 `json:"book_id" validate:"required"`
 }
 
-// PolicyInput 是借阅规则。
-type PolicyInput struct {
+// ReturnBookRequest 是 ReturnBook 的请求。
+type ReturnBookRequest struct {
+	// LoanID 是借阅记录 ID。
+	LoanID uint64 `json:"loan_id"`
+}
+
+// ListLoanRequest 是 ListLoan 的请求：一位读者的借阅记录。
+type ListLoanRequest struct {
+	// ReaderID 是读者 ID。
+	ReaderID uint64 `json:"reader_id"`
+	// ActiveOnly 为 true 时只要没还的。
+	ActiveOnly bool `json:"active_only"`
+}
+
+// GetPolicyRequest 是 GetPolicy 的请求，没有参数。
+type GetPolicyRequest struct{}
+
+// UpdatePolicyRequest 是 UpdatePolicy 的请求：新的借阅规则。
+type UpdatePolicyRequest struct {
 	MaxLoans int `json:"max_loans" validate:"required,min=1,max=100"`
 	LoanDays int `json:"loan_days" validate:"required,min=1,max=365"`
 }
 
-// ReaderOutput 是一位读者。
-type ReaderOutput struct {
+// Reader 是返回给调用方的一位读者。
+type Reader struct {
 	ID          uint64    `json:"id"`
 	Name        string    `json:"name"`
 	ActiveLoans int       `json:"active_loans"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// LoanOutput 是一次借阅。
-type LoanOutput struct {
+// Loan 是返回给调用方的一次借阅。
+type Loan struct {
 	ID         uint64     `json:"id"`
 	ReaderID   uint64     `json:"reader_id"`
 	BookID     uint64     `json:"book_id"`
@@ -46,85 +72,132 @@ type LoanOutput struct {
 	ReturnedAt *time.Time `json:"returned_at"`
 }
 
-// PolicyOutput 是借阅规则。
-type PolicyOutput struct {
+// Policy 是返回给调用方的借阅规则。
+type Policy struct {
 	MaxLoans  int       `json:"max_loans"`
 	LoanDays  int       `json:"loan_days"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// LendingService 是借阅的应用层。
-type LendingService struct {
-	repo biz.Repo
+// CreateReaderReply 是 CreateReader 的返回：登记后的读者。
+type CreateReaderReply struct {
+	Reader
 }
 
-// New 返回调用 repo 的 LendingService。
-func New(repo biz.Repo) *LendingService { return &LendingService{repo: repo} }
+// GetReaderReply 是 GetReader 的返回：一位读者。
+type GetReaderReply struct {
+	Reader
+}
+
+// BorrowBookReply 是 BorrowBook 的返回：借阅记录。
+type BorrowBookReply struct {
+	Loan
+}
+
+// ReturnBookReply 是 ReturnBook 的返回：还书后的借阅记录。
+type ReturnBookReply struct {
+	Loan
+}
+
+// ListLoanReply 是 ListLoan 的返回：读者的借阅记录，按 ID 倒序。
+type ListLoanReply struct {
+	Items []Loan `json:"items"`
+}
+
+// GetPolicyReply 是 GetPolicy 的返回：借阅规则。
+type GetPolicyReply struct {
+	Policy
+}
+
+// UpdatePolicyReply 是 UpdatePolicy 的返回：修改后的借阅规则。
+type UpdatePolicyReply struct {
+	Policy
+}
+
+// LendingService 是借阅的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口使用。
+type LendingService struct {
+	uc *biz.LendingUsecase
+}
+
+// NewLendingService 创建 LendingService。
+func NewLendingService(uc *biz.LendingUsecase) *LendingService {
+	return &LendingService{uc: uc}
+}
 
 // CreateReader 登记读者。
-func (s *LendingService) CreateReader(ctx context.Context, in ReaderInput) (ReaderOutput, error) {
+func (s *LendingService) CreateReader(ctx context.Context, req *CreateReaderRequest) (*CreateReaderReply, error) {
+	in := *req // 不修改调用方的请求
 	in.Name = strings.TrimSpace(in.Name)
 	if err := mvalid.Validate(ctx, in); err != nil {
-		return ReaderOutput{}, err
-	}
-	r := biz.Reader{Name: in.Name}
-	if err := s.repo.CreateReader(ctx, &r); err != nil {
-		return ReaderOutput{}, err
-	}
-	return ReaderOutput(r), nil
-}
-
-// GetReader 返回读者 id。
-func (s *LendingService) GetReader(ctx context.Context, id uint64) (ReaderOutput, error) {
-	r, err := s.repo.GetReader(ctx, id)
-	return ReaderOutput(r), err
-}
-
-// Borrow 借书。
-func (s *LendingService) Borrow(ctx context.Context, in BorrowInput) (LoanOutput, error) {
-	if err := mvalid.Validate(ctx, in); err != nil {
-		return LoanOutput{}, err
-	}
-	l, err := s.repo.Borrow(ctx, in.ReaderID, in.BookID)
-	return LoanOutput(l), err
-}
-
-// Return 还书。
-func (s *LendingService) Return(ctx context.Context, loanID uint64) (LoanOutput, error) {
-	l, err := s.repo.Return(ctx, loanID)
-	return LoanOutput(l), err
-}
-
-// Loans 返回读者的借阅记录，activeOnly 时只有没还的。读者不存在时返回 biz.ErrReaderNotFound。
-func (s *LendingService) Loans(ctx context.Context, readerID uint64, activeOnly bool) ([]LoanOutput, error) {
-	if _, err := s.repo.GetReader(ctx, readerID); err != nil {
 		return nil, err
 	}
-	loans, err := s.repo.Loans(ctx, readerID, activeOnly)
+	r, err := s.uc.CreateReader(ctx, &biz.Reader{Name: in.Name})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]LoanOutput, len(loans))
+	return &CreateReaderReply{Reader: Reader(*r)}, nil
+}
+
+// GetReader 返回一位读者。
+func (s *LendingService) GetReader(ctx context.Context, req *GetReaderRequest) (*GetReaderReply, error) {
+	r, err := s.uc.GetReader(ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &GetReaderReply{Reader: Reader(*r)}, nil
+}
+
+// BorrowBook 借书。
+func (s *LendingService) BorrowBook(ctx context.Context, req *BorrowBookRequest) (*BorrowBookReply, error) {
+	if err := mvalid.Validate(ctx, req); err != nil {
+		return nil, err
+	}
+	l, err := s.uc.BorrowBook(ctx, req.ReaderID, req.BookID)
+	if err != nil {
+		return nil, err
+	}
+	return &BorrowBookReply{Loan: Loan(*l)}, nil
+}
+
+// ReturnBook 还书。
+func (s *LendingService) ReturnBook(ctx context.Context, req *ReturnBookRequest) (*ReturnBookReply, error) {
+	l, err := s.uc.ReturnBook(ctx, req.LoanID)
+	if err != nil {
+		return nil, err
+	}
+	return &ReturnBookReply{Loan: Loan(*l)}, nil
+}
+
+// ListLoan 返回读者的借阅记录。读者不存在时返回 biz.ErrReaderNotFound。
+func (s *LendingService) ListLoan(ctx context.Context, req *ListLoanRequest) (*ListLoanReply, error) {
+	loans, err := s.uc.ListLoan(ctx, req.ReaderID, req.ActiveOnly)
+	if err != nil {
+		return nil, err
+	}
+	reply := &ListLoanReply{Items: make([]Loan, len(loans))}
 	for i, l := range loans {
-		out[i] = LoanOutput(l)
+		reply.Items[i] = Loan(*l)
 	}
-	return out, nil
+	return reply, nil
 }
 
-// Policy 返回借阅规则。
-func (s *LendingService) Policy(ctx context.Context) (PolicyOutput, error) {
-	p, err := s.repo.Policy(ctx)
-	return PolicyOutput(p), err
+// GetPolicy 返回借阅规则。
+func (s *LendingService) GetPolicy(ctx context.Context, _ *GetPolicyRequest) (*GetPolicyReply, error) {
+	p, err := s.uc.GetPolicy(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &GetPolicyReply{Policy: Policy(*p)}, nil
 }
 
-// SetPolicy 修改借阅规则。
-func (s *LendingService) SetPolicy(ctx context.Context, in PolicyInput) (PolicyOutput, error) {
-	if err := mvalid.Validate(ctx, in); err != nil {
-		return PolicyOutput{}, err
+// UpdatePolicy 修改借阅规则。
+func (s *LendingService) UpdatePolicy(ctx context.Context, req *UpdatePolicyRequest) (*UpdatePolicyReply, error) {
+	if err := mvalid.Validate(ctx, req); err != nil {
+		return nil, err
 	}
-	p := biz.Policy{MaxLoans: in.MaxLoans, LoanDays: in.LoanDays}
-	if err := s.repo.SetPolicy(ctx, &p); err != nil {
-		return PolicyOutput{}, err
+	p, err := s.uc.UpdatePolicy(ctx, &biz.Policy{MaxLoans: req.MaxLoans, LoanDays: req.LoanDays})
+	if err != nil {
+		return nil, err
 	}
-	return PolicyOutput(p), nil
+	return &UpdatePolicyReply{Policy: Policy(*p)}, nil
 }

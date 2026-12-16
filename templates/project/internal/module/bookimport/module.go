@@ -28,12 +28,12 @@ const (
 
 // Module 返回 bookimport 模块，注册在 book 后面。
 func Module() app.Module {
-	var svc *service.Importer
+	var svc *service.BookImportService
 	return app.Module{
 		Name:     "bookimport",
 		Requires: []string{"book"},
 		Boot: func(_ context.Context, a *app.App) error {
-			books, err := book.NewService(a)
+			books, err := book.NewUsecase(a) // book 模块的业务规则，用同一个业务库和缓存
 			if err != nil {
 				return err
 			}
@@ -41,13 +41,13 @@ func Module() app.Module {
 			if err != nil {
 				return err
 			}
-			svc = service.New(books, p, topicImport)
+			svc = service.NewBookImportService(books, p, topicImport)
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		// Consumers 在 Boot 之前调用，处理消息时应用已经 Boot，那时再取 svc
 		Consumers: func(a *app.App) {
-			a.Queue.MustConnection(connection).MustConsumer(groupImporter, entry.Consumer(func() *service.Importer { return svc }))
+			a.Queue.MustConnection(connection).MustConsumer(groupImporter, entry.Consumer(func() *service.BookImportService { return svc }))
 		},
 	}
 }

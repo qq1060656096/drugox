@@ -23,12 +23,11 @@ import (
 //	book get <id>                                         打印一本书
 //	book list [--page 1] [--size 20]                      打印一页图书
 //
-// 多租户项目还要加 --tenant <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
+// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
 func Command(svc func() *service.BookService) *cobra.Command {
 	cmd := &cobra.Command{Use: "book", Short: "Register and look up books"}
-	bizdb.Flags(cmd)
 
-	var in service.RegisterInput
+	var req service.RegisterBookRequest
 	add := &cobra.Command{
 		Use:   "add",
 		Short: "Register a book and print it as JSON",
@@ -38,16 +37,16 @@ func Command(svc func() *service.BookService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().Register(ctx, in)
+			reply, err := svc().RegisterBook(ctx, &req)
 			if err != nil {
 				return CommandError(ctx, err)
 			}
-			return PrintJSON(cmd, out)
+			return PrintJSON(cmd, reply)
 		},
 	}
-	add.Flags().StringVar(&in.ISBN, "isbn", "", "ISBN-13, spaces and hyphens are ignored")
-	add.Flags().StringVar(&in.Title, "title", "", "title, at most 200 characters")
-	add.Flags().IntVar(&in.Copies, "copies", 1, "number of copies, 1 to 1000")
+	add.Flags().StringVar(&req.ISBN, "isbn", "", "ISBN-13, spaces and hyphens are ignored")
+	add.Flags().StringVar(&req.Title, "title", "", "title, at most 200 characters")
+	add.Flags().IntVar(&req.Copies, "copies", 1, "number of copies, 1 to 1000")
 
 	get := &cobra.Command{
 		Use:   "get <id>",
@@ -62,15 +61,15 @@ func Command(svc func() *service.BookService) *cobra.Command {
 			if err != nil || id == 0 {
 				return errors.New(mlang.T(ctx, "Invalid ID"))
 			}
-			out, err := svc().Get(ctx, id)
+			reply, err := svc().GetBook(ctx, &service.GetBookRequest{ID: id})
 			if err != nil {
 				return CommandError(ctx, err)
 			}
-			return PrintJSON(cmd, out)
+			return PrintJSON(cmd, reply)
 		},
 	}
 
-	var q service.ListQuery
+	var listReq service.ListBookRequest
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "Print a page of books as JSON",
@@ -80,15 +79,15 @@ func Command(svc func() *service.BookService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().List(ctx, q)
+			reply, err := svc().ListBook(ctx, &listReq)
 			if err != nil {
 				return CommandError(ctx, err)
 			}
-			return PrintJSON(cmd, out)
+			return PrintJSON(cmd, reply)
 		},
 	}
-	list.Flags().IntVar(&q.Page, "page", 0, "page number, starting at 1 (default 1)")
-	list.Flags().IntVar(&q.Size, "size", 0, "books per page, 1 to 100 (default 20)")
+	list.Flags().IntVar(&listReq.Page, "page", 0, "page number, starting at 1 (default 1)")
+	list.Flags().IntVar(&listReq.Size, "size", 0, "books per page, 1 to 100 (default 20)")
 
 	cmd.AddCommand(add, get, list)
 	return cmd

@@ -14,13 +14,12 @@ import (
 //	lending policy show                                    打印本馆的借阅规则
 //	lending policy set --max-loans 5 --loan-days 30        修改借阅规则
 //
-// 多租户项目还要加 --tenant <租户 ID>。借书、还书用 HTTP 接口。
+// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant <租户 ID>。借书、还书用 HTTP 接口。
 func Command(svc func() *service.LendingService) *cobra.Command {
 	cmd := &cobra.Command{Use: "lending", Short: "Manage readers and the lending policy"}
-	bizdb.Flags(cmd)
 
 	reader := &cobra.Command{Use: "reader", Short: "Manage readers"}
-	var in service.ReaderInput
+	var readerReq service.CreateReaderRequest
 	add := &cobra.Command{
 		Use:   "add",
 		Short: "Register a reader and print it as JSON",
@@ -30,14 +29,14 @@ func Command(svc func() *service.LendingService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().CreateReader(ctx, in)
+			reply, err := svc().CreateReader(ctx, &readerReq)
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, out)
+			return bookentry.PrintJSON(cmd, reply)
 		},
 	}
-	add.Flags().StringVar(&in.Name, "name", "", "reader name, at most 100 characters")
+	add.Flags().StringVar(&readerReq.Name, "name", "", "reader name, at most 100 characters")
 	reader.AddCommand(add)
 
 	policy := &cobra.Command{Use: "policy", Short: "Show or change the lending policy"}
@@ -50,14 +49,14 @@ func Command(svc func() *service.LendingService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().Policy(ctx)
+			reply, err := svc().GetPolicy(ctx, &service.GetPolicyRequest{})
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, out)
+			return bookentry.PrintJSON(cmd, reply)
 		},
 	}
-	var p service.PolicyInput
+	var policyReq service.UpdatePolicyRequest
 	set := &cobra.Command{
 		Use:   "set",
 		Short: "Change the lending policy; existing loans keep their due dates",
@@ -67,15 +66,15 @@ func Command(svc func() *service.LendingService) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().SetPolicy(ctx, p)
+			reply, err := svc().UpdatePolicy(ctx, &policyReq)
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, out)
+			return bookentry.PrintJSON(cmd, reply)
 		},
 	}
-	set.Flags().IntVar(&p.MaxLoans, "max-loans", 0, "books a reader may have at a time, 1 to 100")
-	set.Flags().IntVar(&p.LoanDays, "loan-days", 0, "loan period in days, 1 to 365")
+	set.Flags().IntVar(&policyReq.MaxLoans, "max-loans", 0, "books a reader may have at a time, 1 to 100")
+	set.Flags().IntVar(&policyReq.LoanDays, "loan-days", 0, "loan period in days, 1 to 365")
 	_ = set.MarkFlagRequired("max-loans")
 	_ = set.MarkFlagRequired("loan-days")
 	policy.AddCommand(show, set)

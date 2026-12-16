@@ -4,6 +4,7 @@
 // 两个请求同时借最后一册时只有一个成功；还书在一个事务里写还书时间、还回一册、调用还书钩子。
 // 事务提交后删除图书的详情缓存，查询详情看到的是提交后的可借册数。
 //
+// 分层和命名照 Kratos：Boot 里按 data.NewData、data.NewLendingRepo、biz.NewLendingUsecase、service.NewLendingService 组装。
 // 配置段 lending（config/config.yaml）：fail_return 为 true 时还书在提交前失败，用来演练回滚。
 // 依赖 book 模块；还书钩子（如 notice.ReturnHook）通过 Module 的参数接上。
 package lending
@@ -20,6 +21,7 @@ import (
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/entry"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/event"
@@ -51,7 +53,7 @@ func Module(hooks ...event.HookFactory) app.Module {
 			if err := a.Config.Decode("lending", &cfg); err != nil {
 				return err
 			}
-			cache, err := a.Cache.Bin("default")
+			cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
 			if err != nil {
 				return err
 			}
@@ -63,12 +65,15 @@ func Module(hooks ...event.HookFactory) app.Module {
 				}
 				opts.Hooks = append(opts.Hooks, h)
 			}
-			svc = service.New(data.NewRepo(bizdb.New(a.DB), cache, opts))
+			d := data.NewData(bizdb.New(a.DB, data.Tenancy), cache)
+			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(d, opts)))
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(*app.App) []*cobra.Command {
-			return []*cobra.Command{entry.Command(func() *service.LendingService { return svc })}
+			cmd := entry.Command(func() *service.LendingService { return svc })
+			bizdb.Flags(cmd, data.Tenancy) // 分租户时加 --tenant
+			return []*cobra.Command{cmd}
 		},
 	}
 }

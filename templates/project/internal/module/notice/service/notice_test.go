@@ -17,6 +17,8 @@ import (
 	lendingbiz "github.com/qq1060656096/drugox/templates/project/internal/module/lending/biz"
 	lendingdata "github.com/qq1060656096/drugox/templates/project/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/event"
+	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/biz"
+	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/data"
 )
 
 // fakeProducer 记下发送的消息，fail 为 true 时发送失败。
@@ -33,12 +35,19 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 	return make([]mqueue.SendResult, len(msgs)), nil
 }
 
+// newNoticeService 在 db 上按 data → biz → service 组装 NoticeService，和模块的 newNoticeService 一样。
+func newNoticeService(db *bizdb.DB, p Producer, cfg Config) (*NoticeService, biz.NoticeRepo) {
+	repo := data.NewNoticeRepo(data.NewData(db))
+	return NewNoticeService(biz.NewNoticeUsecase(repo, cfg.Drill(), nil), p, "notice.available", cfg, nil), repo
+}
+
 // library 是一个测试的馆：一本只有一册的书、三位读者，第三位读者借走了这本书，前两位订阅了它。
 type library struct {
 	db       *bizdb.DB
 	producer *fakeProducer
-	notifier *Notifier
-	lending  lendingbiz.Repo
+	svc      *NoticeService
+	repo     biz.NoticeRepo
+	lending  *lendingbiz.LendingUsecase
 	book     uint64
 	readers  [3]uint64
 	loan     uint64
@@ -46,77 +55,93 @@ type library struct {
 
 // newLibrary 为可借提醒准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
 func newLibrary(t *testing.T, ctx context.Context, db *bizdb.DB, cfg Config, failReturn bool) *library {
-	cache := bizdbtest.Cache(t)
+	cache := bizdbtest.Cache(t, bookdata.Tenancy)
 	l := &library{db: db, producer: &fakeProducer{}}
-	l.notifier = New(db, l.producer, "notice.available", cfg, nil)
-	l.lending = lendingdata.NewRepo(db, cache, lendingdata.Options{Hooks: []event.Hook{l.notifier.Hook()}, FailReturn: failReturn})
+	l.svc, l.repo = newNoticeService(db, l.producer, cfg)
+	opts := lendingdata.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
+	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(lendingdata.NewData(db, cache), opts))
 
-	b := bookbiz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1}
-	require.NoError(t, bookdata.NewBookRepo(db, cache).Create(ctx, &b))
+	b, err := bookdata.NewBookRepo(bookdata.NewData(db, cache)).Save(ctx, &bookbiz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
+	require.NoError(t, err)
 	l.book = b.ID
 	for i := range l.readers {
-		r := lendingbiz.Reader{Name: "Reader"}
-		require.NoError(t, l.lending.CreateReader(ctx, &r))
+		r, err := l.lending.CreateReader(ctx, &lendingbiz.Reader{Name: "Reader"})
+		require.NoError(t, err)
 		l.readers[i] = r.ID
 	}
-	loan, err := l.lending.Borrow(ctx, l.readers[2], l.book)
+	loan, err := l.lending.BorrowBook(ctx, l.readers[2], l.book)
 	require.NoError(t, err)
 	l.loan = loan.ID
 	for _, r := range l.readers[:2] {
-		_, created, err := l.notifier.Subscribe(ctx, SubscribeInput{ReaderID: r, BookID: l.book})
+		reply, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionRequest{ReaderID: r, BookID: l.book})
 		require.NoError(t, err)
-		require.True(t, created)
+		require.True(t, reply.Created)
 	}
-	_, created, err := l.notifier.Subscribe(ctx, SubscribeInput{ReaderID: l.readers[0], BookID: l.book})
+	reply, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionRequest{ReaderID: l.readers[0], BookID: l.book})
 	require.NoError(t, err)
-	require.False(t, created, "subscribing again returns the waiting subscription")
+	require.False(t, reply.Created, "subscribing again returns the waiting subscription")
 	return l
 }
 
-// deliver 把发出的第 i 条消息作为第 attempt 次处理交给 Handle。
+// setDrill 换掉演练开关：用同一个仓储重建 NoticeUsecase，还书钩子和消费者都用新的。
+func (l *library) setDrill(d biz.Drill) {
+	l.svc.uc = biz.NewNoticeUsecase(l.repo, d, nil)
+}
+
+// deliver 把发出的第 i 条消息作为第 attempt 次处理交给 HandleBookAvailable。
 func (l *library) deliver(ctx context.Context, i, attempt int) error {
-	return l.notifier.Handle(ctx, mqueue.TopicMessage{Message: l.producer.sent[i], Topic: "notice.available", Attempt: attempt})
+	return l.svc.HandleBookAvailable(ctx, mqueue.TopicMessage{Message: l.producer.sent[i], Topic: "notice.available", Attempt: attempt})
+}
+
+// outbox 返回发件箱里还没发的事件。
+func (l *library) outbox(t *testing.T, ctx context.Context) []OutboxEntry {
+	reply, err := l.svc.ListOutbox(ctx, &ListOutboxRequest{})
+	require.NoError(t, err)
+	return reply.Items
+}
+
+// subscriptions 返回这本书的订阅。
+func (l *library) subscriptions(t *testing.T, ctx context.Context) []Subscription {
+	reply, err := l.svc.ListSubscription(ctx, &ListSubscriptionRequest{BookID: l.book})
+	require.NoError(t, err)
+	return reply.Items
 }
 
 // notified 返回每位读者收到的通知数。
 func (l *library) notified(t *testing.T, ctx context.Context) [3]int {
 	var counts [3]int
 	for i, r := range l.readers {
-		ns, err := l.notifier.Notifications(ctx, r)
+		reply, err := l.svc.ListNotification(ctx, &ListNotificationRequest{ReaderID: r})
 		require.NoError(t, err)
-		counts[i] = len(ns)
+		counts[i] = len(reply.Items)
 	}
 	return counts
 }
 
 // TestNotifySubscribers 验证还书使可借册数从 0 变成 1 时，两位订阅者各收到一条通知，没订阅的第三人没有；重复投递不重复通知。
 func TestNotifySubscribers(t *testing.T) {
-	_, db := bizdbtest.Open(t)
-	ctx := bizdbtest.Context(t)
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
+	ctx := bizdbtest.Context(t, bookdata.Tenancy)
 	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
 
-	_, err := l.lending.Return(ctx, l.loan)
+	_, err := l.lending.ReturnBook(ctx, l.loan)
 	require.NoError(t, err)
 	require.Len(t, l.producer.sent, 1, "the event is sent right after the commit")
 	assert.Contains(t, l.producer.sent[0].Key, "book:")
-	pending, err := l.notifier.Outbox(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, pending)
+	assert.Empty(t, l.outbox(t, ctx))
 
 	for range 3 {
 		require.NoError(t, l.deliver(ctx, 0, 1))
 	}
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
-	subs, err := l.notifier.Subscriptions(ctx, l.book)
-	require.NoError(t, err)
-	for _, s := range subs {
+	for _, s := range l.subscriptions(t, ctx) {
 		assert.Equal(t, "notified", s.Status)
 	}
 
 	// 书又被借走再还回：订阅已经结束，不再通知
-	loan, err := l.lending.Borrow(ctx, l.readers[0], l.book)
+	loan, err := l.lending.BorrowBook(ctx, l.readers[0], l.book)
 	require.NoError(t, err)
-	_, err = l.lending.Return(ctx, loan.ID)
+	_, err = l.lending.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
 	require.Len(t, l.producer.sent, 2)
 	require.NoError(t, l.deliver(ctx, 1, 1))
@@ -126,99 +151,92 @@ func TestNotifySubscribers(t *testing.T) {
 // TestPartialFailure 检查部分读者发送失败时消息返回错误（队列重试），重试只补发失败的读者；
 // 次数用完进死信后，改好配置重放（处理次数接着数）同样只补发失败的读者。
 func TestPartialFailure(t *testing.T) {
-	_, db := bizdbtest.Open(t)
-	ctx := bizdbtest.Context(t)
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
+	ctx := bizdbtest.Context(t, bookdata.Tenancy)
 	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
 	failing := l.readers[1]
-	l.notifier.cfg.FailReaderIDs = []uint64{failing}
-	l.notifier.cfg.FailAttempts = 2
+	l.setDrill(biz.Drill{ReaderIDs: []uint64{failing}, Attempts: 2})
 
-	_, err := l.lending.Return(ctx, l.loan)
+	_, err := l.lending.ReturnBook(ctx, l.loan)
 	require.NoError(t, err)
 	require.Error(t, l.deliver(ctx, 0, 1))
 	assert.Equal(t, [3]int{1, 0, 0}, l.notified(t, ctx), "the other reader is notified on the first attempt")
 	require.Error(t, l.deliver(ctx, 0, 2))
-	subs, err := l.notifier.Subscriptions(ctx, l.book)
-	require.NoError(t, err)
+	subs := l.subscriptions(t, ctx)
 	assert.Equal(t, [3]any{"waiting", 2, true}, [3]any{subs[1].Status, subs[1].Attempts, subs[1].LastError != ""})
 	require.NoError(t, l.deliver(ctx, 0, 3), "the third attempt succeeds")
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 
 	// 一直失败：重试次数用完后进死信；关掉演练开关后重放（处理次数是死信上记的加 1）
-	_, db2 := bizdbtest.Open(t)
+	_, db2 := bizdbtest.Open(t, bookdata.Tenancy)
 	l2 := newLibrary(t, ctx, db2, Config{PublishAfterCommit: true, FailReaderIDs: []uint64{failing}}, false)
-	_, err = l2.lending.Return(ctx, l2.loan)
+	_, err = l2.lending.ReturnBook(ctx, l2.loan)
 	require.NoError(t, err)
 	for attempt := 1; attempt <= 3; attempt++ {
 		require.Error(t, l2.deliver(ctx, 0, attempt))
 	}
 	assert.Equal(t, [3]int{1, 0, 0}, l2.notified(t, ctx))
-	l2.notifier.cfg.FailReaderIDs = nil
+	l2.setDrill(biz.Drill{})
 	require.NoError(t, l2.deliver(ctx, 0, 4), "replaying the dead letter")
 	require.NoError(t, l2.deliver(ctx, 0, 5), "replaying it twice")
 	assert.Equal(t, [3]int{1, 1, 0}, l2.notified(t, ctx))
 }
 
-// TestOutbox 检查还书回滚时发件箱也回滚；不在提交后发送时事件留在发件箱，Flush 补发；队列故障时留在发件箱、记下原因。
+// TestOutbox 检查还书回滚时发件箱也回滚；不在提交后发送时事件留在发件箱，FlushOutbox 补发；队列故障时留在发件箱、记下原因。
 func TestOutbox(t *testing.T) {
-	ctx := bizdbtest.Context(t)
+	ctx := bizdbtest.Context(t, bookdata.Tenancy)
 
-	_, db := bizdbtest.Open(t)
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
 	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, true)
-	_, err := l.lending.Return(ctx, l.loan)
-	require.ErrorIs(t, err, lendingdata.ErrDrill)
-	pending, err := l.notifier.Outbox(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, pending, "the outbox rolls back with the return")
+	_, err := l.lending.ReturnBook(ctx, l.loan)
+	require.ErrorIs(t, err, lendingbiz.ErrDrill)
+	assert.Empty(t, l.outbox(t, ctx), "the outbox rolls back with the return")
 	assert.Empty(t, l.producer.sent)
 
-	_, db = bizdbtest.Open(t)
+	_, db = bizdbtest.Open(t, bookdata.Tenancy)
 	l = newLibrary(t, ctx, db, Config{}, false)
 	l.producer.fail = true
-	_, err = l.lending.Return(ctx, l.loan)
+	_, err = l.lending.ReturnBook(ctx, l.loan)
 	require.NoError(t, err)
-	_, err = l.notifier.Flush(ctx)
+	_, err = l.svc.FlushOutbox(ctx)
 	require.Error(t, err)
-	pending, err = l.notifier.Outbox(ctx)
-	require.NoError(t, err)
+	pending := l.outbox(t, ctx)
 	require.Len(t, pending, 1)
 	assert.Equal(t, 1, pending[0].Attempts)
 	assert.Equal(t, "return:1", pending[0].EventID)
 
 	l.producer.fail = false
-	sent, err := l.notifier.Flush(ctx)
+	sent, err := l.svc.FlushOutbox(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, sent)
-	pending, err = l.notifier.Outbox(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, pending)
+	assert.Empty(t, l.outbox(t, ctx))
 	require.NoError(t, l.deliver(ctx, 0, 1))
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 }
 
 // TestInvalidMessage 检查内容不合法的消息直接进死信。
 func TestInvalidMessage(t *testing.T) {
-	_, db := bizdbtest.Open(t)
-	n := New(db, &fakeProducer{}, "notice.available", Config{}, nil)
-	err := n.Handle(bizdbtest.Context(t), mqueue.TopicMessage{Message: mqueue.Message{Value: []byte("{}")}})
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
+	svc, _ := newNoticeService(db, &fakeProducer{}, Config{})
+	err := svc.HandleBookAvailable(bizdbtest.Context(t, bookdata.Tenancy), mqueue.TopicMessage{Message: mqueue.Message{Value: []byte("{}")}})
 	assert.True(t, mqueue.IsPermanent(err))
 }
 
 // TestTenants 验证两个馆的图书、读者和借阅记录 ID 相同时，两次通知都完成，key 带租户，
 // 一个馆的去重不影响另一个馆；认不出的租户直接进死信。
 func TestTenants(t *testing.T) {
-	if !bizdb.MultiTenant {
-		t.Skip("single-database project")
+	if bookdata.Tenancy != bizdb.TenantDBs {
+		t.Skip("the module has no tenant databases")
 	}
-	_, db := bizdbtest.Open(t)
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
 	a, b := bizdbtest.WithTenant(t.Context(), "a"), bizdbtest.WithTenant(t.Context(), "b")
 	la := newLibrary(t, a, db, Config{PublishAfterCommit: true}, false)
 	lb := newLibrary(t, b, db, Config{PublishAfterCommit: true}, false)
 	require.Equal(t, [2]uint64{la.loan, la.book}, [2]uint64{lb.loan, lb.book}, "the same local IDs")
 
-	_, err := la.lending.Return(a, la.loan)
+	_, err := la.lending.ReturnBook(a, la.loan)
 	require.NoError(t, err)
-	_, err = lb.lending.Return(b, lb.loan)
+	_, err = lb.lending.ReturnBook(b, lb.loan)
 	require.NoError(t, err)
 	assert.Equal(t, "a:book:1", la.producer.sent[0].Key)
 	assert.Equal(t, "b:book:1", lb.producer.sent[0].Key)

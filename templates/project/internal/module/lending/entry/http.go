@@ -16,11 +16,10 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	bookentry "github.com/qq1060656096/drugox/templates/project/internal/module/book/entry"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/biz"
-	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/service"
 )
 
-// HTTP 是借阅的 HTTP 接口：
+// HTTP 是借阅的 HTTP 接口，请求体、响应体是 service 的请求和返回类型：
 //
 //	POST /readers                  登记读者 {"name":"..."}，响应 201
 //	GET  /readers/{id}             取一位读者，active_loans 是借阅未还的数量
@@ -49,16 +48,16 @@ func (h *HTTP) Routes(r chi.Router) {
 
 // createReader 处理 POST /readers。
 func (h *HTTP) createReader(w http.ResponseWriter, r *http.Request) error {
-	var in service.ReaderInput
-	if err := mhttpx.ReadJSON(r, &in); err != nil {
+	var req service.CreateReaderRequest
+	if err := mhttpx.ReadJSON(r, &req); err != nil {
 		return err
 	}
-	out, err := h.svc.CreateReader(r.Context(), in)
+	reply, err := h.svc.CreateReader(r.Context(), &req)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	w.Header().Set("Location", "/readers/"+strconv.FormatUint(out.ID, 10))
-	return mhttpx.WriteJSON(w, http.StatusCreated, out)
+	w.Header().Set("Location", "/readers/"+strconv.FormatUint(reply.ID, 10))
+	return mhttpx.WriteJSON(w, http.StatusCreated, reply)
 }
 
 // getReader 处理 GET /readers/{id}。
@@ -67,11 +66,11 @@ func (h *HTTP) getReader(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out, err := h.svc.GetReader(r.Context(), id)
+	reply, err := h.svc.GetReader(r.Context(), &service.GetReaderRequest{ID: id})
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // loans 处理 GET /readers/{id}/loans。
@@ -80,24 +79,24 @@ func (h *HTTP) loans(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out, err := h.svc.Loans(r.Context(), id, r.URL.Query().Get("active") == "true")
+	reply, err := h.svc.ListLoan(r.Context(), &service.ListLoanRequest{ReaderID: id, ActiveOnly: r.URL.Query().Get("active") == "true"})
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // borrow 处理 POST /loans。
 func (h *HTTP) borrow(w http.ResponseWriter, r *http.Request) error {
-	var in service.BorrowInput
-	if err := mhttpx.ReadJSON(r, &in); err != nil {
+	var req service.BorrowBookRequest
+	if err := mhttpx.ReadJSON(r, &req); err != nil {
 		return err
 	}
-	out, err := h.svc.Borrow(r.Context(), in)
+	reply, err := h.svc.BorrowBook(r.Context(), &req)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusCreated, out)
+	return mhttpx.WriteJSON(w, http.StatusCreated, reply)
 }
 
 // giveBack 处理 POST /loans/{id}/return。
@@ -106,33 +105,33 @@ func (h *HTTP) giveBack(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out, err := h.svc.Return(r.Context(), id)
+	reply, err := h.svc.ReturnBook(r.Context(), &service.ReturnBookRequest{LoanID: id})
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // policy 处理 GET /lending/policy。
 func (h *HTTP) policy(w http.ResponseWriter, r *http.Request) error {
-	out, err := h.svc.Policy(r.Context())
+	reply, err := h.svc.GetPolicy(r.Context(), &service.GetPolicyRequest{})
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // setPolicy 处理 PUT /lending/policy。
 func (h *HTTP) setPolicy(w http.ResponseWriter, r *http.Request) error {
-	var in service.PolicyInput
-	if err := mhttpx.ReadJSON(r, &in); err != nil {
+	var req service.UpdatePolicyRequest
+	if err := mhttpx.ReadJSON(r, &req); err != nil {
 		return err
 	}
-	out, err := h.svc.SetPolicy(r.Context(), in)
+	reply, err := h.svc.UpdatePolicy(r.Context(), &req)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, out)
+	return mhttpx.WriteJSON(w, http.StatusOK, reply)
 }
 
 // httpError 把 service 返回的错误转成 HTTP 错误。
@@ -152,7 +151,7 @@ func httpError(ctx context.Context, err error) error {
 		return mhttpx.Conflict(mlang.T(ctx, "The loan has already been returned"))
 	case errors.Is(err, bizdb.ErrUnknownTenant):
 		return mhttpx.BadRequest(mlang.T(ctx, "Unknown tenant"))
-	case errors.Is(err, data.ErrDrill):
+	case errors.Is(err, biz.ErrDrill):
 		return &mhttpx.Error{Status: http.StatusInternalServerError, Code: "drill",
 			Detail: mlang.T(ctx, "Return failed on purpose (lending.fail_return); nothing was changed"), Err: err}
 	}

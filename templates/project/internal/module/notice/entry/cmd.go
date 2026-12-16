@@ -8,16 +8,15 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/service"
 )
 
-// Command 返回 notice 命令：
+// Command 返回 notice 命令，打印的是 service 返回里的列表（Items）：
 //
 //	notice outbox                       打印发件箱里还没发到队列的还书事件
 //	notice subscriptions [--book <id>]  打印订阅：status、attempts、last_error 看发送情况
 //	notice list [--reader <id>]         打印已发出的通知
 //
-// 多租户项目还要加 --tenant <租户 ID>。
-func Command(svc func() *service.Notifier) *cobra.Command {
+// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant <租户 ID>。
+func Command(svc func() *service.NoticeService) *cobra.Command {
 	cmd := &cobra.Command{Use: "notice", Short: "Inspect book-available notices"}
-	bizdb.Flags(cmd)
 
 	outbox := &cobra.Command{
 		Use:   "outbox",
@@ -28,11 +27,11 @@ func Command(svc func() *service.Notifier) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().Outbox(ctx)
+			reply, err := svc().ListOutbox(ctx, &service.ListOutboxRequest{})
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, out)
+			return bookentry.PrintJSON(cmd, reply.Items)
 		},
 	}
 
@@ -46,11 +45,11 @@ func Command(svc func() *service.Notifier) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().Subscriptions(ctx, bookID)
+			reply, err := svc().ListSubscription(ctx, &service.ListSubscriptionRequest{BookID: bookID})
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, out)
+			return bookentry.PrintJSON(cmd, reply.Items)
 		},
 	}
 	subs.Flags().Uint64Var(&bookID, "book", 0, "only subscriptions to this book")
@@ -65,11 +64,11 @@ func Command(svc func() *service.Notifier) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			out, err := svc().Notifications(ctx, readerID)
+			reply, err := svc().ListNotification(ctx, &service.ListNotificationRequest{ReaderID: readerID})
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, out)
+			return bookentry.PrintJSON(cmd, reply.Items)
 		},
 	}
 	list.Flags().Uint64Var(&readerID, "reader", 0, "only notices to this reader")

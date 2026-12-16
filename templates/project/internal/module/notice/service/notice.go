@@ -1,4 +1,7 @@
-// Package service 是可借提醒的应用层：订阅、发件箱发送（Flush）、处理可借消息（Handle）和还书钩子（Hook）。
+// Package service 是可借提醒的应用层（对应 Kratos 的 service）：订阅和查询、发件箱发送（FlushOutbox）、
+// 处理可借消息（HandleBookAvailable）和还书钩子（ReturnHook），业务规则在 biz.NoticeUsecase 里。
+// 命名照 Kratos 用 proto 生成的服务：方法是动词加实体名，如 CreateSubscription，收 *CreateSubscriptionRequest、
+// 返回 *CreateSubscriptionReply；嵌入的 Subscription 在 JSON 里平铺。
 package service
 
 import (
@@ -7,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strconv"
 	"time"
 
@@ -20,10 +22,9 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/event"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/biz"
-	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/data"
 )
 
-// flushBatch 是 Flush 一次最多发送的事件数。
+// flushBatch 是 FlushOutbox 一次最多发送的事件数。
 const flushBatch = 100
 
 // Config 是配置段 notice。
@@ -37,14 +38,34 @@ type Config struct {
 	FailAttempts int `mapstructure:"fail_attempts"`
 }
 
-// SubscribeInput 是订阅的输入。
-type SubscribeInput struct {
+// Drill 返回配置里的演练开关，交给 biz.NewNoticeUsecase。
+func (c Config) Drill() biz.Drill {
+	return biz.Drill{ReaderIDs: c.FailReaderIDs, Attempts: c.FailAttempts}
+}
+
+// CreateSubscriptionRequest 是 CreateSubscription 的请求。
+type CreateSubscriptionRequest struct {
 	ReaderID uint64 `json:"reader_id" validate:"required"`
 	BookID   uint64 `json:"book_id" validate:"required"`
 }
 
-// SubscriptionOutput 是一条订阅。
-type SubscriptionOutput struct {
+// ListSubscriptionRequest 是 ListSubscription 的请求。
+type ListSubscriptionRequest struct {
+	// BookID 不为 0 时只要这本书的订阅。
+	BookID uint64 `json:"book_id"`
+}
+
+// ListNotificationRequest 是 ListNotification 的请求。
+type ListNotificationRequest struct {
+	// ReaderID 不为 0 时只要这位读者的通知。
+	ReaderID uint64 `json:"reader_id"`
+}
+
+// ListOutboxRequest 是 ListOutbox 的请求，没有参数。
+type ListOutboxRequest struct{}
+
+// Subscription 是返回给调用方的一条订阅。
+type Subscription struct {
 	ID         uint64     `json:"id"`
 	ReaderID   uint64     `json:"reader_id"`
 	BookID     uint64     `json:"book_id"`
@@ -55,8 +76,8 @@ type SubscriptionOutput struct {
 	NotifiedAt *time.Time `json:"notified_at"`
 }
 
-// NotificationOutput 是一条通知。
-type NotificationOutput struct {
+// Notification 是返回给调用方的一条通知。
+type Notification struct {
 	ID             uint64    `json:"id"`
 	EventID        string    `json:"event_id"`
 	SubscriptionID uint64    `json:"subscription_id"`
@@ -65,8 +86,8 @@ type NotificationOutput struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-// OutboxOutput 是发件箱里的一条事件。
-type OutboxOutput struct {
+// OutboxEntry 是返回给调用方的发件箱里的一条事件。
+type OutboxEntry struct {
 	ID        uint64     `json:"id"`
 	EventID   string     `json:"event_id"`
 	BookID    uint64     `json:"book_id"`
@@ -76,59 +97,94 @@ type OutboxOutput struct {
 	LastError string     `json:"last_error"`
 }
 
+// CreateSubscriptionReply 是 CreateSubscription 的返回：订阅。
+type CreateSubscriptionReply struct {
+	Subscription
+	// Created 为 false 时读者已经在等这本书，Subscription 是原来的订阅。不写进 JSON，HTTP 接口用状态码区分。
+	Created bool `json:"-"`
+}
+
+// ListSubscriptionReply 是 ListSubscription 的返回：订阅，按 ID 排序。
+type ListSubscriptionReply struct {
+	Items []Subscription `json:"items"`
+}
+
+// ListNotificationReply 是 ListNotification 的返回：通知，按 ID 排序。
+type ListNotificationReply struct {
+	Items []Notification `json:"items"`
+}
+
+// ListOutboxReply 是 ListOutbox 的返回：发件箱里还没发到队列的事件，按 ID 排序。
+type ListOutboxReply struct {
+	Items []OutboxEntry `json:"items"`
+}
+
 // Producer 是发送消息用的生产者，正式运行时是 *mqueue.Producer。
 type Producer interface {
 	Send(ctx context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error)
 }
 
-// Notifier 是可借提醒的应用层。
-type Notifier struct {
-	store    *data.Store
+// NoticeService 是可借提醒的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口和任务 notice:relay 使用。
+type NoticeService struct {
+	uc       *biz.NoticeUsecase
 	producer Producer
 	topic    string
 	cfg      Config
 	log      *slog.Logger
 }
 
-// New 返回在业务库 db 上读写、用生产者 p 把事件发到 topic 的 Notifier。log 为 nil 时用 slog.Default()。
-func New(db data.DB, p Producer, topic string, cfg Config, log *slog.Logger) *Notifier {
+// NewNoticeService 返回调用 uc、用生产者 p 把可借事件发到 topic 的 NoticeService。cfg 里只用 PublishAfterCommit，
+// 演练开关在创建 uc 时用 cfg.Drill() 传入。log 为 nil 时用 slog.Default()。
+func NewNoticeService(uc *biz.NoticeUsecase, p Producer, topic string, cfg Config, log *slog.Logger) *NoticeService {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Notifier{store: data.NewStore(db), producer: p, topic: topic, cfg: cfg, log: log}
+	return &NoticeService{uc: uc, producer: p, topic: topic, cfg: cfg, log: log}
 }
 
-// Subscribe 让读者订阅一本书的可借提醒；已经在等时返回原来的订阅，created 为 false。
-func (n *Notifier) Subscribe(ctx context.Context, in SubscribeInput) (out SubscriptionOutput, created bool, err error) {
-	if err := mvalid.Validate(ctx, in); err != nil {
-		return SubscriptionOutput{}, false, err
+// CreateSubscription 让读者订阅一本书的可借提醒；已经在等时返回原来的订阅，Created 为 false。
+func (s *NoticeService) CreateSubscription(ctx context.Context, req *CreateSubscriptionRequest) (*CreateSubscriptionReply, error) {
+	if err := mvalid.Validate(ctx, req); err != nil {
+		return nil, err
 	}
-	sub, created, err := n.store.Subscribe(ctx, in.ReaderID, in.BookID)
-	return SubscriptionOutput(sub), created, err
+	sub, created, err := s.uc.CreateSubscription(ctx, req.ReaderID, req.BookID)
+	if err != nil {
+		return nil, err
+	}
+	return &CreateSubscriptionReply{Subscription: Subscription(*sub), Created: created}, nil
 }
 
-// Subscriptions 返回订阅，bookID 不为 0 时只返回这本书的。
-func (n *Notifier) Subscriptions(ctx context.Context, bookID uint64) ([]SubscriptionOutput, error) {
-	subs, err := n.store.Subscriptions(ctx, bookID)
-	return convert(subs, func(s biz.Subscription) SubscriptionOutput { return SubscriptionOutput(s) }), err
+// ListSubscription 返回订阅，BookID 不为 0 时只返回这本书的。
+func (s *NoticeService) ListSubscription(ctx context.Context, req *ListSubscriptionRequest) (*ListSubscriptionReply, error) {
+	subs, err := s.uc.ListSubscription(ctx, req.BookID)
+	if err != nil {
+		return nil, err
+	}
+	return &ListSubscriptionReply{Items: convert(subs, func(x *biz.Subscription) Subscription { return Subscription(*x) })}, nil
 }
 
-// Notifications 返回通知，readerID 不为 0 时只返回这位读者的。
-func (n *Notifier) Notifications(ctx context.Context, readerID uint64) ([]NotificationOutput, error) {
-	ns, err := n.store.Notifications(ctx, readerID)
-	return convert(ns, func(x biz.Notification) NotificationOutput { return NotificationOutput(x) }), err
+// ListNotification 返回通知，ReaderID 不为 0 时只返回这位读者的。
+func (s *NoticeService) ListNotification(ctx context.Context, req *ListNotificationRequest) (*ListNotificationReply, error) {
+	ns, err := s.uc.ListNotification(ctx, req.ReaderID)
+	if err != nil {
+		return nil, err
+	}
+	return &ListNotificationReply{Items: convert(ns, func(x *biz.Notification) Notification { return Notification(*x) })}, nil
 }
 
-// Outbox 返回发件箱里还没发到队列的事件。
-func (n *Notifier) Outbox(ctx context.Context) ([]OutboxOutput, error) {
-	es, err := n.store.Pending(ctx, flushBatch)
-	return convert(es, func(e biz.OutboxEntry) OutboxOutput { return OutboxOutput(e) }), err
+// ListOutbox 返回发件箱里还没发到队列的事件，最多 FlushOutbox 一次发送的条数。
+func (s *NoticeService) ListOutbox(ctx context.Context, _ *ListOutboxRequest) (*ListOutboxReply, error) {
+	es, err := s.uc.ListOutbox(ctx, flushBatch)
+	if err != nil {
+		return nil, err
+	}
+	return &ListOutboxReply{Items: convert(es, func(x *biz.OutboxEntry) OutboxEntry { return OutboxEntry(*x) })}, nil
 }
 
-// Flush 把发件箱里还没发的事件按顺序发到队列，返回发出的条数。一条发送失败时记下原因、停止，留到下次。
+// FlushOutbox 把发件箱里还没发的事件按顺序发到队列，返回发出的条数。一条发送失败时记下原因、停止，留到下次。
 // 同一个事件可能被发出多次（如服务和任务 notice:relay 同时发送），消费者按 (event_id, reader_id) 去重。
-func (n *Notifier) Flush(ctx context.Context) (int, error) {
-	entries, err := n.store.Pending(ctx, flushBatch)
+func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
+	entries, err := s.uc.ListOutbox(ctx, flushBatch)
 	if err != nil {
 		return 0, err
 	}
@@ -137,13 +193,13 @@ func (n *Notifier) Flush(ctx context.Context) (int, error) {
 		if err != nil {
 			return i, err
 		}
-		if _, err := n.producer.Send(ctx, n.topic, mqueue.Message{Key: Key(ctx, e.BookID), Value: value}); err != nil {
-			if merr := n.store.MarkFailed(ctx, e.ID, err); merr != nil {
-				n.log.ErrorContext(ctx, "record outbox failure failed", "event_id", e.EventID, "error", merr)
+		if _, err := s.producer.Send(ctx, s.topic, mqueue.Message{Key: Key(ctx, e.BookID), Value: value}); err != nil {
+			if merr := s.uc.MarkOutboxFailed(ctx, e.ID, err); merr != nil {
+				s.log.ErrorContext(ctx, "record outbox failure failed", "event_id", e.EventID, "error", merr)
 			}
 			return i, fmt.Errorf("notice: send %s: %w", e.EventID, err)
 		}
-		if err := n.store.MarkSent(ctx, e.ID); err != nil {
+		if err := s.uc.MarkOutboxSent(ctx, e.ID); err != nil {
 			return i, fmt.Errorf("notice: mark %s sent: %w", e.EventID, err)
 		}
 	}
@@ -160,69 +216,37 @@ func Key(ctx context.Context, bookID uint64) string {
 	return key
 }
 
-// Handle 处理一条可借消息：给在等这本书的每位读者发提醒（模拟：记一条通知、写一行日志）。
-// 已经通知过的读者跳过；有读者发送失败时记下原因、返回错误，由队列重试或进死信，
-// 重试和重放死信时只补发失败的读者。内容不合法、租户不存在时返回 mqueue.Permanent。
-func (n *Notifier) Handle(ctx context.Context, msg mqueue.TopicMessage) error {
+// HandleBookAvailable 处理一条可借消息（biz.NoticeUsecase.NotifySubscribers）：给在等这本书的每位读者发提醒。
+// 有读者发送失败时返回错误，由队列重试或进死信，重试和重放死信时只补发失败的读者。
+// 内容不合法、租户不存在时返回 mqueue.Permanent。
+func (s *NoticeService) HandleBookAvailable(ctx context.Context, msg mqueue.TopicMessage) error {
 	var av biz.Available
 	if err := json.Unmarshal(msg.Value, &av); err != nil || av.EventID == "" || av.BookID == 0 {
 		return mqueue.Permanent(fmt.Errorf("notice: invalid message %q", msg.Value))
 	}
-	subs, err := n.store.Waiting(ctx, av.BookID)
+	err := s.uc.NotifySubscribers(ctx, &av, msg.Attempt)
 	if errors.Is(err, bizdb.ErrUnknownTenant) {
 		return mqueue.Permanent(err)
 	}
-	if err != nil {
-		return err
-	}
-	var failed []uint64
-	for _, sub := range subs {
-		if n.simulateFailure(sub.ReaderID, msg.Attempt) {
-			cause := fmt.Errorf("simulated failure for reader %d on attempt %d (notice.fail_reader_ids)", sub.ReaderID, msg.Attempt)
-			if err := n.store.RecordFailure(ctx, sub.ID, cause); err != nil {
-				return err
-			}
-			failed = append(failed, sub.ReaderID)
-			continue
-		}
-		sent, err := n.store.Notify(ctx, sub, av.EventID)
-		if err != nil {
-			return err
-		}
-		if sent {
-			n.log.InfoContext(ctx, "book available notice sent (simulated)", "event_id", av.EventID, "book_id", av.BookID, "reader_id", sub.ReaderID)
-		}
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("notice: %s: failed to notify readers %v of %d", av.EventID, failed, len(subs))
-	}
-	return nil
+	return err
 }
 
-// simulateFailure 报告按演练配置给读者 readerID 发提醒时是否模拟失败。
-func (n *Notifier) simulateFailure(readerID uint64, attempt int) bool {
-	return slices.Contains(n.cfg.FailReaderIDs, readerID) && (n.cfg.FailAttempts == 0 || attempt <= n.cfg.FailAttempts)
-}
+// ReturnHook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱
+// （biz.NoticeUsecase.RecordReturn）；提交后按 PublishAfterCommit 立刻发送，发送失败时留在发件箱里，由任务 notice:relay 补发。
+func (s *NoticeService) ReturnHook() event.Hook { return returnHook{s} }
 
-// Hook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱；
-// 提交后按 PublishAfterCommit 立刻发送，发送失败时留在发件箱里，由任务 notice:relay 补发。
-func (n *Notifier) Hook() event.Hook { return returnHook{n} }
-
-type returnHook struct{ n *Notifier }
+type returnHook struct{ s *NoticeService }
 
 func (h returnHook) Returned(_ context.Context, tx *gorm.DB, ev event.Return) error {
-	if ev.Available != 1 {
-		return nil
-	}
-	return data.AddOutbox(tx, ev)
+	return h.s.uc.RecordReturn(tx, ev)
 }
 
 func (h returnHook) Committed(ctx context.Context, ev event.Return) {
-	if ev.Available != 1 || !h.n.cfg.PublishAfterCommit {
+	if !biz.BookBecameAvailable(ev) || !h.s.cfg.PublishAfterCommit {
 		return
 	}
-	if _, err := h.n.Flush(ctx); err != nil {
-		h.n.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", ev.LoanID, "error", err)
+	if _, err := h.s.FlushOutbox(ctx); err != nil {
+		h.s.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", ev.LoanID, "error", err)
 	}
 }
 

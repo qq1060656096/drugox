@@ -11,8 +11,10 @@ import (
 
 	"github.com/qq1060656096/drugox/mqueue"
 
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
-	bookservice "github.com/qq1060656096/drugox/templates/project/internal/module/book/service"
+	bookbiz "github.com/qq1060656096/drugox/templates/project/internal/module/book/biz"
+	bookdata "github.com/qq1060656096/drugox/templates/project/internal/module/book/data"
 )
 
 // fakeProducer 记下发送的消息，err 不为空时发送失败。
@@ -29,32 +31,37 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 	return make([]mqueue.SendResult, len(msgs)), nil
 }
 
+// newBooks 在 db 上组装 book 模块的 BookUsecase，和 book.NewUsecase 一样。
+func newBooks(t *testing.T, db *bizdb.DB) *bookbiz.BookUsecase {
+	return bookbiz.NewBookUsecase(bookdata.NewBookRepo(bookdata.NewData(db, bizdbtest.Cache(t, bookdata.Tenancy))))
+}
+
 // TestImportScenario 用同一 ISBN 的两种写法和一个无效 ISBN 验证批量导入。
 // 提交时三条都发出去，不入库；处理后入库 1 本、书名不被第二条改写，无效的那条返回 Permanent（进死信）。
 func TestImportScenario(t *testing.T) {
-	_, db := bizdbtest.Open(t)
-	books := bookservice.New(db, bizdbtest.Cache(t))
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
+	books := newBooks(t, db)
 	p := &fakeProducer{}
-	s := New(books, p, "book.import")
-	ctx := bizdbtest.Context(t)
+	s := NewBookImportService(books, p, "book.import")
+	ctx := bizdbtest.Context(t, bookdata.Tenancy)
 
-	out, err := s.Submit(ctx, []Item{
+	reply, err := s.ImportBooks(ctx, &ImportBooksRequest{Books: []Item{
 		{ISBN: "978-0-13-235088-4", Title: "Clean Code"},
 		{ISBN: "9780132350884", Title: "Clean Code, another title"},
 		{ISBN: "invalid", Title: "Bad"},
-	})
+	}})
 	require.NoError(t, err)
-	assert.Equal(t, 3, out.Accepted)
+	assert.Equal(t, 3, reply.Accepted)
 	require.Len(t, p.sent, 3)
 	assert.Equal(t, p.sent[0].Key, p.sent[1].Key, "both spellings use the same key")
-	list, err := books.List(ctx, bookservice.ListQuery{})
+	_, total, err := books.ListBook(ctx, 1, 20)
 	require.NoError(t, err)
-	assert.Zero(t, list.Total, "submitting does not store books")
+	assert.Zero(t, total, "submitting does not store books")
 
 	var errs []error
 	for i, m := range p.sent {
 		for range 2 { // 每条投递两次：重复投递不能多登记
-			errs = append(errs, s.Handle(ctx, mqueue.TopicMessage{Message: m, Offset: int64(i), Attempt: 1}))
+			errs = append(errs, s.HandleBookImport(ctx, mqueue.TopicMessage{Message: m, Offset: int64(i), Attempt: 1}))
 		}
 	}
 	for _, err := range errs[:4] {
@@ -64,26 +71,26 @@ func TestImportScenario(t *testing.T) {
 		require.True(t, mqueue.IsPermanent(err), "invalid ISBN goes to the dead letter queue: %v", err)
 		assert.Contains(t, err.Error(), "invalid", "the error explains why")
 	}
-	list, err = books.List(ctx, bookservice.ListQuery{})
+	items, total, err := books.ListBook(ctx, 1, 20)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, list.Total)
-	assert.Equal(t, "Clean Code", list.Items[0].Title)
-	assert.Equal(t, "9780132350884", list.Items[0].ISBN)
+	require.EqualValues(t, 1, total)
+	assert.Equal(t, "Clean Code", items[0].Title)
+	assert.Equal(t, "9780132350884", items[0].ISBN)
 }
 
 // TestImportFailures 检查批次大小的校验、发送失败，以及无法解码的消息直接进死信。
 func TestImportFailures(t *testing.T) {
-	_, db := bizdbtest.Open(t)
+	_, db := bizdbtest.Open(t, bookdata.Tenancy)
 	p := &fakeProducer{err: errors.New("queue down")}
-	s := New(bookservice.New(db, bizdbtest.Cache(t)), p, "book.import")
-	ctx := bizdbtest.Context(t)
+	s := NewBookImportService(newBooks(t, db), p, "book.import")
+	ctx := bizdbtest.Context(t, bookdata.Tenancy)
 
-	_, err := s.Submit(ctx, nil)
+	_, err := s.ImportBooks(ctx, &ImportBooksRequest{})
 	require.Error(t, err)
-	_, err = s.Submit(ctx, []Item{{ISBN: "9780132350884", Title: "x"}})
+	_, err = s.ImportBooks(ctx, &ImportBooksRequest{Books: []Item{{ISBN: "9780132350884", Title: "x"}}})
 	require.ErrorIs(t, err, p.err)
 
 	bad, _ := json.Marshal("not an object")
-	err = s.Handle(ctx, mqueue.TopicMessage{Message: mqueue.Message{Value: bad}})
+	err = s.HandleBookImport(ctx, mqueue.TopicMessage{Message: mqueue.Message{Value: bad}})
 	assert.True(t, mqueue.IsPermanent(err))
 }
