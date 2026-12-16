@@ -3,6 +3,7 @@ package mmigrate
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,6 +20,29 @@ import (
 // 最长 64 个字符；驱动名只能是小写字母、数字或者 _，重复时也返回 ErrInvalidName。驱动名是否认识要到执行时才检查。
 // 文件已存在时返回包装了 fs.ErrExist 的错误，这次已经建好的文件会删掉，不覆盖任何文件。
 func Create(dir, module, name string, now time.Time, drivers ...string) ([]string, error) {
+	planned, err := PlanCreate(dir, module, name, now, drivers...)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("mmigrate: %w", err)
+	}
+	paths := make([]string, 0, len(planned))
+	for _, path := range planned {
+		if err := createEmpty(path); err != nil {
+			for _, p := range paths {
+				err = errors.Join(err, os.Remove(p))
+			}
+			return nil, fmt.Errorf("mmigrate: %w", err)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+// PlanCreate 返回 Create 用同样的参数会生成的文件路径，不建目录也不建文件，用来预先显示。
+// 参数的检查和返回的错误同 Create；dir 不存在时当作没有迁移，序号从 000001 开始。
+func PlanCreate(dir, module, name string, now time.Time, drivers ...string) ([]string, error) {
 	if !migrationNameRE.MatchString(name) {
 		return nil, fmt.Errorf("%w: migration %q", ErrInvalidName, name)
 	}
@@ -35,11 +59,8 @@ func Create(dir, module, name string, now time.Time, drivers ...string) ([]strin
 	if len(drivers) == 0 {
 		drivers = []string{Generic}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("mmigrate: %w", err)
-	}
 	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("mmigrate: %w", err)
 	}
 	last := 0
@@ -56,14 +77,7 @@ func Create(dir, module, name string, now time.Time, drivers ...string) ([]strin
 	paths := make([]string, 0, len(drivers))
 	for _, d := range drivers {
 		f.Driver = d
-		path := filepath.Join(dir, f.String())
-		if err := createEmpty(path); err != nil {
-			for _, p := range paths {
-				err = errors.Join(err, os.Remove(p))
-			}
-			return nil, fmt.Errorf("mmigrate: %w", err)
-		}
-		paths = append(paths, path)
+		paths = append(paths, filepath.Join(dir, f.String()))
 	}
 	return paths, nil
 }

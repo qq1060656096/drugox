@@ -158,3 +158,26 @@ func TestCreateNoVersionLeft(t *testing.T) {
 	require.EqualError(t, err, "mmigrate: no version left after 999999 in "+dir)
 	assert.Empty(t, paths)
 }
+
+// TestPlanCreate 检查 PlanCreate 返回 Create 会生成的路径，但不建目录、不建文件。
+func TestPlanCreate(t *testing.T) {
+	now := time.Date(2026, 12, 12, 7, 30, 0, 0, time.UTC)
+	dir := filepath.Join(t.TempDir(), "migrations", "default")
+	planned, err := PlanCreate(dir, "order", "create_orders", now, "mysql", "_")
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		filepath.Join(dir, "000001_20261212_create_orders.order.mysql.sql"),
+		filepath.Join(dir, "000001_20261212_create_orders.order._.sql"),
+	}, planned)
+	assert.NoDirExists(t, dir, "nothing is created")
+
+	created, err := Create(dir, "order", "create_orders", now, "mysql", "_")
+	require.NoError(t, err)
+	assert.Equal(t, planned, created, "Create makes the planned files")
+	next, err := PlanCreate(dir, "order", "add_order_note", now)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(dir, "000002_20261212_add_order_note.order._.sql")}, next)
+
+	_, err = PlanCreate(dir, "order", "Bad", now)
+	require.ErrorIs(t, err, ErrInvalidName)
+}
