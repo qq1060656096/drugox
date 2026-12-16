@@ -203,10 +203,8 @@ func TestLangUnsetFixesBrokenConfig(t *testing.T) {
 // runWithEnv 在语言环境 env 下以英文执行命令行 args，返回标准输出和标准错误合在一起的内容，以及命令的错误。
 func runWithEnv(t *testing.T, env clilang.Env, args ...string) (string, error) {
 	t.Helper()
-	cmd := newRootCommand(t.Context(), "v0.1.0", clilang.Selection{Lang: clilang.SourceLanguage}, env)
 	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd := newRootCommand(t.Context(), "v0.1.0", clilang.Selection{Lang: clilang.SourceLanguage}, env, &out, &out)
 	cmd.SetArgs(args)
 	err := cmd.ExecuteContext(t.Context())
 	return out.String(), err

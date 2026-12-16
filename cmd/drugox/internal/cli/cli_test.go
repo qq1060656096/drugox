@@ -76,6 +76,24 @@ func TestExecuteNoArgs(t *testing.T) {
 	assert.Contains(t, out, "Available Commands:")
 }
 
+// TestExecuteCompletion 检查 completion 命令显示在根命令的命令列表里，能生成补全脚本，补全能列出子命令。
+func TestExecuteCompletion(t *testing.T) {
+	out, _, code := execCLI(t, testLangEnv(t, nil), "--help")
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "completion  Generate the autocompletion script for the specified shell", "completion is listed in the help")
+
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		out, errOut, code := execCLI(t, testLangEnv(t, nil), "completion", shell)
+		require.Equal(t, 0, code, shell)
+		assert.Empty(t, errOut, shell)
+		assert.Contains(t, out, "drugox", "the %s script completes drugox", shell)
+	}
+
+	out, _, code = execCLI(t, testLangEnv(t, nil), "__complete", "module", "")
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "new\t", "module new is completed")
+}
+
 func TestExecuteUnknownSubcommand(t *testing.T) {
 	tests := []struct {
 		name    string

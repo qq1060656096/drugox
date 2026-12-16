@@ -134,6 +134,8 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 | `make lang` | 从源码提取界面文字，更新翻译文件 |
 | `make build` / `make docker-build` | 编译可执行文件 / 构建镜像 |
 
+`go run ./cmd/app` 没法用 shell 补全（shell 补全的是 `go` 命令）。要按 Tab 补全应用的子命令时，先 `make build`，再加载编译出的可执行文件的补全脚本，如 zsh 的 `source <(./bin/{{.Name}} completion zsh)`，之后用 `./bin/{{.Name}}` 执行命令。
+
 ## 部署
 
 先对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}，再启动 `serve`{{if ne .Queue "none"}}和 `queue consumer run --all`{{end}}。

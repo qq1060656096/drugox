@@ -64,6 +64,9 @@ other = "在当前项目里生成一个新模块"
 ["Generate a new project with the chosen capabilities"]
 other = "按选择的能力生成一个新项目"
 
+["Generate the autocompletion script for the specified shell"]
+other = "生成指定 shell 的自动补全脚本"
+
 ["Generated module {{.Name}} in {{.Dir}} ({{.Count}} files)"]
 other = "已生成模块 {{.Name}}：{{.Dir}}（{{.Count}} 个文件）"
 
@@ -235,8 +238,8 @@ other = "生成后不执行 go mod tidy"
 ["drugox is a development build and has no release version; set --drugox-version or --replace"]
 other = "drugox 是开发构建，没有发布版本；请设置 --drugox-version 或 --replace"
 
-["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project with the chosen capabilities, optionally with a book example\n  drugox example [list]         list the book examples\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox version                print the version"]
-other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的能力生成新项目，可以带上图书示例\n  drugox example [list]         列出图书示例\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox version                打印版本"
+["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project with the chosen capabilities, optionally with a book example\n  drugox example [list]         list the book examples\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)\n  drugox version                print the version"]
+other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的能力生成新项目，可以带上图书示例\n  drugox example [list]         列出图书示例\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox completion <shell>     生成 shell 的补全脚本（bash、zsh、fish 或 powershell）\n  drugox version                打印版本"
 
 ["drugox scaffold: generate projects and modules"]
 other = "drugox 脚手架：生成项目和模块"

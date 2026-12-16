@@ -23,10 +23,8 @@ import (
 // run 用 drugox 版本 version 执行命令行 args，返回标准输出和标准错误合在一起的内容。
 func run(t *testing.T, version string, args ...string) (string, error) {
 	t.Helper()
-	cmd := newRootCommand(t.Context(), version, clilang.Selection{Lang: clilang.SourceLanguage}, testLangEnv(t, nil))
 	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&out)
+	cmd := newRootCommand(t.Context(), version, clilang.Selection{Lang: clilang.SourceLanguage}, testLangEnv(t, nil), &out, &out)
 	cmd.SetArgs(args)
 	err := cmd.ExecuteContext(t.Context())
 	return out.String(), err

@@ -145,6 +145,8 @@ outbox instead.
 | `make lang` | extract interface texts from the source and update the translation files |
 | `make build` / `make docker-build` | build the executable / the image |
 
+`go run ./cmd/app` cannot use shell completion (the shell completes the `go` command). To complete the app's subcommands with Tab, run `make build`, load the completion script of the built executable, such as `source <(./bin/{{.Name}} completion zsh)` for zsh, then run commands with `./bin/{{.Name}}`.
+
 ## Deploy
 
 Run `migrate up`{{if ne .Queue "none"}}, `queue topic create --all` and `queue consumer create --all`{{end}} once against production, then start `serve`{{if ne .Queue "none"}} and `queue consumer run --all`{{end}}.

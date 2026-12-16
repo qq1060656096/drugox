@@ -20,6 +20,18 @@ Make sure `GOBIN` (usually `$(go env GOPATH)/bin` if unset) is on your `PATH`, t
 drugox version
 ```
 
+### Shell completion
+
+`drugox completion <shell>` generates the completion script for bash, zsh, fish or powershell; once it is loaded, Tab completes subcommands and flags. For zsh, add this line after `compinit` in `~/.zshrc` and open a new terminal:
+
+```bash
+source <(drugox completion zsh)
+```
+
+For bash use `source <(drugox completion bash)` (bash-completion must be installed); for fish use `drugox completion fish | source`. See `drugox completion <shell> --help` for the details of each shell.
+
+Completion works only when you run `drugox` directly: with `go tool drugox …` in a project, the shell completes the `go` command, not drugox's subcommands.
+
 ## Create a project
 
 From the directory where you want to create your project, run:

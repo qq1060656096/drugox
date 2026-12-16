@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,7 +23,7 @@ func TestNewAgentDocs(t *testing.T) {
 	drugoxCmd := regexp.MustCompile(`go tool drugox ([a-z]+ [a-z]+)`)
 	makeTarget := regexp.MustCompile("`make ([a-z-]+)")
 
-	root := newRootCommand(t.Context(), "v0.1.0", clilang.Selection{Lang: clilang.SourceLanguage}, testLangEnv(t, nil))
+	root := newRootCommand(t.Context(), "v0.1.0", clilang.Selection{Lang: clilang.SourceLanguage}, testLangEnv(t, nil), io.Discard, io.Discard)
 	moduleNewCmd, _, err := root.Find([]string{"module", "new"})
 	require.NoError(t, err)
 

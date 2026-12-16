@@ -56,10 +56,8 @@ func execute(args []string, stdout, stderr io.Writer, version string, env clilan
 		printError(ctx, stderr, err)
 		return 1
 	}
-	root := newRootCommand(ctx, version, sel, env)
+	root := newRootCommand(ctx, version, sel, env, stdout, stderr)
 	root.SetArgs(args)
-	root.SetOut(stdout)
-	root.SetErr(stderr)
 	if err := root.ExecuteContext(ctx); err != nil {
 		printError(ctx, stderr, err)
 		return 1
@@ -95,8 +93,8 @@ func langProblems(ctx context.Context, w io.Writer, sel clilang.Selection) error
 
 // newRootCommand 返回 drugox 的根命令。帮助和提示用 ctx 翻译，ctx 也要传给 ExecuteContext。
 // version 是 drugox 自己的版本（见 Version），drugox new 默认把它写进新项目的 go.mod；
-// sel、env 给 lang 命令用。
-func newRootCommand(ctx context.Context, version string, sel clilang.Selection, env clilang.Env) *cobra.Command {
+// sel、env 给 lang 命令用；stdout、stderr 是命令的输出，completion 命令创建时就要用到，所以在这里传入。
+func newRootCommand(ctx context.Context, version string, sel clilang.Selection, env clilang.Env, stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "drugox",
 		Short: mlang.T(ctx, "drugox scaffold: generate projects and modules"),
@@ -107,6 +105,7 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
   drugox migrate new <module> <name>
                                 create migration files in a project's migrations directory
   drugox lang                   show or set the language of drugox
+  drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)
   drugox version                print the version`),
 		// 设成可运行的命令，未知命令才会报翻译过的错误，而不是 cobra 自己的错误。
 		Args: cobra.ArbitraryArgs,
@@ -116,9 +115,8 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
 			}
 			return clilang.UnknownCommand(ctx, cmd, args[0])
 		},
-		SilenceUsage:      true,
-		SilenceErrors:     true,
-		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true},
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
 	root.PersistentFlags().String("lang", "", mlang.T(ctx, "language of the output, such as en or zh-CN (default: the system language)"))
 	root.AddCommand(
@@ -129,6 +127,16 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
 		langCommand(ctx, sel, env),
 		versionCommand(ctx, version),
 	)
+	root.SetOut(stdout)
+	root.SetErr(stderr)
+	// cobra 在执行时才加 completion 命令，这里先加上，翻译它在命令列表里的说明；它的子命令的帮助是 cobra 的英文原文。
+	// 各个 shell 的子命令创建时就取定了输出（OutOrStdout），所以要在 SetOut 之后加
+	root.InitDefaultCompletionCmd()
+	for _, c := range root.Commands() {
+		if c.Name() == "completion" {
+			c.Short = mlang.T(ctx, "Generate the autocompletion script for the specified shell")
+		}
+	}
 	clilang.LocalizeHelp(ctx, root)
 	return root
 }

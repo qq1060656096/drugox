@@ -20,6 +20,18 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 drugox version
 ```
 
+### 命令补全
+
+`drugox completion <shell>` 生成 bash、zsh、fish 或 powershell 的补全脚本，装上后按 Tab 能补全子命令和参数。zsh 在 `~/.zshrc` 的 `compinit` 之后加一行，重开终端生效：
+
+```bash
+source <(drugox completion zsh)
+```
+
+bash 用 `source <(drugox completion bash)`（要先装 bash-completion），fish 用 `drugox completion fish | source`。各个 shell 的详细用法见 `drugox completion <shell> --help`。
+
+补全只对直接执行的 `drugox` 有效：在项目里用 `go tool drugox …` 执行时，shell 补全的是 `go` 命令，不会补全 drugox 的子命令。
+
 ## 创建项目
 
 在想存放项目的目录运行：
