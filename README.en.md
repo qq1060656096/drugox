@@ -41,12 +41,12 @@ The flags of `drugox new` decide what the project runs on. They are recorded in 
 
 | Flag | Values | Default |
 | --- | --- | --- |
-| `--db` | `sqlite`: a local file; `mysql` | `sqlite` |
+| `--db` | `sqlite`: a local file; `mysql`, `postgres`, `sqlserver`, `oracle` | `sqlite` |
 | `--cache` | `none`: no caching; `memory`: in-process; `redis`: shared by all instances | `none` |
 | `--queue` | `none`; `database`: messages stored in the database; `kafka` | `none` |
 | `--tenant-dbs` | add tenant databases, one per tenant, for modules with a database per tenant (`module new --with-tenant-dbs`) | no tenant databases |
 
-Every project has a shared business database; the tables of modules without tenants and with tenants in one database (`module new --with-tenant`) live there. Without `--example` the project has no business modules, and no example routes, data, migrations or queue resources. With MySQL, Redis or Kafka it gets a `docker-compose.yml`, and `make up` starts them.
+Every project has a shared business database; the tables of modules without tenants and with tenants in one database (`module new --with-tenant`) live there. Without `--example` the project has no business modules, and no example routes, data, migrations or queue resources. With MySQL, PostgreSQL, SQL Server, Oracle, Redis or Kafka it gets a `docker-compose.yml`, and `make up` starts them. On PostgreSQL and Oracle the tenant databases are schemas in one database; Oracle, like SQLite, needs cgo, and it also needs Oracle Instant Client at run time.
 
 ## Book examples
 
@@ -119,6 +119,7 @@ Each of the three examples below starts from a newly generated project, and the 
 | --- | --- | --- | --- |
 | SQLite (default) | `drugox new shop -m example.com/shop` | `migrations/business/000001_<date>_create_products.product.sqlite.sql` | Just `make init` |
 | MySQL | `drugox new shop -m example.com/shop --db mysql --cache redis` | `migrations/business/000001_<date>_create_products.product.mysql.sql` | `cp .env.example .env` and `make up` first, then `make init` |
+| PostgreSQL, SQL Server, Oracle | `drugox new shop -m example.com/shop --db postgres` (or `sqlserver`, `oracle`) | `migrations/business/000001_<date>_create_products.product.postgres.sql` (or `.sqlserver.sql`, `.oracle.sql`) | As for MySQL; install Oracle Instant Client first for Oracle |
 | With tenant databases | `drugox new saas -m example.com/saas --tenant-dbs` | Modules with `--with-tenant-dbs` in `migrations/tenant/`, and `make init` creates the table in every tenant's database; other modules in `migrations/business/` | For modules with tenants, add `--tenant <tenant>` on the command line and the `x-tenant-id` header over HTTP |
 | Book example | `drugox new library -m example.com/library --example lite` | `migrations/business/000002_<date>_create_authors.author.sqlite.sql`, numbered after the `book` migration | As for SQLite |
 

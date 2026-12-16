@@ -34,12 +34,12 @@ drugox new myshop --mod-path example.com/myshop
 
 | 参数 | 可选值 | 默认 |
 | --- | --- | --- |
-| `--db` | `sqlite`、`mysql` | `sqlite` |
+| `--db` | `sqlite`、`mysql`、`postgres`、`sqlserver`、`oracle` | `sqlite` |
 | `--cache` | `none`、`memory`、`redis` | `none` |
 | `--queue` | `none`、`database`、`kafka` | `none` |
 | `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块用 | 没有租户库 |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。其他数据库由 `make up` 用 docker compose 启动；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
 
 `--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example queue --queue none`）。查看示例列表：
 
@@ -89,7 +89,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant
 
 两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant`；任务自己处理所有租户，不用 `--tenant`。新生成的项目这些配置都有。
 
-它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite 或 MySQL）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。
+它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。
 
 `--with-queue` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
 

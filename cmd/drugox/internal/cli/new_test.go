@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mmigrate"
+	"github.com/qq1060656096/drugox/mqueue/database"
 )
 
 // run 用 drugox 版本 version 执行命令行 args，返回标准输出和标准错误合在一起的内容。
@@ -262,6 +264,114 @@ func TestNewCapabilities(t *testing.T) {
 	assert.Empty(t, migrationFiles(t, newProject(t, "--queue", "kafka"), "queue"), "kafka keeps no tables")
 }
 
+// TestNewDatabases 对每种数据库生成带 saas 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
+// 开发用的服务和迁移都是这种数据库的，再在项目里生成一个模块，迁移也是这种数据库的。
+func TestNewDatabases(t *testing.T) {
+	drivers := []string{"cmd/app/driver.go", "cmd/app/driver_postgres.go", "cmd/app/driver_sqlserver.go", "cmd/app/driver_oracle.go"}
+	helpers := []string{"sqlite.go", "mysql.go", "postgres.go", "sqlserver.go", "oracle.go"}
+	inits := []string{"docker/mysql/01-tenants.sql", "docker/postgres/01-tenants.sql", "docker/sqlserver/01-databases.sql", "docker/oracle/01-tenants.sql"}
+	tests := []struct {
+		db       string
+		driver   string            // cmd/app 里导入驱动的文件，MySQL 由 app 导入，没有
+		init     string            // docker compose 第一次启动时建库的 SQL，没有时为空
+		cgo      bool              // 编译要开 cgo
+		contains map[string]string // 文件 → 要包含的内容
+	}{
+		{db: "sqlite", driver: "cmd/app/driver.go", cgo: true,
+			contains: map[string]string{"config/config.yaml": "runtime/tenant_b.db", "README.md": "| 业务库 | SQLite"}},
+		{db: "mysql", init: "docker/mysql/01-tenants.sql",
+			contains: map[string]string{"docker/mysql/01-tenants.sql": "CREATE DATABASE IF NOT EXISTS tenant_b", "README.md": "| 业务库 | MySQL"}},
+		{db: "postgres", driver: "cmd/app/driver_postgres.go", init: "docker/postgres/01-tenants.sql",
+			contains: map[string]string{
+				"docker/postgres/01-tenants.sql": "CREATE SCHEMA IF NOT EXISTS tenant_b;",
+				"docker-compose.yml":             "image: postgres:",
+				".env.example":                   "DB_DSN=postgres://postgres:drugox@127.0.0.1:15432/demo?sslmode=disable",
+				"README.md":                      "租户 `<id>` 的库是 schema `tenant_<id>`",
+				"README.en.md":                   "tenant `<id>` uses schema `tenant_<id>`",
+			}},
+		{db: "sqlserver", driver: "cmd/app/driver_sqlserver.go", init: "docker/sqlserver/01-databases.sql",
+			contains: map[string]string{
+				"docker/sqlserver/01-databases.sql": "IF DB_ID(N'tenant_b') IS NULL CREATE DATABASE [tenant_b];",
+				"docker-compose.yml":                "/docker/sqlserver/01-databases.sql",
+				".env.example":                      "DB_CLUSTER1_DSN=sqlserver://sa:Drugox_2026@127.0.0.1:11433?encrypt=disable",
+				"README.md":                         "| 业务库 | SQL Server",
+			}},
+		{db: "oracle", driver: "cmd/app/driver_oracle.go", init: "docker/oracle/01-tenants.sql", cgo: true,
+			contains: map[string]string{
+				"docker/oracle/01-tenants.sql": "CREATE USER tenant_b NO AUTHENTICATION QUOTA UNLIMITED ON USERS;",
+				"docker-compose.yml":           "image: gvenzl/oracle-free:",
+				".env.example":                 "DB_DSN=oracle://demo:drugox@127.0.0.1:11521/FREEPDB1",
+				"Dockerfile":                   "oraclelinux9-instantclient",
+				"README.md":                    "Oracle Instant Client",
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.db, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "demo")
+			out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--example", "saas", "--db", tt.db, "--no-tidy")
+			require.NoError(t, err)
+			assert.Contains(t, out, "--db "+tt.db+" ")
+			s, err := readStack(t.Context(), dir)
+			require.NoError(t, err)
+			assert.Equal(t, tt.db, s.DB)
+
+			files := listFiles(t, dir)
+			for _, f := range drivers {
+				assert.Equal(t, f == tt.driver, slices.Contains(files, f), f)
+			}
+			for _, f := range helpers {
+				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/bizdb/bizdbtest/"+f), f)
+			}
+			for _, f := range inits {
+				assert.Equal(t, f == tt.init, slices.Contains(files, f), f)
+			}
+			assert.Equal(t, tt.db != "sqlite", slices.Contains(files, "docker-compose.yml"))
+			for _, f := range files {
+				if isText(f) {
+					text := readText(t, dir, f)
+					markers := []string{"//go:build drugox_", "drugox:if", "drugox:end"}
+					if !strings.HasPrefix(f, "internal/module/") { // 模块里有翻译用的 {{.Name}}
+						markers = append(markers, "{{")
+					}
+					for _, s := range markers {
+						assert.NotContains(t, text, s, "%s contains %q", f, s)
+					}
+				}
+			}
+
+			config := readText(t, dir, "config/config.yaml")
+			conns := 3 // 业务库、租户库的连接、队列库
+			if tt.db == "sqlite" {
+				conns = 4 // SQLite 每个租户一个连接
+			}
+			assert.Equal(t, conns, strings.Count(config, "driver: "+tt.db), "business, tenant and queue use %s", tt.db)
+			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Makefile"), "CGO_ENABLED := 1"))
+			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Dockerfile"), "CGO_ENABLED=1"))
+			for f, s := range tt.contains {
+				assert.Contains(t, readText(t, dir, f), s, f)
+			}
+
+			// 示例的迁移在租户库的分组，队列的表和 mqueue database 驱动给出的一致
+			tenant := migrationFiles(t, dir, "tenant")
+			assert.Len(t, tenant, 3)
+			for _, name := range tenant {
+				assert.True(t, strings.HasSuffix(name, "."+tt.db+".sql"), name)
+			}
+			queue := migrationFiles(t, dir, "queue")
+			require.Equal(t, []string{"000001_" + today() + "_create_mqueue_tables.mqueue." + tt.db + ".sql"}, queue)
+			schema, err := database.Schema(tt.db)
+			require.NoError(t, err)
+			assert.Equal(t, schema, readText(t, dir, "migrations/queue/"+queue[0]))
+
+			_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item", Tenant: true}, "v0.1.0")
+			require.NoError(t, err)
+			name := "000001_" + today() + "_create_order_items.order_item." + tt.db + ".sql"
+			assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
+			assert.Contains(t, readText(t, dir, "migrations/business/"+name), "idx_order_items_tenant")
+		})
+	}
+}
+
 // today 返回今天（UTC）的日期，迁移文件名里的格式。
 func today() string { return time.Now().UTC().Format("20060102") }
 
@@ -435,7 +545,7 @@ func TestNewErrors(t *testing.T) {
 		{name: "devel without replace", version: "(devel)", args: []string{"--mod-path", "example.com/demo"}, target: errDevelVersion},
 		{name: "invalid drugox version", version: "(devel)", args: []string{"--mod-path", "example.com/demo", "--drugox-version", "0.1.0"}, wantErr: "invalid --drugox-version"},
 		{name: "unknown example", version: "v0.1.0", args: []string{"--example", "nope"}, target: errUnknownExample},
-		{name: "invalid db", version: "v0.1.0", args: []string{"--db", "postgres"}, wantErr: `invalid --db "postgres"`},
+		{name: "invalid db", version: "v0.1.0", args: []string{"--db", "mariadb"}, wantErr: `invalid --db "mariadb", available: sqlite, mysql, postgres, sqlserver, oracle`},
 		{name: "example conflict", version: "v0.1.0", args: []string{"--example", "queue", "--queue", "none"}, wantErr: "needs a message queue"},
 		{name: "invalid name", version: "v0.1.0", args: []string{"--mod-path", "example.com/demo", "--name", "My App"}, wantErr: "invalid project name"},
 		{name: "module from absolute directory", version: "v0.1.0", wantErr: "set it with --mod-path"},

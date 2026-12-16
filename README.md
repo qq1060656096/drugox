@@ -41,12 +41,12 @@ curl -s -H 'Accept-Language: en' localhost:8080/books/1
 
 | 参数 | 可选值 | 默认 |
 | --- | --- | --- |
-| `--db` | `sqlite`：单机文件；`mysql` | `sqlite` |
+| `--db` | `sqlite`：单机文件；`mysql`、`postgres`、`sqlserver`、`oracle` | `sqlite` |
 | `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多实例共享 | `none` |
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 | `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块（`module new --with-tenant-dbs`）用 | 没有租户库 |
 
-每个项目都有一个共享业务库，不分租户和单库多租户（`module new --with-tenant`）的模块的表都在这里。不带 `--example` 时项目里没有业务模块，也没有示例的路由、数据、迁移或队列资源。需要 MySQL、Redis 或 Kafka 时会生成 `docker-compose.yml`，`make up` 启动它们。
+每个项目都有一个共享业务库，不分租户和单库多租户（`module new --with-tenant`）的模块的表都在这里。不带 `--example` 时项目里没有业务模块，也没有示例的路由、数据、迁移或队列资源。需要 MySQL、PostgreSQL、SQL Server、Oracle、Redis 或 Kafka 时会生成 `docker-compose.yml`，`make up` 启动它们。PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 和 SQLite 一样要 cgo，运行时还要装 Oracle Instant Client。
 
 ## 图书示例
 
@@ -119,6 +119,7 @@ make consumer                                          # 另开终端运行，�
 | --- | --- | --- | --- |
 | SQLite（默认） | `drugox new shop -m example.com/shop` | `migrations/business/000001_<日期>_create_products.product.sqlite.sql` | 直接 `make init` |
 | MySQL | `drugox new shop -m example.com/shop --db mysql --cache redis` | `migrations/business/000001_<日期>_create_products.product.mysql.sql` | 先 `cp .env.example .env`、`make up`，再 `make init` |
+| PostgreSQL、SQL Server、Oracle | `drugox new shop -m example.com/shop --db postgres`（或 `sqlserver`、`oracle`） | `migrations/business/000001_<日期>_create_products.product.postgres.sql`（或 `.sqlserver.sql`、`.oracle.sql`） | 同 MySQL；Oracle 要先装 Oracle Instant Client |
 | 有租户库 | `drugox new saas -m example.com/saas --tenant-dbs` | 带 `--with-tenant-dbs` 的模块在 `migrations/tenant/`，`make init` 在每个租户的库里建表；其他模块在 `migrations/business/` | 分租户的模块命令行加 `--tenant <租户>`，HTTP 加请求头 `x-tenant-id` |
 | 图书示例 | `drugox new library -m example.com/library --example lite` | `migrations/business/000002_<日期>_create_authors.author.sqlite.sql`，序号接在 `book` 的迁移后面 | 和 SQLite 一样 |
 

@@ -34,12 +34,12 @@ Choose what the project runs on with these flags. The choice is recorded in the 
 
 | Flag | Values | Default |
 | --- | --- | --- |
-| `--db` | `sqlite`, `mysql` | `sqlite` |
+| `--db` | `sqlite`, `mysql`, `postgres`, `sqlserver`, `oracle` | `sqlite` |
 | `--cache` | `none`, `memory`, `redis` | `none` |
 | `--queue` | `none`, `database`, `kafka` | `none` |
 | `--tenant-dbs` | add tenant databases, one per tenant, for modules with a database per tenant | no tenant databases |
 
-The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. Every project has a shared business database (`database.business`); modules with tenants in one database (`module new --with-tenant`) use it too and need no project flag. Without `--example` the project has no business modules.
+The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. The other databases are started with docker compose by `make up`; on PostgreSQL and Oracle the tenant databases are schemas in one database; the Oracle driver uses cgo too and needs Oracle Instant Client at run time. Every project has a shared business database (`database.business`); modules with tenants in one database (`module new --with-tenant`) use it too and need no project flag. Without `--example` the project has no business modules.
 
 `--example` includes a book example. Capabilities the example needs are filled in, and flags that conflict with it are rejected (for example `--example queue --queue none`). List the examples:
 
@@ -89,7 +89,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant
 
 Only one of the two tenant flags can be used; without either, the data is not split by tenant and the cache is `cache.bins.default`. Modules with tenants take the tenant from the `x-tenant-id` header, or `--tenant` on the command line; the job handles every tenant itself and takes no `--tenant`. Newly generated projects have all of this configuration.
 
-It adds a migration that creates its table (SQLite or MySQL, following `db` in `.drugox.yaml`) after the existing ones of its group: `migrations/tenant/` with `--with-tenant-dbs`, `migrations/business/` otherwise. It registers the module in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and the database group, the cache bin and the `tenant` section in `config/config.yaml`. If something is missing, the error says how to add it.
+It adds a migration that creates its table (the one for SQLite, MySQL, PostgreSQL, SQL Server or Oracle, following `db` in `.drugox.yaml`) after the existing ones of its group: `migrations/tenant/` with `--with-tenant-dbs`, `migrations/business/` otherwise. It registers the module in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and the database group, the cache bin and the `tenant` section in `config/config.yaml`. If something is missing, the error says how to add it.
 
 `--with-queue` adds the topics, the producer and the consumer group to the queue connection `main` in `config/config.yaml`: after the existing items of a list, or as new keys at the end of the connection, keeping the existing content and comments. A name that already exists is an error; if the file is written in a way it cannot add to (such as a list written as `[...]`), it still generates the module and prints what to add by hand. Apart from that it does not change the configuration, and it never changes other modules or existing migrations. Names may only use lowercase letters, digits and underscores, and must not clash with an existing module or with the application's built-in commands or config sections. Files are written to `.drugox/tmp/` first and moved into place at the end. If a run is interrupted, the next run first removes the module directory, migrations and changes to `main.go` and `config/config.yaml` it left behind, then generates again.
 

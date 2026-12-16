@@ -70,6 +70,7 @@ exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleList
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myshop --tenant-dbs -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka
+  drugox new myshop --db postgres --tenant-dbs
   drugox new lib --example lite
   drugox new ./demo --replace ~/src/drugox   # use a local drugox`),
 		Args: clilang.ExactArgs(ctx, 1),
@@ -79,7 +80,7 @@ exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleList
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite or mysql (default sqlite)"))
+	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"))
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
 	f.BoolVar(&opts.TenantDBs, "tenant-dbs", false, mlang.T(ctx, "add tenant databases, one per tenant, for modules generated with --with-tenant-dbs"))
@@ -98,7 +99,10 @@ type projectData struct {
 	Lib           string   // 库名：项目名里的连字符换成下划线
 	ModulePath    string   // module 路径
 	DrugoxVersion string   // go.mod 里 drugox 的版本
-	DB            string   // sqlite 或 mysql
+	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle
+	DBName        string   // 数据库给人看的名字，如 PostgreSQL
+	TestDSNEnv    string   // 数据层测试连数据库用的环境变量名，SQLite 时为空
+	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle）
 	Cache         string   // none、memory 或 redis
 	Queue         string   // none、database 或 kafka
 	TenantDBs     bool     // 有租户库：数据库配置的 tenant 分组，每个租户一个库
@@ -151,7 +155,8 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	}
 	data := projectData{
 		Name: name, Lib: strings.ReplaceAll(name, "-", "_"), ModulePath: modulePath, DrugoxVersion: drugoxVersion,
-		DB: s.DB, Cache: s.Cache, Queue: s.Queue, TenantDBs: s.TenantDBs,
+		DB: s.DB, DBName: dbNames[s.DB], TestDSNEnv: s.testDSNEnv(), TenantSchemas: s.tenantSchemas(),
+		Cache: s.Cache, Queue: s.Queue, TenantDBs: s.TenantDBs,
 		Compose: len(s.services()) > 0, Services: strings.Join(s.services(), ", "),
 	}
 	if s.TenantDBs {
@@ -202,7 +207,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
 	fmt.Fprintf(out, "  cd %s\n", opts.Dir)
-	if s.DB == "mysql" || data.Compose {
+	if s.DB != "sqlite" || data.Compose {
 		fmt.Fprintln(out, "  cp .env.example .env")
 	}
 	if data.Compose {
