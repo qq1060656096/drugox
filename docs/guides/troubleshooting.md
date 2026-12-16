@@ -1,0 +1,95 @@
+# 常见问题
+
+简体中文 | [English](troubleshooting.en.md)
+
+按遇到的阶段排列，每条先写看到的现象或报错，再写原因和怎么办。命令在生成项目的根目录运行，应用的命令写成 `go run ./cmd/app ...`。命令行的提示按语言显示，下面写的是英文原文。
+
+## 安装和生成
+
+### 装好后找不到 drugox 命令
+
+`go install` 把命令装在 `$(go env GOPATH)/bin`（设了 `GOBIN` 时是它），这个目录要在 `PATH` 里。在项目里不需要全局的命令，用 `go tool drugox`。
+
+### `target directory is not empty`
+
+`drugox new` 只在不存在或空的目录里生成，不覆盖任何文件。换一个目录，或者先清空它。
+
+### `this project depends on drugox ..., but this command is drugox ...`
+
+全局装的 `drugox` 和项目依赖的版本不同。在项目里用 `go tool drugox module new ...`，它的版本由 `go.mod` 固定，见[升级 drugox](upgrade.md)。
+
+## 编译
+
+### `cgo: C compiler "..." not found`
+
+SQLite 和 Oracle 的驱动用 cgo，编译要有 C 编译器：macOS 上 `xcode-select --install`，Debian、Ubuntu 上 `apt install build-essential`。生成的 `Makefile` 明确打开了 cgo，所以没有编译器时在编译阶段就报错。
+
+### `Binary was compiled with 'CGO_ENABLED=0', go-sqlite3 requires cgo to work`
+
+SQLite 项目编译时关掉了 cgo：没有 C 编译器时 `go build` 会自动关掉 cgo，照样编译成功，打开数据库时才报这个错。装上 C 编译器后用 `make build`，或者 `CGO_ENABLED=1 go build ...`。
+
+### `DPI-1047: Cannot locate a 64-bit Oracle Client library`
+
+Oracle 驱动运行时要 Oracle Instant Client。在运行的机器上装好它；macOS 上在 DSN 里用 `libDir="..."` 指定目录。生成的 `Dockerfile` 用的是带 Instant Client 的镜像，见 [mdb：oracle](../../mdb/README.md#oracle)。
+
+### 镜像里报 `GLIBC_x.xx not found`
+
+用 cgo 编译的程序动态链接 glibc，编译和运行的基础镜像版本要一致。生成的 `Dockerfile` 已经配好；改了其中一个基础镜像时，另一个跟着改。
+
+## 启动和配置
+
+先执行 `go run ./cmd/app config check`：它不连任何服务，配置的问题一次全部报出来。
+
+### `mconfig: missing environment variables: ...`
+
+配置里引用了 `${VAR}`，但这个变量没设置，又没写默认值。设置环境变量，或者写进项目根目录的 `.env`（开发用），或者在配置里写成 `${VAR:-默认值}`，见 [mconfig：环境变量](../../mconfig/README.md#环境变量)。
+
+### `app: unknown config section "..."`
+
+顶层段只能是组件的段和已注册模块的名字。段名拼错了；或者模块已经从 `cmd/app/main.go` 里删掉，它的配置段还在。
+
+### `app: ping database: ...`
+
+启动时连不上数据库。MySQL 等数据库的项目先 `make up` 用 docker compose 启动服务，再检查 `config check` 打印的 DSN（密码已打码）。Redis 连不上时是 `app: ping redis: ...`。
+
+### `app: listen ...: address already in use`
+
+端口被占了。改 `.env` 里的 `HTTP_ADDR`，或者配置的 `http.addr`。
+
+### 发布的程序报 `unknown command "migrate"`
+
+项目是用 `drugox new --commands` 生成的，发布的程序只有列出的自带命令。迁移等用 `make build-ops` 编译的程序执行；开发时 `make init` 等目标已经带上了 `-tags drugox_app_all_commands`，见[只挂需要的自带命令](../../app/README.md#只挂需要的自带命令)。
+
+## 数据库和迁移
+
+### 迁移执行到一半失败
+
+`migrate up` 出错就停。PostgreSQL、SQLite、SQL Server 上失败的迁移整个回滚，改好迁移文件重新执行即可；MySQL、Oracle 的 DDL 自动提交，失败前执行过的语句已经生效，先手工修好数据库，再改好迁移文件重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。已经执行过的迁移不要改，改表结构用 `go tool drugox migrate new` 新增迁移。
+
+### 几个实例启动时同时执行迁移，有的报错
+
+`migrate up` 不加锁。只在部署流程里单独执行一次，不要写进每个副本的启动命令，见[部署和运维](deploy.md#部署顺序)。
+
+## 多租户
+
+### `Invalid or missing tenant`（HTTP 400）、`Invalid or missing tenant; pass it with --tenant`
+
+分租户的模块要知道当前租户：HTTP 请求带上请求头 `x-tenant-id`，命令行加 `--tenant <租户>`。独立库多租户时，这个租户还要在配置里有库，见[部署和运维：新租户的库](deploy.md#新租户的库)。不分租户的模块不看租户。
+
+## 消息队列
+
+### 发了消息没人处理，`queue consumer lag` 一直涨
+
+消费者不在 `serve` 里，`make run` 不消费消息。另开终端运行 `make consumer`（即 `queue consumer run --all`）；部署时单独运行消费者进程。
+
+### `mqueue: topic not found in the backend: topic ... on connection ..., create it with queue topic create`
+
+消费者运行前检查订阅的 topic 和死信 topic 都存在。执行 `queue topic create --all`（`make init` 里有），再执行 `queue consumer create --all`。
+
+### `table mqueue_partitions does not exist, run migrate up first`
+
+数据库做队列后端时，队列的表由迁移建。先执行 `migrate up`（`make init` 里有）。
+
+### 处理失败的消息去哪了
+
+处理函数返回错误时原地重试，一共处理 `attempts` 次；用完后按消费组的 `on_exhausted`：`dead_letter` 进死信，用 `queue dead-letter list`、`show`、`replay`、`skip` 处理；`drop` 记日志后丢弃。见 [mqueue：失败处理](../../mqueue/README.md#失败处理)。

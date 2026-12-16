@@ -12,6 +12,8 @@
 | 选数据库、缓存、消息队列和租户库 | [选择运行能力](../README.md#选择运行能力)、[创建项目](../cmd/drugox/README.md#创建项目) |
 | 跟着图书示例从基础学到多租户 | [图书示例](../README.md#图书示例) |
 | 生成的应用只要部分自带命令 | [只要部分自带命令](../cmd/drugox/README.md#只要部分自带命令) |
+| 先弄清各部分怎么配合 | [架构概览](architecture.md) |
+| 遇到报错 | [常见问题](guides/troubleshooting.md) |
 
 ## 开发模块
 
@@ -32,8 +34,9 @@
 | 要做什么 | 看哪里 |
 | --- | --- |
 | 选共享库多租户还是独立库多租户 | [在不同的项目里加模块](guides/modules-in-projects.md)、示例 `saas` |
-| 从请求头、命令行取租户 | [app：租户](../app/README.md#租户)、[mtenant](../mtenant/) |
-| 按租户选库、登记新租户的库 | [mdb：多租户](../mdb/README.md#多租户) |
+| 租户从请求怎么走到库 | [架构概览：租户从请求走到库](architecture.md#租户从请求走到库) |
+| 从请求头、子域名、登录凭证取租户 | [app：租户](../app/README.md#租户)、[mtenant](../mtenant/README.md) |
+| 按租户选库、登记新租户的库 | [mdb：多租户](../mdb/README.md#多租户)、[部署和运维：新租户的库](guides/deploy.md#新租户的库) |
 
 ## 消息队列和任务
 
@@ -49,12 +52,15 @@
 
 | 要做什么 | 看哪里 |
 | --- | --- |
+| 从构建、配置到上线的完整步骤，多实例要注意的事 | [部署和运维](guides/deploy.md) |
+| 把项目升级到新版本的 drugox | [升级 drugox](guides/upgrade.md) |
 | 检查配置、看环境变量怎么取值 | [config check](../app/README.md#config-check)、[mconfig：环境变量](../mconfig/README.md#环境变量) |
 | 执行迁移 | [migrate status 和 migrate up](../app/README.md#migrate-status-和-migrate-up) |
 | 建 topic 和消费组，运行消费者 | [app：queue 命令](../app/README.md#queue-命令)、[mqueue：命令行](../mqueue/README.md#命令行) |
 | 健康检查 | [app：健康检查](../app/README.md#健康检查) |
 | 发布的程序只带部分命令，部署时用带全部命令的程序执行迁移 | [只挂需要的自带命令](../app/README.md#只挂需要的自带命令) |
 | 日志的级别、通道和输出 | [mlog](../mlog/README.md) |
+| 启动、迁移、消费时报错 | [常见问题](guides/troubleshooting.md) |
 
 ## 命令行
 
@@ -81,13 +87,14 @@
 | [mhttpx](../mhttpx/README.md) | HTTP 处理器的统一写法，错误写成 problem details |
 | [mvalid](../mvalid/README.md) | 按 `validate` 标签校验，提示语可翻译 |
 | [mlang](../mlang/README.md) | 翻译界面文本，协商请求的语言 |
-| [mtenant](../mtenant/) | 识别请求里的租户 ID 的中间件（还没有 README，见 `go doc ./mtenant`） |
+| [mtenant](../mtenant/README.md) | 识别请求里的租户 ID 的中间件 |
 | [templates](../templates/README.md) | 脚手架的项目骨架、模块样板和图书示例 |
 
 ## 原理和设计
 
 | 想了解什么 | 看哪里 |
 | --- | --- |
+| 各部分怎么配合，模块内怎么分层 | [架构概览](architecture.md) |
 | 应用从启动到退出经过哪些阶段 | [app：生命周期](../app/README.md#生命周期) |
 | 各组件有意不做的事 | [app](../app/README.md#不做的事)、[mqueue](../mqueue/README.md#不做的事)、[mdb](../mdb/README.md#不做的事)、[mjob](../mjob/README.md#不做的事) |
 | 脚手架怎么从骨架生成项目和模块 | [templates：生成规则](../templates/README.md#生成规则) |

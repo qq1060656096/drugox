@@ -1,0 +1,103 @@
+# 部署和运维
+
+简体中文 | [English](deploy.en.md)
+
+这篇按上线的顺序讲 drugox 生成的项目怎么构建、配置、部署，上线后怎么运维。下面用 `app` 指项目编译出的可执行文件（开发时是 `go run ./cmd/app`，镜像里是 `/app/app`）；各命令的完整说明见 [app：命令行](../../app/README.md#命令行)。
+
+## 进程
+
+一个可执行文件按子命令跑成几种进程：
+
+| 进程 | 命令 | 跑几份 | 说明 |
+| --- | --- | --- | --- |
+| HTTP 服务 | `serve` | 按负载开多份 | 收到 SIGINT、SIGTERM 后优雅关闭，最多等 `http.shutdown_timeout`（默认 30s） |
+| 消费者 | `queue consumer run --all`，或写上消费组的名字 | 按分区数开 | 每个进程是消费组里的一个成员，分区在成员之间分摊；成员比分区多时，多出来的闲着 |
+| 部署步骤 | `migrate up`、`queue topic create --all`、`queue consumer create --all` | 每次部署一次 | 在部署流程里单独执行，见[部署顺序](#部署顺序) |
+| 定时任务 | `job run <模块>:<任务>` | 由 crontab、K8s CronJob 按时启动 | 跑完就退出，失败时退出码非零，见 [mjob](../../mjob/README.md) |
+
+消费者不在 `serve` 里：没有消息队列的项目只有 HTTP 服务，有消息队列的项目要另外运行消费者进程。
+
+## 构建
+
+| 命令 | 产出 |
+| --- | --- |
+| `make build` | `bin/<项目名>` |
+| `make docker-build` | 镜像，名字是项目名 |
+| `make build-ops` | `bin/<项目名>-ops`：带全部自带命令，只在用 `drugox new --commands` 生成的项目里有 |
+
+生成的 `Dockerfile` 分阶段构建，最终镜像：
+
+- 以非 root 用户运行，工作目录 `/app`，入口是 `/app/app`，默认命令是 `serve`（应用没有 `serve` 时没有默认命令）；运行别的命令时写上子命令，如 `docker run <镜像> migrate up`。
+- 带着 `config/` 和 `translations/`；`runtime/` 可写，放 SQLite 库和文件日志。`.env` 不打进镜像。
+- SQLite 和 Oracle 的驱动用 cgo：镜像按数据库选好了编译和运行的基础镜像，两边的 glibc 版本一致；Oracle 的运行镜像带 Instant Client。其他数据库编译成静态链接的程序。
+
+只带部分自带命令的项目（[drugox new --commands](../../cmd/drugox/README.md#只要部分自带命令)），镜像里的程序没有 `migrate`、`queue` 等命令。部署步骤用 `make build-ops` 编译的程序执行，或者另做一个用 `-tags drugox_app_all_commands` 编译的镜像，见[只挂需要的自带命令](../../app/README.md#只挂需要的自带命令)。
+
+## 配置
+
+- 镜像里的配置是 `config/config.yaml`。按环境变的值（地址、密码）在配置里写成 `${VAR}` 或 `${VAR:-默认值}`，部署时用环境变量给。环境变量优先于 `.env`；`.env` 只在开发时用。规则见 [mconfig：环境变量](../../mconfig/README.md#环境变量)。
+- 生成的配置里 `app.env` 是 `${APP_ENV:-dev}`，生产环境设 `APP_ENV=prod`。
+- 要整份换掉配置文件时，把文件挂进容器，用 `--config` 指定。
+- 上线前执行 `config check`：加载配置、展开变量、校验所有段，打印生效的配置（密码打码），出错时退出码非零。它不连数据库，可以放进流水线，见 [config check](../../app/README.md#config-check)。
+
+## 部署顺序
+
+```bash
+app config check                   # 配置能加载，各段校验通过
+app migrate up                     # 执行迁移：只从一个地方执行一次
+app queue topic create --all       # 有消息队列时：建出还没有的 topic，已有的不动
+app queue consumer create --all    # 给消费组定下起始位置，已有的不动
+# 然后启动或滚动更新 serve 和 queue consumer run --all
+```
+
+- **迁移只执行一次。** `migrate up` 不加锁，几个进程同时执行会互相冲突；放在流水线的一步或只有一个实例的 K8s Job 里，不要写进每个副本的启动命令。出错就停：PostgreSQL、SQLite、SQL Server 上失败的迁移整个回滚；MySQL、Oracle 的 DDL 自动提交，要先手工修好数据库再重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。
+- **迁移要和正在运行的旧版本兼容。** 滚动更新时新旧两个版本同时在跑，迁移只能往前（[mmigrate：只能往前](../../mmigrate/README.md#只能往前)）。加列、加表可以先上；删列、改名等旧版本都下线后，再在下一次部署里做。
+- **topic 和消费组每次部署都建。** 两个 `create` 已有的不动，可以每次执行。先建消费组再启动消费者，`auto_offset_reset: latest` 的消费组才不会漏掉启动前那段时间的消息。数据库做后端时，队列的表由迁移建，所以 `migrate up` 在前。
+- **先看再做。** `migrate up --dry-run` 列出要执行的文件；`queue topic create --dry-run`、`queue consumer create --dry-run` 打印数据库后端要执行的 SQL，可以交给 DBA 执行。
+
+## 健康检查和关闭
+
+| 地址 | 用途 |
+| --- | --- |
+| `GET /healthz` | 存活探针：进程活着就是 200 |
+| `GET /readyz` | 就绪探针：Ping 数据库和 Redis（配了才查），都通过是 200，否则 503 |
+
+两个地址的响应里可能有内部地址，不要对公网开放，见 [app：健康检查](../../app/README.md#健康检查)。
+
+- `serve` 收到 SIGTERM 后不再接新连接，等正在处理的请求完成，最多等 `http.shutdown_timeout`；K8s 的 `terminationGracePeriodSeconds` 要比它长。
+- 消费者收到 SIGTERM 后不再取新消息，等正在处理的那条返回再提交。mqueue 不强行中断处理函数，所以宽限时间要比消费组的 `handle_timeout` 长。没处理完的消息下次重新处理（至少一次），处理函数要能重复执行。
+- `job run` 收到信号时取消任务的 ctx，任务应该尽快返回；`migrate up` 在两个迁移之间停下。
+
+## 多实例
+
+| 要注意的 | 做法 |
+| --- | --- |
+| SQLite | 只能在一台机器上运行：把同一个持久卷挂到 `/app/runtime`，备份整个目录（包括 WAL 文件），不要放在网络文件系统上 |
+| 进程内缓存（`memory` 驱动） | 只在一个进程里修改数据时才一致；多实例前把 `cache.bins` 里的 bin 改成 Redis，见 [mcache](../../mcache/README.md) |
+| 消费者 | 并行度由 topic 的分区数决定，消费者进程比分区多没用；Kafka 和数据库后端规则相同 |
+| 迁移 | 只从一个地方执行，见上 |
+| 定时任务 | 一条定时规则只在一处启动；不能同时跑两份的任务自己加锁，K8s CronJob 可以设 `concurrencyPolicy: Forbid` |
+
+## 新租户的库
+
+用独立库多租户（`drugox new --tenant-dbs`）的项目，开通一个租户：
+
+1. 建库：MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字是 `tenant_<租户 ID>`。生成的配置里租户分组的注释写了每种数据库的建法。
+2. 把它写进配置里租户分组 `database.tenant` 的 `db_names`；SQLite 每个租户是一个连接，照已有的加一个。
+3. 只给它执行迁移：`app migrate up --group tenant --database tenant_<租户 ID>`；SQLite 用 `--conn tenant_<租户 ID>`。
+4. 滚动重启，各实例加载新配置。
+
+不想重启时，业务可以在运行时用 mdb 的 `AddDatabase` 登记新库，但它只改当前进程，每个实例都要登记，见 [mdb：登记新库](../../mdb/README.md#登记新库)。
+
+## 日常运维
+
+| 要做什么 | 命令 |
+| --- | --- |
+| 看迁移执行到哪了 | `migrate status` |
+| 看消息积压 | `queue consumer lag` |
+| 看、重放、跳过死信 | `queue dead-letter list`、`show`、`replay`、`skip`，见 [mqueue：死信](../../mqueue/README.md#死信) |
+| 手工执行一次任务 | `job run <模块>:<任务>`，`job list` 列出所有任务 |
+| 看注册了哪些模块和路由 | `module list`、`route list` |
+| 查看生效的配置 | `config check` |
+
+日志的输出、级别和格式在配置的 `log` 段：容器里通常打到控制台由平台收集；`file` 驱动写到 `runtime/logs/`，按大小切分、自动清理旧文件，见 [mlog](../../mlog/README.md)。分租户的请求和消息，日志都带着租户 ID（`x-tenant-id`）；任务的日志带着 `job=<任务名>`，可以按字段串起来查。
