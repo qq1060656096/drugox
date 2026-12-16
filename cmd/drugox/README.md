@@ -124,7 +124,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 go tool drugox migrate new order_item add_status
 ```
 
-这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/business/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run ./cmd/app migrate up`）。
+这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/business/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
 
 ## 预演
 

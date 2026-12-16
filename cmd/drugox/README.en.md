@@ -124,7 +124,7 @@ When you run `drugox` rather than `go tool drugox`, its version must match the d
 go tool drugox migrate new order_item add_status
 ```
 
-This creates an empty SQL file without connecting to a database, in the group that already has the module's migrations (`migrations/tenant/` for a module with a database per tenant), or in `migrations/business/` if there is none. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to choose the database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver sqlite`. After filling in the SQL, run `make init` (or `go run ./cmd/app migrate up`).
+This creates an empty SQL file without connecting to a database, in the group that already has the module's migrations (`migrations/tenant/` for a module with a database per tenant), or in `migrations/business/` if there is none. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to choose the database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver sqlite`. After filling in the SQL, run `make init` (or `go run -tags drugox_app_all_commands ./cmd/app migrate up`: the build tag mounts `migrate` even when the shipped binary leaves it out).
 
 ## Dry runs
 

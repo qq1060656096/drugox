@@ -41,4 +41,4 @@ go tool drugox module new order_item --no-register [租户参数]
 
 ## 检查
 
-`make init` 执行新迁移（这时迁移已经属于目标模块；想先看会执行哪些迁移，用 `go run ./cmd/app migrate up --dry-run`）；`make check`；再用接口或命令新建、查询一条。
+`make init` 执行新迁移（这时迁移已经属于目标模块；想先看会执行哪些迁移，用 `go run -tags drugox_app_all_commands ./cmd/app migrate up --dry-run`）；`make check`；再用接口或命令新建、查询一条。

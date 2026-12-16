@@ -26,7 +26,7 @@ func TestMigrateNew(t *testing.T) {
 		"\n"+
 		"Next steps:\n"+
 		"  - write the SQL in the files, ending every statement with a semicolon\n"+
-		"  - run make init (or go run ./cmd/app migrate up) to apply the migrations\n", out.String())
+		"  - run make init (or go run -tags drugox_app_all_commands ./cmd/app migrate up) to apply the migrations\n", out.String())
 	data, err := os.ReadFile(filepath.Join(dir, "migrations/business/000002_20261220_add_books_slug.book._.sql"))
 	require.NoError(t, err)
 	assert.Empty(t, data, "the file is empty")
