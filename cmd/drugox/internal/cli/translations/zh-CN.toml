@@ -197,11 +197,17 @@ other = "会生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.V
 ["Would register the module in {{.File}}:"]
 other = "会在 {{.File}} 里注册模块："
 
+["Would remove the saved default language from {{.Path}}"]
+other = "会从 {{.Path}} 删除保存的默认语言"
+
 ["Would roll back the interrupted module new {{.Name}}: remove {{.Dir}} and its migrations {{.Files}}"]
 other = "会回滚上次中断的 module new {{.Name}}：删除 {{.Dir}} 和它的迁移 {{.Files}}"
 
 ["Would run go mod tidy in {{.Dir}}"]
 other = "会在 {{.Dir}} 执行 go mod tidy"
+
+["Would save the default language {{.Lang}} in {{.Path}}"]
+other = "会把默认语言 {{.Lang}} 保存到 {{.Path}}"
 
 ["a database per tenant (the project needs drugox new --tenant-dbs)"]
 other = "多库多租户：每个租户一个库（项目要用 drugox new --tenant-dbs 生成）"
@@ -256,6 +262,12 @@ other = "什么都不改：打印会生成的文件"
 
 ["change nothing: print the files that would be generated and the changes to existing files"]
 other = "什么都不改：打印会生成的文件和对已有文件的修改"
+
+["change nothing: print what would be removed"]
+other = "什么都不改：打印会删除什么"
+
+["change nothing: print what would be saved"]
+other = "什么都不改：打印会保存什么"
 
 ["create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"]
 other = "每个驱动生成一个文件，如 mysql；可以重复传，也可以用逗号分隔（默认生成一个所有数据库通用的文件）"

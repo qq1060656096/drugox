@@ -315,3 +315,24 @@ func TestTranslationsComplete(t *testing.T) {
 		})
 	}
 }
+
+// TestLangDryRun 检查 lang set、lang unset 的 --dry-run 不改用户配置文件。
+func TestLangDryRun(t *testing.T) {
+	env := testLangEnv(t, nil)
+	path, err := env.ConfigPath()
+	require.NoError(t, err)
+
+	out, _, code := execCLI(t, env, "lang", "set", "zh-CN", "--dry-run")
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "Would save the default language zh-CN in "+path)
+	assert.NoFileExists(t, path)
+
+	_, _, code = execCLI(t, env, "lang", "set", "zh-CN")
+	require.Equal(t, 0, code)
+	out, _, code = execCLI(t, env, "lang", "unset", "--dry-run", "--lang", "en")
+	require.Equal(t, 0, code)
+	assert.Contains(t, out, "Would remove the saved default language from "+path)
+	cfg, err := clilang.ReadUserConfig(path)
+	require.NoError(t, err)
+	assert.Equal(t, "zh-CN", cfg.Lang, "the saved language is kept")
+}

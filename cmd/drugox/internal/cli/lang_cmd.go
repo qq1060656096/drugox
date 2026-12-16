@@ -68,7 +68,8 @@ func showLang(ctx context.Context, cmd *cobra.Command, sel clilang.Selection) er
 
 // langSetCommand 返回 lang set 命令：把默认语言保存到用户配置文件。
 func langSetCommand(ctx context.Context, env clilang.Env) *cobra.Command {
-	return &cobra.Command{
+	var dryRun bool
+	cmd := &cobra.Command{
 		Use:   "set " + mlang.T(ctx, "<lang>"),
 		Short: mlang.T(ctx, "Save the default language of drugox"),
 		Long: mlang.T(ctx, `Save <lang> as the default language of drugox in the user config file, used instead of the
@@ -90,23 +91,31 @@ Supported languages: {{.Supported}}`, map[string]any{"Var": clilang.EnvVar, "Sup
 			if err != nil {
 				return err
 			}
-			cfg.Lang = lang
-			if err := clilang.WriteUserConfig(path, cfg); err != nil {
-				return err
-			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintln(out, mlang.T(ctx, "Saved the default language {{.Lang}} in {{.Path}}", map[string]any{"Lang": lang, "Path": path}))
+			vars := map[string]any{"Lang": lang, "Path": path}
+			if dryRun {
+				fmt.Fprintln(out, mlang.T(ctx, "Would save the default language {{.Lang}} in {{.Path}}", vars))
+			} else {
+				cfg.Lang = lang
+				if err := clilang.WriteUserConfig(path, cfg); err != nil {
+					return err
+				}
+				fmt.Fprintln(out, mlang.T(ctx, "Saved the default language {{.Lang}} in {{.Path}}", vars))
+			}
 			if v := env.Getenv(clilang.EnvVar); v != "" {
 				fmt.Fprintln(out, mlang.T(ctx, "Note: {{.Var}}={{.Value}} is set and takes precedence", map[string]any{"Var": clilang.EnvVar, "Value": v}))
 			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, mlang.T(ctx, "change nothing: print what would be saved"))
+	return cmd
 }
 
 // langUnsetCommand 返回 lang unset 命令：删除保存的默认语言。
 func langUnsetCommand(ctx context.Context, env clilang.Env) *cobra.Command {
-	return &cobra.Command{
+	var dryRun bool
+	cmd := &cobra.Command{
 		Use:   "unset",
 		Short: mlang.T(ctx, "Remove the saved default language and follow the system language"),
 		Args:  clilang.NoArgs(ctx),
@@ -124,6 +133,10 @@ func langUnsetCommand(ctx context.Context, env clilang.Env) *cobra.Command {
 				fmt.Fprintln(out, mlang.T(ctx, "No default language is saved"))
 				return nil
 			}
+			if dryRun {
+				fmt.Fprintln(out, mlang.T(ctx, "Would remove the saved default language from {{.Path}}", map[string]any{"Path": path}))
+				return nil
+			}
 			cfg.Lang = ""
 			if err := clilang.WriteUserConfig(path, cfg); err != nil {
 				return err
@@ -132,4 +145,6 @@ func langUnsetCommand(ctx context.Context, env clilang.Env) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, mlang.T(ctx, "change nothing: print what would be removed"))
+	return cmd
 }
