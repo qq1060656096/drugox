@@ -25,8 +25,8 @@ type example struct {
 	Modules []string
 	// Register 是 main.go 里 Modules 的元素，和 Modules 一一对应。
 	Register []string
-	// Tenant 是示例要求的租户方式：true 时项目每个租户一个库，false 时是单库。
-	Tenant bool
+	// TenantDBs 表示示例要求项目有租户库：true 时示例的模块每个租户一个库，false 时项目不能有租户库。
+	TenantDBs bool
 	// NeedsQueue 表示示例要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
 	// Cache、Queue 是没指定 --cache、--queue 时用的值。
@@ -56,8 +56,8 @@ var examples = []example{
 	},
 	{
 		Name: "saas", Modules: []string{"book", "lending", "notice"},
-		Register: []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
-		Tenant:   true, NeedsQueue: true, Cache: "memory", Queue: "database",
+		Register:  []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
+		TenantDBs: true, NeedsQueue: true, Cache: "memory", Queue: "database",
 	},
 }
 
@@ -147,8 +147,8 @@ func exampleListing(ctx context.Context) string {
 // defaults 返回示例的模块和默认能力，如 "modules: book, bookimport; --queue database (required)"。
 func (e example) defaults(ctx context.Context) string {
 	parts := []string{mlang.T(ctx, "modules: {{.Modules}}", map[string]any{"Modules": strings.Join(e.Modules, ", ")})}
-	if e.Tenant {
-		parts = append(parts, mlang.T(ctx, "--tenant (required)"))
+	if e.TenantDBs {
+		parts = append(parts, mlang.T(ctx, "--tenant-dbs (required)"))
 	}
 	if e.Cache != cacheChoices[0] {
 		parts = append(parts, "--cache "+e.Cache)
@@ -160,10 +160,10 @@ func (e example) defaults(ctx context.Context) string {
 }
 
 // resolveStack 决定新项目的运行能力：命令行指定的优先，没指定的按示例 ex（可以为 nil）补齐，
-// 再没有的用默认值（sqlite、none、none、单库）。和示例的要求冲突时返回错误。
-// tenantSet 表示命令行指定了 --tenant（包括 --tenant=false）。
+// 再没有的用默认值（sqlite、none、none、没有租户库）。和示例的要求冲突时返回错误。
+// tenantSet 表示命令行指定了 --tenant-dbs（包括 --tenant-dbs=false）。
 func resolveStack(ctx context.Context, opts newOptions, tenantSet bool, ex *example) (stack, error) {
-	s := stack{DB: opts.DB, Cache: opts.Cache, Queue: opts.Queue, Tenant: opts.Tenant}
+	s := stack{DB: opts.DB, Cache: opts.Cache, Queue: opts.Queue, TenantDBs: opts.TenantDBs}
 	if ex != nil {
 		s.Example = ex.Name
 		if s.Cache == "" {
@@ -174,12 +174,12 @@ func resolveStack(ctx context.Context, opts newOptions, tenantSet bool, ex *exam
 		}
 		switch {
 		case !tenantSet:
-			s.Tenant = ex.Tenant
-		case s.Tenant && !ex.Tenant:
-			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" uses a single business database; remove --tenant, or use --example saas for a database per tenant`,
+			s.TenantDBs = ex.TenantDBs
+		case s.TenantDBs && !ex.TenantDBs:
+			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" has no tenant databases; remove --tenant-dbs, or use --example saas for a database per tenant`,
 				map[string]any{"Name": ex.Name}))
-		case !s.Tenant && ex.Tenant:
-			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" needs a database per tenant; remove --tenant=false`,
+		case !s.TenantDBs && ex.TenantDBs:
+			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" needs a database per tenant; remove --tenant-dbs=false`,
 				map[string]any{"Name": ex.Name}))
 		}
 		if ex.NeedsQueue && s.Queue == "none" {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,6 +17,7 @@ import (
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mmigrate"
+	"github.com/qq1060656096/drugox/templates"
 )
 
 // 项目里迁移的位置，相对项目根目录，和骨架的约定一致（见 templates 包文档）。
@@ -68,7 +70,7 @@ func migrateNewCommand(ctx context.Context) *cobra.Command {
 		Use:   "new " + mlang.T(ctx, "<module> <name>"),
 		Short: mlang.T(ctx, "Create migration files in the project's migrations directory"),
 		Long: mlang.T(ctx, `Run it in the project root (the directory with go.mod). It creates empty migration files in
-migrations/<--group>/ (business by default, where the modules keep their tables), named
+migrations/<--group>/ (by default the group that already has the module's migrations, else business), named
 <number>_<date>_<name>.<module>.<driver>.sql: the number is the largest
 number in the group plus 1, the date is today (UTC), and the module only labels the file.
 
@@ -91,7 +93,7 @@ migrations that have been applied; to undo a change, create a new migration.`),
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.Group, "group", "business", mlang.T(ctx, "database group of the migration, a group in the database configuration"))
+	f.StringVar(&opts.Group, "group", "", mlang.T(ctx, "database group of the migration, a group in the database configuration (default: the group with the module's migrations, else business)"))
 	f.StringSliceVar(&opts.Drivers, "driver", nil, mlang.T(ctx, "create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"))
 	return cmd
 }
@@ -105,6 +107,13 @@ func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrate
 	if !migrationNameRe.MatchString(opts.Name) {
 		return errors.New(mlang.T(ctx, `invalid migration name "{{.Name}}": use lowercase letters, digits and underscores, like add_articles_slug`,
 			map[string]any{"Name": opts.Name}))
+	}
+	if opts.Group == "" {
+		group, err := moduleGroup(root, opts.Module)
+		if err != nil {
+			return err
+		}
+		opts.Group = group
 	}
 	if !migrationNameRe.MatchString(opts.Group) {
 		return errors.New(mlang.T(ctx, `invalid --group "{{.Group}}": use lowercase letters, digits and underscores, like business`,
@@ -158,4 +167,37 @@ func relSlash(root, path string) string {
 		return filepath.ToSlash(path)
 	}
 	return filepath.ToSlash(rel)
+}
+
+// moduleGroup 返回项目根目录 root 里已经有模块 module 的迁移的分组：多库多租户的模块在 tenant，其他在 business。
+// 都没有时返回 business；几个分组都有时优先 business，其次按名字排在前面的。
+func moduleGroup(root, module string) (string, error) {
+	dir := filepath.Join(root, migrationsDir)
+	groups, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return templates.BusinessGroup, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var found []string
+	for _, g := range groups {
+		if !g.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(dir, g.Name()))
+		if err != nil {
+			return "", err
+		}
+		for _, e := range entries {
+			if f, ok := mmigrate.ParseFile(e.Name()); ok && f.Module == module {
+				found = append(found, g.Name())
+				break
+			}
+		}
+	}
+	if len(found) == 0 || slices.Contains(found, templates.BusinessGroup) {
+		return templates.BusinessGroup, nil
+	}
+	return found[0], nil // os.ReadDir 按名字排好序
 }

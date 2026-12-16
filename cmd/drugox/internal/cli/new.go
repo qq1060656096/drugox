@@ -25,7 +25,7 @@ import (
 // develVersion 是开发构建加 --replace 时写进 go.mod 的占位版本：replace 指向本地目录，版本号不起作用。
 const develVersion = "v0.0.0-00010101000000-000000000000"
 
-// tenants 是多租户项目在配置里预置的租户 ID，库名是 tenant_<id>。
+// tenants 是有租户库的项目在配置里预置的租户 ID，库名是 tenant_<id>。
 var tenants = []string{"a", "b"}
 
 var (
@@ -43,7 +43,7 @@ type newOptions struct {
 	DB            string // --db，为空时按示例或默认值
 	Cache         string // --cache，为空时按示例或默认值
 	Queue         string // --queue，为空时按示例或默认值
-	Tenant        bool   // --tenant
+	TenantDBs     bool   // --tenant-dbs
 	Example       string // --example，为空时不带示例
 	DrugoxVersion string // go.mod 里 drugox 的版本，为空时见 resolveVersion
 	Replace       string // 本地 drugox 仓库的路径，不为空时在 go.mod 里加 replace
@@ -56,8 +56,11 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "new " + mlang.T(ctx, "<dir>"),
 		Short: mlang.T(ctx, "Generate a new project with the chosen capabilities"),
-		Long: mlang.T(ctx, `Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant;
-the defaults need no external services (SQLite, no cache, no queue, one business database).
+		Long: mlang.T(ctx, `Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant-dbs;
+the defaults need no external services (SQLite, no cache, no queue, no tenant databases).
+Every project has a shared business database. --tenant-dbs adds a database per tenant for the modules
+generated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database
+(--with-tenant) need no project flag.
 The project has no business modules; add them with go tool drugox module new <name> in the project.
 With --example it also includes a book example; the example fills in the capabilities it needs.
 
@@ -65,21 +68,21 @@ The project depends on the released drugox module and pins this command as a go 
 go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
 exists and is not empty, and never overwrites any file.`) + "\n\n" + exampleListing(ctx),
 		Example: mlang.T(ctx, `  drugox new myshop
-  drugox new myshop --tenant -m example.com/myshop
+  drugox new myshop --tenant-dbs -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka
   drugox new lib --example lite
   drugox new ./demo --replace ~/src/drugox   # use a local drugox`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Dir = args[0]
-			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, cmd.Flags().Changed("tenant"), version, time.Now())
+			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, cmd.Flags().Changed("tenant-dbs"), version, time.Now())
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite or mysql (default sqlite)"))
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
-	f.BoolVar(&opts.Tenant, "tenant", false, mlang.T(ctx, "a business database per tenant, chosen by the x-tenant-id header or --tenant"))
+	f.BoolVar(&opts.TenantDBs, "tenant-dbs", false, mlang.T(ctx, "add tenant databases, one per tenant, for modules generated with --with-tenant-dbs"))
 	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list)"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
 	f.StringVar(&opts.Name, "name", "", mlang.T(ctx, "project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"))
@@ -98,8 +101,8 @@ type projectData struct {
 	DB            string   // sqlite 或 mysql
 	Cache         string   // none、memory 或 redis
 	Queue         string   // none、database 或 kafka
-	Tenant        bool     // 每个租户一个业务库
-	Tenants       []string // 配置里预置的租户 ID
+	TenantDBs     bool     // 有租户库：数据库配置的 tenant 分组，每个租户一个库
+	Tenants       []string // 配置里预置的租户 ID，只有有租户库时有
 	Example       string   // 示例名，没有示例时为空
 	Modules       []string // 示例的模块，注册顺序
 	Compose       bool     // 有要用 docker compose 启动的服务
@@ -115,7 +118,7 @@ type projectData struct {
 }
 
 // runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印下一步。
-// out、errOut 是标准输出和标准错误，tenantSet 表示命令行指定了 --tenant，version 是 drugox 自己的版本，
+// out、errOut 是标准输出和标准错误，tenantSet 表示命令行指定了 --tenant-dbs，version 是 drugox 自己的版本，
 // now 决定迁移文件名里的日期。
 func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantSet bool, version string, now time.Time) error {
 	var ex *example
@@ -148,10 +151,10 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	}
 	data := projectData{
 		Name: name, Lib: strings.ReplaceAll(name, "-", "_"), ModulePath: modulePath, DrugoxVersion: drugoxVersion,
-		DB: s.DB, Cache: s.Cache, Queue: s.Queue, Tenant: s.Tenant,
+		DB: s.DB, Cache: s.Cache, Queue: s.Queue, TenantDBs: s.TenantDBs,
 		Compose: len(s.services()) > 0, Services: strings.Join(s.services(), ", "),
 	}
-	if s.Tenant {
+	if s.TenantDBs {
 		data.Tenants = tenants
 	}
 	if ex != nil {
@@ -187,8 +190,8 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 		fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
 			map[string]any{"Name": name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
 	}
-	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant={{.Tenant}}",
-		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "Tenant": s.Tenant}))
+	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-dbs={{.TenantDBs}}",
+		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "TenantDBs": s.TenantDBs}))
 
 	if opts.NoTidy {
 		fmt.Fprintln(out, mlang.T(ctx, "Skipped go mod tidy; run it manually in {{.Dir}} later", map[string]any{"Dir": opts.Dir}))
@@ -278,13 +281,18 @@ func exampleFragments(data *projectData, src fs.FS) error {
 }
 
 // generateProject 把骨架 src 写进目录 dir：骨架的文件、示例 ex（可以为 nil）的模块和迁移、go.mod、.drugox.yaml。
-// 骨架的文件按 fileMaker 的规则挑选和渲染；示例的模块注册进 cmd/app/main.go。
+// 骨架的文件按 fileMaker 的规则挑选和渲染；示例的模块只开 tenant_dbs 一个功能（有租户库时），注册进 cmd/app/main.go。
 func generateProject(dir string, src fs.FS, data projectData, s stack, ex *example, gomod []byte, now time.Time) error {
+	var on []string
+	if s.TenantDBs {
+		on = append(on, templates.FeatureTenantDBs)
+	}
 	m := fileMaker{
-		src:  src,
-		r:    strings.NewReplacer(templates.ImportPath, data.ModulePath, templates.AppPlaceholder, data.Name, templates.LibPlaceholder, data.Lib),
-		tags: s.tags(),
-		data: data,
+		src:      src,
+		r:        strings.NewReplacer(templates.ImportPath, data.ModulePath, templates.AppPlaceholder, data.Name, templates.LibPlaceholder, data.Lib),
+		tags:     s.tags(),
+		features: newFeatureSet(on...),
+		data:     data,
 	}
 	write := func(name string) error {
 		target, content, skip, err := m.make(name)
@@ -341,32 +349,37 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, ex *examp
 		}
 	}
 
-	// 迁移：队列的表在 queue 分组，模块的表按注册顺序在 business 分组，各自从 1 开始编号
+	// 迁移：队列的表在 queue 分组，示例模块的表按注册顺序在 business 分组（有租户库时在 tenant 分组），各自从 1 开始编号。
+	// 骨架里模块的迁移都在 business 下
+	exampleGroup := templates.BusinessGroup
+	if s.TenantDBs {
+		exampleGroup = templates.TenantGroup
+	}
 	groups := []struct {
-		group   string
-		modules []string
-	}{{templates.BusinessGroup, data.Modules}}
+		src, group string
+		modules    []string
+	}{{templates.BusinessGroup, exampleGroup, data.Modules}}
 	if s.Queue == "database" {
 		groups = append(groups, struct {
-			group   string
-			modules []string
-		}{templates.QueueGroup, []string{templates.QueueModule}})
+			src, group string
+			modules    []string
+		}{templates.QueueGroup, templates.QueueGroup, []string{templates.QueueModule}})
 	}
 	for _, g := range groups {
 		version := 0
 		for _, mod := range g.modules {
-			list, err := moduleMigrations(src, g.group, mod, s.DB)
+			list, err := moduleMigrations(src, g.src, mod, s.DB)
 			if err != nil {
 				return err
 			}
 			for _, tm := range list {
 				version++
-				content, err := fs.ReadFile(src, tm.file)
+				content, err := m.migration(tm.file)
 				if err != nil {
 					return err
 				}
 				target := filepath.Join(dir, templates.MigrationsDir, g.group, migrationName(version, now, tm.name, mod, tm.driver))
-				if err := writeFile(target, []byte(m.r.Replace(string(content))), 0o644); err != nil {
+				if err := writeFile(target, content, 0o644); err != nil {
 					return err
 				}
 			}

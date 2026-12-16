@@ -34,6 +34,7 @@ func TestCamelAndPlural(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.camel, camel(tt.name))
+			assert.Equal(t, strings.ToLower(tt.camel[:1])+tt.camel[1:], lowerCamel(tt.name))
 			assert.Equal(t, tt.plural, plural(tt.name))
 		})
 	}
@@ -130,8 +131,8 @@ func TestFormsPairs(t *testing.T) {
 			name: "product to order_item",
 			from: forms{"product", "products"},
 			to:   forms{"order_item", "order_items"},
-			in:   `ProductRepo; NewProductUsecase; "/products/{id}"; "product:" + id; products`,
-			want: `OrderItemRepo; NewOrderItemUsecase; "/order_items/{id}"; "order_item:" + id; order_items`,
+			in:   `ProductRepo; NewProductUsecase; productRepo; productsByID; "/products/{id}"; "product:" + id; products; product.Module()`,
+			want: `OrderItemRepo; NewOrderItemUsecase; orderItemRepo; orderItemsByID; "/order_items/{id}"; "order_item:" + id; order_items; order_item.Module()`,
 		},
 		{
 			name: "plural does not start with singular",

@@ -37,9 +37,9 @@ Choose what the project runs on with these flags. The choice is recorded in the 
 | `--db` | `sqlite`, `mysql` | `sqlite` |
 | `--cache` | `none`, `memory`, `redis` | `none` |
 | `--queue` | `none`, `database`, `kafka` | `none` |
-| `--tenant` | a business database per tenant | one database |
+| `--tenant-dbs` | add tenant databases, one per tenant, for modules with a database per tenant | no tenant databases |
 
-The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. Without `--example` the project has no business modules.
+The default combination needs no external services; the SQLite driver uses cgo, so building needs a C compiler. Every project has a shared business database (`database.business`); modules with tenants in one database (`module new --with-tenant`) use it too and need no project flag. Without `--example` the project has no business modules.
 
 `--example` includes a book example. Capabilities the example needs are filled in, and flags that conflict with it are rejected (for example `--example queue --queue none`). List the examples:
 
@@ -59,9 +59,9 @@ Capability flags you leave out are filled in as below; the ones you give take pr
 | `queue` | Book management, batch import | Book management (`book`)<br>Batch import (`bookimport`) | `--queue database` |
 | `standard` | Book management, lending | Book management (`book`)<br>Lending (`lending`) | `--cache memory` |
 | `plus` | Book management, lending, availability notices | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--cache memory --queue database` |
-| `saas` | Running several libraries | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--tenant --cache memory --queue database`; `--tenant` cannot be turned off |
+| `saas` | Running several libraries | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--tenant-dbs --cache memory --queue database`; `--tenant-dbs` cannot be turned off, and the other examples do not take it |
 
-The steps of the example are in the generated project's `README.en.md`. The `example` field of `.drugox.yaml` only records which example was used; `module new` later generates modules from `db`, `tenant` and `queue` alone.
+The steps of the example are in the generated project's `README.en.md`. The `example` field of `.drugox.yaml` only records which example was used; `module new` later checks which features it can use from `db`, `tenant_dbs` and `queue` alone.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 
@@ -75,19 +75,23 @@ Run the following commands from the **generated project root**, the directory co
 
 ```bash
 go tool drugox module new order_item
-go tool drugox module new order --template queue   # sends an event after each create; needs a queue
+go tool drugox module new order --with-queue --with-job --with-tenant
 ```
 
-`module new` generates `internal/module/<name>/` from a template, chosen with `--template`:
+`module new` generates `internal/module/<name>/` from the sample `product`: a table with HTTP create, read, update, delete and pagination, command line, validation, translations and tests. The layers are named as in Kratos; for `order_item`, `data` has `NewData` and the repository `orderItemRepo` (`NewOrderItemRepo`, with `Save`, `Update`, `FindByID`, `List` and `Delete`), `biz` has the `OrderItemRepo` interface and `OrderItemUsecase`, and `service` has `OrderItemService` with methods such as `CreateOrderItem(ctx, *CreateOrderItemRequest) (*CreateOrderItemReply, error)`. Flags add features on top and can be combined:
 
-| Template | Sample | What it generates | The project needs |
+| Flag | Name | Feature | The project needs |
 | --- | --- | --- | --- |
-| `crud` (default) | `product` | A table: HTTP create, read, update, delete and pagination, command line, validation, translations and tests | The business database, `cache.bins.default` |
-| `queue` | `ticket` | All of `crud`, plus an event sent to topic `<name>.created` after each create and consumer group `<name>.audit` that handles it, with failures going to the dead letter topic `<name>.audit.dlq` | Both of the above, plus a message queue (`--queue database` or `kafka`) |
+| `--with-queue` | Message queue | Each create sends an event to topic `<name>.created` (producer); consumer group `<name>.audit` handles it (consumer), retrying on failure and moving it to the dead letter topic `<name>.audit.dlq` when the attempts run out | A message queue (`--queue database` or `kafka`) |
+| `--with-job` | Background job | Registers the job `<name>:purge_inactive`, run with `job run`, which deletes the records inactive for more than 30 days in batches of 500 and removes them from the cache | Nothing |
+| `--with-tenant` | Tenants in a shared database | The table is in the shared business database with a `tenant_id` column; every read and write is filtered by the current tenant | The `tenant` section, `cache.bins.tenant` |
+| `--with-tenant-dbs` | A database per tenant | Each tenant has its own database, chosen by the current tenant; the table is created in every tenant database | `drugox new --tenant-dbs`, the `tenant` section, `cache.bins.tenant` |
 
-It adds a migration that creates its table after the existing ones in `migrations/business/` (SQLite or MySQL, following `db` in `.drugox.yaml`), and registers the module in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and `database.business` and `cache.bins.default` in `config/config.yaml` (plus the `tenant` section with a database per tenant). If something is missing, the error says how to add it.
+Only one of the two tenant flags can be used; without either, the data is not split by tenant and the cache is `cache.bins.default`. Modules with tenants take the tenant from the `x-tenant-id` header, or `--tenant` on the command line; the job handles every tenant itself and takes no `--tenant`. Newly generated projects have all of this configuration.
 
-The `queue` template adds the topics, the producer and the consumer group to the queue connection `main` in `config/config.yaml`: after the existing items of a list, or as new keys at the end of the connection, keeping the existing content and comments. A name that already exists is an error; if the file is written in a way it cannot add to (such as a list written as `[...]`), it still generates the module and prints what to add by hand. Apart from that it does not change the configuration, and it never changes other modules or existing migrations, or adds jobs. Names may only use lowercase letters, digits and underscores, and must not clash with an existing module or with the application's built-in commands or config sections. Files are written to `.drugox/tmp/` first and moved into place at the end. If a run is interrupted, the next run first removes the module directory, migrations and changes to `main.go` and `config/config.yaml` it left behind, then generates again.
+It adds a migration that creates its table (SQLite or MySQL, following `db` in `.drugox.yaml`) after the existing ones of its group: `migrations/tenant/` with `--with-tenant-dbs`, `migrations/business/` otherwise. It registers the module in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and the database group, the cache bin and the `tenant` section in `config/config.yaml`. If something is missing, the error says how to add it.
+
+`--with-queue` adds the topics, the producer and the consumer group to the queue connection `main` in `config/config.yaml`: after the existing items of a list, or as new keys at the end of the connection, keeping the existing content and comments. A name that already exists is an error; if the file is written in a way it cannot add to (such as a list written as `[...]`), it still generates the module and prints what to add by hand. Apart from that it does not change the configuration, and it never changes other modules or existing migrations. Names may only use lowercase letters, digits and underscores, and must not clash with an existing module or with the application's built-in commands or config sections. Files are written to `.drugox/tmp/` first and moved into place at the end. If a run is interrupted, the next run first removes the module directory, migrations and changes to `main.go` and `config/config.yaml` it left behind, then generates again.
 
 When you run `drugox` rather than `go tool drugox`, its version must match the drugox version the project depends on; otherwise it fails and suggests `go tool drugox`.
 
@@ -95,7 +99,7 @@ When you run `drugox` rather than `go tool drugox`, its version must match the d
 go tool drugox migrate new order_item add_status
 ```
 
-This creates an empty SQL file in `migrations/business/` without connecting to a database. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to select a different database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver sqlite`. After filling in the SQL, run `make init` (or `go run ./cmd/app migrate up`).
+This creates an empty SQL file without connecting to a database, in the group that already has the module's migrations (`migrations/tenant/` for a module with a database per tenant), or in `migrations/business/` if there is none. By default the filename ends in `.order_item._.sql` and applies to all drivers. Use `--group` to choose the database group. To write separate SQL for each driver, repeat `--driver`, for example `--driver mysql --driver sqlite`. After filling in the SQL, run `make init` (or `go run ./cmd/app migrate up`).
 
 ## CLI language
 

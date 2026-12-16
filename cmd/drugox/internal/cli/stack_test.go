@@ -20,11 +20,11 @@ func TestStackValidate(t *testing.T) {
 
 func TestStackTagsAndServices(t *testing.T) {
 	s := stack{DB: "sqlite", Cache: "memory", Queue: "database"}
-	assert.Equal(t, map[string]bool{"drugox_tenant": false, "drugox_mysql": false}, s.tags())
+	assert.Equal(t, map[string]bool{"drugox_mysql": false}, s.tags())
 	assert.Empty(t, s.services(), "nothing to start")
 
-	s = stack{DB: "mysql", Tenant: true, Cache: "redis", Queue: "kafka"}
-	assert.Equal(t, map[string]bool{"drugox_tenant": true, "drugox_mysql": true}, s.tags())
+	s = stack{DB: "mysql", TenantDBs: true, Cache: "redis", Queue: "kafka"}
+	assert.Equal(t, map[string]bool{"drugox_mysql": true}, s.tags())
 	assert.Equal(t, []string{"MySQL", "Redis", "Kafka"}, s.services())
 }
 
@@ -34,7 +34,7 @@ func TestReadStack(t *testing.T) {
 	require.ErrorIs(t, err, errNoProjectFile)
 	assert.ErrorContains(t, err, ".drugox.yaml not found in the project root")
 
-	want := stack{DB: "mysql", Tenant: true, Cache: "redis", Queue: "kafka", Example: "saas"}
+	want := stack{DB: "mysql", TenantDBs: true, Cache: "redis", Queue: "kafka", Example: "saas"}
 	require.NoError(t, os.WriteFile(filepath.Join(root, projectFile), want.marshal(), 0o644))
 	got, err := readStack(t.Context(), root)
 	require.NoError(t, err)
@@ -48,13 +48,13 @@ func TestReadStack(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none"}, got, "cache and queue default to none")
 
-	write("tenant: true\n")
+	write("tenant_dbs: true\n")
 	_, err = readStack(t.Context(), root)
 	assert.ErrorContains(t, err, `.drugox.yaml: invalid db "", available: sqlite, mysql`)
 	write("db: [\n")
 	_, err = readStack(t.Context(), root)
 	assert.ErrorContains(t, err, ".drugox.yaml: ")
-	write("db: sqlite\ntenant: maybe\n")
+	write("db: sqlite\ntenant_dbs: maybe\n")
 	_, err = readStack(t.Context(), root)
 	assert.ErrorContains(t, err, ".drugox.yaml: ")
 }

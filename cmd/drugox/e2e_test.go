@@ -380,22 +380,31 @@ type list[T any] struct {
 	Total int64 `json:"total"`
 }
 
-// TestE2EMatrix 对需要 MySQL、Redis、Kafka 的组合只生成、加一个模块、编译和跑单元测试：
+// TestE2EMatrix 对需要 MySQL、Redis、Kafka 的组合只生成、加几个带不同功能的模块、编译和跑单元测试：
 // 没设 BIZDB_TEST_MYSQL_DSN 时 MySQL 的测试跳过。
 func TestE2EMatrix(t *testing.T) {
-	combos := [][]string{
-		{"--db", "mysql", "--cache", "redis", "--queue", "kafka"},
-		{"--db", "mysql", "--tenant", "--cache", "redis", "--queue", "database"},
-		{"--tenant", "--cache", "redis", "--queue", "kafka"},
-		{"--example", "queue", "--queue", "kafka"},
-		{"--example", "plus", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
-		{"--example", "saas", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+	combos := []struct {
+		args    []string
+		modules [][]string // 每个模块的 module new 参数，第一个是模块名
+	}{
+		{[]string{"--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+			[][]string{{"product"}, {"order", "--with-queue", "--with-job", "--with-tenant"}}},
+		{[]string{"--db", "mysql", "--tenant-dbs", "--cache", "redis", "--queue", "database"},
+			[][]string{{"product", "--with-tenant-dbs", "--with-queue", "--with-job"}, {"invoice", "--with-tenant"}}},
+		{[]string{"--tenant-dbs", "--cache", "redis", "--queue", "kafka"},
+			[][]string{{"product", "--with-tenant-dbs", "--with-queue"}}},
+		{[]string{"--example", "queue", "--queue", "kafka"}, [][]string{{"product", "--with-queue"}}},
+		{[]string{"--example", "plus", "--db", "mysql", "--cache", "redis", "--queue", "kafka"}, [][]string{{"product", "--with-job"}}},
+		{[]string{"--example", "saas", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+			[][]string{{"product", "--with-tenant-dbs", "--with-queue", "--with-job"}}},
 	}
-	for _, args := range combos {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+	for _, c := range combos {
+		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t, args...)
-			p.moduleNew("product")
+			p := newProject(t, c.args...)
+			for _, m := range c.modules {
+				p.moduleNew(m[0], m[1:]...)
+			}
 			p.check()
 		})
 	}

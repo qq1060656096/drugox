@@ -102,14 +102,31 @@ type forms struct {
 	plural   string // 复数，如 products、order_items：表名、路由
 }
 
+// lowerCamel 返回 snake_case 名字的小驼峰形式：order_item → orderItem。
+func lowerCamel(s string) string {
+	c := camel(s)
+	if c == "" {
+		return ""
+	}
+	return strings.ToLower(c[:1]) + c[1:]
+}
+
 // pairs 返回 strings.NewReplacer 用的替换对，把 f 的词形换成 to 的对应词形：
-// Products → OrderItems、products → order_items、Product → OrderItem、product → order_item。
-// 复数排在单数前面：同一位置上先匹配的替换对优先，products 不能被当成 product 加 s。
+// Products → OrderItems、products → order_items、Product → OrderItem、product → order_item；
+// 样板名后面紧跟大写字母时是小驼峰的标识符，换成小驼峰：productRepo → orderItemRepo。
+// 同一位置上先匹配的替换对优先：小驼峰排在最前面，productRepo 不能被当成 product 加 Repo；
+// 复数排在单数前面，products 不能被当成 product 加 s。
 func (f forms) pairs(to forms) []string {
-	return []string{
+	var p []string
+	for _, w := range [][2]string{{f.plural, to.plural}, {f.singular, to.singular}} {
+		for c := 'A'; c <= 'Z'; c++ {
+			p = append(p, w[0]+string(c), lowerCamel(w[1])+string(c))
+		}
+	}
+	return append(p,
 		camel(f.plural), camel(to.plural),
 		f.plural, to.plural,
 		camel(f.singular), camel(to.singular),
 		f.singular, to.singular,
-	}
+	)
 }

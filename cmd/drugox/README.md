@@ -37,9 +37,9 @@ drugox new myshop --mod-path example.com/myshop
 | `--db` | `sqlite`、`mysql` | `sqlite` |
 | `--cache` | `none`、`memory`、`redis` | `none` |
 | `--queue` | `none`、`database`、`kafka` | `none` |
-| `--tenant` | 每个租户一个业务库 | 单库 |
+| `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块用 | 没有租户库 |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。不带 `--example` 的项目没有业务模块。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
 
 `--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example queue --queue none`）。查看示例列表：
 
@@ -59,9 +59,9 @@ drugox new library --example plus --mod-path example.com/library
 | `queue` | 图书管理、批量导入 | 图书管理（`book`）<br>批量导入（`bookimport`） | `--queue database` |
 | `standard` | 图书管理、借阅管理 | 图书管理（`book`）<br>借阅管理（`lending`） | `--cache memory` |
 | `plus` | 图书管理、借阅管理、可借提醒 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--cache memory --queue database` |
-| `saas` | 多图书馆运营 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--tenant --cache memory --queue database`，其中 `--tenant` 不能去掉 |
+| `saas` | 多图书馆运营 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--tenant-dbs --cache memory --queue database`，其中 `--tenant-dbs` 不能去掉；其他示例不能加 `--tenant-dbs` |
 
-示例的操作步骤写在生成项目的 `README.md` 里。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant` 和 `queue` 生成模块。
+示例的操作步骤写在生成项目的 `README.md` 里。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant_dbs` 和 `queue` 检查能用哪些功能。
 
 如果要测试对 **drugox 源码**的修改，可改在 drugox 仓库根目录运行以下命令。此时生成项目的 `go.mod` 会引用当前本地目录，而不是下载公开版本：
 
@@ -75,19 +75,23 @@ go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 
 ```bash
 go tool drugox module new order_item
-go tool drugox module new order --template queue   # 新建后发事件，项目要有队列
+go tool drugox module new order --with-queue --with-job --with-tenant
 ```
 
-`module new` 按模板生成 `internal/module/<名字>/`，模板用 `--template` 选：
+`module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有 `OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`，方法如 `CreateOrderItem(ctx, *CreateOrderItemRequest) (*CreateOrderItemReply, error)`。用参数在上面加功能，参数可以组合：
 
-| 模板 | 样板 | 生成什么 | 项目要有 |
+| 参数 | 中文名称 | 加上的功能 | 项目要有 |
 | --- | --- | --- | --- |
-| `crud`（默认） | `product` | 一张表：HTTP 增删改查和分页、命令行、校验、翻译和测试 | 业务库、`cache.bins.default` |
-| `queue` | `ticket` | `crud` 的全部，加上新建后发到 topic `<名字>.created` 的事件，以及处理它的消费组 `<名字>.audit`，失败的进死信 `<名字>.audit.dlq` | 上面两项，再加消息队列（`--queue database` 或 `kafka`） |
+| `--with-queue` | 消息队列 | 新建后把事件发到 topic `<名字>.created`（生产者），消费组 `<名字>.audit` 处理它（消费者），失败时重试，次数用完进死信 `<名字>.audit.dlq` | 消息队列（`--queue database` 或 `kafka`） |
+| `--with-job` | 后台任务 | 注册任务 `<名字>:purge_inactive`，用 `job run` 执行，每批 500 条删除停用超过 30 天的记录，并删掉它们的缓存 | 无 |
+| `--with-tenant` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
+| `--with-tenant-dbs` | 独立库多租户 | 每个租户一个库，按当前租户选库，表建在每个租户库里 | `drugox new --tenant-dbs`，以及 `tenant` 段、`cache.bins.tenant` |
 
-它在 `migrations/business/` 已有迁移之后加一个建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite 或 MySQL），并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的 `database.business`、`cache.bins.default`（多租户项目还有 `tenant` 段）；缺了哪一项会说明怎么补。
+两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant`；任务自己处理所有租户，不用 `--tenant`。新生成的项目这些配置都有。
 
-`queue` 模板把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。除此之外它不改配置，也从不改其他模块和已有迁移、不加任务。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
+它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite 或 MySQL）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。
+
+`--with-queue` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
 
 用 `drugox` 而不是 `go tool drugox` 运行时，版本要和项目依赖的 drugox 一致，不一致会报错并提示改用 `go tool drugox`。
 
@@ -95,7 +99,7 @@ go tool drugox module new order --template queue   # 新建后发事件，项目
 go tool drugox migrate new order_item add_status
 ```
 
-这只会在 `migrations/business/` 创建空 SQL 文件，不会连接数据库。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 改数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run ./cmd/app migrate up`）。
+这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/business/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run ./cmd/app migrate up`）。
 
 ## 界面语言
 

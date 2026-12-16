@@ -299,11 +299,11 @@ func TestE2EPlus(t *testing.T) {
 }
 
 // TestE2ESaaS 验证多图书馆运营：两馆 ID 相同，存储、配置、缓存、去重、异步处理和死信重放都按馆隔离；
-// 再在同一个项目里加 product，它也默认按馆。
+// 再在同一个项目里用 --with-tenant-dbs 加 product，它也按馆分库。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "--example", "saas")
-	p.moduleNew("product")
+	p.moduleNew("product", "--with-tenant-dbs")
 	p.check()
 	p.init()
 	p.build()

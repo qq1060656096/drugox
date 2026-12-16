@@ -57,21 +57,25 @@ func (faultEntry) Info() (fs.FileInfo, error) { return nil, errFault }
 func TestFileMaker(t *testing.T) {
 	src := fstest.MapFS{
 		"cmd/app/main.go":            {Data: []byte("package main\n\nimport \"github.com/qq1060656096/drugox/templates/project/internal/x\"\n\nvar _ = x.Name // drugox-project\n")},
-		"single.go":                  {Data: []byte("//go:build !drugox_tenant\n\n// Package b 是单库。\npackage b\n")},
-		"tenant.go":                  {Data: []byte("//go:build drugox_tenant\n\npackage b\n")},
+		"sqlite.go":                  {Data: []byte("//go:build !drugox_mysql\n\n// Package b 用 SQLite。\npackage b\n")},
+		"mysql.go":                   {Data: []byte("//go:build drugox_mysql\n\npackage b\n")},
+		"queue.go":                   {Data: []byte("//drugox:file queue\n\npackage b\n")},
+		"rows.go":                    {Data: []byte("package b\n\n//drugox:if tenant\n\nconst T = 1\n\n//drugox:else\n\n// const T = 0\n\n//drugox:end\n")},
+		"marker.go":                  {Data: []byte("package b\n\n//drugox:if unknown\n//drugox:end\n")},
 		"other.go":                   {Data: []byte("//go:build linux\n\npackage b\n")},
 		"broken.go":                  {Data: []byte("package b\nfunc {\n")},
 		"README.md.tmpl":             {Data: []byte("# {{.Name}}\n")},
-		"translations/zh.toml.tmpl":  {Data: []byte("{{if .Tenant}}x = 1{{end}}\n")},
+		"translations/zh.toml.tmpl":  {Data: []byte("{{if .TenantDBs}}x = 1{{end}}\n")},
 		"bad.tmpl":                   {Data: []byte("{{.Missing}}")},
 		"config/drugox_project.yaml": {Data: []byte("name: drugox-project\n")},
 		"logo.png":                   {Data: []byte("drugox-project")},
 	}
 	m := fileMaker{
-		src:  src,
-		r:    strings.NewReplacer("github.com/qq1060656096/drugox/templates/project", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
-		tags: map[string]bool{"drugox_tenant": false, "drugox_mysql": false},
-		data: map[string]any{"Name": "demo", "Tenant": false},
+		src:      src,
+		r:        strings.NewReplacer("github.com/qq1060656096/drugox/templates/project", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
+		tags:     map[string]bool{"drugox_mysql": false},
+		features: newFeatureSet(),
+		data:     map[string]any{"Name": "demo", "TenantDBs": false},
 	}
 	tests := []struct {
 		name       string
@@ -81,8 +85,11 @@ func TestFileMaker(t *testing.T) {
 		wantErr    string
 	}{
 		{name: "cmd/app/main.go", wantTarget: "cmd/app/main.go", want: "package main\n\nimport \"example.com/demo/internal/x\"\n\nvar _ = x.Name // demo\n"},
-		{name: "single.go", wantTarget: "single.go", want: "// Package b 是单库。\npackage b\n"},
-		{name: "tenant.go", wantSkip: true},
+		{name: "sqlite.go", wantTarget: "sqlite.go", want: "// Package b 用 SQLite。\npackage b\n"},
+		{name: "mysql.go", wantSkip: true},
+		{name: "queue.go", wantSkip: true},
+		{name: "rows.go", wantTarget: "rows.go", want: "package b\n\nconst T = 0\n"},
+		{name: "marker.go", wantErr: "marker.go:3: unknown feature unknown"},
 		{name: "other.go", wantTarget: "other.go", want: "//go:build linux\n\npackage b\n"},
 		{name: "broken.go", wantErr: "format broken.go"},
 		{name: "README.md.tmpl", wantTarget: "README.md", want: "# demo\n"},
@@ -110,7 +117,7 @@ func TestFileMaker(t *testing.T) {
 }
 
 func TestApplyBuildConstraint(t *testing.T) {
-	tags := map[string]bool{"drugox_tenant": true, "drugox_mysql": false}
+	tags := map[string]bool{"drugox_mysql": true, "drugox_redis": false}
 	tests := []struct {
 		name     string
 		src      string
@@ -119,13 +126,13 @@ func TestApplyBuildConstraint(t *testing.T) {
 		wantErr  bool
 	}{
 		{name: "no constraint", src: "package a\n", want: "package a\n", wantKeep: true},
-		{name: "true", src: "//go:build drugox_tenant\n\npackage a\n", want: "package a\n", wantKeep: true},
-		{name: "true with and", src: "//go:build drugox_tenant && !drugox_mysql\n\npackage a\n", want: "package a\n", wantKeep: true},
-		{name: "false", src: "//go:build drugox_mysql\n\npackage a\n"},
-		{name: "after a comment", src: "// 版权说明\n\n//go:build drugox_tenant\n\npackage a\n", want: "// 版权说明\n\npackage a\n", wantKeep: true},
-		{name: "other tags are kept", src: "//go:build drugox_tenant && linux\n\npackage a\n", want: "//go:build drugox_tenant && linux\n\npackage a\n", wantKeep: true},
-		{name: "after package is not a constraint", src: "package a\n\n//go:build drugox_mysql\n", want: "package a\n\n//go:build drugox_mysql\n", wantKeep: true},
-		{name: "invalid", src: "//go:build drugox_tenant &&\n\npackage a\n", wantErr: true},
+		{name: "true", src: "//go:build drugox_mysql\n\npackage a\n", want: "package a\n", wantKeep: true},
+		{name: "true with and", src: "//go:build drugox_mysql && !drugox_redis\n\npackage a\n", want: "package a\n", wantKeep: true},
+		{name: "false", src: "//go:build drugox_redis\n\npackage a\n"},
+		{name: "after a comment", src: "// 版权说明\n\n//go:build drugox_mysql\n\npackage a\n", want: "// 版权说明\n\npackage a\n", wantKeep: true},
+		{name: "other tags are kept", src: "//go:build drugox_mysql && linux\n\npackage a\n", want: "//go:build drugox_mysql && linux\n\npackage a\n", wantKeep: true},
+		{name: "after package is not a constraint", src: "package a\n\n//go:build drugox_redis\n", want: "package a\n\n//go:build drugox_redis\n", wantKeep: true},
+		{name: "invalid", src: "//go:build drugox_mysql &&\n\npackage a\n", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -116,7 +116,7 @@ func TestNew(t *testing.T) {
 	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Generated project demo: "+dir+" (module example.com/demo, drugox v0.1.0)\n")
-	assert.Contains(t, out, "  capabilities: --db sqlite --cache none --queue none --tenant=false\n")
+	assert.Contains(t, out, "  capabilities: --db sqlite --cache none --queue none --tenant-dbs=false\n")
 	assert.Contains(t, out, "  make init    # apply migrations; safe to repeat\n")
 	assert.Contains(t, out, "  make module name=product   # add your first module\n")
 	assert.NotContains(t, out, "cp .env.example .env", "nothing to configure")
@@ -126,14 +126,13 @@ func TestNew(t *testing.T) {
 	for _, f := range []string{
 		"go.mod", ".drugox.yaml", "Makefile", "Dockerfile", "README.md", "README.en.md", "AGENTS.md", "CLAUDE.md",
 		".gitignore", ".air.toml", ".env.example", "config/config.yaml", "cmd/app/main.go", "cmd/app/main_test.go",
-		"internal/infra/bizdb/doc.go", "internal/infra/bizdb/single.go", "internal/infra/bizdb/bizdbtest/sqlite.go",
-		"migrations/embed.go", "runtime/.gitkeep",
+		"internal/infra/bizdb/doc.go", "internal/infra/bizdb/db.go", "internal/infra/bizdb/tenant.go",
+		"internal/infra/bizdb/bizdbtest/sqlite.go", "translations/zh-CN.toml", "migrations/embed.go", "runtime/.gitkeep",
 	} {
 		assert.Contains(t, files, f)
 	}
 	for _, f := range []string{
-		"internal/infra/bizdb/tenant.go", "internal/infra/bizdb/bizdbtest/mysql.go", "docker-compose.yml",
-		"translations/zh-CN.toml", "go.mod.tmpl",
+		"internal/infra/bizdb/bizdbtest/mysql.go", "docker-compose.yml", "go.mod.tmpl",
 	} {
 		assert.NotContains(t, files, f)
 	}
@@ -162,15 +161,19 @@ func TestNew(t *testing.T) {
 	assert.Contains(t, config, "  name: demo")
 	assert.Contains(t, config, "driver: \"null\"")
 	assert.NotContains(t, config, "\nqueue:")
-	assert.NotContains(t, config, "\ntenant:")
+	assert.Contains(t, config, "\ntenant:\n", "modules with tenants in one database need no project flag")
+	assert.Contains(t, config, "  required: false")
+	assert.Contains(t, config, "\n    tenant:\n      driver: \"null\"", "the cache bin of modules with tenants")
+	assert.Contains(t, config, "\n  business:\n    default:\n")
+	assert.NotContains(t, config, "\n  tenant:\n", "no tenant databases")
 	assert.NotContains(t, config, "\nredis:")
 	assert.Contains(t, readText(t, dir, "Makefile"), "APP_NAME := demo\n")
 	readme := readText(t, dir, "README.md")
 	assert.Contains(t, readme, "简体中文 | [English](README.en.md)")
 	assert.NotContains(t, readme, "## 示例")
-	assert.NotContains(t, readme, "## 租户")
+	assert.Contains(t, readme, "## 租户")
 	assert.Contains(t, readText(t, dir, "README.en.md"), "[简体中文](README.md) | English")
-	assert.Contains(t, readText(t, dir, "internal/infra/bizdb/single.go"), "package bizdb")
+	assert.Contains(t, readText(t, dir, "internal/infra/bizdb/db.go"), "package bizdb")
 }
 
 func TestNewCapabilities(t *testing.T) {
@@ -184,17 +187,17 @@ func TestNewCapabilities(t *testing.T) {
 		out      []string          // 输出要包含的内容
 	}{
 		{
-			name:   "tenant",
-			args:   []string{"--tenant"},
-			files:  []string{"internal/infra/bizdb/tenant.go", "translations/zh-CN.toml"},
-			absent: []string{"internal/infra/bizdb/single.go", "docker-compose.yml"},
+			name:   "tenant databases",
+			args:   []string{"--tenant-dbs"},
+			absent: []string{"docker-compose.yml"},
 			contains: map[string]string{
-				"config/config.yaml": "    tenant_b:\n",
-				"README.md":          "## 租户",
-				"README.en.md":       "## Tenants",
-				"internal/infra/bizdb/bizdbtest/sqlite.go": "package bizdbtest",
+				"config/config.yaml": "\n  tenant:\n",
+				"README.md":          "tenant_<id>",
+				"README.en.md":       "tenant_<id>",
+				".drugox.yaml":       "tenant_dbs: true",
+				"AGENTS.md":          "--with-tenant-dbs",
 			},
-			out: []string{"--tenant=true"},
+			out: []string{"--tenant-dbs=true"},
 		},
 		{
 			name:   "mysql redis kafka",
@@ -219,16 +222,15 @@ func TestNewCapabilities(t *testing.T) {
 			excludes: map[string]string{"config/config.yaml": "book.import", ".drugox.yaml": "example:", "README.md": "## 示例"},
 		},
 		{
-			name:     "mysql tenant",
-			args:     []string{"--db", "mysql", "--tenant"},
-			files:    []string{"docker/mysql/01-tenants.sql", "internal/infra/bizdb/tenant.go"},
-			contains: map[string]string{"config/config.yaml": "db_names: [tenant_a, tenant_b]", "docker/mysql/01-tenants.sql": "tenant_b"},
+			name:     "mysql tenant databases",
+			args:     []string{"--db", "mysql", "--tenant-dbs"},
+			files:    []string{"docker/mysql/01-tenants.sql"},
+			contains: map[string]string{"config/config.yaml": "db_names: [tenant_a, tenant_b]", "docker/mysql/01-tenants.sql": "tenant_b", ".env.example": "DB_CLUSTER1_DSN"},
 		},
 		{
 			name:     "memory cache",
 			args:     []string{"--cache", "memory"},
 			contains: map[string]string{"config/config.yaml": "driver: memory"},
-			excludes: map[string]string{"config/config.yaml": "scope: tenant"},
 		},
 	}
 	for _, tt := range tests {
@@ -286,10 +288,25 @@ func TestNewExamples(t *testing.T) {
 				assert.Contains(t, main, "\t\t\t"+ex.Register[i]+",\n")
 			}
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
+			tenancy := "\nconst Tenancy = bizdb.NoTenant\n"
+			if ex.TenantDBs {
+				tenancy = "\nconst Tenancy = bizdb.TenantDBs\n"
+			}
+			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), tenancy)
+			for _, f := range listFiles(t, dir) {
+				if isText(f) {
+					assert.NotContains(t, readText(t, dir, f), "drugox:", "%s keeps a feature marker", f)
+				}
+			}
 
-			// 业务迁移按模块注册顺序从 1 编号，模块标签和数据库都对
+			// 模块的迁移按注册顺序从 1 编号，模块标签和数据库都对；有租户库时在 tenant 分组
+			group, other := "business", "tenant"
+			if ex.TenantDBs {
+				group, other = other, group
+			}
+			assert.Empty(t, migrationFiles(t, dir, other))
 			var modules []string
-			for i, name := range migrationFiles(t, dir, "business") {
+			for i, name := range migrationFiles(t, dir, group) {
 				f, ok := mmigrate.ParseFile(name)
 				require.True(t, ok, name)
 				assert.Equal(t, i+1, f.Version, name)

@@ -76,6 +76,20 @@ func TestMigrateNewCommand(t *testing.T) {
 	assert.Contains(t, out, "Manage the database migrations of the current project")
 }
 
+func TestMigrateNewDefaultGroup(t *testing.T) {
+	dir := newProject(t, "--example", "saas")
+	now := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)
+	create := func(module string) string {
+		var out bytes.Buffer
+		require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: module, Name: "change_" + module}, now))
+		return out.String()
+	}
+	// 有租户库时示例模块的迁移在 tenant，接在它后面；没有迁移的模块默认在 business
+	assert.Contains(t, create("book"), "  migrations/tenant/000004_20261220_change_book.book._.sql\n")
+	assert.Contains(t, create("report"), "  migrations/business/000001_20261220_change_report.report._.sql\n")
+	assert.Contains(t, create("report"), "  migrations/business/000002_20261220_change_report.report._.sql\n")
+}
+
 func TestMigrateNewErrors(t *testing.T) {
 	dir := newProject(t)
 	valid := migrateNewOptions{Module: "greeting", Name: "create_greetings", Group: "business"}
@@ -95,7 +109,6 @@ func TestMigrateNewErrors(t *testing.T) {
 		{name: "upper case name", root: dir, opts: with(func(o *migrateNewOptions) { o.Name = "AddSlug" }), wantErr: `invalid migration name "AddSlug"`},
 		{name: "name with dot", root: dir, opts: with(func(o *migrateNewOptions) { o.Name = "add.slug" }), wantErr: "invalid migration name"},
 		{name: "group with slash", root: dir, opts: with(func(o *migrateNewOptions) { o.Group = "../x" }), wantErr: `invalid --group "../x"`},
-		{name: "empty group", root: dir, opts: with(func(o *migrateNewOptions) { o.Group = "" }), wantErr: "invalid --group"},
 		{name: "driver with dash", root: dir, opts: with(func(o *migrateNewOptions) { o.Drivers = []string{"my-sql"} }), wantErr: `invalid --driver "my-sql"`},
 		{name: "duplicate driver", root: dir, opts: with(func(o *migrateNewOptions) { o.Drivers = []string{"mysql", "mysql"} }), wantErr: `duplicate --driver "mysql"`},
 		{name: "no go.mod", root: t.TempDir(), opts: valid, wantErr: "go.mod not found"},

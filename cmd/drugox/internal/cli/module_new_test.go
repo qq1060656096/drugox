@@ -3,10 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"go/format"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,8 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/qq1060656096/drugox/templates"
 )
 
 // moduleNew 用 drugox 版本 version 在项目根目录 dir 里执行 module new，返回输出。
@@ -39,7 +35,7 @@ func writeText(t *testing.T, dir, name, content string) {
 var productFiles = []string{
 	"module.go",
 	"biz/product.go", "biz/product_test.go", "biz/biztest/repo.go", "biz/biztest/repo_test.go",
-	"data/product.go", "data/product_test.go",
+	"data/data.go", "data/product.go", "data/product_test.go",
 	"service/product.go", "service/product_test.go", "service/imports_test.go",
 	"entry/doc.go", "entry/http.go", "entry/http_test.go", "entry/cmd.go", "entry/cmd_test.go",
 	"translations/zh-CN.toml",
@@ -56,14 +52,22 @@ func TestModuleNew(t *testing.T) {
 		text := readText(t, module, f)
 		assert.NotContains(t, text, "drugox/templates", f)
 		assert.NotContains(t, text, "//go:build drugox_", f)
+		assert.NotContains(t, text, "drugox:", f)
 	}
 	assert.Contains(t, readText(t, module, "module.go"), `"example.com/demo/internal/infra/bizdb"`)
+	assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = bizdb.NoTenant\n")
+	assert.Contains(t, readText(t, module, "data/product.go"), "\ntype productRepo struct {\n")
+	for _, s := range []string{"mqueue", "mjob", "mtenant", "PurgeInactive", "tenant_id"} {
+		for _, f := range listFiles(t, module) {
+			assert.NotContains(t, readText(t, module, f), s, "plain crud: %s", f)
+		}
+	}
 	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "business"))
 	main := readText(t, dir, "cmd/app/main.go")
 	assert.Contains(t, main, "\t\"example.com/demo/internal/module/product\"\n")
 	assert.Contains(t, main, "\t\t\tproduct.Module(),\n")
 
-	assert.Contains(t, out, "Generated module product in internal/module/product (16 files)\n")
+	assert.Contains(t, out, "Generated module product in internal/module/product (17 files)\n")
 	assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_"+today()+"_create_products.product.sqlite.sql\n")
 	assert.Contains(t, out, "Registered the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/product\"\n  + product.Module(),\n")
 	assert.Contains(t, out, "  go run ./cmd/app product create --name test\n")
@@ -100,17 +104,54 @@ func TestModuleNew(t *testing.T) {
 	}
 	assert.Contains(t, readText(t, orderItem, "entry/http.go"), `"/order_items/{id}"`)
 	assert.Contains(t, readText(t, orderItem, "biz/order_item.go"), "type OrderItem struct")
+	assert.Contains(t, readText(t, orderItem, "data/order_item.go"), "\ntype orderItemRepo struct {\n", "unexported names are lowerCamel")
+	assert.Contains(t, readText(t, orderItem, "service/order_item.go"), "func (s *OrderItemService) ListOrderItem(ctx context.Context, req *ListOrderItemRequest) (*ListOrderItemReply, error)")
 	assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\tproduct.Module(),\n\t\t\torder_item.Module(),\n")
 }
 
 func TestModuleNewVariants(t *testing.T) {
-	t.Run("mysql tenant", func(t *testing.T) {
-		dir := newProject(t, "--db", "mysql", "--tenant")
-		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+	t.Run("mysql with tenant", func(t *testing.T) {
+		dir := newProject(t, "--db", "mysql")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product", Tenant: true}, "v0.1.0")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"000001_" + today() + "_create_products.product.mysql.sql"}, migrationFiles(t, dir, "business"))
+		name := "000001_" + today() + "_create_products.product.mysql.sql"
+		assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
+		assert.Contains(t, readText(t, dir, "migrations/business/"+name), "tenant_id   VARCHAR(64)     NOT NULL")
 		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
 		assert.Contains(t, out, "curl -H 'x-tenant-id: a' localhost:8080/products")
+	})
+	t.Run("tenant databases", func(t *testing.T) {
+		dir := newProject(t, "--tenant-dbs")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product", TenantDBs: true}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "tenant"))
+		assert.Empty(t, migrationFiles(t, dir, "business"))
+		assert.Contains(t, out, "Created migration files:\n  migrations/tenant/000001_")
+		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
+
+		// 同一个项目里的其他模块：不分租户的、单库多租户的在 business，多库多租户的接在 tenant 后面
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", Tenant: true}, "v0.1.0")
+		require.NoError(t, err)
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "setting"}, "v0.1.0")
+		require.NoError(t, err)
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "order", TenantDBs: true}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"000001_" + today() + "_create_invoices.invoice.sqlite.sql",
+			"000002_" + today() + "_create_settings.setting.sqlite.sql",
+		}, migrationFiles(t, dir, "business"))
+		assert.Equal(t, []string{
+			"000001_" + today() + "_create_products.product.sqlite.sql",
+			"000002_" + today() + "_create_orders.order.sqlite.sql",
+		}, migrationFiles(t, dir, "tenant"))
+	})
+	t.Run("job", func(t *testing.T) {
+		dir := newProject(t)
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Job: true}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Contains(t, readText(t, dir, "internal/module/order/module.go"), `Name:        "purge_inactive"`)
+		assert.Contains(t, out, "  go run ./cmd/app job run order:purge_inactive   # delete the records inactive for more than 30 days\n")
+		assert.NotContains(t, out, "--tenant")
 	})
 	t.Run("after an example", func(t *testing.T) {
 		dir := newProject(t, "--example", "standard")
@@ -197,10 +238,21 @@ func TestModuleNewErrors(t *testing.T) {
 		{name: "no default cache bin", setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", "database:\n  business:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    other: {}\n")
 		}, target: errMissingConfig, wantErr: "has no cache.bins.default"},
-		{name: "no tenant section", setup: func(t *testing.T, dir string) {
-			writeText(t, dir, projectFile, "db: sqlite\ntenant: true\n")
-			writeText(t, dir, "config/config.yaml", okConfig)
+		{name: "no tenant cache bin", opts: moduleNewOptions{Tenant: true}, setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "config/config.yaml", okConfig+"tenant:\n  header: x-tenant-id\n")
+		}, target: errMissingConfig, wantErr: "has no cache.bins.tenant"},
+		{name: "no tenant section", opts: moduleNewOptions{Tenant: true}, setup: func(t *testing.T, dir string) {
+			writeText(t, dir, "config/config.yaml", okConfig+"    tenant:\n      driver: \"null\"\n")
 		}, target: errMissingConfig, wantErr: "has no tenant section"},
+		{name: "both tenant flags", opts: moduleNewOptions{Tenant: true, TenantDBs: true},
+			wantErr: "--with-tenant and --with-tenant-dbs cannot be used together"},
+		{name: "no tenant databases", opts: moduleNewOptions{TenantDBs: true}, target: errMissingConfig,
+			wantErr: "--with-tenant-dbs needs tenant databases, but .drugox.yaml says tenant_dbs: false"},
+		{name: "no tenant database connections", opts: moduleNewOptions{TenantDBs: true}, setup: func(t *testing.T, dir string) {
+			writeText(t, dir, projectFile, "db: sqlite\ntenant_dbs: true\n")
+		}, target: errMissingConfig, wantErr: "has no connections in database.tenant"},
+		{name: "queue without a queue", opts: moduleNewOptions{Queue: true}, target: errMissingConfig,
+			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
 		{name: "module directory exists", setup: func(t *testing.T, dir string) { writeText(t, dir, "internal/module/product/notes.md", "mine") },
 			target: errModuleExists, wantErr: "module directory already exists: internal/module/product"},
 		{name: "migration exists", setup: func(t *testing.T, dir string) {
@@ -325,14 +377,14 @@ func TestParseGoMod(t *testing.T) {
 	}
 }
 
-// queueFiles 是样板 ticket（模板 queue）生成的文件，相对模块目录：product 的文件加上事件和消费者。
+// queueFiles 是 --with-queue 时样板 product 生成的文件，相对模块目录：多了事件和消费者。
 var queueFiles = append(slices.Clone(productFiles),
 	"service/event.go", "service/event_test.go", "entry/consumer.go", "entry/consumer_test.go")
 
 func TestModuleNewQueue(t *testing.T) {
 	dir := newProject(t, "--queue", "database")
 	config := readText(t, dir, "config/config.yaml")
-	out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "queue"}, "v0.1.0")
+	out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
 	require.NoError(t, err)
 
 	module := filepath.Join(dir, "internal/module/order")
@@ -343,7 +395,7 @@ func TestModuleNewQueue(t *testing.T) {
 	assert.ElementsMatch(t, want, listFiles(t, module))
 	for _, f := range listFiles(t, module) {
 		text := readText(t, module, f)
-		for _, s := range []string{"ticket", "Ticket", "TICKET", "drugox/templates", "//go:build drugox_"} {
+		for _, s := range []string{"product", "Product", "PRODUCT", "drugox/templates", "//go:build drugox_", "drugox:"} {
 			assert.NotContains(t, text, s, f)
 		}
 	}
@@ -362,19 +414,19 @@ func TestModuleNewQueue(t *testing.T) {
 	}, existingQueueNames(cfg, "main"))
 	assert.Equal(t, "order.audit.dlq", lookup(lookup(cfg, "queue").([]any)[0], "consumers").([]any)[0].(map[string]any)["dead_letter_topic"])
 
-	assert.Contains(t, out, "Generated module order in internal/module/order (20 files)\n")
+	assert.Contains(t, out, "Generated module order in internal/module/order (21 files)\n")
 	assert.Contains(t, out, "Added to the queue connection main in config/config.yaml:\n"+
 		"  + topics: order.created, order.audit.dlq\n  + producers: order\n  + consumers: order.audit\n")
 	assert.Contains(t, out, "  make init      # apply the new migration, create the topics and the consumer group\n")
 	assert.Contains(t, out, "  make consumer  # in another terminal: handle the created events\n")
 
-	// 第二个模块接在已有的列表后面；crud 模板不改配置
-	_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", Template: "queue"}, "v0.1.0")
+	// 第二个模块接在已有的列表后面；不带 --with-queue 时不改配置
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", Queue: true}, "v0.1.0")
 	require.NoError(t, err)
 	config = readText(t, dir, "config/config.yaml")
-	_, err = moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "product", Job: true, Tenant: true}, "v0.1.0")
 	require.NoError(t, err)
-	assert.Equal(t, config, readText(t, dir, "config/config.yaml"), "the crud template does not change the config")
+	assert.Equal(t, config, readText(t, dir, "config/config.yaml"), "a module without --with-queue does not change the config")
 	cfg, err = readYAML(filepath.Join(dir, "config/config.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]string{
@@ -385,9 +437,9 @@ func TestModuleNewQueue(t *testing.T) {
 }
 
 func TestModuleNewQueueVariants(t *testing.T) {
-	t.Run("kafka tenant", func(t *testing.T) {
-		dir := newProject(t, "--queue", "kafka", "--tenant")
-		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "queue"}, "v0.1.0")
+	t.Run("kafka with tenant", func(t *testing.T) {
+		dir := newProject(t, "--queue", "kafka")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true, Tenant: true}, "v0.1.0")
 		require.NoError(t, err)
 		config := readText(t, dir, "config/config.yaml")
 		assert.Contains(t, config, "      - name: order                         # 生产者名，代码里用它取生产者\n        delivery_timeout: 5s")
@@ -396,7 +448,7 @@ func TestModuleNewQueueVariants(t *testing.T) {
 	})
 	t.Run("after the queue example", func(t *testing.T) {
 		dir := newProject(t, "--example", "queue")
-		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "queue"}, "v0.1.0")
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
 		require.NoError(t, err)
 		cfg, err := readYAML(filepath.Join(dir, "config/config.yaml"))
 		require.NoError(t, err)
@@ -409,7 +461,7 @@ func TestModuleNewQueueVariants(t *testing.T) {
 		dir := newProject(t, "--queue", "database")
 		config := strings.Replace(readText(t, dir, "config/config.yaml"), "  - name: main ", "  - name: events ", 1)
 		writeText(t, dir, "config/config.yaml", config)
-		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "queue"}, "v0.1.0")
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
 		require.NoError(t, err)
 		assert.Equal(t, config, readText(t, dir, "config/config.yaml"))
 		assert.Contains(t, out, "Could not add the queue settings to config/config.yaml (queue has no connection named main); "+
@@ -418,18 +470,11 @@ func TestModuleNewQueueVariants(t *testing.T) {
 		assert.DirExists(t, filepath.Join(dir, "internal/module/order"), "the module is still generated")
 	})
 	t.Run("errors", func(t *testing.T) {
-		dir := newProject(t)
-		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "queue"}, "v0.1.0")
-		require.ErrorIs(t, err, errMissingConfig)
-		assert.ErrorContains(t, err, "template queue needs a message queue, but .drugox.yaml says queue: none")
-		_, err = moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "event"}, "v0.1.0")
-		assert.ErrorContains(t, err, `invalid --template "event", available: crud, queue`)
-
-		dir = newProject(t, "--queue", "database")
+		dir := newProject(t, "--queue", "database")
 		config := readText(t, dir, "config/config.yaml")
 		config = strings.Replace(config, "      poll_interval: 200ms", "      poll_interval: 200ms\n    producers:\n      - name: order\n        delivery_timeout: 5s", 1)
 		writeText(t, dir, "config/config.yaml", config)
-		_, err = moduleNew(t, dir, moduleNewOptions{Name: "order", Template: "queue"}, "v0.1.0")
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
 		require.ErrorIs(t, err, errModuleExists)
 		assert.ErrorContains(t, err, "config/config.yaml already has order in producers of the queue connection main")
 		assert.NoDirExists(t, filepath.Join(dir, "internal/module/order"))
@@ -438,51 +483,56 @@ func TestModuleNewQueueVariants(t *testing.T) {
 	t.Run("command", func(t *testing.T) {
 		dir := newProject(t, "--queue", "database")
 		t.Chdir(dir)
-		out, err := run(t, "v0.1.0", "module", "new", "order", "--template", "queue")
+		out, err := run(t, "v0.1.0", "module", "new", "order", "--with-queue", "--with-job", "--with-tenant")
 		require.NoError(t, err)
 		assert.Contains(t, out, "Added to the queue connection main in config/config.yaml:")
 	})
 }
 
-// TestQueueTemplateMatchesCRUD 检查样板 ticket 和 product 共有的文件换掉模块名后完全相同：
-// 改 product 时要同样改 ticket。
-func TestQueueTemplateMatchesCRUD(t *testing.T) {
-	src := templates.Project()
-	r := strings.NewReplacer(forms{singular: "product", plural: "products"}.pairs(forms{singular: "ticket", plural: "tickets"})...)
-	// 两边不同的文件：ticket 在这些文件里加了事件和消费者
-	differ := []string{"module.go", "service/product.go", "entry/doc.go"}
-	root := path.Join(templates.ModuleRoot, "product")
-	var shared []string
-	err := fs.WalkDir(src, root, func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel := strings.TrimPrefix(name, root+"/")
-		if slices.Contains(differ, rel) {
-			return nil
-		}
-		shared = append(shared, rel)
-		want := []byte(r.Replace(readFS(t, src, name)))
-		got := []byte(readFS(t, src, path.Join(templates.ModuleRoot, "ticket", r.Replace(rel))))
-		if strings.HasSuffix(name, ".go") {
-			// 换名后注释的对齐会变，比较 gofmt 之后的
-			want, err = format.Source(want)
-			require.NoError(t, err, name)
-		}
-		assert.Equal(t, string(want), string(got), "ticket/%s differs from product/%s", r.Replace(rel), rel)
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Len(t, shared, len(productFiles)-len(differ))
-	for _, db := range []string{"sqlite", "mysql"} {
-		product, err := moduleMigrations(src, templates.BusinessGroup, "product", db)
-		require.NoError(t, err)
-		ticket, err := moduleMigrations(src, templates.BusinessGroup, "ticket", db)
-		require.NoError(t, err)
-		require.Len(t, ticket, len(product))
-		for i := range product {
-			assert.Equal(t, r.Replace(readFS(t, src, product[i].file)), readFS(t, src, ticket[i].file))
-		}
+// TestModuleNewFeatures 检查 --with-* 的各种组合生成的文件和关键内容；能不能编译、测试通过由 e2e 测试检查。
+func TestModuleNewFeatures(t *testing.T) {
+	tests := []struct {
+		name    string
+		project []string
+		opts    moduleNewOptions
+		group   string
+		tenancy string
+	}{
+		{name: "crud", group: "business", tenancy: "NoTenant"},
+		{name: "queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Queue: true, Job: true}, group: "business", tenancy: "NoTenant"},
+		{name: "tenant", opts: moduleNewOptions{Tenant: true}, group: "business", tenancy: "TenantRows"},
+		{name: "tenant queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Tenant: true, Queue: true, Job: true}, group: "business", tenancy: "TenantRows"},
+		{name: "tenant databases", project: []string{"--tenant-dbs"}, opts: moduleNewOptions{TenantDBs: true}, group: "tenant", tenancy: "TenantDBs"},
+		{name: "tenant databases queue job", project: []string{"--tenant-dbs", "--queue", "kafka"}, opts: moduleNewOptions{TenantDBs: true, Queue: true, Job: true}, group: "tenant", tenancy: "TenantDBs"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := newProject(t, tt.project...)
+			opts := tt.opts
+			opts.Name = "order"
+			_, err := moduleNew(t, dir, opts, "v0.1.0")
+			require.NoError(t, err)
+			module := filepath.Join(dir, "internal/module/order")
+			files := listFiles(t, module)
+			assert.Equal(t, opts.Queue, slices.Contains(files, "service/event.go"), "event.go")
+			assert.Equal(t, opts.Queue, slices.Contains(files, "entry/consumer.go"), "consumer.go")
+			for _, f := range files {
+				assert.NotContains(t, readText(t, module, f), "drugox:", f)
+			}
+			main := readText(t, module, "module.go")
+			assert.Equal(t, opts.Queue, strings.Contains(main, "Consumers:"), "consumers")
+			assert.Equal(t, opts.Job, strings.Contains(main, "Jobs:"), "jobs")
+			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
+			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = bizdb."+tt.tenancy+"\n")
+			data := readText(t, module, "data/order.go")
+			assert.Equal(t, opts.Tenant, strings.Contains(data, "tenant_id = ?"), "rows filtered by tenant")
+
+			migrations := migrationFiles(t, dir, tt.group)
+			require.Len(t, migrations, 1)
+			sql := readText(t, dir, "migrations/"+tt.group+"/"+migrations[0])
+			assert.Equal(t, opts.Tenant, strings.Contains(sql, "tenant_id"), "tenant_id column")
+			assert.NotContains(t, sql, "drugox:")
+		})
 	}
 }
 

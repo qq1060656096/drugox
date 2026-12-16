@@ -36,20 +36,21 @@ func isText(name string) bool {
 	return textNames[base] || textExts[path.Ext(base)]
 }
 
-// fileMaker 把骨架里的一个文件变成项目里的文件：Go 文件按构建标签挑选，模板渲染，文本文件做替换。
+// fileMaker 把骨架里的一个文件变成项目里的文件：按功能标记挑选内容，Go 文件按构建标签挑选，模板渲染，文本文件做替换。
 type fileMaker struct {
-	src  fs.FS             // 骨架，见 templates.Project
-	r    *strings.Replacer // 文本文件的替换：导入路径、占位词、模块名的词形
-	tags map[string]bool   // 构建标签的取值，见 stack.tags
-	data any               // 模板数据，只有生成项目时有
+	src      fs.FS             // 骨架，见 templates.Project
+	r        *strings.Replacer // 文本文件的替换：导入路径、占位词、模块名的词形
+	tags     map[string]bool   // 构建标签的取值，见 stack.tags
+	features featureSet        // 打开的可选功能，按它处理功能标记（见 applyFeatures）；nil 时不处理
+	data     any               // 模板数据，只有生成项目时有
 }
 
 // make 读出骨架里的文件 name，返回它在项目里的路径（相对路径，/ 分隔，已按 r 替换）和内容。
-// skip 为 true 表示这个文件在项目里不要：构建约束为假，或者模板渲染结果只有空白。
+// skip 为 true 表示这个文件在项目里不要：drugox:file 或构建约束为假，或者模板渲染结果只有空白。
 func (m fileMaker) make(name string) (target string, data []byte, skip bool, err error) {
-	data, err = fs.ReadFile(m.src, name)
-	if err != nil {
-		return "", nil, false, err
+	data, err = m.read(name)
+	if data == nil || err != nil {
+		return "", nil, true, err
 	}
 	target = m.r.Replace(name)
 	switch {
@@ -78,6 +79,28 @@ func (m fileMaker) make(name string) (target string, data []byte, skip bool, err
 		}
 	}
 	return target, data, false, nil
+}
+
+// read 读出骨架里的文件 name，按 m.features 处理功能标记；drugox:file 的条件为假时返回 nil。
+func (m fileMaker) read(name string) ([]byte, error) {
+	data, err := fs.ReadFile(m.src, name)
+	if err != nil || m.features == nil {
+		return data, err
+	}
+	data, keep, err := applyFeatures(name, data, m.features)
+	if err != nil || !keep {
+		return nil, err
+	}
+	return data, nil
+}
+
+// migration 返回骨架里的迁移文件 name 在项目里的内容：处理功能标记，做文本替换。
+func (m fileMaker) migration(name string) ([]byte, error) {
+	data, err := m.read(name)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(m.r.Replace(string(data))), nil
 }
 
 // applyBuildConstraint 按 tags 处理 Go 源码 data 开头的 //go:build：约束只用到 tags 里的标签时求值，
