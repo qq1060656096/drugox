@@ -144,7 +144,7 @@ func TestSourceMarkers(t *testing.T) {
 	src := templates.Project()
 	combos := []featureSet{
 		sourceFeatures, newFeatureSet(), newFeatureSet("queue"), newFeatureSet("job"),
-		newFeatureSet("tenant_dbs"), newFeatureSet("tenant_dbs", "queue", "job"), newFeatureSet("tenant_rows", "job"),
+		newFeatureSet("http"), newFeatureSet("tenant_dbs"), newFeatureSet("http", "tenant_dbs", "queue", "job"), newFeatureSet("tenant_rows", "job"),
 	}
 	checked := 0
 	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {

@@ -259,6 +259,13 @@ func TestModuleNewErrors(t *testing.T) {
 			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
 		{name: "no tenant databases, not saving the config", opts: moduleNewOptions{TenantDBs: true, NoSaveConfig: true}, target: errMissingConfig,
 			wantErr: "--with-tenant-dbs needs tenant databases, but .drugox.yaml says tenant_dbs: false"},
+		{name: "job command not attached", opts: moduleNewOptions{Job: true}, setup: func(t *testing.T, dir string) {
+			withCommands(t, dir, "serve", "queue")
+		}, target: errMissingConfig, wantErr: "--with-job needs the job command in the app, but BuiltinCommands in cmd/app/main.go does not list it"},
+		{name: "queue command not attached", opts: moduleNewOptions{Queue: true}, setup: func(t *testing.T, dir string) {
+			writeText(t, dir, projectFile, "db: sqlite\nqueue: database\n")
+			withCommands(t, dir)
+		}, target: errMissingConfig, wantErr: "--with-queue needs the queue command in the app"},
 		{name: "module directory exists", setup: func(t *testing.T, dir string) { writeText(t, dir, "internal/module/product/notes.md", "mine") },
 			target: errModuleExists, wantErr: "module directory already exists: internal/module/product"},
 		{name: "migration exists", setup: func(t *testing.T, dir string) {
@@ -528,8 +535,12 @@ func TestModuleNewFeatures(t *testing.T) {
 		opts    moduleNewOptions
 		group   string
 		tenancy string
+		noHTTP  bool // 发布的程序没有 serve，不生成 HTTP 接口
 	}{
 		{name: "crud", group: "business", tenancy: "NoTenant"},
+		{name: "no serve", project: []string{"--commands", "job,version"}, opts: moduleNewOptions{Job: true}, group: "business", tenancy: "NoTenant", noHTTP: true},
+		{name: "no serve tenant queue", project: []string{"--queue", "database", "--commands", "queue,migrate"}, opts: moduleNewOptions{TenantRows: true, Queue: true},
+			group: "business", tenancy: "TenantRows", noHTTP: true},
 		{name: "queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Queue: true, Job: true}, group: "business", tenancy: "NoTenant"},
 		{name: "tenant", opts: moduleNewOptions{TenantRows: true}, group: "business", tenancy: "TenantRows"},
 		{name: "tenant queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{TenantRows: true, Queue: true, Job: true}, group: "business", tenancy: "TenantRows"},
@@ -541,10 +552,14 @@ func TestModuleNewFeatures(t *testing.T) {
 			dir := newProject(t, tt.project...)
 			opts := tt.opts
 			opts.Name = "order"
-			_, err := moduleNew(t, dir, opts, "v0.1.0")
+			out, err := moduleNew(t, dir, opts, "v0.1.0")
 			require.NoError(t, err)
 			module := filepath.Join(dir, "internal/module/order")
 			files := listFiles(t, module)
+			assert.Equal(t, !tt.noHTTP, slices.Contains(files, "entry/http.go"), "http.go")
+			assert.Equal(t, !tt.noHTTP, slices.Contains(files, "entry/http_test.go"), "http_test.go")
+			assert.Equal(t, !tt.noHTTP, strings.Contains(readText(t, module, "translations/zh-CN.toml"), "Query parameter"), "translations of the HTTP errors")
+			assert.Equal(t, !tt.noHTTP, strings.Contains(out, "curl"), "curl in the next steps")
 			assert.Equal(t, opts.Queue, slices.Contains(files, "service/event.go"), "event.go")
 			assert.Equal(t, opts.Queue, slices.Contains(files, "entry/consumer.go"), "consumer.go")
 			for _, f := range files {
@@ -552,6 +567,8 @@ func TestModuleNewFeatures(t *testing.T) {
 			}
 			main := readText(t, module, "module.go")
 			assert.Equal(t, opts.Queue, strings.Contains(main, "Consumers:"), "consumers")
+			assert.Equal(t, !tt.noHTTP, strings.Contains(main, "Routes:"), "routes")
+			assert.Equal(t, !tt.noHTTP, strings.Contains(main, "chi"), "chi")
 			assert.Equal(t, opts.Job, strings.Contains(main, "Jobs:"), "jobs")
 			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
 			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = bizdb."+tt.tenancy+"\n")
@@ -565,6 +582,14 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.NotContains(t, sql, "drugox:")
 		})
 	}
+}
+
+// withCommands 在项目 dir 的 cmd/app/main.go 里写上 BuiltinCommands: names。
+func withCommands(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	src, err := setBuiltinCommands([]byte(readText(t, dir, "cmd/app/main.go")), append([]string{}, names...))
+	require.NoError(t, err)
+	writeText(t, dir, "cmd/app/main.go", string(src))
 }
 
 // readFS 返回 fsys 里文件 name 的内容。

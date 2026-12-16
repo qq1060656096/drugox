@@ -33,7 +33,7 @@
 
 - 以 `.tmpl` 结尾的文件用 `text/template` 渲染后去掉 `.tmpl`；渲染结果只有空白时不生成。
 - Go 文件开头的 `//go:build` 只用选数据库的标签 `drugox_mysql`、`drugox_postgres`、`drugox_sqlserver`、`drugox_oracle` 时，生成器按项目的数据库求值：为假时不复制，为真时复制并去掉这一行。都不带这些标签时是 SQLite，所以 SQLite 的文件写成 `!drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle`。
-- 模块和迁移里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 按 `--with-*` 参数，图书示例只按项目有没有租户库。源码是打开 `queue`、`job`、`tenant_rows` 时的样子，`tenant_dbs` 和不分租户的那段是注释掉的，生成时选中就去掉一层注释。Go 的标记不要紧挨着文档注释（gofmt 会挪走它），中间空一行。
+- 模块和迁移里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`），图书示例只按项目有没有租户库。源码是打开 `http`、`queue`、`job`、`tenant_rows` 时的样子，`tenant_dbs` 和不分租户的那段是注释掉的，生成时选中就去掉一层注释。Go 的标记不要紧挨着文档注释（gofmt 会挪走它），中间空一行。
 - 模块目录里的 `_templates/` 不复制，里面是要合并进项目 `config/config.yaml` 的片段：模块的配置段和队列的 topic、生产者、消费组。`drugox new --example` 用它们渲染新项目的配置，`module new --with-queue` 把它们插进已有项目的配置。
 - 占位词 `drugox-project`、`drugox_project` 换成项目名和库名。
 

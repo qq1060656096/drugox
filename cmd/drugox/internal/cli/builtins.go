@@ -8,12 +8,15 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/templates"
 )
 
 // builtinCommands 是应用的自带命令：app.Command 挂的顶层命令和 cobra 的 completion，也是 app.Options.BuiltinCommands
@@ -166,4 +169,60 @@ func isAppSelector(e ast.Expr, appName, sel string) bool {
 	}
 	x, ok := s.X.(*ast.Ident)
 	return ok && x.Name == appName
+}
+
+// projectCommands 读项目 root 里 cmd/app/main.go 的 BuiltinCommands，返回发布的程序挂的自带命令。
+// filtered 为 false 表示全部挂上：没写 BuiltinCommands、读不了 main.go，或者值不是字符串字面量组成的 []string{...}。
+func projectCommands(root string) (names []string, filtered bool) {
+	src, err := os.ReadFile(filepath.Join(root, templates.MainFile))
+	if err != nil {
+		return nil, false
+	}
+	return readBuiltinCommands(src)
+}
+
+// readBuiltinCommands 返回 main.go 的源码 src 里 BuiltinCommands 的值，规则同 projectCommands。
+func readBuiltinCommands(src []byte) (names []string, filtered bool) {
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, false
+	}
+	appName, _, err := importNames(file)
+	if err != nil {
+		return nil, false
+	}
+	opts, err := optionsLiteral(file, appName)
+	if err != nil {
+		return nil, false
+	}
+	kv := keyValue(opts, "BuiltinCommands")
+	if kv == nil {
+		return nil, false
+	}
+	lit, ok := kv.Value.(*ast.CompositeLit)
+	if !ok {
+		return nil, false
+	}
+	if at, ok := lit.Type.(*ast.ArrayType); !ok || at.Len != nil || !isIdent(at.Elt, "string") {
+		return nil, false
+	}
+	names = []string{}
+	for _, e := range lit.Elts {
+		b, ok := e.(*ast.BasicLit)
+		if !ok || b.Kind != token.STRING {
+			return nil, false
+		}
+		n, err := strconv.Unquote(b.Value)
+		if err != nil {
+			return nil, false
+		}
+		names = append(names, n)
+	}
+	return names, true
+}
+
+// isIdent 报告 e 是不是标识符 name。
+func isIdent(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
 }

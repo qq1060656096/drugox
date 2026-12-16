@@ -93,3 +93,33 @@ func TestSetBuiltinCommands(t *testing.T) {
 	})
 	assert.True(t, slices.Contains(builtinCommands, "completion"))
 }
+
+// TestReadBuiltinCommands 检查从 main.go 读 BuiltinCommands：只认字符串字面量组成的 []string{...}，其他都当作全部挂上。
+func TestReadBuiltinCommands(t *testing.T) {
+	const head = "package main\n\nimport \"github.com/qq1060656096/drugox/app\"\n\nfunc main() {\n\tapp.Main(app.Options{\n\t\tName: \"demo\",\n\t\tModules: []app.Module{},\n"
+	tests := []struct {
+		name     string
+		field    string
+		want     []string
+		filtered bool
+	}{
+		{name: "not set"},
+		{name: "list", field: "\t\tBuiltinCommands: []string{\"job\", \"version\"},\n", want: []string{"job", "version"}, filtered: true},
+		{name: "empty", field: "\t\tBuiltinCommands: []string{},\n", want: []string{}, filtered: true},
+		{name: "nil", field: "\t\tBuiltinCommands: nil,\n"},
+		{name: "variable", field: "\t\tBuiltinCommands: commands,\n"},
+		{name: "constant in the list", field: "\t\tBuiltinCommands: []string{job},\n"},
+		{name: "not strings", field: "\t\tBuiltinCommands: []any{\"job\"},\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, filtered := readBuiltinCommands([]byte(head + tt.field + "\t})\n}\n"))
+			assert.Equal(t, tt.filtered, filtered)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+	_, filtered := readBuiltinCommands([]byte("package main\n\nfunc main() {"))
+	assert.False(t, filtered, "a file that does not parse")
+	_, filtered = projectCommands(t.TempDir())
+	assert.False(t, filtered, "no main.go")
+}

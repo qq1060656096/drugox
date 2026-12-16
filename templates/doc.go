@@ -23,7 +23,8 @@
 // # 功能标记
 //
 // 模块的可选功能（Features）用标记写在样板和示例的源码里，生成时按打开的功能留下或去掉：
-// module new 按 --with-queue、--with-job、--with-tenant-rows、--with-tenant-dbs 打开，图书示例只按 tenant_dbs（saas）。
+// module new 按 --with-queue、--with-job、--with-tenant-rows、--with-tenant-dbs 打开，http 按项目发布的程序有没有 serve
+// （cmd/app/main.go 的 BuiltinCommands）打开；图书示例只按 tenant_dbs（saas）。
 // 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
 //
 //	//drugox:file queue                    第一行：条件为假时不生成这个文件
@@ -95,6 +96,8 @@ const (
 
 // 模块的可选功能，名字用在功能标记里，见包文档。
 const (
+	// FeatureHTTP 是模块的 HTTP 接口：项目发布的程序有 serve 时打开，没有时 module new 不生成 HTTP 接口。
+	FeatureHTTP = "http"
 	// FeatureQueue 是 --with-queue：新建记录后发新建事件，模块的消费组处理它。
 	FeatureQueue = "queue"
 	// FeatureJob 是 --with-job：清理停用记录的后台任务。
@@ -106,7 +109,7 @@ const (
 )
 
 // Features 是所有可选功能。
-var Features = []string{FeatureQueue, FeatureJob, FeatureTenantRows, FeatureTenantDBs}
+var Features = []string{FeatureHTTP, FeatureQueue, FeatureJob, FeatureTenantRows, FeatureTenantDBs}
 
 // SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能生成的模块。
-var SourceFeatures = []string{FeatureQueue, FeatureJob, FeatureTenantRows}
+var SourceFeatures = []string{FeatureHTTP, FeatureQueue, FeatureJob, FeatureTenantRows}

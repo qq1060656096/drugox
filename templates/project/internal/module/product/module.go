@@ -1,4 +1,4 @@
-// Package product 是一个业务模块：记录的增删改查和分页，有 HTTP 和命令行两种入口，用到业务库、缓存和多语言。
+// Package product 是一个业务模块：记录的增删改查和分页，入口见 entry 包，用到业务库、缓存和多语言。
 // 它由 go tool drugox module new 生成，之后就是项目自己的代码，可以随意修改；以后再生成别的模块不会改动它。
 //
 // 模块内参考 Kratos 分层，依赖方向是 entry → service → biz ← data：
@@ -21,7 +21,9 @@ import (
 	"errors"
 	"io/fs"
 
+	//drugox:if http
 	"github.com/go-chi/chi/v5"
+	//drugox:end
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/app"
@@ -94,7 +96,9 @@ func Module() app.Module {
 			//drugox:end
 			return nil
 		},
+		//drugox:if http
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
+		//drugox:end
 		// 构造命令时还没有 Boot，svc 是 nil，交给命令的是取 svc 的函数，执行命令时 Boot 已经创建好 svc
 		Commands: func(*app.App) []*cobra.Command {
 			cmd := entry.Command(func() *service.ProductService { return svc })

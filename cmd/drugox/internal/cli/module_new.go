@@ -55,6 +55,7 @@ type moduleNewOptions struct {
 	Job          bool   // --with-job：分批清理停用记录的后台任务
 	TenantRows   bool   // --with-tenant-rows：单库多租户，表里有 tenant_id
 	TenantDBs    bool   // --with-tenant-dbs：多库多租户，每个租户一个库
+	NoHTTP       bool   // 项目发布的程序没有 serve，不生成 HTTP 接口：不是参数，按 cmd/app/main.go 的 BuiltinCommands
 }
 
 // features 返回参数打开的可选功能，见 templates.Features。
@@ -64,6 +65,7 @@ func (o moduleNewOptions) features() featureSet {
 		on   bool
 		name string
 	}{
+		{!o.NoHTTP, templates.FeatureHTTP},
 		{o.Queue, templates.FeatureQueue},
 		{o.Job, templates.FeatureJob},
 		{o.TenantRows, templates.FeatureTenantRows},
@@ -119,6 +121,9 @@ line create and read, input validation, translations and tests. Flags add featur
 
 Only one of the two tenant flags can be used; without either, the data is not split by tenant. Modules with
 tenants take the tenant from the x-tenant-id header, or --tenant on the command line.
+
+It follows BuiltinCommands in cmd/app/main.go (drugox new --commands): when the app has no serve command it
+generates no HTTP interface, and --with-job and --with-queue need the job and queue commands there.
 
 It adds the module's migration after the existing ones of its group (migrations/business/, or
 migrations/tenant/ with --with-tenant-dbs) and registers the module in cmd/app/main.go. Apart from the
@@ -205,6 +210,18 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 		return clilang.WrapError(mlang.T(ctx, "--with-tenant-dbs needs tenant databases, but {{.Project}} says tenant_dbs: false; generate the project with drugox new --tenant-dbs, or use --with-tenant-rows for tenants in one database",
 			map[string]any{"Project": projectFile}), errMissingConfig)
 	}
+	commands, filtered := projectCommands(root)
+	has := func(name string) bool { return !filtered || slices.Contains(commands, name) }
+	for _, need := range []struct {
+		on            bool
+		flag, command string
+	}{{opts.Job, "--with-job", "job"}, {opts.Queue, "--with-queue", "queue"}} {
+		if need.on && !has(need.command) {
+			return clilang.WrapError(mlang.T(ctx, `{{.Flag}} needs the {{.Command}} command in the app, but BuiltinCommands in {{.File}} does not list it; add "{{.Command}}" there first`,
+				map[string]any{"Flag": need.flag, "Command": need.command, "File": templates.MainFile}), errMissingConfig)
+		}
+	}
+	opts.NoHTTP = !has("serve")
 	if err := recoverPending(ctx, out, root, opts.DryRun); err != nil {
 		return err
 	}
@@ -747,7 +764,9 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 	}
 	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
 	fmt.Fprintf(out, "  go run ./cmd/app %s create%s --name test\n", p.name, tenantFlag)
-	fmt.Fprintf(out, "  curl%s localhost:8080/%s   # %s\n", tenantHeader, cmp.Or(opts.Plural, plural(p.name)), mlang.T(ctx, "with make run in another terminal"))
+	if !opts.NoHTTP {
+		fmt.Fprintf(out, "  curl%s localhost:8080/%s   # %s\n", tenantHeader, cmp.Or(opts.Plural, plural(p.name)), mlang.T(ctx, "with make run in another terminal"))
+	}
 	if opts.Queue {
 		fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the created events"))
 	}
@@ -756,7 +775,7 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		fmt.Fprintf(out, "  go run ./cmd/app job run %s:purge_inactive   # %s\n", p.name,
 			mlang.T(ctx, "delete the records inactive for more than 30 days"))
 	}
-	if opts.Plural != "" {
+	if opts.Plural != "" && !opts.NoHTTP {
 		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "the routes use the plural: /{{.Plural}}", map[string]any{"Plural": opts.Plural}))
 	}
 	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "then change the fields in biz, data, service and the migration; once the migration is applied, add new ones with go tool drugox migrate new {{.Name}} <name>",

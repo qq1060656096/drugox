@@ -1,3 +1,5 @@
+//drugox:file http
+
 package entry
 
 import (
@@ -54,9 +56,6 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &v), rec.Body.String())
 	return v
 }
-
-// seed 是每个用例开始时库里的记录：ID 1、2、3。
-var seed = []biz.Product{{Name: "First"}, {Name: "Second"}, {Name: "Third"}}
 
 // TestHTTP 检查各个 HTTP 入口的状态码、响应和翻译后的错误提示。
 func TestHTTP(t *testing.T) {

@@ -18,6 +18,9 @@ import (
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/service"
 )
 
+// seed 是每个用例开始时库里的记录：ID 1、2、3。
+var seed = []biz.Product{{Name: "First"}, {Name: "Second"}, {Name: "Third"}}
+
 // zhContext 返回带翻译器的 ctx，和 app 执行模块命令时一样：默认语言 zh-CN，
 // 加载了 mvalid 和本模块的翻译（测试的当前目录是 entry/）。
 func zhContext(t *testing.T) context.Context {

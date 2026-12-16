@@ -1,3 +1,5 @@
+//drugox:file http
+
 package entry
 
 import (

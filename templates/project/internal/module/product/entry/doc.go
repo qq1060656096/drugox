@@ -1,7 +1,7 @@
 // Package entry 是本模块的入口层：把各种调用方的输入转成 service 的输入，调用 service.ProductService，
 // 再按调用方的方式输出结果和错误。每种调用方一个文件：
 //
-//	http.go      HTTP 接口：路由、路径和查询参数、JSON 请求体和响应，错误转成 HTTP 状态码
+//	http.go      HTTP 接口：路由、路径和查询参数、JSON 请求体和响应，错误转成 HTTP 状态码（应用有 serve 命令时才有）
 //	cmd.go       命令行子命令：参数和 flag，结果打印成 JSON，错误由 app.Main 打印
 //	consumer.go  消息队列的消费者：处理消息，返回的错误决定重试还是进死信（用到消息队列时才有）
 //
