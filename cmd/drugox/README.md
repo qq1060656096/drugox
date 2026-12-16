@@ -130,6 +130,18 @@ go tool drugox migrate new order_item add_status
 
 会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`migrate new` 打印会建的文件名；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
 
+## 退出码
+
+只有两个：成功是 0，出错是 1，错误信息打印在标准错误。参数不对、命令或 shell 名写错（带 `--help` 时也一样）、目录已经存在、生成或检查失败都是 1。脚本里按是否为 0 判断：
+
+```bash
+set -e                                          # 哪一步不是 0 就停下
+go tool drugox module new order --dry-run      # 先检查，有问题这里就停
+go tool drugox module new order
+```
+
+drugox 生成的应用也一样，见 [app：命令行](../../app/README.md#命令行)。
+
 ## 界面语言
 
 支持 `en` 和 `zh-CN`。`drugox lang` 显示当前语言及来源；`drugox lang set zh-CN` 保存默认语言，`drugox lang unset` 清除该设置。只想临时切换一次，可运行 `drugox --lang en new --help`。

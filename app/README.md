@@ -606,6 +606,13 @@ other = "页面不存在"
 
 `Main` 执行 `Command` 返回的根命令，出错时把错误打印到标准错误并以状态码 1 退出。根命令的名字是可执行文件名。
 
+退出码只有 0（成功）和 1（出错）：命令不存在、参数不对、配置校验失败、迁移失败、任务返回错误，以及 `module list`、`queue topic list` 这类检查发现了问题，都是 1。部署脚本、定时任务按是否为 0 判断：
+
+```bash
+./shop config check > /dev/null || exit 1      # 配置有问题时不上线
+./shop migrate up
+```
+
 ```text
 $ go build -o shop ./cmd/shop && ./shop --help
 Application built with drugox

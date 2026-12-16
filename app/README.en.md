@@ -606,6 +606,13 @@ For how to write translatable text and language negotiation, see [mlang](../mlan
 
 `Main` runs the root command returned by `Command`; on error it prints the error to stderr and exits with status 1. The root command's name is the executable's name.
 
+The exit code is 0 on success and 1 on error: an unknown command, a wrong argument, an invalid config, a failed migration, a job that returns an error, and a check such as `module list` or `queue topic list` that finds a problem all exit with 1. Deployment scripts and schedulers check for 0:
+
+```bash
+./shop config check > /dev/null || exit 1      # do not deploy with a broken config
+./shop migrate up
+```
+
 ```text
 $ go build -o shop ./cmd/shop && ./shop --help
 Application built with drugox

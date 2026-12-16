@@ -69,6 +69,7 @@
 | `drugox` 的命令：创建项目、生成模块和迁移、示例列表 | [drugox 命令行](../cmd/drugox/README.md) |
 | 应用自带的命令：serve、migrate、queue、job 等 | [app：命令行](../app/README.md#命令行) |
 | 什么都不改，先看会做什么（`--dry-run`） | [预演](../cmd/drugox/README.md#预演) |
+| 脚本里判断命令成功还是失败 | [退出码](../cmd/drugox/README.md#退出码) |
 | 命令行显示中文还是英文 | [drugox：界面语言](../cmd/drugox/README.md#界面语言)、[app：命令行的语言](../app/README.md#命令行的语言) |
 
 ## 组件参考

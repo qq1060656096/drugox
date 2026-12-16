@@ -69,6 +69,7 @@ Find the documentation by what you want to do. The reference is the README in ea
 | The `drugox` commands: create projects, generate modules and migrations, list the examples | [drugox command line](../cmd/drugox/README.en.md) |
 | The app's built-in commands: serve, migrate, queue, job and the others | [app: Command line](../app/README.en.md#command-line) |
 | See what a command would do without changing anything (`--dry-run`) | [Dry runs](../cmd/drugox/README.en.md#dry-runs) |
+| Tell in a script whether a command succeeded | [Exit codes](../cmd/drugox/README.en.md#exit-codes) |
 | Show the command line in Chinese or English | [drugox: CLI language](../cmd/drugox/README.en.md#cli-language), [app: Command-line language](../app/README.en.md#command-line-language) |
 
 ## Component reference
