@@ -1,5 +1,3 @@
-// Package entry 是借阅的入口层：HTTP 接口（http.go）和命令行（cmd.go）。
-// 借书、还书只有 HTTP 接口：它们要删除服务进程里的图书缓存（内存缓存只在服务进程里）。
 package entry
 
 import (

@@ -1,4 +1,3 @@
-// Package entry 是馆藏的入口层：HTTP 接口（http.go）和命令行（cmd.go）。
 package entry
 
 import (
