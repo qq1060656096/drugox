@@ -427,7 +427,7 @@ return a.Run(ctx)
 ### New
 
 - All components are usable after `New` and before `Boot`.
-- After the logger is created, `slog`'s default logger is set to the `app` channel (mhttpx uses the default logger to record 5xx errors).
+- After the logger is created, `slog`'s default logger is set to the `app` channel (mhttpx uses the default logger to record 5xx errors). This setting is for the whole process: `Shutdown` does not restore the previous default logger, and when a process calls `New` for several `App`s, the last one wins. A host program that wants to keep its own default logger calls `slog.SetDefault` again after `New`; mhttpx then records 5xx errors there too.
 - If it fails midway, the components already created are closed and the returned `*App` is nil, so you do not need to call `Shutdown`.
 - Creating the mdb and mredis clients does not connect to the servers; an unreachable server is only found by the ping in `Boot`. Creating the queue does not connect to the backend or check topics either; `queue consumer run` checks them before running the consumers.
 

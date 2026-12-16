@@ -427,7 +427,7 @@ return a.Run(ctx)
 ### New
 
 - `New` 之后、`Boot` 之前就可以使用所有组件。
-- 日志创建后，`slog` 的默认 logger 被设为 `app` 通道（mhttpx 记录 5xx 用的是默认 logger）。
+- 日志创建后，`slog` 的默认 logger 被设为 `app` 通道（mhttpx 记录 5xx 用的是默认 logger）。这是整个进程的设置：`Shutdown` 不会恢复原来的默认 logger；一个进程里 `New` 了几个 `App` 时，最后一个生效。宿主程序要保留自己的默认 logger，在 `New` 之后自己再调用 `slog.SetDefault`，这时 mhttpx 的 5xx 日志也记到它那里。
 - 中途失败时关闭已经创建的组件，返回的 `*App` 为 nil，不用再调用 `Shutdown`。
 - 创建 mdb、mredis 的客户端不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
 
