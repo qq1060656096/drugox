@@ -461,7 +461,7 @@ database:
 - It is built on gorm's official `gorm.io/driver/sqlite` ([go-sqlite3](https://github.com/mattn/go-sqlite3)) and **requires cgo**: it compiles with `CGO_ENABLED=0`, but opening a connection fails.
 - The DSN is a file path and may carry go-sqlite3 parameters. When several connections write at once, enable WAL and `_busy_timeout`; otherwise `database is locked` is common.
 - With `:memory:` each connection is a separate empty database, so with several connections in the pool data comes and goes. For an in-memory database, use `file::memory:?cache=shared` or `max_open_conns: 1`.
-- `New` fails if the directory does not exist; go-sqlite3 creates files but not directories.
+- `New` fails if the directory does not exist; go-sqlite3 creates files but not directories. The error names the directory and the file, such as `mdb: open local.default: sqlite: directory "runtime" of database file "runtime/app.db" does not exist`; when you copy the binary and the config to a new directory, create `runtime/` first.
 
 ## Writing a driver
 

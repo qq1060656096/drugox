@@ -461,7 +461,7 @@ database:
 - 底层是 gorm 官方的 `gorm.io/driver/sqlite`（[go-sqlite3](https://github.com/mattn/go-sqlite3)），**需要 cgo**：`CGO_ENABLED=0` 时能编译，但打开连接会失败。
 - DSN 是文件路径，可以带 go-sqlite3 的参数。多个连接同时写时建议开 WAL 和 `_busy_timeout`，否则容易报 `database is locked`。
 - `:memory:` 每个连接各是一个独立的空库，连接池里有多个连接时数据会"时有时无"；要用内存库时写 `file::memory:?cache=shared`，或者 `max_open_conns: 1`。
-- 目录不存在时 `New` 报错，go-sqlite3 只建文件不建目录。
+- 目录不存在时 `New` 报错，go-sqlite3 只建文件不建目录。错误里带目录和文件路径，如 `mdb: open local.default: sqlite: directory "runtime" of database file "runtime/app.db" does not exist`；把程序和配置复制到新目录运行时，先建好 `runtime/`。
 
 ## 编写驱动
 

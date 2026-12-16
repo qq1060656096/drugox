@@ -12,6 +12,13 @@
 package sqlite
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
 	gormsqlite "gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -31,8 +38,37 @@ type Driver struct{}
 var _ mdb.Driver = Driver{}
 
 // Dialector 用 gorm.io/driver/sqlite 创建 Dialector，dsn 是数据库文件路径，可以带 go-sqlite3 的参数。
+//
+// SQLite 打开时会建数据库文件，但不会建它所在的目录。目录不存在时打开前就报错，错误里带目录和文件路径，
+// 如 sqlite: directory "runtime" of database file "runtime/app.db" does not exist；
+// go-sqlite3 自己只报 unable to open database file。只带路径，不带 DSN 里的参数。
 func (Driver) Dialector(dsn string) gorm.Dialector {
-	return gormsqlite.Open(dsn)
+	return dialector{gormsqlite.Open(dsn).(*gormsqlite.Dialector)}
+}
+
+// dialector 在 gorm.io/driver/sqlite 的 Dialector 打开连接前检查数据库文件所在的目录。
+type dialector struct {
+	*gormsqlite.Dialector
+}
+
+// Initialize 检查数据库文件所在的目录存在，再交给 gorm.io/driver/sqlite 打开连接。
+func (d dialector) Initialize(db *gorm.DB) error {
+	if file := databaseFile(d.DSN); file != "" {
+		dir := filepath.Dir(file)
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("sqlite: directory %q of database file %q does not exist", dir, file)
+		}
+	}
+	return d.Dialector.Initialize(db)
+}
+
+// databaseFile 返回 dsn 里的数据库文件路径：去掉 file: 前缀和 ? 后面的参数。内存库返回空串。
+func databaseFile(dsn string) string {
+	path, query, _ := strings.Cut(strings.TrimPrefix(dsn, "file:"), "?")
+	if path == "" || strings.HasPrefix(path, ":memory:") || strings.Contains(query, "mode=memory") {
+		return ""
+	}
+	return path
 }
 
 // DSNWithDatabase 总是返回 mdb.ErrUseNotSupported：SQLite 不能切库。

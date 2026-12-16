@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -67,10 +68,29 @@ func TestConn(t *testing.T) {
 	assert.Equal(t, dsn, targetDSN)
 }
 
-// TestOpenFailure 验证打不开数据库文件时 New 报错。
+// TestOpenFailure 验证打不开数据库文件时 New 报错：目录不存在时错误里带目录和文件路径，不带参数。
 func TestOpenFailure(t *testing.T) {
-	dsn := filepath.Join(t.TempDir(), "no_such_dir", "app.db")
-	m, err := mdb.New(mdb.Config{"local": {"default": {Driver: sqlite.Name, DSN: dsn}}})
+	dir := filepath.Join(t.TempDir(), "no_such_dir")
+	file := filepath.Join(dir, "app.db")
+	for _, dsn := range []string{file + "?_journal_mode=WAL", "file:" + file + "?cache=shared"} {
+		m, err := mdb.New(mdb.Config{"local": {"default": {Driver: sqlite.Name, DSN: dsn}}})
+		require.EqualError(t, err, fmt.Sprintf(`mdb: open local.default: sqlite: directory %q of database file %q does not exist`, dir, file), dsn)
+		assert.Nil(t, m)
+	}
+
+	// 目录在、文件打不开（是个目录）时仍是 go-sqlite3 的错误
+	m, err := mdb.New(mdb.Config{"local": {"default": {Driver: sqlite.Name, DSN: t.TempDir()}}})
 	require.ErrorContains(t, err, "mdb: open local.default: ")
+	assert.NotContains(t, err.Error(), "does not exist")
 	assert.Nil(t, m)
+}
+
+// TestMemory 验证内存库不检查目录。
+func TestMemory(t *testing.T) {
+	for _, dsn := range []string{":memory:", "file::memory:?cache=shared", "file:test.db?mode=memory&cache=shared"} {
+		m, err := mdb.New(mdb.Config{"local": {"default": {Driver: sqlite.Name, DSN: dsn}}})
+		require.NoError(t, err, dsn)
+		require.NoError(t, m.Ping(t.Context()), dsn)
+		require.NoError(t, m.Close())
+	}
 }
