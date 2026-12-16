@@ -26,7 +26,7 @@ go run ./cmd/app book add --isbn invalid --title "Bad"
 With the server running (`make run`):
 
 ```bash
-curl -s localhost:8080/books/1                     # details, read through cache.bins.default
+curl -s localhost:8080/books/1                     # details{{if ne .Cache "none"}}, read through cache.bins.default{{end}}
 curl -s -X PUT localhost:8080/books/1 --json '{"title":"Clean Code (2nd)","copies":3}'
 curl -s localhost:8080/books --json '{"isbn":"9780134190440","title":"The Go Programming Language"}'   # 201, book 2
 curl -s localhost:8080/books --json '{"isbn":"978-0-13-419044-0","title":"Again"}'
