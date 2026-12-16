@@ -197,6 +197,7 @@ func executeOptions(t *testing.T, ctx context.Context, opts Options, args ...str
 	cmd.SetArgs(args)
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	err = cmd.ExecuteContext(ctx)
+	cmd.SetContext(ctx)
+	err = clilang.Execute(cliContext(), cmd) // 和 Main 一样执行，错误按命令行的语言翻译
 	return out.String(), errOut.String(), err
 }

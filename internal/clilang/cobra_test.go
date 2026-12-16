@@ -51,7 +51,8 @@ func runRoot(t *testing.T, lang string, args ...string) (string, error) {
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetArgs(args)
-	err = root.ExecuteContext(ctx)
+	root.SetContext(ctx)
+	err = Execute(ctx, root)
 	return out.String(), err
 }
 
@@ -162,6 +163,43 @@ func TestLocalizeHelp(t *testing.T) {
 			for _, want := range tt.want {
 				assert.Contains(t, out, want)
 			}
+		})
+	}
+}
+
+func TestExecuteHelpOfUnknownCommands(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string // 错误信息，空表示显示帮助、没有错误
+	}{
+		{name: "root", args: []string{"--help"}},
+		{name: "command", args: []string{"serve", "--help"}},
+		{name: "command that takes arguments, without them", args: []string{"get", "--help"}},
+		{name: "command with its argument", args: []string{"get", "1", "-h"}},
+		{name: "group", args: []string{"queue"}},
+		{name: "group with --help", args: []string{"queue", "--help"}},
+		{name: "help command", args: []string{"help", "queue", "list"}},
+		{name: "help command for the root", args: []string{"help"}},
+		{name: "unknown command with --help", args: []string{"bogus", "--help"}, want: `unknown command "bogus" for "tool"`},
+		{name: "unknown command with -h and a flag", args: []string{"--config", "c.yaml", "serv", "-h"}, want: "unknown command \"serv\" for \"tool\"\n\nDid you mean this?\n\tserve"},
+		{name: "unexpected argument with --help", args: []string{"serve", "now", "--help"}, want: `unknown command "now" for "tool serve"`},
+		{name: "too many arguments with --help", args: []string{"get", "1", "2", "--help"}, want: "tool get takes 1 argument, got 2"},
+		{name: "unknown subcommand of a group", args: []string{"queue", "bogus"}, want: `unknown command "bogus" for "tool queue"`},
+		{name: "unknown subcommand of a group with --help", args: []string{"q", "bogus", "--help"}, want: `unknown command "bogus" for "tool queue"`},
+		{name: "help command for an unknown command", args: []string{"help", "bogus"}, want: `unknown command "bogus" for "tool"`},
+		{name: "help command for an unknown subcommand", args: []string{"help", "queue", "bogus"}, want: `unknown command "bogus" for "tool queue"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := runRoot(t, "en", tt.args...)
+			if tt.want == "" {
+				require.NoError(t, err)
+				assert.Contains(t, out, "Usage:")
+				return
+			}
+			assert.EqualError(t, err, tt.want)
+			assert.Empty(t, out, "no help is shown for an unknown command")
 		})
 	}
 }

@@ -38,7 +38,7 @@ var readBuildInfo = debug.ReadBuildInfo
 //	}
 func Main(opts Options) {
 	lctx := cliContext()
-	if err := command(lctx, opts).Execute(); err != nil {
+	if err := clilang.Execute(lctx, command(lctx, opts)); err != nil {
 		fmt.Fprintln(os.Stderr, mlang.T(lctx, "Error: {{.Err}}", map[string]any{"Err": err}))
 		os.Exit(1)
 	}
@@ -93,6 +93,9 @@ func cliContext() context.Context {
 // 或者重复时也 panic。
 //
 // 自带命令的帮助、提示和命令自己的错误信息按命令行的语言翻译，见 cliContext。
+//
+// Main 执行它时还会检查帮助指向的命令是否存在：没有挂上的命令带 --help（如 serve --help）、分组命令后面跟了
+// 未知的子命令（如 job bogus）时报未知命令、退出码 1，而不是显示上一级的帮助、退出码 0。自己执行返回的命令时没有这项检查。
 func Command(opts Options) *cobra.Command {
 	return command(cliContext(), opts)
 }

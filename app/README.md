@@ -679,7 +679,7 @@ Available Commands:
 
 - 按顶层命令名写：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`。`queue` 要么整个挂上，要么整个不挂，不能只挂其中的子命令。
 - 为 `nil`（不写）时全部挂上；空切片 `[]string{}` 一个都不挂，只剩模块的命令和 `help`。
-- 没挂的命令既不在帮助里显示，也不能执行，执行时和不存在的命令一样报 `unknown command`。它的名字模块也不能用，见下面的构建标签。
+- 没挂的命令既不在帮助里显示，也不能执行，执行时和不存在的命令一样报 `unknown command`、退出码 1，带 `--help` 时也一样（如 `serve --help`），可以用它检查发布的程序里有没有某个命令。它的名字模块也不能用，见下面的构建标签。
 - 模块自己的命令不受影响，总是挂上。
 - 写了不认识的名字时 `Command`、`Main` panic，列出能写的名字。
 - 编译时带上构建标签 `drugox_app_all_commands` 时不管 `BuiltinCommands`，自带命令全部挂上。用了数据库、队列的应用开发和部署时还要执行 `migrate up`、`queue topic create` 等，用带标签编译的程序执行；发布的程序不带标签，只有列出的命令：
