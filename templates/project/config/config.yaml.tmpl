@@ -9,9 +9,12 @@ app:
   name: {{.Name}}
   env: "${APP_ENV:-dev}"        # 运行环境：dev / test / prod
 
+{{- if .Has "serve"}}
+
 # HTTP 服务；读写超时、优雅关闭等待时间等没写的项都用默认值
 http:
   addr: "${HTTP_ADDR:-:8080}"   # 监听地址
+{{- end}}
 
 # 日志
 log:

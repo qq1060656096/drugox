@@ -1,4 +1,4 @@
-.PHONY: help run init migrate-status{{if ne .Queue "none"}} consumer{{end}}{{if .Compose}} up down{{end}} module build test lint fmt fmt-check vet check tidy lang docker-build
+.PHONY: help{{if .Has "serve"}} run{{end}} init migrate-status{{if ne .Queue "none"}} consumer{{end}}{{if .Compose}} up down{{end}} module build{{if .Filtered}} build-ops{{end}} test lint fmt fmt-check vet check tidy lang docker-build
 
 # 应用名：编译出的可执行文件名和 Docker 镜像名
 APP_NAME := {{.Name}}
@@ -13,11 +13,18 @@ export CGO_ENABLED := 1
 # 运行（包括 make test 里连数据库的测试）还要装 Oracle Instant Client，见 README。
 export CGO_ENABLED := 1
 {{- end}}
+{{- if .Filtered}}
+
+# 发布的程序只有 cmd/app/main.go 里 BuiltinCommands 列出的自带命令。init、lang 等开发、运维用的目标
+# 带 -tags drugox_all_commands 编译，挂上全部自带命令；make build-ops 编译这样的程序，部署时执行迁移等用
+{{- end}}
 
 # 开发工具固定版本，装到项目的 ./bin，不依赖全局环境
 BIN := $(CURDIR)/bin
+{{- if .Has "serve"}}
 AIR_VERSION := v1.67.5
 AIR := $(BIN)/air
+{{- end}}
 GOLANGCI_LINT_VERSION := v2.16.0
 GOLANGCI_LINT := $(BIN)/golangci-lint
 
@@ -29,20 +36,23 @@ help:
 	@echo ""
 	@sed -n 's/^## //p' $(MAKEFILE_LIST) | column -t -s ':'
 
+{{- if .Has "serve"}}
+
 ## run: Run the HTTP server with hot reload (installs air into ./bin on first run)
 run:
 	@test -x $(AIR) || GOBIN=$(BIN) go install github.com/air-verse/air@$(AIR_VERSION)
 	$(AIR) -c .air.toml
+{{- end}}
 
 ## init: Apply migrations{{if ne .Queue "none"}}, create topics and consumer groups{{end}}; safe to repeat, keeps data and consumer offsets
 init:
 {{- if eq .DB "sqlite"}}
 	@mkdir -p runtime
 {{- end}}
-	go run ./cmd/app migrate up
+	go run{{.Tags}} ./cmd/app migrate up
 {{- if ne .Queue "none"}}
-	go run ./cmd/app queue topic create --all
-	go run ./cmd/app queue consumer create --all
+	go run{{.Tags}} ./cmd/app queue topic create --all
+	go run{{.Tags}} ./cmd/app queue consumer create --all
 {{- end}}
 
 ## migrate-status: Show the migration status of every database
@@ -50,12 +60,12 @@ migrate-status:
 {{- if eq .DB "sqlite"}}
 	@mkdir -p runtime
 {{- end}}
-	go run ./cmd/app migrate status
+	go run{{.Tags}} ./cmd/app migrate status
 {{- if ne .Queue "none"}}
 
 ## consumer: Run the consumers of all consumer groups until Ctrl-C, in another terminal (no hot reload)
 consumer:
-	go run ./cmd/app queue consumer run --all
+	go run{{.Tags}} ./cmd/app queue consumer run --all
 {{- end}}
 {{- if .Compose}}
 
@@ -76,6 +86,12 @@ module:
 ## build: Build the executable into ./bin
 build:
 	go build -trimpath -o bin/$(APP_NAME) ./cmd/app
+{{- if .Filtered}}
+
+## build-ops: Build the executable with all the built-in commands into ./bin, for migrations and other operations
+build-ops:
+	go build -trimpath{{.Tags}} -o bin/$(APP_NAME)-ops ./cmd/app
+{{- end}}
 
 ## test: Run unit tests
 test:
@@ -107,7 +123,7 @@ tidy:
 
 ## lang: Extract translatable text from the source and update the translation files
 lang:
-	go run ./cmd/app lang extract
+	go run{{.Tags}} ./cmd/app lang extract
 
 ## docker-build: Build the production image (the image name is the app name)
 docker-build:

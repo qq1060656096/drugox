@@ -1,5 +1,17 @@
-["  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox\n  drugox new myshop --queue kafka --dry-run   # list the files without creating them"]
-other = "  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox\n  drugox new myshop --queue kafka --dry-run   # 只列出会生成的文件，不建目录"
+["  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new report --commands job,version   # the app has only job and version\n  drugox new agent --no-commands             # only the modules' commands\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox\n  drugox new myshop --queue kafka --dry-run   # list the files without creating them"]
+other = "  drugox new myshop\n  drugox new myshop --tenant-dbs -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new myshop --db postgres --tenant-dbs\n  drugox new lib --example lite\n  drugox new report --commands job,version   # 应用只有 job 和 version 两个自带命令\n  drugox new agent --no-commands             # 只有模块自己的命令\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox\n  drugox new myshop --queue kafka --dry-run   # 只列出会生成的文件，不建目录"
+
+["--commands and --no-commands cannot be used together"]
+other = "--commands 和 --no-commands 不能一起用"
+
+["--commands lists \"{{.Name}}\" twice"]
+other = "--commands 里 \"{{.Name}}\" 写了两次"
+
+["--commands needs at least one built-in command; use --no-commands for none"]
+other = "--commands 至少要写一个自带命令；一个都不要时用 --no-commands"
+
+["--example cannot be used with --commands or --no-commands: the examples use all the built-in commands"]
+other = "--example 不能和 --commands、--no-commands 一起用：示例要用全部自带命令"
 
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
@@ -55,8 +67,8 @@ other = "错误：{{.Err}}"
 ["Examples (drugox new <dir> --example <name>):"]
 other = "图书示例（drugox new <目录> --example <名字>）："
 
-["Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant-dbs;\nthe defaults need no external services (SQLite, no cache, no queue, no tenant databases).\nEvery project has a shared business database. --tenant-dbs adds a database per tenant for the modules\ngenerated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database\n(--with-tenant-rows) need no project flag.\nThe project has no business modules; add them with go tool drugox module new <name> in the project.\nWith --example it also includes a book example; the example fills in the capabilities it needs.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
-other = "在 <dir> 生成一个新的 Go 项目。用 --db、--cache、--queue 和 --tenant-dbs 选择运行能力；\n默认值不需要任何外部服务（SQLite、不缓存、没有队列、没有租户库）。\n每个项目都有一个共享业务库。--tenant-dbs 再加上每个租户一个的租户库，给用\ngo tool drugox module new <名字> --with-tenant-dbs 生成的模块用；单库多租户（--with-tenant-rows）\n不需要项目参数。\n项目里没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n加 --example 时还会带上一个图书示例，示例需要的能力会自动补上。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
+["Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant-dbs;\nthe defaults need no external services (SQLite, no cache, no queue, no tenant databases).\nEvery project has a shared business database. --tenant-dbs adds a database per tenant for the modules\ngenerated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database\n(--with-tenant-rows) need no project flag.\nThe project has no business modules; add them with go tool drugox module new <name> in the project.\nWith --example it also includes a book example; the example fills in the capabilities it needs.\n\nBy default the app has all the built-in commands (serve, migrate, queue and the others). With --commands\nthe app you build and ship has only the listed ones, and with --no-commands none: only the modules'\ncommands. make init and the other development targets build with -tags drugox_all_commands, which brings\nall of them back; make build-ops builds such a binary for migrations in deployment. Without serve the\nproject has no HTTP server: no make run, no http config, and module new generates no HTTP interface.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
+other = "在 <dir> 生成一个新的 Go 项目。用 --db、--cache、--queue 和 --tenant-dbs 选择运行能力；\n默认值不需要任何外部服务（SQLite、不缓存、没有队列、没有租户库）。\n每个项目都有一个共享业务库。--tenant-dbs 再加上每个租户一个的租户库，给用\ngo tool drugox module new <名字> --with-tenant-dbs 生成的模块用；单库多租户（--with-tenant-rows）\n不需要项目参数。\n项目里没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n加 --example 时还会带上一个图书示例，示例需要的能力会自动补上。\n\n应用默认有全部自带命令（serve、migrate、queue 等）。加 --commands 时编译、发布的程序只有列出的自带命令，\n加 --no-commands 时一个都没有，只有模块的命令。make init 等开发用的目标带 -tags drugox_all_commands 编译，\n自带命令都有；make build-ops 编译这样的程序，部署时执行迁移用。没有 serve 时项目没有 HTTP 服务：\n没有 make run 和 http 配置，module new 也不生成 HTTP 接口。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
 
 ["Generate a new module in the current project"]
 other = "在当前项目里生成一个新模块"
@@ -242,6 +254,12 @@ other = "执行新的迁移，建 topic 和消费组"
 ["asynchronous consumers, idempotency, retries and dead letters"]
 other = "异步消费、幂等、重试、死信"
 
+["built-in commands of the app, comma-separated: serve, lang, config, module, route, job, migrate, queue, version, completion (default all)"]
+other = "应用的自带命令，用逗号分隔：serve、lang、config、module、route、job、migrate、queue、version、completion（默认全部）"
+
+["built-in commands: {{.Commands}} (make init and the other development targets build with -tags {{.Tag}} to get all of them)"]
+other = "自带命令：{{.Commands}}（make init 等开发用的目标带 -tags {{.Tag}} 编译，自带命令都有）"
+
 ["business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"]
 other = "业务库：sqlite、mysql、postgres、sqlserver 或 oracle（默认 sqlite）"
 
@@ -383,6 +401,9 @@ other = "项目名 \"{{.Name}}\" 无效：只能用小写字母、数字、'-' �
 ["language of the output, such as en or zh-CN (default: the system language)"]
 other = "输出的语言，如 en、zh-CN（默认是系统语言）"
 
+["list the commands of the app"]
+other = "列出应用的命令"
+
 ["message queue: none, database or kafka (default none)"]
 other = "消息队列：none、database 或 kafka（默认 none）"
 
@@ -440,6 +461,9 @@ other = "单库多租户：表里有 tenant_id 列，按当前租户过滤"
 ["the --lang flag"]
 other = "--lang 参数"
 
+["the app has no built-in commands, only the modules' commands"]
+other = "应用没有自带命令，只有模块的命令"
+
 ["the routes use the plural: /{{.Plural}}"]
 other = "路由用复数：/{{.Plural}}"
 
@@ -460,6 +484,9 @@ other = "项目依赖 drugox {{.Project}}，这个命令是 drugox {{.Version}}�
 
 ["transactional outbox, event-driven processing and failure compensation"]
 other = "事务发件箱、事件驱动、失败补偿"
+
+["unknown built-in command \"{{.Name}}\" in --commands; choose from {{.Names}}"]
+other = "--commands 里的 \"{{.Name}}\" 不是自带命令，可以写：{{.Names}}"
 
 ["unknown example \"{{.Name}}\", available: {{.Available}}"]
 other = "没有示例 \"{{.Name}}\"，可选：{{.Available}}"

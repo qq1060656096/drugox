@@ -75,6 +75,19 @@ Capability flags you leave out are filled in as below; the ones you give take pr
 
 The steps of the example are in the generated project's `README.en.md`. The `example` field of `.drugox.yaml` only records which example was used; `module new` later checks which features it can use from `db`, `tenant_dbs` and `queue` alone.
 
+### Only some built-in commands
+
+The generated app has all the built-in commands by default (`serve`, `migrate`, `queue` and the others). For an app that only runs jobs and commands and should not expose anything else, list the ones to keep with `--commands`, or keep none with `--no-commands`:
+
+```bash
+drugox new report --mod-path example.com/report --commands job,version
+drugox new agent --mod-path example.com/agent --no-commands
+```
+
+- `--commands` takes only real built-in command names, comma-separated: `serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`, `completion`; `help` is always there. The list goes into `BuiltinCommands` in `cmd/app/main.go` (see [app](../../app/README.en.md#attaching-only-the-built-in-commands-you-need)) and is kept there only. The two flags cannot be used together, nor with `--example`.
+- The app you ship (`make build`, `make docker-build`) has only the listed built-in commands, plus all the modules' commands. `make init`, `make lang`, `make consumer` and the other development and operations targets build with `-tags drugox_all_commands` and have every built-in command; `make build-ops` builds such a binary, `bin/<project name>-ops`, to run migrations and the like in deployment.
+- Without `serve` the project has no HTTP server: no `make run`, no `.air.toml`, no `http` config section, no default command in the Dockerfile, and `module new` generates no HTTP API.
+
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 
 ```bash

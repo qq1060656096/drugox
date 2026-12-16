@@ -15,7 +15,9 @@ import (
 
 // TestOptions 检查注册的模块：模块名合法、不重复，Requires 里的模块都注册在前面（module list 不读配置）。
 func TestOptions(t *testing.T) {
-	cmd := app.Command(options())
+	opts := options()
+	opts.BuiltinCommands = nil // 发布的程序可能没有 module list，测试时挂上全部自带命令
+	cmd := app.Command(opts)
 	cmd.SetArgs([]string{"module", "list"})
 	cmd.SetOut(new(bytes.Buffer))
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
@@ -32,6 +34,7 @@ func TestConfig(t *testing.T) {
 	env, err := filepath.Abs("../../.env.example")
 	require.NoError(t, err)
 	opts := options()
+	opts.BuiltinCommands = nil // 发布的程序可能没有 config check
 	opts.ConfigFile, opts.EnvFile = config, env
 	opts.LookupEnv = func(string) (string, bool) { return "", false }
 	cmd := app.Command(opts)

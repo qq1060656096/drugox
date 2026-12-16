@@ -1,16 +1,19 @@
 # {{.Name}} 开发约定
 
 本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}{{if .TenantDBs}}（另有每个租户一个的租户库）{{end}}，缓存 {{.Cache}}，队列 {{.Queue}}。
+{{- if .Filtered}}
+发布的程序只有 `cmd/app/main.go` 里 `BuiltinCommands` 列出的自带命令（{{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}}）；`make init` 等开发、运维用的目标带 `-tags drugox_all_commands` 编译，自带命令都有，要用别的自带命令时也加上这个标签。模块的命令不能用自带命令的名字。
+{{- end}}
 
 ## 开发与验证
 
-- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`，再 `make run`。
+- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
 - 提交前执行 `make check`。单元测试用 `internal/infra/bizdb/bizdbtest` 建临时库，不要读写开发库。
 
 ## 新增业务模块
 
-1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。要发消息加 `--with-queue`，要清理停用记录的后台任务加 `--with-job`，单库多租户加 `--with-tenant-rows`{{if .TenantDBs}}，多库多租户加 `--with-tenant-dbs`{{end}}，参数可以组合。想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
-2. 保持 `entry → service → biz ← data` 的依赖方向：`entry` 接 HTTP 和命令行，`service` 校验请求，`biz` 是业务对象、存取接口和业务规则，`data` 用 GORM 实现存取接口。命名照 Kratos：`data` 有 `Data`/`NewData`，仓储是 `xxxRepo`/`NewXxxRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`；`biz` 是 `XxxRepo`、`XxxUsecase`/`NewXxxUsecase`；`service` 是 `XxxService`/`NewXxxService`，方法是动词加实体名（`CreateXxx`、`GetXxx`、`ListXxx`），收 `*CreateXxxRequest`、返回 `*CreateXxxReply`。`service` 只调用 usecase，不直接用仓储；模块的 `Boot` 按 `data → biz → service` 组装。文件组织：每个包的包文档只写在 `doc.go`；`entry` 每种调用方一个文件，`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息队列的消费者），模块里有几个资源时按资源分，如 `order_item_http.go`；`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`，`data/data.go` 只放各仓储共用的 `Data`、`DB`、`Tenancy`；测试是同名的 `_test.go`。
+1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}单库多租户加 `--with-tenant-rows`{{if .TenantDBs}}，多库多租户加 `--with-tenant-dbs`{{end}}，参数可以组合。想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
+2. 保持 `entry → service → biz ← data` 的依赖方向：`entry` 接{{if .Has "serve"}} HTTP 和{{end}}命令行，`service` 校验请求，`biz` 是业务对象、存取接口和业务规则，`data` 用 GORM 实现存取接口。命名照 Kratos：`data` 有 `Data`/`NewData`，仓储是 `xxxRepo`/`NewXxxRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`；`biz` 是 `XxxRepo`、`XxxUsecase`/`NewXxxUsecase`；`service` 是 `XxxService`/`NewXxxService`，方法是动词加实体名（`CreateXxx`、`GetXxx`、`ListXxx`），收 `*CreateXxxRequest`、返回 `*CreateXxxReply`。`service` 只调用 usecase，不直接用仓储；模块的 `Boot` 按 `data → biz → service` 组装。文件组织：每个包的包文档只写在 `doc.go`；`entry` 每种调用方一个文件，`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息队列的消费者），模块里有几个资源时按资源分，如 `order_item_http.go`；`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`，`data/data.go` 只放各仓储共用的 `Data`、`DB`、`Tenancy`；测试是同名的 `_test.go`。
 3. 数据层只通过 `internal/infra/bizdb` 访问业务库，不要绕过它直接用 `a.DB`。模块在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开（`bizdb.NoTenant`、`TenantRows`、`TenantDBs`），库、缓存的 bin（`Tenancy.CacheBin()`）、迁移的分组都随它；分租户的模块认不出租户时返回 `bizdb.ErrUnknownTenant`，单库多租户的每条查询都要按 `tenant_id` 过滤。修改、删除后删除缓存。
 4. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，`migrations/business/` 或 `migrations/tenant/`），已经执行过的迁移不要改。
 5. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
@@ -21,8 +24,8 @@
 
 | 要加的 | 说明 |
 | --- | --- |
-| HTTP 接口 | `docs/agent/module-http.md` |
+| HTTP 接口{{if not (.Has "serve")}}（发布的程序没有 `serve`，不能加）{{end}} | `docs/agent/module-http.md` |
 | 命令行子命令 | `docs/agent/module-cmd.md` |
-| 后台任务 | `docs/agent/module-job.md` |
-| 发消息、处理消息{{if eq .Queue "none"}}（项目没有队列，不能加）{{end}} | `docs/agent/module-queue.md` |
+| 后台任务{{if not (.Has "job")}}（发布的程序没有 `job` 命令，不能加）{{end}} | `docs/agent/module-job.md` |
+| 发消息、处理消息{{if eq .Queue "none"}}（项目没有队列，不能加）{{else if not (.Has "queue")}}（发布的程序没有 `queue` 命令，不能加）{{end}} | `docs/agent/module-queue.md` |
 | 模块里再加一个资源（新表的增删改查） | `docs/agent/module-crud.md` |

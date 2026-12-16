@@ -142,43 +142,11 @@ func importNames(file *ast.File) (appName string, names map[string]string, err e
 
 // modulesLiteral 返回 file 里唯一的 <appName>.Options{... Modules: []<appName>.Module{...} ...} 中 Modules 的值。
 func modulesLiteral(file *ast.File, appName string) (*ast.CompositeLit, error) {
-	isApp := func(e ast.Expr, sel string) bool {
-		s, ok := e.(*ast.SelectorExpr)
-		if !ok || s.Sel.Name != sel {
-			return false
-		}
-		x, ok := s.X.(*ast.Ident)
-		return ok && x.Name == appName
+	opts, err := optionsLiteral(file, appName)
+	if err != nil {
+		return nil, err
 	}
-	var found []*ast.CompositeLit
-	ast.Inspect(file, func(n ast.Node) bool {
-		opts, ok := n.(*ast.CompositeLit)
-		if !ok || !isApp(opts.Type, "Options") {
-			return true
-		}
-		for _, elt := range opts.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != "Modules" {
-				continue
-			}
-			if lit, ok := kv.Value.(*ast.CompositeLit); ok {
-				if at, ok := lit.Type.(*ast.ArrayType); ok && at.Len == nil && isApp(at.Elt, "Module") {
-					found = append(found, lit)
-				}
-			}
-		}
-		return true
-	})
-	switch len(found) {
-	case 0:
-		return nil, fmt.Errorf("%w: no Modules: []%s.Module{...} in %s.Options", errCannotRegister, appName, appName)
-	case 1:
-		return found[0], nil
-	}
-	return nil, fmt.Errorf("%w: %d %s.Options with Modules", errCannotRegister, len(found), appName)
+	return modulesValue(opts, appName), nil
 }
 
 // lastImportBlock 返回 file 里最后一个 import 声明，没有时返回 nil。

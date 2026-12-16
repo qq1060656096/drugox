@@ -263,6 +263,81 @@ func TestNewCapabilities(t *testing.T) {
 	assert.Empty(t, migrationFiles(t, newProject(t, "--queue", "kafka"), "queue"), "kafka keeps no tables")
 }
 
+// TestNewCommands 检查 --commands、--no-commands：main.go 写上 BuiltinCommands，开发用的 make 目标带标签，
+// 没有 serve 时没有 HTTP 的配置、make run 和 Dockerfile 的默认命令。
+func TestNewCommands(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy", "--commands", "version,job", "--queue", "database")
+	require.NoError(t, err)
+	assert.Contains(t, out, "  built-in commands: job, version (make init and the other development targets build with -tags drugox_all_commands to get all of them)\n")
+	assert.Contains(t, out, "  go run ./cmd/app --help   # list the commands of the app\n")
+	assert.NotContains(t, out, "make run")
+
+	assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\tBuiltinCommands: []string{\"job\", \"version\"},\n")
+	makefile := readText(t, dir, "Makefile")
+	for _, s := range []string{
+		"\tgo run -tags drugox_all_commands ./cmd/app migrate up\n",
+		"\tgo run -tags drugox_all_commands ./cmd/app queue topic create --all\n",
+		"\tgo run -tags drugox_all_commands ./cmd/app queue consumer run --all\n",
+		"\tgo run -tags drugox_all_commands ./cmd/app lang extract\n",
+		"build-ops:\n\tgo build -trimpath -tags drugox_all_commands -o bin/$(APP_NAME)-ops ./cmd/app\n",
+		"\tgo build -trimpath -o bin/$(APP_NAME) ./cmd/app\n",
+	} {
+		assert.Contains(t, makefile, s)
+	}
+	for _, s := range []string{"\nrun:", "help run", "AIR"} {
+		assert.NotContains(t, makefile, s)
+	}
+	assert.NotContains(t, listFiles(t, dir), ".air.toml")
+	dockerfile := readText(t, dir, "Dockerfile")
+	assert.True(t, strings.HasPrefix(dockerfile, "# build："), dockerfile)
+	for _, s := range []string{"AS dev", "EXPOSE", `CMD ["serve"]`} {
+		assert.NotContains(t, dockerfile, s)
+	}
+	assert.NotContains(t, readText(t, dir, "config/config.yaml"), "\nhttp:")
+	assert.NotContains(t, readText(t, dir, ".env.example"), "HTTP_ADDR")
+	readme := readText(t, dir, "README.md")
+	assert.Contains(t, readme, "| 自带命令 | `job`、`version` |")
+	assert.Contains(t, readme, "## 自带命令")
+	assert.Contains(t, readme, "（发布的程序要有 `queue` 命令运行消费者，本项目没有）")
+	assert.NotContains(t, readme, "curl")
+	assert.NotContains(t, readme, "### 带消息队列的模块")
+	readmeEn := readText(t, dir, "README.en.md")
+	assert.Contains(t, readmeEn, "| Built-in commands | `job`, `version` |")
+	assert.Contains(t, readmeEn, "## Built-in commands")
+	assert.NotContains(t, readmeEn, "curl")
+	agents := readText(t, dir, "AGENTS.md")
+	assert.Contains(t, agents, "（`job`、`version`）")
+	assert.Contains(t, agents, "| HTTP 接口（发布的程序没有 `serve`，不能加） |")
+	s, err := readStack(t.Context(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "database"}, s, "the list lives in main.go only")
+
+	t.Run("with serve", func(t *testing.T) {
+		dir := newProject(t, "--commands", "serve,migrate")
+		assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "BuiltinCommands: []string{\"serve\", \"migrate\"},")
+		assert.Contains(t, listFiles(t, dir), ".air.toml")
+		assert.Contains(t, readText(t, dir, "Makefile"), "\nrun:\n")
+		assert.Contains(t, readText(t, dir, "Dockerfile"), `CMD ["serve"]`)
+		assert.Contains(t, readText(t, dir, "config/config.yaml"), "\nhttp:\n")
+		assert.Contains(t, readText(t, dir, "README.md"), "（发布的程序要有 `job` 命令，本项目没有）")
+	})
+	t.Run("no commands", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "demo")
+		out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy", "--no-commands", "--dry-run")
+		require.NoError(t, err)
+		assert.Contains(t, out, "  built-in commands: none (")
+		assert.NotContains(t, out, ".air.toml")
+		assert.NoDirExists(t, dir)
+
+		dir = newProject(t, "--no-commands")
+		main := readText(t, dir, "cmd/app/main.go")
+		assert.Contains(t, main, "\t\t// 发布的程序不挂自带命令；")
+		assert.Contains(t, main, "\t\tBuiltinCommands: []string{},\n")
+		assert.Contains(t, readText(t, dir, "README.md"), "只有模块自己的命令，没有自带命令")
+	})
+}
+
 // TestNewDatabases 对每种数据库生成带 saas 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
 // 开发用的服务和迁移都是这种数据库的，再在项目里生成一个模块，迁移也是这种数据库的。
 func TestNewDatabases(t *testing.T) {
@@ -550,6 +625,10 @@ func TestNewErrors(t *testing.T) {
 		{name: "module from absolute directory", version: "v0.1.0", wantErr: "set it with --mod-path"},
 		{name: "invalid module", version: "v0.1.0", args: []string{"--mod-path", "example.com//demo"}, wantErr: "invalid module path"},
 		{name: "replace without go.mod", version: "v0.1.0", args: []string{"--mod-path", "example.com/demo", "--replace", drugox}, wantErr: "no go.mod"},
+		{name: "unknown built-in command", version: "v0.1.0", args: []string{"--commands", "job,cron"}, target: errInvalidCommands},
+		{name: "commands and no commands", version: "v0.1.0", args: []string{"--commands", "job", "--no-commands"}, target: errInvalidCommands},
+		{name: "commands with an example", version: "v0.1.0", args: []string{"--no-commands", "--example", "lite"}, target: errInvalidCommands},
+		{name: "empty commands", version: "v0.1.0", args: []string{"--commands", ""}, target: errInvalidCommands},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,18 +38,21 @@ var (
 
 // newOptions 是 drugox new 的参数。
 type newOptions struct {
-	Dir           string // 新项目的目录
-	ModulePath    string // module 路径，为空时等于 Dir
-	Name          string // 项目名，为空时是 Dir 的最后一段
-	DB            string // --db，为空时按示例或默认值
-	Cache         string // --cache，为空时按示例或默认值
-	Queue         string // --queue，为空时按示例或默认值
-	TenantDBs     bool   // --tenant-dbs
-	Example       string // --example，为空时不带示例
-	DrugoxVersion string // go.mod 里 drugox 的版本，为空时见 resolveVersion
-	Replace       string // 本地 drugox 仓库的路径，不为空时在 go.mod 里加 replace
-	NoTidy        bool   // 生成后不执行 go mod tidy
-	DryRun        bool   // --dry-run：不建目录，打印会生成的文件
+	Dir           string   // 新项目的目录
+	ModulePath    string   // module 路径，为空时等于 Dir
+	Name          string   // 项目名，为空时是 Dir 的最后一段
+	DB            string   // --db，为空时按示例或默认值
+	Cache         string   // --cache，为空时按示例或默认值
+	Queue         string   // --queue，为空时按示例或默认值
+	TenantDBs     bool     // --tenant-dbs
+	Example       string   // --example，为空时不带示例
+	Commands      []string // --commands：发布的程序只挂这些自带命令
+	CommandsSet   bool     // 命令行写了 --commands
+	NoCommands    bool     // --no-commands：发布的程序不挂自带命令
+	DrugoxVersion string   // go.mod 里 drugox 的版本，为空时见 resolveVersion
+	Replace       string   // 本地 drugox 仓库的路径，不为空时在 go.mod 里加 replace
+	NoTidy        bool     // 生成后不执行 go mod tidy
+	DryRun        bool     // --dry-run：不建目录，打印会生成的文件
 }
 
 // newCommand 返回 new 命令，version 是 drugox 自己的版本。
@@ -65,6 +69,12 @@ generated with go tool drugox module new <name> --with-tenant-dbs; tenants in on
 The project has no business modules; add them with go tool drugox module new <name> in the project.
 With --example it also includes a book example; the example fills in the capabilities it needs.
 
+By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
+the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
+commands. make init and the other development targets build with -tags drugox_all_commands, which brings
+all of them back; make build-ops builds such a binary for migrations in deployment. Without serve the
+project has no HTTP server: no make run, no http config, and module new generates no HTTP interface.
+
 The project depends on the released drugox module and pins this command as a go tool, so
 go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
 exists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the
@@ -74,11 +84,14 @@ files it would generate.`) + "\n\n" + exampleListing(ctx),
   drugox new myshop --db mysql --cache redis --queue kafka
   drugox new myshop --db postgres --tenant-dbs
   drugox new lib --example lite
+  drugox new report --commands job,version   # the app has only job and version
+  drugox new agent --no-commands             # only the modules' commands
   drugox new ./demo --replace ~/src/drugox   # use a local drugox
   drugox new myshop --queue kafka --dry-run   # list the files without creating them`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Dir = args[0]
+			opts.CommandsSet = cmd.Flags().Changed("commands")
 			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, cmd.Flags().Changed("tenant-dbs"), version, time.Now())
 		},
 	}
@@ -88,6 +101,8 @@ files it would generate.`) + "\n\n" + exampleListing(ctx),
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
 	f.BoolVar(&opts.TenantDBs, "tenant-dbs", false, mlang.T(ctx, "add tenant databases, one per tenant, for modules generated with --with-tenant-dbs"))
 	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list)"))
+	f.StringSliceVar(&opts.Commands, "commands", nil, mlang.T(ctx, "built-in commands of the app, comma-separated: serve, lang, config, module, route, job, migrate, queue, version, completion (default all)"))
+	f.BoolVar(&opts.NoCommands, "no-commands", false, mlang.T(ctx, "the app has no built-in commands, only the modules' commands"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
 	f.StringVar(&opts.Name, "name", "", mlang.T(ctx, "project name: app name, executable name and image name; with hyphens replaced by underscores it is the library name (default: the last element of <dir>)"))
 	f.StringVar(&opts.DrugoxVersion, "drugox-version", "", mlang.T(ctx, "drugox version to depend on in go.mod (default: the version of this command)"))
@@ -112,6 +127,9 @@ type projectData struct {
 	TenantDBs     bool     // 有租户库：数据库配置的 tenant 分组，每个租户一个库
 	Tenants       []string // 配置里预置的租户 ID，只有有租户库时有
 	Example       string   // 示例名，没有示例时为空
+	Commands      []string // 发布的程序挂的自带命令，Filtered 为 false 时为 nil
+	Filtered      bool     // 用了 --commands 或 --no-commands：发布的程序只挂 Commands 里的自带命令
+	Tags          string   // 开发、运维时 go run、go build 要加的参数：Filtered 时是 " -tags drugox_all_commands"，否则为空
 	Modules       []string // 示例的模块，注册顺序
 	Compose       bool     // 有要用 docker compose 启动的服务
 	Services      string   // 要启动的服务，如 "MySQL, Redis"
@@ -125,6 +143,11 @@ type projectData struct {
 	GuideEn        string // 示例的英文说明，插进 README.en.md
 }
 
+// Has 报告发布的程序有没有自带命令 name：没有只挂部分自带命令时都有。模板里这样用：{{if .Has "serve"}}。
+func (d projectData) Has(name string) bool {
+	return !d.Filtered || slices.Contains(d.Commands, name)
+}
+
 // runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印下一步。
 // out、errOut 是标准输出和标准错误，tenantSet 表示命令行指定了 --tenant-dbs，version 是 drugox 自己的版本，
 // now 决定迁移文件名里的日期。
@@ -136,6 +159,10 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 			return err
 		}
 		ex = &e
+	}
+	commands, err := resolveCommands(ctx, opts.Commands, opts.CommandsSet, opts.NoCommands, opts.Example)
+	if err != nil {
+		return err
 	}
 	s, err := resolveStack(ctx, opts, tenantSet, ex)
 	if err != nil {
@@ -165,6 +192,9 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	}
 	if s.TenantDBs {
 		data.Tenants = tenants
+	}
+	if commands != nil {
+		data.Commands, data.Filtered, data.Tags = commands, true, " -tags "+allCommandsTag
 	}
 	if ex != nil {
 		data.Example, data.Modules = ex.Name, ex.Modules
@@ -204,6 +234,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	}
 	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-dbs={{.TenantDBs}}",
 		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "TenantDBs": s.TenantDBs}))
+	printCommands(ctx, out, data)
 
 	if opts.NoTidy {
 		fmt.Fprintln(out, mlang.T(ctx, "Skipped go mod tidy; run it manually in {{.Dir}} later", map[string]any{"Dir": opts.Dir}))
@@ -225,7 +256,11 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	} else {
 		fmt.Fprintf(out, "  make init    # %s\n", mlang.T(ctx, "apply migrations, create topics and consumer groups; safe to repeat"))
 	}
-	fmt.Fprintf(out, "  make run     # %s\n", mlang.T(ctx, "start the HTTP server on :8080"))
+	if data.Has("serve") {
+		fmt.Fprintf(out, "  make run     # %s\n", mlang.T(ctx, "start the HTTP server on :8080"))
+	} else {
+		fmt.Fprintf(out, "  go run ./cmd/app --help   # %s\n", mlang.T(ctx, "list the commands of the app"))
+	}
 	if ex == nil {
 		fmt.Fprintf(out, "  make module name=product   # %s\n", mlang.T(ctx, "add your first module"))
 	}
@@ -263,6 +298,7 @@ func previewProject(ctx context.Context, out io.Writer, opts newOptions, data pr
 	}
 	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-dbs={{.TenantDBs}}",
 		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "TenantDBs": s.TenantDBs}))
+	printCommands(ctx, out, data)
 	fmt.Fprintln(out, mlang.FormatPlural(ctx, len(files), "Would create {{.Count}} file:", "Would create {{.Count}} files:", vars))
 	for _, f := range files {
 		fmt.Fprintf(out, "  %s\n", f)
@@ -271,6 +307,14 @@ func previewProject(ctx context.Context, out io.Writer, opts newOptions, data pr
 		fmt.Fprintln(out, mlang.T(ctx, "Would run go mod tidy in {{.Dir}}", vars))
 	}
 	return nil
+}
+
+// printCommands 在只挂部分自带命令的项目里打印发布的程序有哪些自带命令；全部挂上时什么都不打印。
+func printCommands(ctx context.Context, out io.Writer, data projectData) {
+	if data.Filtered {
+		fmt.Fprintln(out, "  "+mlang.T(ctx, "built-in commands: {{.Commands}} (make init and the other development targets build with -tags {{.Tag}} to get all of them)",
+			map[string]any{"Commands": commandList(data.Commands), "Tag": allCommandsTag}))
+	}
 }
 
 // exampleFragments 渲染示例模块的 _templates 片段，填进 data 的 QueueTopics 等字段和 README 的说明。
@@ -357,6 +401,11 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, ex *examp
 				regs[i] = registration{Import: data.ModulePath + "/" + templates.ModuleRoot + "/" + mod, Expr: ex.Register[i]}
 			}
 			if content, err = register(content, regs); err != nil {
+				return err
+			}
+		}
+		if target == templates.MainFile && data.Filtered {
+			if content, err = setBuiltinCommands(content, data.Commands); err != nil {
 				return err
 			}
 		}

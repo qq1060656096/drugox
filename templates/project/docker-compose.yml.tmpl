@@ -1,5 +1,5 @@
 {{- if .Compose -}}
-# 开发环境要用的服务：{{.Services}}。应用在宿主机上运行（make run），不放进 compose。
+# 开发环境要用的服务：{{.Services}}。应用在宿主机上运行{{if .Has "serve"}}（make run）{{end}}，不放进 compose。
 # 第一次启动前 cp .env.example .env；make up 后台启动并等到服务就绪，make down 停止（数据卷保留）。
 
 services:

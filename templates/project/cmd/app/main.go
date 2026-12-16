@@ -1,4 +1,4 @@
-// Command app 是应用的入口：serve 启动 HTTP 服务，其他子命令见 go run ./cmd/app --help。
+// Command app 是应用的入口，子命令见 go run ./cmd/app --help。
 package main
 
 import (

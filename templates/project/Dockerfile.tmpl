@@ -1,21 +1,24 @@
+{{- if .Has "serve" -}}
 # dev：开发环境。源码挂载到 /src，air 监听文件变化后重新编译、重启
 FROM golang:1.27 AS dev
 RUN go install github.com/air-verse/air@v1.67.5
 WORKDIR /src
 EXPOSE 8080
 CMD ["air", "-c", ".air.toml"]
-{{if eq .DB "sqlite"}}
+
+{{end -}}
+{{if eq .DB "sqlite" -}}
 # build：开 cgo 编译（SQLite 驱动要 cgo），动态链接 glibc。
 # 固定用 Debian 13（trixie）的镜像，和最终镜像的 Debian 版本一致，否则运行时可能报 GLIBC_x.xx not found
 FROM golang:1.27-trixie AS build
-{{- else if eq .DB "oracle"}}
+{{- else if eq .DB "oracle" -}}
 # build：开 cgo 编译（Oracle 驱动 godror 要 cgo），动态链接 glibc。
 # 在 Oracle Linux 9 上编译，和最终镜像一致，否则运行时可能报 GLIBC_x.xx not found；Go 工具链从官方镜像复制过来
 FROM ghcr.io/oracle/oraclelinux9-instantclient:23 AS build
 RUN dnf install -y gcc && dnf clean all
 COPY --from=golang:1.27 /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:$PATH
-{{- else}}
+{{- else -}}
 # build：编译静态链接的可执行文件
 FROM golang:1.27 AS build
 {{- end}}
@@ -45,10 +48,16 @@ COPY --from=build /out/app /app/app
 COPY --from=build /src/config /app/config
 COPY --from=build /src/translations /app/translations
 COPY --from=build --chown=65532:65532 /out/runtime /app/runtime
+{{- if .Has "serve"}}
 EXPOSE 8080
+{{- end}}
 {{- if eq .DB "oracle"}}
 # 和 distroless 的 nonroot 用户一样用 65532
 USER 65532:65532
 {{- end}}
 ENTRYPOINT ["/app/app"]
+{{- if .Has "serve"}}
 CMD ["serve"]
+{{- else}}
+# 没有默认命令：运行时写上子命令，如 docker run <镜像> <命令>
+{{- end}}
