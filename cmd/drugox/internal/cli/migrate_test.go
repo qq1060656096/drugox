@@ -132,3 +132,18 @@ func TestMigrateNewErrors(t *testing.T) {
 		require.ErrorAs(t, err, &pe)
 	})
 }
+
+// TestMigrateNewDryRun 检查 --dry-run 只打印会建的文件名，不建文件。
+func TestMigrateNewDryRun(t *testing.T) {
+	dir := newProject(t, "--example", "lite")
+	now := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	opts := migrateNewOptions{Module: "book", Name: "add_books_slug", Group: "business", DryRun: true}
+	require.NoError(t, runMigrateNew(t.Context(), &out, dir, opts, now))
+	assert.Equal(t, "Would create migration files:\n  migrations/business/000002_20261220_add_books_slug.book._.sql\n", out.String())
+	assert.Len(t, migrationFiles(t, dir, "business"), 1, "no file is created")
+
+	opts.Group = "audit"
+	require.NoError(t, runMigrateNew(t.Context(), &out, dir, opts, now))
+	assert.NoDirExists(t, filepath.Join(dir, "migrations/audit"), "no directory is created")
+}

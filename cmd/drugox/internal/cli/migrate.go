@@ -47,6 +47,7 @@ type migrateNewOptions struct {
 	Name    string   // 迁移名，如 add_articles_slug
 	Group   string   // --group：数据库分组，即 migrations 下的子目录
 	Drivers []string // --driver：每个驱动一个文件；为空时生成一个所有数据库通用的文件
+	DryRun  bool     // --dry-run：不建文件，打印会建的文件名
 }
 
 // migrateCommand 返回 migrate 命令，下面挂 new 子命令。不带子命令时打印帮助。
@@ -78,10 +79,12 @@ Without --driver it creates one file for every database, with _ as the driver. W
 one file per driver sharing the number; add _ to also create a file for the other databases.
 
 Write the SQL in the files, then run make init (or go run ./cmd/app migrate up). Do not change
-migrations that have been applied; to undo a change, create a new migration.`),
+migrations that have been applied; to undo a change, create a new migration. With --dry-run nothing is
+created: it prints the file names it would create.`),
 		Example: `  go tool drugox migrate new product add_products_sku
   go tool drugox migrate new product add_products_fulltext --driver mysql --driver sqlite
-  go tool drugox migrate new audit create_audit_logs --group audit`,
+  go tool drugox migrate new audit create_audit_logs --group audit
+  go tool drugox migrate new product add_products_sku --dry-run`,
 		Args: clilang.ExactArgs(ctx, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Module, opts.Name = args[0], args[1]
@@ -95,6 +98,7 @@ migrations that have been applied; to undo a change, create a new migration.`),
 	f := cmd.Flags()
 	f.StringVar(&opts.Group, "group", "", mlang.T(ctx, "database group of the migration, a group in the database configuration (default: the group with the module's migrations, else business)"))
 	f.StringSliceVar(&opts.Drivers, "driver", nil, mlang.T(ctx, "create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"))
+	f.BoolVar(&opts.DryRun, "dry-run", false, mlang.T(ctx, "change nothing: print the file names that would be created"))
 	return cmd
 }
 
@@ -136,7 +140,19 @@ func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrate
 		return err
 	}
 
-	paths, err := mmigrate.Create(filepath.Join(root, migrationsDir, opts.Group), opts.Module, opts.Name, now, opts.Drivers...)
+	dir := filepath.Join(root, migrationsDir, opts.Group)
+	if opts.DryRun {
+		paths, err := mmigrate.PlanCreate(dir, opts.Module, opts.Name, now, opts.Drivers...)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, mlang.T(ctx, "Would create migration files:"))
+		for _, p := range paths {
+			fmt.Fprintf(out, "  %s\n", relSlash(root, p))
+		}
+		return nil
+	}
+	paths, err := mmigrate.Create(dir, opts.Module, opts.Name, now, opts.Drivers...)
 	if err != nil {
 		return err
 	}
