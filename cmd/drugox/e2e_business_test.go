@@ -3,9 +3,11 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,6 +90,56 @@ func TestE2EBusiness(t *testing.T) {
 		p.edit("cmd/app/main.go", "\t\t\tbook.Module(),\n", "")
 		p.moduleNew("product")
 		p.check()
+	})
+}
+
+// TestE2EQueueTemplate 是“新建后发事件”：用模板 queue 生成模块，它在配置里加上 topic、生产者和消费组，
+// 新建记录后事件进队列，消费者处理它；多租户项目里事件带着租户。
+func TestE2EQueueTemplate(t *testing.T) {
+	t.Run("tenant with database queue", func(t *testing.T) {
+		t.Parallel()
+		p := newProject(t, "--tenant", "--queue", "database")
+		out := p.moduleNew("order", "--template", "queue")
+		assert.Contains(t, out, "Added to the queue connection main in config/config.yaml:")
+		config := p.read("config/config.yaml")
+		p.moduleNew("product")
+		assert.Equal(t, config, p.read("config/config.yaml"), "the crud template does not change the config")
+		p.check()
+		p.init()
+		p.build()
+
+		// 不运行消费者，事件留在队列里
+		decode[product](t, p.app("order", "create", "--tenant", "a", "--name", "Desk"))
+		s := p.serve()
+		expect(t, http.StatusCreated, http.MethodPost, s.url+"/orders", map[string]any{"name": "Lamp"}, "x-tenant-id", "b")
+		assert.Equal(t, 2, tableSum(t, p.app("queue", "consumer", "lag"), "order.audit", "LAG"))
+
+		c := p.consume()
+		waitFor(t, time.Minute, func() (bool, string) {
+			lag := tableSum(t, p.app("queue", "consumer", "lag"), "order.audit", "LAG")
+			return lag == 0, fmt.Sprintf("lag %d\n%s", lag, c.output())
+		})
+		log := c.output()
+		assert.Regexp(t, `msg="order created" channel=order id=1 name=Desk .*x-tenant-id=a`, log)
+		assert.Regexp(t, `msg="order created" channel=order id=1 name=Lamp .*x-tenant-id=b`, log)
+
+		c.stop()
+		p.init() // 可以重复执行，不重置消费进度
+		assert.Zero(t, tableSum(t, p.app("queue", "consumer", "lag"), "order.audit", "LAG"))
+	})
+
+	t.Run("kafka after the queue example", func(t *testing.T) {
+		t.Parallel()
+		p := newProject(t, "--example", "queue", "--queue", "kafka")
+		p.moduleNew("order", "--template", "queue")
+		p.check()
+		p.build()
+		// 本机不一定有 Kafka：只校验合并后的配置，不连 broker
+		p.write(".env", "KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9092\n")
+		out := p.app("config", "check")
+		for _, name := range []string{"book.import", "order.created", "order.audit.dlq", "group_id: order.audit", "acks: all"} {
+			assert.Contains(t, out, name)
+		}
 	})
 }
 

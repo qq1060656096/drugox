@@ -69,11 +69,29 @@ HTTP 增删改查和分页、命令行新建和查询、输入校验、多语言
 - 在 `migrations/business/` 加建表迁移，序号接在已有迁移后面；
 - 在 `cmd/app/main.go` 注册模块，并打印改了哪两行。
 
-它不改其他模块、配置和已有的迁移，也不加 topic、消费组或任务。生成后的代码属于项目，可以随意修改；
+它不改其他模块、配置和已有的迁移，也不加 topic、消费组或任务{{if ne .Queue "none"}}；要 topic 和消费组时用下面的模板 queue{{end}}。生成后的代码属于项目，可以随意修改；
 以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
 
 模块按 `entry → service → biz ← data` 分层，数据层只通过 `internal/infra/bizdb` 访问业务库，详情缓存在 `cache.bins.default`。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
+{{- if ne .Queue "none"}}
+
+### 带消息队列的模块
+
+新建记录后要发消息、由消费者异步处理时，生成时选模板 queue：
+
+```bash
+make module name=order template=queue   # 即 go tool drugox module new order --template queue
+make init                               # 建 orders 表、topic 和消费组
+go run ./cmd/app order create{{if .Tenant}} --tenant a{{end}} --name Pen   # 保存后发一条新建事件
+make consumer                           # 另开终端运行，日志里有 msg="order created"
+```
+
+它在 crud 的基础上：新建后把记录发到 topic `order.created`（key 是记录 ID），消费组 `order.audit` 处理它，
+无法解码和重试次数用完的进死信 `order.audit.dlq`。这些 topic、生产者和消费组加在 `config/config.yaml` 的
+队列连接 `main` 下，原有的配置和注释不变。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；
+两者都要保证时改用发件箱。
+{{- end}}
 {{- if .Tenant}}
 
 ## 租户

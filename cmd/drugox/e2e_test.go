@@ -80,10 +80,10 @@ func (p *project) check() {
 	run(p.t, p.dir, "go", "test", "-count=1", "./...")
 }
 
-// moduleNew 用项目固定的 go tool drugox 生成模块 name。
-func (p *project) moduleNew(name string) string {
+// moduleNew 用项目固定的 go tool drugox 生成模块 name，args 是其他参数。
+func (p *project) moduleNew(name string, args ...string) string {
 	p.t.Helper()
-	return run(p.t, p.dir, "go", "tool", "drugox", "module", "new", name)
+	return run(p.t, p.dir, "go", append([]string{"tool", "drugox", "module", "new", name}, args...)...)
 }
 
 // build 编译项目的应用。

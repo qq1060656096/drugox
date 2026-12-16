@@ -73,7 +73,30 @@ make init
 go run ./cmd/app product create --name Desk
 ```
 
-`module new` 生成 `internal/module/product/`（HTTP 增删改查和分页、命令行、校验、多语言提示和测试），在 `migrations/business/` 加一个建表迁移，并在 `cmd/app/main.go` 的 `Modules` 中注册它。它按 `.drugox.yaml` 使用项目的业务库和缓存，多租户项目里用当前租户的库；不改其他模块、配置和已有迁移，也不加 topic、消费组或任务。之后改表结构用 `go tool drugox migrate new product <名字>` 新建迁移。
+`module new` 生成 `internal/module/product/`（HTTP 增删改查和分页、命令行、校验、多语言提示和测试），在 `migrations/business/` 加一个建表迁移，并在 `cmd/app/main.go` 的 `Modules` 中注册它。它按 `.drugox.yaml` 使用项目的业务库和缓存，多租户项目里用当前租户的库；不改其他模块、配置和已有迁移，也不加 topic、消费组或任务，要这些时用下面的模板 queue。之后改表结构用 `go tool drugox migrate new product <名字>` 新建迁移。
+
+### 新建后发事件：--template queue
+
+项目带着队列（`--queue database` 或 `kafka`）时，可以选模板 queue：
+
+```bash
+go tool drugox module new order --template queue   # 也可以用 make module name=order template=queue
+```
+
+它在上面的基础上再做三件事：
+
+- 新建记录后，把记录作为事件发到 topic `order.created`，key 是记录 ID；
+- 生成消费者：消费组 `order.audit` 处理事件，写一行日志；无法解码和重试次数用完的事件进死信 `order.audit.dlq`；
+- 把这些 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`，原有的配置和注释不动。
+
+```bash
+make init                                    # 建 orders 表、topic 和消费组
+go run ./cmd/app order create --name Desk    # 保存后发一条新建事件
+go run ./cmd/app queue consumer lag          # order.audit 的 LAG 是 1：还没有消费
+make consumer                                # 另开终端运行，日志里有 msg="order created" ... id=1
+```
+
+收到事件后要做的事写在 `service/event.go` 的 `HandleCreated` 里。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两者都要保证时用发件箱，做法见示例 `plus`。
 
 ## 开发示例
 
@@ -111,9 +134,11 @@ go tool drugox module new person --plural people    # 不规则的复数：表�
 go tool drugox module new audit --no-register       # 不改 main.go，只打印要加的 import 和 audit.Module()
 ```
 
-### 给模块加消息队列
+### 给已有的模块加消息队列
 
-例子：新建 product 后发一条消息到 topic `product.created`，消费组 `product.audit` 收到后写一行日志。`module new` 不加 topic、生产者和消费组，按下面几步自己加。
+新模块直接用 `--template queue`，见上面的“开发业务模块”。下面是给已经生成的 crud 模块自己加的做法，也能看清模板 queue 做了哪些事。
+
+例子：新建 product 后发一条消息到 topic `product.created`，消费组 `product.audit` 收到后写一行日志。按下面几步加。
 
 生成项目时带上队列，再生成模块：
 

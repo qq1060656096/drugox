@@ -71,12 +71,32 @@ input validation, translated messages and tests. It also:
 - registers the module in `cmd/app/main.go` and prints the two lines it added.
 
 It does not change other modules, the configuration or existing migrations, and adds no topics, consumer
-groups or jobs. The generated code belongs to the project; change it freely, generating other modules later
+groups or jobs{{if ne .Queue "none"}}; for topics and consumer groups use the queue template below{{end}}. The generated code belongs to the project; change it freely, generating other modules later
 never overwrites it. If a run is interrupted, running it again first removes what the last run left.
 
 Modules are layered as `entry → service → biz ← data`; the data layer reaches the business database only
 through `internal/infra/bizdb` and caches details in `cache.bins.default`. To change a table, add a migration
 with `go tool drugox migrate new <module> <name>`; never edit a migration that has been applied.
+{{- if ne .Queue "none"}}
+
+### A module with a message queue
+
+When a new record should send a message for a consumer to handle asynchronously, choose the queue template:
+
+```bash
+make module name=order template=queue   # same as go tool drugox module new order --template queue
+make init                               # create the orders table, the topics and the consumer group
+go run ./cmd/app order create{{if .Tenant}} --tenant a{{end}} --name Pen   # saves it, then sends a created event
+make consumer                           # in another terminal; the log has msg="order created"
+```
+
+On top of crud, it sends each new record to topic `order.created` (the key is the record ID), consumer
+group `order.audit` handles it, and events it cannot decode or that run out of attempts go to the dead
+letter topic `order.audit.dlq`. The topics, the producer and the consumer group are added to the queue
+connection `main` in `config/config.yaml`, keeping the existing settings and comments. The event is sent
+only after the record is saved: if sending fails, the record is saved but the request reports an error;
+to keep both, use an outbox instead.
+{{- end}}
 {{- if .Tenant}}
 
 ## Tenants

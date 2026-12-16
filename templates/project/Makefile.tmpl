@@ -63,10 +63,10 @@ down:
 	docker compose down
 {{- end}}
 
-## module: Generate a module with the drugox version in go.mod, e.g. make module name=order_item
+## module: Generate a module with the drugox version in go.mod, e.g. make module name=order_item{{if ne .Queue "none"}} (template=queue for a created event and its consumer){{end}}
 module:
-	@test -n "$(name)" || (echo "usage: make module name=<module name>"; exit 1)
-	go tool drugox module new $(name)
+	@test -n "$(name)" || (echo "usage: make module name=<module name> [template=crud|queue]"; exit 1)
+	go tool drugox module new $(name)$(if $(template), --template $(template))
 
 ## build: Build the executable into ./bin
 build:

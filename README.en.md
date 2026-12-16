@@ -73,7 +73,30 @@ make init
 go run ./cmd/app product create --name Desk
 ```
 
-`module new` generates `internal/module/product/` (HTTP create, read, update, delete and pagination, command line, validation, translated messages and tests), adds a migration that creates its table to `migrations/business/`, and registers it in `Modules` in `cmd/app/main.go`. Following `.drugox.yaml`, it uses the project's business database and cache, and the current tenant's database in a project with a database per tenant. It does not change other modules, the configuration or existing migrations, and adds no topics, consumer groups or jobs. To change the table later, create a migration with `go tool drugox migrate new product <name>`.
+`module new` generates `internal/module/product/` (HTTP create, read, update, delete and pagination, command line, validation, translated messages and tests), adds a migration that creates its table to `migrations/business/`, and registers it in `Modules` in `cmd/app/main.go`. Following `.drugox.yaml`, it uses the project's business database and cache, and the current tenant's database in a project with a database per tenant. It does not change other modules, the configuration or existing migrations, and adds no topics, consumer groups or jobs; for those, use the queue template below. To change the table later, create a migration with `go tool drugox migrate new product <name>`.
+
+### Send an event after each create: --template queue
+
+When the project has a queue (`--queue database` or `kafka`), you can choose the queue template:
+
+```bash
+go tool drugox module new order --template queue   # or make module name=order template=queue
+```
+
+On top of the above, it does three more things:
+
+- after a record is created, it sends the record as an event to topic `order.created`, keyed by the record ID;
+- it generates a consumer: consumer group `order.audit` handles the events and logs a line; events it cannot decode or that run out of attempts go to the dead letter topic `order.audit.dlq`;
+- it adds these topics, the producer and the consumer group to the queue connection `main` in `config/config.yaml`, keeping the existing settings and comments.
+
+```bash
+make init                                    # create the orders table, the topics and the consumer group
+go run ./cmd/app order create --name Desk    # saves it, then sends a created event
+go run ./cmd/app queue consumer lag          # LAG of order.audit is 1: not consumed yet
+make consumer                                # in another terminal; the log has msg="order created" ... id=1
+```
+
+Write what to do with an event in `HandleCreated` in `service/event.go`. The event is sent only after the record is saved: if sending fails, the record is saved but the request reports an error. To keep both, use an outbox, as example `plus` does.
 
 ## Development examples
 
@@ -111,9 +134,11 @@ go tool drugox module new person --plural people    # an irregular plural: the t
 go tool drugox module new audit --no-register       # leaves main.go alone and prints the import and audit.Module() to add
 ```
 
-### Add a message queue to a module
+### Add a message queue to an existing module
 
-The example: after a product is created, send a message to topic `product.created`; consumer group `product.audit` receives it and logs a line. `module new` adds no topics, producers or consumer groups, so add them in the steps below.
+For a new module, use `--template queue`, see “Develop business modules” above. Below is how to add one yourself to a crud module you already generated, which also shows what the queue template does.
+
+The example: after a product is created, send a message to topic `product.created`; consumer group `product.audit` receives it and logs a line. Add them in the steps below.
 
 Generate the project with a queue, then the module:
 

@@ -9,10 +9,14 @@
 //   - Go 文件开头的 //go:build 只用 drugox_tenant（每个租户一个库）和 drugox_mysql（MySQL）两个标签时，
 //     生成器按项目的能力求值：为假时不复制，为真时复制并去掉这一行。用到别的标签的约束原样保留。
 //     所以在本仓库里要用 -tags drugox_tenant、-tags drugox_mysql 各编译、测试一遍。
-//   - internal/module/<模块>/ 下是模块：product 是 drugox module new 的样板（TemplateModule），
-//     book、bookimport、lending、notice 是图书示例的模块，只在 drugox new --example 时复制。
+//   - internal/module/<模块>/ 下是模块：product 和 ticket 是 drugox module new 的样板，分别对应模板 crud
+//     （TemplateModule）和 queue（QueueTemplateModule），只在 module new 时复制；book、bookimport、lending、notice
+//     是图书示例的模块，只在 drugox new --example 时复制。
 //     模块目录里的 _templates/ 不复制，放模块要合并进项目配置的片段（模板）：config.yaml 是模块的配置段，
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组。
+//     drugox new 用它们渲染新项目的配置，module new 把渲染结果插进已有项目的 config/config.yaml。
+//   - ticket 是 product 加上新建事件和消费者：两者共有的文件（biz、data、HTTP 和命令行入口、测试、迁移）
+//     换掉模块名后要完全相同，改 product 时同样改 ticket，drugox 命令行的测试会检查。
 //   - migrations/<分组>/ 下的迁移按文件名里的模块挑选：骨架只带队列需要的 mqueue（queue 分组，数据库队列时），
 //     模块的迁移在 business 分组（BusinessGroup），只取项目数据库的那份（.sqlite.sql 或 .mysql.sql），
 //     复制时按模块的注册顺序重新编号、日期换成当天。
@@ -42,8 +46,10 @@ const (
 	LibPlaceholder = "drugox_project"
 	// ModuleRoot 是模块所在的目录。
 	ModuleRoot = "internal/module"
-	// TemplateModule 是 drugox module new 的样板模块名。
+	// TemplateModule 是 drugox module new 默认模板 crud 的样板模块名。
 	TemplateModule = "product"
+	// QueueTemplateModule 是 drugox module new 模板 queue 的样板模块名。
+	QueueTemplateModule = "ticket"
 	// MetaDir 是模块目录里放配置片段的目录名，不复制到项目。
 	MetaDir = "_templates"
 	// MigrationsDir 是迁移目录，每个子目录是一个数据库分组。
@@ -60,4 +66,8 @@ const (
 	GoMod = "go.mod" + Ext
 	// MainFile 是注册模块的文件。
 	MainFile = "cmd/app/main.go"
+	// ConfigFile 是应用的配置文件。
+	ConfigFile = "config/config.yaml"
+	// QueueConnection 是骨架里消息队列连接的名字，模块的 topic、生产者和消费组都在它下面。
+	QueueConnection = "main"
 )

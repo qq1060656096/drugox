@@ -61,7 +61,7 @@ Capability flags you leave out are filled in as below; the ones you give take pr
 | `plus` | Book management, lending, availability notices | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--cache memory --queue database` |
 | `saas` | Running several libraries | Book management (`book`)<br>Lending (`lending`)<br>Availability notices (`notice`) | `--tenant --cache memory --queue database`; `--tenant` cannot be turned off |
 
-The steps of the example are in the generated project's `README.en.md`. The `example` field of `.drugox.yaml` only records which example was used; `module new` later generates modules from `db` and `tenant` alone.
+The steps of the example are in the generated project's `README.en.md`. The `example` field of `.drugox.yaml` only records which example was used; `module new` later generates modules from `db`, `tenant` and `queue` alone.
 
 If you are testing changes to the **drugox source**, run this alternative from the drugox checkout root. The generated project's `go.mod` will reference that local directory instead of downloading the public version:
 
@@ -75,11 +75,19 @@ Run the following commands from the **generated project root**, the directory co
 
 ```bash
 go tool drugox module new order_item
+go tool drugox module new order --template queue   # sends an event after each create; needs a queue
 ```
 
-`module new` generates `internal/module/order_item/` from the `product` template, adds a migration that creates its table after the existing ones in `migrations/business/` (SQLite or MySQL, following `db` in `.drugox.yaml`), and registers it in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and `database.business` and `cache.bins.default` in `config/config.yaml` (plus the `tenant` section with a database per tenant). If something is missing, the error says how to add it.
+`module new` generates `internal/module/<name>/` from a template, chosen with `--template`:
 
-It does not change other modules, the configuration or existing migrations, and adds no topics, consumer groups or jobs. Names may only use lowercase letters, digits and underscores, and must not clash with an existing module or with the application's built-in commands or config sections. Files are written to `.drugox/tmp/` first and moved into place at the end. If a run is interrupted, the next run first removes the module directory, migrations and `main.go` change it left behind, then generates again.
+| Template | Sample | What it generates | The project needs |
+| --- | --- | --- | --- |
+| `crud` (default) | `product` | A table: HTTP create, read, update, delete and pagination, command line, validation, translations and tests | The business database, `cache.bins.default` |
+| `queue` | `ticket` | All of `crud`, plus an event sent to topic `<name>.created` after each create and consumer group `<name>.audit` that handles it, with failures going to the dead letter topic `<name>.audit.dlq` | Both of the above, plus a message queue (`--queue database` or `kafka`) |
+
+It adds a migration that creates its table after the existing ones in `migrations/business/` (SQLite or MySQL, following `db` in `.drugox.yaml`), and registers the module in `Modules` in `cmd/app/main.go` (`--no-register` skips that). Everything it needs comes from the project: the module path in `go.mod`, `.drugox.yaml`, and `database.business` and `cache.bins.default` in `config/config.yaml` (plus the `tenant` section with a database per tenant). If something is missing, the error says how to add it.
+
+The `queue` template adds the topics, the producer and the consumer group to the queue connection `main` in `config/config.yaml`: after the existing items of a list, or as new keys at the end of the connection, keeping the existing content and comments. A name that already exists is an error; if the file is written in a way it cannot add to (such as a list written as `[...]`), it still generates the module and prints what to add by hand. Apart from that it does not change the configuration, and it never changes other modules or existing migrations, or adds jobs. Names may only use lowercase letters, digits and underscores, and must not clash with an existing module or with the application's built-in commands or config sections. Files are written to `.drugox/tmp/` first and moved into place at the end. If a run is interrupted, the next run first removes the module directory, migrations and changes to `main.go` and `config/config.yaml` it left behind, then generates again.
 
 When you run `drugox` rather than `go tool drugox`, its version must match the drugox version the project depends on; otherwise it fails and suggests `go tool drugox`.
 
