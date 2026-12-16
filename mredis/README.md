@@ -107,7 +107,7 @@ redis:
 | `read_timeout` | `5s` | 读超时 |
 | `write_timeout` | 和 `read_timeout` 相同 | 写超时 |
 
-数值和时间写 0 或不写时用 go-redis 的默认值（上表），不能为负。go-redis 用 `-1` 表示不设超时，这里负数会报错，超时不能关闭。
+数值和时间写 0 或不写时用 go-redis 的默认值（上表），不能为负。go-redis 用 `-1` 表示不设超时，这里负数会报错，超时不能关闭。ctx 的期限比读写超时早时以 ctx 为准，如 `/readyz` 的检查不会被拖到 `read_timeout` 之后。
 
 ### 单机、集群、哨兵
 

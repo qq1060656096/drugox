@@ -2,6 +2,8 @@ package mredis_test
 
 import (
 	"context"
+	"io"
+	"net"
 	"testing"
 	"time"
 
@@ -60,6 +62,31 @@ func TestManagerPingError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	assert.ErrorContains(t, m.Ping(ctx), "mredis: ping default: ")
+}
+
+func TestManagerPingDeadline(t *testing.T) {
+	// 接受连接、读走请求但从不回复，模拟卡住的 Redis
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(io.Discard, conn) }()
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+
+	m := newManager(t, mredis.Config{"default": {Addrs: []string{ln.Addr().String()}, ReadTimeout: 5 * time.Second}})
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = m.Ping(ctx)
+	assert.ErrorContains(t, err, "mredis: ping default: ")
+	assert.Less(t, time.Since(start), 2*time.Second, "ping returns at the context deadline, not after read_timeout")
 }
 
 func TestManagerClose(t *testing.T) {

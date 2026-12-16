@@ -79,6 +79,9 @@ func (cc ClientConfig) validate(path string) []error {
 }
 
 // options 转换成 go-redis 的 UniversalOptions。
+//
+// 打开 ContextTimeoutEnabled：go-redis 默认只按读写超时设连接的期限，ctx 的期限更早时也要等到读写超时，
+// Redis 不响应时健康检查会被拖到 read_timeout 之后才返回。
 func (cc ClientConfig) options() *redis.UniversalOptions {
 	return &redis.UniversalOptions{
 		Addrs:        slices.Clone(cc.Addrs),
@@ -91,5 +94,7 @@ func (cc ClientConfig) options() *redis.UniversalOptions {
 		DialTimeout:  cc.DialTimeout,
 		ReadTimeout:  cc.ReadTimeout,
 		WriteTimeout: cc.WriteTimeout,
+
+		ContextTimeoutEnabled: true,
 	}
 }

@@ -107,7 +107,7 @@ redis:
 | `read_timeout` | `5s` | Read timeout |
 | `write_timeout` | same as `read_timeout` | Write timeout |
 
-When numbers and durations are 0 or omitted, go-redis's default (the table above) is used, and they must not be negative. go-redis uses `-1` for "no timeout", but here a negative value is an error, and timeouts can't be turned off.
+When numbers and durations are 0 or omitted, go-redis's default (the table above) is used, and they must not be negative. go-redis uses `-1` for "no timeout", but here a negative value is an error, and timeouts can't be turned off. When the ctx deadline comes before the read or write timeout, the ctx wins, so a check such as `/readyz` is not held until `read_timeout`.
 
 ### Standalone, cluster and Sentinel
 
