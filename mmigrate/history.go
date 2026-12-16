@@ -2,6 +2,7 @@ package mmigrate
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -30,7 +31,8 @@ func (historyRow) TableName() string { return historyTable }
 func hasHistory(tx *gorm.DB, driver string) (bool, error) {
 	if driver == "oracle" {
 		var n int64
-		err := tx.Raw("SELECT COUNT(*) FROM ALL_TABLES WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" + historyTable + "'").Row().Scan(&n)
+		// mdb 的 Oracle 驱动不给名字加引号，表名存成大写
+		err := tx.Raw("SELECT COUNT(*) FROM ALL_TABLES WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" + strings.ToUpper(historyTable) + "'").Row().Scan(&n)
 		return n > 0, err
 	}
 	return tx.Migrator().HasTable(&historyRow{}), nil

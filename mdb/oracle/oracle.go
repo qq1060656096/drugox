@@ -9,6 +9,10 @@
 // alterSession 参数，连上时设置 CURRENT_SCHEMA。schema 名按 Oracle 不加引号时的规则转成大写，
 // 所以 db_names 里写 tenant_1 对应 schema TENANT_1。
 //
+// 表名、列名不加引号（gorm-oracle 的 SkipQuoteIdentifiers），Oracle 按大写匹配，和其他数据库一样不区分大小写：
+// 建表时名字不加引号，gorm 的模型、Where("status = ?") 这样手写的条件和 SQL 在各种数据库上写法相同。
+// 名字不能是 Oracle 的保留字（如 level、size、comment、date、user），否则要改名。
+//
 // 底层用 github.com/oracle-samples/gorm-oracle（gorm 文档推荐的 Oracle 驱动，基于 godror）打开连接池，
 // 用 godror 解析 DSN。godror 需要 cgo，运行的机器上要装 Oracle Instant Client。
 package oracle
@@ -42,9 +46,9 @@ type Driver struct{}
 var _ mdb.Driver = Driver{}
 
 // Dialector 用 gorm-oracle 创建 Dialector，dsn 是 godror 的格式，
-// 如 user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"。
+// 如 user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"。表名、列名不加引号，见包文档。
 func (Driver) Dialector(dsn string) gorm.Dialector {
-	return gormoracle.Open(dsn)
+	return gormoracle.New(gormoracle.Config{DataSourceName: dsn, SkipQuoteIdentifiers: true})
 }
 
 // DSNWithDatabase 在 dsn 上加 alterSession="CURRENT_SCHEMA=..."，连上时把当前 schema 设成 database，

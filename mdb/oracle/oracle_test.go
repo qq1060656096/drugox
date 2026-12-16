@@ -100,11 +100,12 @@ func TestDSNWithDatabase(t *testing.T) {
 	}
 }
 
-// TestDialector 验证 Dialector 返回带着原 DSN 的 gorm-oracle 方言，创建时不连接数据库。
+// TestDialector 验证 Dialector 返回带着原 DSN、名字不加引号的 gorm-oracle 方言，创建时不连接数据库。
 func TestDialector(t *testing.T) {
 	const s = `user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"`
 	d := oracle.Driver{}.Dialector(s)
 	require.IsType(t, &gormoracle.Dialector{}, d)
 	assert.Equal(t, "oracle", d.Name())
 	assert.Equal(t, s, d.(*gormoracle.Dialector).DataSourceName)
+	assert.True(t, d.(*gormoracle.Dialector).SkipQuoteIdentifiers)
 }

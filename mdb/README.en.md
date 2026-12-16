@@ -438,7 +438,7 @@ database:
 - The switch statement is `ALTER SESSION SET CURRENT_SCHEMA = "TENANT_1"`. Schema names are uppercased following Oracle's rule for unquoted identifiers, so `tenant_1` in `db_names` maps to the user `TENANT_1`. Names must not contain double quotes and are at most 128 bytes.
 - It only changes the current schema, not the login user: permissions remain those of the user in the DSN, which needs access to the tables in each tenant schema (such as `SELECT ANY TABLE`, or grants one by one).
 - `TargetDSN` adds `alterSession="CURRENT_SCHEMA=..."` to the DSN, so godror sets the current schema on connect; any existing `CURRENT_SCHEMA` setting in the DSN is replaced.
-- gorm-oracle quotes table and column names by default, so `AutoMigrate` creates lowercase `"items"` and `"id"`.
+- Table and column names are not quoted (gorm-oracle's `SkipQuoteIdentifiers`), so Oracle matches them in uppercase and, like the other databases, ignores case: create tables with unquoted names, and gorm models as well as hand-written conditions and SQL such as `Where("status = ?")` read the same on every database. Names must not be Oracle reserved words (such as `level`, `size`, `comment`, `date`, `user`).
 - By default godror creates a separate session per connection (`standaloneConnection=1`), like the other drivers. If you enable the OCI session pool in the DSN (`standaloneConnection=0`), all pools with the same user and connectString share sessions, and the `CURRENT_SCHEMA` set by `Use` may leak into another pool. Do not configure multi-tenant connections this way.
 - The switching approach has not been verified on a real Oracle; see [Verified scope](#verified-scope).
 

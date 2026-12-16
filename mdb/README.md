@@ -438,7 +438,7 @@ database:
 - 切库语句是 `ALTER SESSION SET CURRENT_SCHEMA = "TENANT_1"`。schema 名按 Oracle 对不加引号的标识符的规则转成大写，所以 `db_names` 里写 `tenant_1` 对应用户 `TENANT_1`；名字不能含双引号，最长 128 字节。
 - 只换当前 schema，不换登录用户：权限仍然是 DSN 里那个用户的，它要有访问各租户 schema 里的表的权限（如 `SELECT ANY TABLE`，或者逐个授权）。
 - `TargetDSN` 在 DSN 上加 `alterSession="CURRENT_SCHEMA=..."`，godror 连上时设置当前 schema；DSN 里原有的 `CURRENT_SCHEMA` 设置被替换。
-- gorm-oracle 默认给表名、列名加双引号，`AutoMigrate` 建出来的是小写的 `"items"`、`"id"`。
+- 表名、列名不加双引号（gorm-oracle 的 `SkipQuoteIdentifiers`），Oracle 按大写匹配，和其他数据库一样不区分大小写：建表时名字不加引号，gorm 的模型和 `Where("status = ?")` 这样手写的条件、SQL 在各种数据库上写法相同。名字不能是 Oracle 的保留字（如 `level`、`size`、`comment`、`date`、`user`）。
 - godror 默认每个连接单独建会话（`standaloneConnection=1`），和其他驱动一样。如果在 DSN 里打开 OCI 会话池（`standaloneConnection=0`），用户名、connectString 相同的所有连接池共用会话，`Use` 设的 `CURRENT_SCHEMA` 可能带到另一个连接池，多租户连接不要这样配。
 - 切库方案在真实 Oracle 上没有验证过，见[验证范围](#验证范围)。
 
