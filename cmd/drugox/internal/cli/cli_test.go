@@ -107,6 +107,10 @@ func TestExecuteUnknownSubcommand(t *testing.T) {
 		{name: "suggests a subcommand", args: []string{"lang", "sett"}, wantErr: `Error: unknown command "sett" for "drugox lang"`, suggest: "set"},
 		{name: "suggests module for make", args: []string{"make", "module", "x"}, wantErr: `Error: unknown command "make" for "drugox"`, suggest: "module"},
 		{name: "unknown module subcommand", args: []string{"module", "neww"}, wantErr: `Error: unknown command "neww" for "drugox module"`, suggest: "new"},
+		{name: "unknown shell", args: []string{"completion", "invalidshell"}, wantErr: `Error: unknown command "invalidshell" for "drugox completion"`},
+		{name: "misspelled shell", args: []string{"completion", "zhs"}, wantErr: `Error: unknown command "zhs" for "drugox completion"`, suggest: "zsh"},
+		{name: "unknown command with --help", args: []string{"bogus", "--help"}, wantErr: `Error: unknown command "bogus" for "drugox"`},
+		{name: "help for an unknown command", args: []string{"help", "bogus"}, wantErr: `Error: unknown command "bogus" for "drugox"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

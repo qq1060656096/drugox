@@ -58,7 +58,9 @@ func execute(args []string, stdout, stderr io.Writer, version string, env clilan
 	}
 	root := newRootCommand(ctx, version, sel, env, stdout, stderr)
 	root.SetArgs(args)
-	if err := root.ExecuteContext(ctx); err != nil {
+	root.SetContext(ctx)
+	// 帮助指向不存在的命令时报错，如 completion invalidshell、bogus --help，而不是显示上一级的帮助、退出码 0
+	if err := clilang.Execute(ctx, root); err != nil {
 		printError(ctx, stderr, err)
 		return 1
 	}
@@ -91,7 +93,7 @@ func langProblems(ctx context.Context, w io.Writer, sel clilang.Selection) error
 	return nil
 }
 
-// newRootCommand 返回 drugox 的根命令。帮助和提示用 ctx 翻译，ctx 也要传给 ExecuteContext。
+// newRootCommand 返回 drugox 的根命令。帮助和提示用 ctx 翻译，ctx 也是执行时的 context。
 // version 是 drugox 自己的版本（见 Version），drugox new 默认把它写进新项目的 go.mod；
 // sel、env 给 lang 命令用；stdout、stderr 是命令的输出，completion 命令创建时就要用到，所以在这里传入。
 func newRootCommand(ctx context.Context, version string, sel clilang.Selection, env clilang.Env, stdout, stderr io.Writer) *cobra.Command {
