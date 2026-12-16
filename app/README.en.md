@@ -295,7 +295,7 @@ go run ./cmd/shop article reindex
 - Running a command first does `New` and `Boot` (calling every module's `Boot` and `Routes`, but not starting HTTP), and after the command finishes calls `Shutdown` with `http.shutdown_timeout`. If `Boot` fails, the command is not run and the error is returned.
 - While the command runs, `cmd.Context()` already carries `a.Lang`, so `mlang.T(cmd.Context(), ...)` translates into `lang.default_language`.
 - Subcommands are handled the same way; a parent command that only groups and has no `Run` does not initialize `a`.
-- If a name collides with an attached built-in command (`serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`, `completion`) or another module's command, `Command` and `Main` panic. A built-in command left out with [`BuiltinCommands`](#attaching-only-the-built-in-commands-you-need) gives its name up to modules.
+- If a name collides with a built-in command (`serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`) or another module's command, `Command` and `Main` panic; built-in commands left out with [`BuiltinCommands`](#attaching-only-the-built-in-commands-you-need) count too. Only `completion` may come from a module, and then cobra's is not added.
 
 ### Module jobs
 
@@ -674,9 +674,17 @@ Available Commands:
 
 - List top-level command names: `serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`, `completion`. `queue` is attached whole or not at all; its subcommands cannot be picked one by one.
 - `nil` (left out) attaches all of them; an empty slice `[]string{}` attaches none, leaving the modules' commands and `help`.
-- A command left out is neither shown in the help nor runnable: running it fails with `unknown command`, as for a command that does not exist. Its name is free for a module's command.
+- A command left out is neither shown in the help nor runnable: running it fails with `unknown command`, as for a command that does not exist. Modules still cannot use its name; see the build tag below.
+- The modules' own commands are not affected and are always attached.
 - An unknown name makes `Command` and `Main` panic, listing the names you can use.
-- An application with databases or queues still runs `migrate up`, `queue topic create` and the like when it is deployed. Give the operators a second entry point (such as `cmd/ops/main.go`) with the same modules and no `BuiltinCommands`, and attach only what is needed in the entry point you ship.
+- Built with the build tag `drugox_all_commands`, `BuiltinCommands` is ignored and every built-in command is attached. An application with databases or queues still runs `migrate up`, `queue topic create` and the like in development and deployment; run them with a binary built with the tag. The binary you ship is built without it and has only the listed commands:
+
+```bash
+go run -tags drugox_all_commands ./cmd/agent migrate up   # for development and operations, with every built-in command
+go build -o bin/agent ./cmd/agent                          # the binary you ship, with only version
+```
+
+  That is why modules cannot use the name of any built-in command, even one left out: both builds have the same module commands. Projects generated with `drugox new --commands` already build the development and operations targets of their Makefile with the tag; see the [drugox command line](../cmd/drugox/README.en.md).
 
 ### Command-line language
 

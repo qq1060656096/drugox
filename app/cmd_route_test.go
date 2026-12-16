@@ -114,6 +114,6 @@ func TestRouteList(t *testing.T) {
 
 	t.Run("module command name is taken", func(t *testing.T) {
 		dup := Module{Name: "dup", Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "route"}} }}
-		assert.PanicsWithValue(t, `app: command "route" of module dup already exists`, func() { Command(Options{Modules: []Module{dup}}) })
+		assert.PanicsWithValue(t, `app: command "route" of module dup has the name of a built-in command`, func() { Command(Options{Modules: []Module{dup}}) })
 	})
 }

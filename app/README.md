@@ -295,7 +295,7 @@ go run ./cmd/shop article reindex
 - 执行命令时先 `New` 并 `Boot`（调用所有模块的 `Boot` 和 `Routes`，但不启动 HTTP），命令结束后用 `http.shutdown_timeout` 调用 `Shutdown`。`Boot` 失败时不执行命令，返回错误。
 - 执行时 `cmd.Context()` 里已经放好 `a.Lang`，`mlang.T(cmd.Context(), ...)` 按 `lang.default_language` 翻译。
 - 子命令同样处理；只用来分组、没有 `Run` 的父命令不初始化 `a`。
-- 和挂上的内置命令（`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`）或其他模块的命令重名时，`Command`、`Main` panic。用 [`BuiltinCommands`](#只挂需要的自带命令) 不挂的自带命令，名字可以给模块用。
+- 和内置命令（`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`）或其他模块的命令重名时，`Command`、`Main` panic；用 [`BuiltinCommands`](#只挂需要的自带命令) 没挂的内置命令也算。只有 `completion` 可以由模块自己提供，这时不再加 cobra 的。
 
 ### 模块任务
 
@@ -674,9 +674,17 @@ Available Commands:
 
 - 按顶层命令名写：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`。`queue` 要么整个挂上，要么整个不挂，不能只挂其中的子命令。
 - 为 `nil`（不写）时全部挂上；空切片 `[]string{}` 一个都不挂，只剩模块的命令和 `help`。
-- 没挂的命令既不在帮助里显示，也不能执行，执行时和不存在的命令一样报 `unknown command`。它的名字可以给模块的命令用。
+- 没挂的命令既不在帮助里显示，也不能执行，执行时和不存在的命令一样报 `unknown command`。它的名字模块也不能用，见下面的构建标签。
+- 模块自己的命令不受影响，总是挂上。
 - 写了不认识的名字时 `Command`、`Main` panic，列出能写的名字。
-- 用了数据库、队列的应用部署时还要执行 `migrate up`、`queue topic create` 等。可以另做一个入口（如 `cmd/ops/main.go`）用同样的模块、不写 `BuiltinCommands`，给运维用；对外发布的入口只挂需要的。
+- 编译时带上构建标签 `drugox_all_commands` 时不管 `BuiltinCommands`，自带命令全部挂上。用了数据库、队列的应用开发和部署时还要执行 `migrate up`、`queue topic create` 等，用带标签编译的程序执行；发布的程序不带标签，只有列出的命令：
+
+```bash
+go run -tags drugox_all_commands ./cmd/agent migrate up   # 开发、运维用，自带命令都有
+go build -o bin/agent ./cmd/agent                          # 发布的程序，只有 version
+```
+
+  所以模块的命令不能用任何自带命令的名字（没挂的也不行），两种编译出来的模块命令一样。`drugox new --commands` 生成的项目已经把 Makefile 里开发、运维用的目标写成带标签的，见 [drugox 命令行](../cmd/drugox/README.md)。
 
 ### 命令行的语言
 

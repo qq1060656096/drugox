@@ -194,7 +194,7 @@ func TestModuleJobsPanics(t *testing.T) {
 			modules: []Module{{Name: "dup", Commands: func(*App) []*cobra.Command {
 				return []*cobra.Command{{Use: "job"}}
 			}}},
-			want: `app: command "job" of module dup already exists`,
+			want: `app: command "job" of module dup has the name of a built-in command`,
 		},
 	}
 	for _, tt := range tests {
