@@ -1,6 +1,6 @@
 # {{.Name}} 开发约定
 
-本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}{{if .Tenant}}（每个租户一个库）{{end}}，缓存 {{.Cache}}，队列 {{.Queue}}。
+本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}{{if .TenantDBs}}（另有每个租户一个的租户库）{{end}}，缓存 {{.Cache}}，队列 {{.Queue}}。
 
 ## 开发与验证
 
@@ -9,11 +9,11 @@
 
 ## 新增业务模块
 
-1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。
-2. 保持 `entry → service → biz ← data` 的依赖方向：`entry` 接 HTTP 和命令行，`service` 校验输入，`biz` 是业务对象和存取接口，`data` 用 GORM 实现。
-3. 数据层只通过 `internal/infra/bizdb` 访问业务库{{if .Tenant}}（它按 ctx 里的租户切库，认不出租户时返回 `bizdb.ErrUnknownTenant`，不要绕过它直接用 `a.DB`）{{end}}，缓存用 `cache.bins.default`，修改、删除后删除缓存。
-4. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（默认在 `migrations/business/`），已经执行过的迁移不要改。
+1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。要发消息加 `--with-queue`，要清理停用记录的后台任务加 `--with-job`，单库多租户加 `--with-tenant`{{if .TenantDBs}}，多库多租户加 `--with-tenant-dbs`{{end}}，参数可以组合。
+2. 保持 `entry → service → biz ← data` 的依赖方向：`entry` 接 HTTP 和命令行，`service` 校验请求，`biz` 是业务对象、存取接口和业务规则，`data` 用 GORM 实现存取接口。命名照 Kratos：`data` 有 `Data`/`NewData`，仓储是 `xxxRepo`/`NewXxxRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`；`biz` 是 `XxxRepo`、`XxxUsecase`/`NewXxxUsecase`；`service` 是 `XxxService`/`NewXxxService`，方法是动词加实体名（`CreateXxx`、`GetXxx`、`ListXxx`），收 `*CreateXxxRequest`、返回 `*CreateXxxReply`。`service` 只调用 usecase，不直接用仓储；模块的 `Boot` 按 `data → biz → service` 组装。
+3. 数据层只通过 `internal/infra/bizdb` 访问业务库，不要绕过它直接用 `a.DB`。模块在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开（`bizdb.NoTenant`、`TenantRows`、`TenantDBs`），库、缓存的 bin（`Tenancy.CacheBin()`）、迁移的分组都随它；分租户的模块认不出租户时返回 `bizdb.ErrUnknownTenant`，单库多租户的每条查询都要按 `tenant_id` 过滤。修改、删除后删除缓存。
+4. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，`migrations/business/` 或 `migrations/tenant/`），已经执行过的迁移不要改。
 5. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
 {{- if ne .Queue "none"}}
-6. 新建记录后要发消息、由消费者处理时，用 `go tool drugox module new <名字> --template queue` 生成，它会在 `config/config.yaml` 的 `queue` 段加上 topic、生产者和消费组。给已有的模块加时，自己在 `queue` 段声明 topic、生产者和消费组，再 `make init`。
+6. 给已有的模块加消息时，自己在 `config/config.yaml` 的 `queue` 段声明 topic、生产者和消费组，再 `make init`；可以先用 `--with-queue` 生成一个模块对照着写。
 {{- end}}
