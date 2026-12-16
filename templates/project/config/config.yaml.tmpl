@@ -44,8 +44,12 @@ database:
       max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
 {{- else}}
     default:
-      driver: mysql
+      driver: {{.DB}}
+{{- if eq .DB "oracle"}}
+      dsn: "${DB_DSN}"          # 登录用户的 schema 就是业务库，值在 .env 里
+{{- else}}
       dsn: "${DB_DSN}"          # 带库名，值在 .env 里
+{{- end}}
       max_idle_conns: 10        # 最大空闲连接数
       max_open_conns: 50        # 最大打开连接数
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
@@ -64,13 +68,28 @@ database:
       max_open_conns: 1
 {{- end}}
 {{- else}}
-    # 每个连接是一个 MySQL 实例：dsn 不带库名，db_names 是这个实例上的租户库。
+{{- if eq .DB "postgres"}}
+    # 每个连接是一个 PostgreSQL 库：db_names 是这个库里的 schema，每个租户一个。
+    # 新租户：在库里 CREATE SCHEMA tenant_<id>，写进 db_names，再执行 make init 建表。
+{{- else if eq .DB "oracle"}}
+    # 每个连接是一个 Oracle 库（PDB）：db_names 是 schema（用户），每个租户一个，名字按 Oracle 的规则转成大写。
+    # 新租户：CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS，写进 db_names，再执行 make init 建表。
+    # dsn 的用户要能在这些 schema 里建表、读写（开发环境用 system）。
+{{- else}}
+    # 每个连接是一个{{if eq .DB "sqlserver"}} SQL Server{{else}} MySQL{{end}} 实例：dsn 不带库名，db_names 是这个实例上的租户库。
     # 新租户：在实例上建库，写进 db_names，再执行 make init 建表。
+{{- end}}
     cluster_1:
-      driver: mysql
+      driver: {{.DB}}
+{{- if eq .DB "postgres"}}
+      dsn: "${DB_CLUSTER1_DSN}" # 带库名，值在 .env 里
+{{- else if eq .DB "oracle"}}
+      dsn: "${DB_CLUSTER1_DSN}" # 值在 .env 里
+{{- else}}
       dsn: "${DB_CLUSTER1_DSN}" # 不带库名，值在 .env 里
+{{- end}}
       max_idle_conns: 50
-      max_open_conns: 50        # 这个实例上所有租户库共用的上限
+      max_open_conns: 50        # 这个连接上所有租户库共用的上限
       conn_max_lifetime: 3600
       conn_max_idle_time: 600
       db_names: [{{range $i, $t := .Tenants}}{{if $i}}, {{end}}tenant_{{$t}}{{end}}]
@@ -86,8 +105,8 @@ database:
       dsn: "runtime/queue.db?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL"
       max_open_conns: 1
 {{- else}}
-      driver: mysql
-      dsn: "${DB_QUEUE_DSN}"    # 带库名，值在 .env 里
+      driver: {{.DB}}
+      dsn: "${DB_QUEUE_DSN}"    # {{if eq .DB "oracle"}}登录用户的 schema 就是队列库{{else}}带库名{{end}}，值在 .env 里
       max_idle_conns: 10
       max_open_conns: 20
       conn_max_lifetime: 3600

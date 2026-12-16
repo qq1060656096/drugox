@@ -1,4 +1,4 @@
-//go:build !drugox_mysql
+//go:build !drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle
 
 package main
 

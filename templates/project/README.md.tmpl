@@ -6,13 +6,16 @@
 
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
-| 业务库 | {{if eq .DB "sqlite"}}SQLite{{else}}MySQL{{end}}{{if .TenantDBs}}，另有每个租户一个的租户库{{end}} | 共享业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}}{{if .TenantDBs}}；租户 `<id>` 的库是 `tenant_<id>`，预置租户 {{range $i, $t := .Tenants}}{{if $i}}、{{end}}`{{$t}}`{{end}}{{end}} |
+| 业务库 | {{.DBName}}{{if .TenantDBs}}，另有每个租户一个的租户库{{end}} | 共享业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}}{{if .TenantDBs}}；租户 `<id>` 的库是{{if .TenantSchemas}} schema{{end}} `tenant_<id>`，预置租户 {{range $i, $t := .Tenants}}{{if $i}}、{{end}}`{{$t}}`{{end}}{{end}} |
 | 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`：`default` 给不分租户的模块，`tenant` 按租户隔离 |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时见 drugox 的 mqueue 文档{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 
 ## 准备
 
-- Go 1.27 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{end}}。
+- Go 1.27 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{else if eq .DB "oracle"}}，以及 C 编译器（Oracle 驱动 godror 要 cgo）{{end}}。
+{{- if eq .DB "oracle"}}
+- [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)：运行应用和连数据库的测试时要用，安装方法见 [godror 的说明](https://godror.github.io/godror/doc/installation.html)。macOS 上也可以在 DSN 里用 `libDir` 参数指定它的目录。
+{{- end}}
 {{- if .Compose}}
 - Docker：`make up` 启动 {{.Services}}，应用在本机运行。
 {{- else}}
@@ -22,7 +25,7 @@
 ## 初始化和运行
 
 ```bash
-{{- if or .Compose (eq .DB "mysql")}}
+{{- if or .Compose (ne .DB "sqlite")}}
 cp .env.example .env
 {{- end}}
 {{- if .Compose}}
@@ -106,7 +109,7 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 - 分租户的模块（`--with-tenant`、`--with-tenant-dbs`）用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant`。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作（HTTP 400），不会碰到别的租户的数据。不分租户的模块不看租户。
 - 请求头由客户端填写，只用来选择租户，**不是访问授权**：上线前要在业务里检查当前用户能不能访问这个租户（如在中间件里核对登录用户所属的租户）。
 {{- if .TenantDBs}}
-- 新租户：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.tenant` 照着加一个连接 `tenant_<id>`{{else}}在 MySQL 里建库 `tenant_<id>`，写进 `database.tenant.cluster_1.db_names`{{end}}，再执行 `make init` 建表。
+- 新租户：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.tenant` 照着加一个连接 `tenant_<id>`{{else if eq .DB "postgres"}}在库里建 schema `tenant_<id>`（`CREATE SCHEMA tenant_<id>`），写进 `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}建 schema `tenant_<id>`（`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`），写进 `database.tenant.cluster_1.db_names`{{else}}在 {{.DBName}} 里建库 `tenant_<id>`，写进 `database.tenant.cluster_1.db_names`{{end}}，再执行 `make init` 建表。
 {{- end}}
 - 分租户的模块的缓存在 `cache.bins.tenant`，key 自动带上租户 ID{{if ne .Queue "none"}}；队列消息自动带上 `x-tenant-id`，消费和重放时放回 ctx{{end}}。
 {{- if ne .Queue "none"}}
@@ -122,7 +125,7 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 
 | 命令 | 说明 |
 | --- | --- |
-| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `BIZDB_TEST_MYSQL_DSN`，没设置时跳过{{end}} |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/bizdb/bizdbtest`），没设置时跳过{{end}} |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
 | `make migrate-status` | 查看迁移状态 |
 | `go run ./cmd/app route list` | 列出所有路由 |

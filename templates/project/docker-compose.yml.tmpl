@@ -24,6 +24,70 @@ services:
       timeout: 3s
       retries: 40
       start_period: 10s
+{{- else if eq .DB "postgres"}}
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}   # postgres 用户的密码，取自 .env
+      POSTGRES_DB: ${POSTGRES_DB}               # 第一次启动时创建的库
+    volumes:
+      - postgres-data:/var/lib/postgresql
+{{- if .TenantDBs}}
+      # 第一次启动（数据卷为空）时执行里面的 .sql，建租户的 schema；之后再加租户见 01-tenants.sql
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+{{- end}}
+    ports:
+      - "${POSTGRES_PORT:-15432}:5432"
+    healthcheck:
+      # 用 TCP 连接检查：初始化期间的临时服务不监听网络，初始化完成后才算健康
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+{{- else if eq .DB "sqlserver"}}
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    # 镜像只有 amd64 的：Apple 芯片的 Mac 上 Docker Desktop 用 Rosetta 转译运行
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}   # sa 的密码，取自 .env
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+      - ./docker/sqlserver:/docker/sqlserver:ro
+    ports:
+      - "${MSSQL_PORT:-11433}:1433"
+    healthcheck:
+      # 镜像没有初始化脚本的目录：健康检查顺便执行 01-databases.sql 建库（已经有的库跳过，可以重复执行），
+      # 连得上、库都建好了才算健康
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -i /docker/sqlserver/01-databases.sql"]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+      start_period: 20s
+{{- else if eq .DB "oracle"}}
+  # Oracle Database Free（gvenzl/oracle-free），库是 FREEPDB1，只给开发用
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD}         # SYS、SYSTEM 的密码，取自 .env
+      APP_USER: ${ORACLE_APP_USER}                # 第一次启动时创建的用户，业务库是它的 schema
+      APP_USER_PASSWORD: ${ORACLE_APP_PASSWORD}
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+{{- if .TenantDBs}}
+      # 第一次启动（数据卷为空）时执行里面的 .sql，建租户的 schema；之后再加租户见 01-tenants.sql
+      - ./docker/oracle:/container-entrypoint-initdb.d:ro
+{{- end}}
+    ports:
+      - "${ORACLE_PORT:-11521}:1521"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
 {{- end}}
 {{- if eq .Cache "redis"}}
 
@@ -69,9 +133,9 @@ services:
       retries: 30
       start_period: 15s
 {{- end}}
-{{- if eq .DB "mysql"}}
+{{- if ne .DB "sqlite"}}
 
 volumes:
-  mysql-data:
+  {{.DB}}-data:
 {{- end}}
 {{end -}}

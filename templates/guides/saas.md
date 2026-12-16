@@ -1,4 +1,4 @@
-本项目演示多图书馆运营（多租户）：每个馆是一个租户，有自己的库（{{if eq .DB "sqlite"}}`runtime/tenant_a.db`、`runtime/tenant_b.db`{{else}}MySQL 库 `tenant_a`、`tenant_b`{{end}}），
+本项目演示多图书馆运营（多租户）：每个馆是一个租户，有自己的库（{{if eq .DB "sqlite"}}`runtime/tenant_a.db`、`runtime/tenant_b.db`{{else}}{{.DBName}} {{if .TenantSchemas}}schema{{else}}库{{end}} `tenant_a`、`tenant_b`{{end}}），
 所以借阅规则、图书、读者、借阅记录各馆独立，ID 各自从 1 开始。缓存的 key 带馆，队列消息带 `x-tenant-id`，
 处理、重试和重放死信时回到消息所属的馆。HTTP 请求用请求头 `x-tenant-id` 指定馆，命令行用 `--tenant`。
 模块和 `plus` 示例相同：`internal/module/book`、`lending`、`notice`。

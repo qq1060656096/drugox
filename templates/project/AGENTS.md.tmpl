@@ -4,7 +4,7 @@
 
 ## 开发与验证
 
-- 在项目根目录执行命令。第一次：{{if or .Compose (eq .DB "mysql")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`，再 `make run`。
+- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`，再 `make run`。
 - 提交前执行 `make check`。单元测试用 `internal/infra/bizdb/bizdbtest` 建临时库，不要读写开发库。
 
 ## 新增业务模块

@@ -8,6 +8,13 @@ CMD ["air", "-c", ".air.toml"]
 # build：开 cgo 编译（SQLite 驱动要 cgo），动态链接 glibc。
 # 固定用 Debian 13（trixie）的镜像，和最终镜像的 Debian 版本一致，否则运行时可能报 GLIBC_x.xx not found
 FROM golang:1.27-trixie AS build
+{{- else if eq .DB "oracle"}}
+# build：开 cgo 编译（Oracle 驱动 godror 要 cgo），动态链接 glibc。
+# 在 Oracle Linux 9 上编译，和最终镜像一致，否则运行时可能报 GLIBC_x.xx not found；Go 工具链从官方镜像复制过来
+FROM ghcr.io/oracle/oraclelinux9-instantclient:23 AS build
+RUN dnf install -y gcc && dnf clean all
+COPY --from=golang:1.27 /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH
 {{- else}}
 # build：编译静态链接的可执行文件
 FROM golang:1.27 AS build
@@ -17,7 +24,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED={{if eq .DB "sqlite"}}1{{else}}0{{end}} go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/app
+RUN CGO_ENABLED={{if or (eq .DB "sqlite") (eq .DB "oracle")}}1{{else}}0{{end}} go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/app
 # 项目级翻译目录 translations/ 是可选的，没有时建一个空的，最终阶段的 COPY 才不会失败；
 # runtime/ 是运行时写文件（如 SQLite 库、文件日志）的目录，最终阶段改成 nonroot 用户可写
 RUN mkdir -p translations /out/runtime
@@ -27,6 +34,9 @@ RUN mkdir -p translations /out/runtime
 {{- if eq .DB "sqlite"}}
 # 用带 glibc 的 distroless/base，Debian 版本和 build 阶段一致
 FROM gcr.io/distroless/base-debian13:nonroot
+{{- else if eq .DB "oracle"}}
+# 用 Oracle 官方的带 Instant Client 的 Oracle Linux 9 镜像（godror 运行时要 Instant Client），和 build 阶段一致
+FROM ghcr.io/oracle/oraclelinux9-instantclient:23
 {{- else}}
 FROM gcr.io/distroless/static-debian13:nonroot
 {{- end}}
@@ -36,5 +46,9 @@ COPY --from=build /src/config /app/config
 COPY --from=build /src/translations /app/translations
 COPY --from=build --chown=65532:65532 /out/runtime /app/runtime
 EXPOSE 8080
+{{- if eq .DB "oracle"}}
+# 和 distroless 的 nonroot 用户一样用 65532
+USER 65532:65532
+{{- end}}
 ENTRYPOINT ["/app/app"]
 CMD ["serve"]

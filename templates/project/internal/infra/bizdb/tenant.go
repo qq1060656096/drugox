@@ -18,8 +18,8 @@ import (
 const (
 	// prefix 是租户库名的前缀：租户 a 的库叫 tenant_a。
 	prefix = "tenant_"
-	// maxNameLen 是库名的最大长度，和 MySQL 的上限、mdb 对库名的限制一致。
-	maxNameLen = 64
+	// maxNameLen 是库名的最大长度，取各种数据库里最小的上限：PostgreSQL 的 schema 名最长 63 个字节。
+	maxNameLen = 63
 	// tenantFlag 是命令行选择租户的参数名。
 	tenantFlag = "tenant"
 )
@@ -47,7 +47,7 @@ func TenantID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-// Database 返回租户 id 的库名 tenant_<id>。id 不是只由小写字母、数字、下划线组成，或者库名超过 64 个字符时
+// Database 返回租户 id 的库名 tenant_<id>。id 不是只由小写字母、数字、下划线组成，或者库名超过 63 个字符时
 // 返回 ErrUnknownTenant：这样两个不同的租户 ID 不会映射到同一个库。只检查名字，不检查库是否存在。
 func Database(id string) (string, error) {
 	name := prefix + id

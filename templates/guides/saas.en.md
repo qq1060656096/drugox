@@ -1,5 +1,5 @@
 This project shows several libraries run independently (multi-tenancy). Each library is a tenant with its own database
-({{if eq .DB "sqlite"}}`runtime/tenant_a.db` and `runtime/tenant_b.db`{{else}}MySQL databases `tenant_a` and `tenant_b`{{end}}), so lending
+({{if eq .DB "sqlite"}}`runtime/tenant_a.db` and `runtime/tenant_b.db`{{else}}{{.DBName}} {{if .TenantSchemas}}schemas{{else}}databases{{end}} `tenant_a` and `tenant_b`{{end}}), so lending
 policies, books, readers and loans are separate and their IDs each start at 1. Cache keys carry the library, queue messages
 carry `x-tenant-id`, and handling, retries and dead letter replays go back to the message's library. HTTP requests pick the
 library with header `x-tenant-id`; commands use `--tenant`. The modules are those of example `plus`:

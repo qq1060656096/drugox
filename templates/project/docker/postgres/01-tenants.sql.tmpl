@@ -1,0 +1,8 @@
+{{- if and .TenantDBs (eq .DB "postgres") -}}
+-- 开发环境的租户库（schema），和 config/config.yaml 里 database.tenant.cluster_1 的 db_names 对应。
+-- docker compose 的 postgres 容器第一次启动（数据卷为空）时在库 {{.Lib}} 里执行一次，之后不再执行。
+-- 新增租户：在库里 CREATE SCHEMA tenant_<租户 ID>，写进 db_names，再 make init 建表。
+{{- range .Tenants}}
+CREATE SCHEMA IF NOT EXISTS tenant_{{.}};
+{{- end}}
+{{end -}}

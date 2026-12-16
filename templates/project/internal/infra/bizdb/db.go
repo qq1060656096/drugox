@@ -74,7 +74,8 @@ func (d *DB) Tenancy() Tenancy { return d.tenancy }
 // TenantDBs 是 ctx 里的租户的库，租户 <id> 的库叫 tenant_<id>，在 tenant 分组里按顺序找：
 //
 //  1. 叫 tenant_<id> 的连接：每个租户一个连接，如每个租户一个 SQLite 文件；
-//  2. 登记了库 tenant_<id> 的连接（db_names），用 mdb.Manager.Use 切过去：一个 MySQL 实例放多个租户库。
+//  2. 登记了库 tenant_<id> 的连接（db_names），用 mdb.Manager.Use 切过去：一个数据库实例放多个租户库
+//     （PostgreSQL、Oracle 是 schema）。
 //
 // TenantDBs 在 ctx 里没有租户、租户 ID 不合规、两处都找不到时返回包装 ErrUnknownTenant 的错误，不调用 fn。
 // TenantRows 不检查 ctx 里的租户，由模块用 TenantID 取出后按 tenant_id 过滤。
