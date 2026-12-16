@@ -497,8 +497,8 @@ other = "没有示例 \"{{.Name}}\"，可选：{{.Available}}"
 ["unsupported language \"{{.Value}}\"; supported: {{.Supported}}"]
 other = "不支持语言 \"{{.Value}}\"，支持的语言：{{.Supported}}"
 
-["with make run in another terminal"]
-other = "在另一个终端运行 make run 时"
+["with make run in another terminal; the list pages with page (from 1) and size (default 20, at most 100)"]
+other = "在另一个终端运行 make run 时；列表用 page（从 1 开始）和 size（默认 20，最多 100）分页"
 
 ["write the SQL in the files, ending every statement with a semicolon"]
 other = "在文件里写 SQL，每条语句以分号结尾"

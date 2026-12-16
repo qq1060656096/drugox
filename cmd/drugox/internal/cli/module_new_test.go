@@ -72,7 +72,7 @@ func TestModuleNew(t *testing.T) {
 	assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_"+today()+"_create_products.product.sqlite.sql\n")
 	assert.Contains(t, out, "Registered the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/product\"\n  + product.Module(),\n")
 	assert.Contains(t, out, "  go run ./cmd/app product create --name test\n")
-	assert.Contains(t, out, "  curl localhost:8080/products ")
+	assert.Contains(t, out, "  curl 'localhost:8080/products?page=1&size=20' ")
 	assert.NoDirExists(t, filepath.Join(dir, ".drugox/pending/module-product.json"))
 	entries, err := os.ReadDir(filepath.Join(dir, ".drugox/tmp"))
 	require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
 		assert.Contains(t, readText(t, dir, "migrations/business/"+name), "tenant_id   VARCHAR(64)     NOT NULL")
 		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
-		assert.Contains(t, out, "curl -H 'x-tenant-id: a' localhost:8080/products")
+		assert.Contains(t, out, "curl -H 'x-tenant-id: a' 'localhost:8080/products?page=1&size=20'")
 	})
 	t.Run("tenant databases", func(t *testing.T) {
 		dir := newProject(t, "--tenant-dbs")
@@ -169,7 +169,7 @@ func TestModuleNewVariants(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"000001_" + today() + "_create_people.person.sqlite.sql"}, migrationFiles(t, dir, "business"))
 		assert.Contains(t, readText(t, dir, "internal/module/person/entry/http.go"), `"/people/{id}"`)
-		assert.Contains(t, out, "curl localhost:8080/people ")
+		assert.Contains(t, out, "curl 'localhost:8080/people?page=1&size=20' ")
 		assert.Contains(t, out, "the routes use the plural: /people")
 	})
 	t.Run("no register", func(t *testing.T) {

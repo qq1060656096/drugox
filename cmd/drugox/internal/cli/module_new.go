@@ -765,7 +765,9 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
 	fmt.Fprintf(out, "  go run ./cmd/app %s create%s --name test\n", p.name, tenantFlag)
 	if !opts.NoHTTP {
-		fmt.Fprintf(out, "  curl%s localhost:8080/%s   # %s\n", tenantHeader, cmp.Or(opts.Plural, plural(p.name)), mlang.T(ctx, "with make run in another terminal"))
+		// 列表按 page、size 分页，默认值和上限同样板 service 包的 defaultSize 和 ListXxxRequest 的校验
+		fmt.Fprintf(out, "  curl%s 'localhost:8080/%s?page=1&size=20'   # %s\n", tenantHeader, cmp.Or(opts.Plural, plural(p.name)),
+			mlang.T(ctx, "with make run in another terminal; the list pages with page (from 1) and size (default 20, at most 100)"))
 	}
 	if opts.Queue {
 		fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the created events"))
