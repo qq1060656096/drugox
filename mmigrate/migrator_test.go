@@ -234,6 +234,12 @@ func TestUpLogs(t *testing.T) {
 	require.Len(t, lines, 4)
 	assert.Contains(t, lines[0], `level=INFO msg="mmigrate applied" group=default conn=default database="" version=1 module=user file=000001_20261210_create_users.user.sqlite.sql duration=`)
 	assert.Contains(t, lines[3], `level=INFO msg="mmigrate applied" group=default conn=default database="" version=4 module=order file=000004_20261213_add_order_settings_note.order._.sql duration=`)
+
+	// 再执行一次：没有要执行的迁移，记一条已是最新
+	logs.Reset()
+	require.NoError(t, m.Up(ctx, Filter{Group: "default"}))
+	assert.Equal(t, `level=INFO msg="mmigrate up to date" group=default conn=default database="" version=4`,
+		strings.TrimSpace(logs.String()[strings.Index(logs.String(), "level="):]))
 }
 
 // TestUpCanceled 验证 ctx 取消时不再执行迁移。

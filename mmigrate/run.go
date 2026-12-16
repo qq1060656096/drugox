@@ -83,7 +83,8 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 	return out, nil
 }
 
-// up 在一个目标库上建记录表，再按序号执行还没执行的迁移。
+// up 在一个目标库上建记录表，再按序号执行还没执行的迁移。没有要执行的迁移时记一条 info 日志，
+// 重复执行时也能看出每个库都已经是最新的。
 func (m *Migrator) up(ctx context.Context, tk task) error {
 	return m.pin(ctx, tk.target, func(tx *gorm.DB) error {
 		if err := ensureHistory(tx, tk.driver); err != nil {
@@ -97,6 +98,11 @@ func (m *Migrator) up(ctx context.Context, tk task) error {
 		if version > len(tk.steps) {
 			m.logger.WarnContext(ctx, "mmigrate skipped: database is ahead of files",
 				"group", t.Group, "conn", t.Conn, "database", t.Database, "version", version, "latest", len(tk.steps))
+			return nil
+		}
+		if version == len(tk.steps) {
+			m.logger.InfoContext(ctx, "mmigrate up to date",
+				"group", t.Group, "conn", t.Conn, "database", t.Database, "version", version)
 			return nil
 		}
 		for _, s := range tk.steps[version:] {

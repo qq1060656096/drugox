@@ -852,7 +852,7 @@ business.cluster_1.tenant_1  mysql   -        000001  000001
 | `LATEST` | 迁移文件里最大的序号 |
 | `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files` |
 
-`migrate up` 按顺序执行所有待执行的迁移，每执行完一个在 `migrate` 日志通道记一条：
+`migrate up` 按顺序执行所有待执行的迁移，每执行完一个在 `migrate` 日志通道记一条；某个库没有要执行的迁移时记一条 `msg="mmigrate up to date"`，重复执行时也能看出已是最新：
 
 ```text
 $ go run ./cmd/shop migrate up

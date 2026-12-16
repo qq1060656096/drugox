@@ -239,7 +239,7 @@ Groups are sorted by name → each group's targets (sorted by connection name, t
 mmigrate: up mysql business.cluster_1.tenant_2 version 000002 (000002_20261211_add_note.order._.sql): statement 2: Error 1064 (42000): …
 ```
 
-Each finished migration logs one info record (`msg="mmigrate applied"`, with group, connection, database, number, module, file and duration).
+Each finished migration logs one info record (`msg="mmigrate applied"`, with group, connection, database, number, module, file and duration); a target database with nothing to apply logs one `msg="mmigrate up to date"` record (with group, connection, database and number).
 
 `Filter` narrows the scope by group, connection or database; an empty field means no filtering on it. When it has conditions but selects no target database (usually a misspelled name), `ErrNoTarget` is returned, such as `mmigrate: no target database matches group "tenat"`, so a deployment script does not take it for a successful migration. A group has a single sequence, so you cannot run just one module's migrations:
 

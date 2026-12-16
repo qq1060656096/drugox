@@ -852,7 +852,7 @@ business.cluster_1.tenant_1  mysql   -        000001  000001
 | `LATEST` | The largest number in the migration files |
 | `PENDING` | The pending numbers; `ahead of files` when the database is newer than the code (`VERSION` is larger than `LATEST`) |
 
-`migrate up` applies all pending migrations in order and logs one record on the `migrate` channel for each:
+`migrate up` applies all pending migrations in order and logs one record on the `migrate` channel for each; a database with nothing to apply gets one `msg="mmigrate up to date"` record, so running it again shows that everything is up to date:
 
 ```text
 $ go run ./cmd/shop migrate up

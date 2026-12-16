@@ -239,7 +239,7 @@ func TestMigrations(t *testing.T) {
 mmigrate: up mysql business.cluster_1.tenant_2 version 000002 (000002_20261211_add_note.order._.sql): statement 2: Error 1064 (42000): …
 ```
 
-每执行完一个迁移记一条 info 日志（`msg="mmigrate applied"`，带分组、连接、库、序号、模块、文件名和耗时）。
+每执行完一个迁移记一条 info 日志（`msg="mmigrate applied"`，带分组、连接、库、序号、模块、文件名和耗时）；某个目标库没有要执行的迁移时记一条 `msg="mmigrate up to date"`（带分组、连接、库和序号）。
 
 `Filter` 可以按分组、连接、库缩小范围，字段为空表示不过滤。给了条件却一个目标库都没选中时（多半是名字写错了）返回 `ErrNoTarget`，如 `mmigrate: no target database matches group "tenat"`，部署脚本不会以为迁移成功了。一个分组只有一条序号线，所以不能只执行某个模块的迁移：
 
