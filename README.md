@@ -152,7 +152,7 @@ go tool drugox module new audit --no-register       # 不改 main.go，只打印
 
 ### 给已有的模块加消息队列
 
-新模块直接用 `--with-queue`，见上面的“开发业务模块”。下面是给已经生成的模块自己加的做法，也能看清 `--with-queue` 做了哪些事。
+新模块直接用 `--with-queue`，见上面的“开发业务模块”。下面是给已经生成的模块自己加的做法，也能看清 `--with-queue` 做了哪些事；交给 AI 编程助手做见下一节。
 
 例子：新建 product 后发一条消息到 topic `product.created`，消费组 `product.audit` 收到后写一行日志。按下面几步加。
 
@@ -246,6 +246,24 @@ make consumer                                 # 另开终端运行，日志里�
 ```
 
 消息在记录保存之后才发送：发送失败时，记录已经保存，请求却报错。要保证写库和发消息都不丢，用发件箱，做法见示例 `plus`。
+
+### 让 AI 编程助手给已有的模块加功能
+
+`module new` 只生成新模块，不改已有的模块。给已有的模块加 HTTP 接口、命令行子命令、后台任务、消息，或者在模块里再加一个资源（新表的增删改查），交给 AI 编程助手（Claude Code、Codex 等）做。生成的项目里有给它看的说明：
+
+| 文件 | 内容 |
+| --- | --- |
+| `docs/agent/module-reference.md` | 公共步骤：看清目标模块的租户方式，用 `go tool drugox module new <实体>_ref --no-register` 生成临时的参照模块，照着改名、移代码，删掉参照，`make check` |
+| `docs/agent/module-http.md`、`module-cmd.md`、`module-job.md`、`module-queue.md`、`module-crud.md` | 每项功能：生成参照的参数、要移哪些部分、哪些要按业务写 |
+
+`AGENTS.md` 里有这些说明的索引（`CLAUDE.md` 引用了它），所以直接说要做什么就行，例如：
+
+```text
+给 order 模块加一个后台任务：关闭下单超过 30 分钟还没付款的订单
+给 order 模块加订单行 order_item，字段有 product_id、quantity、price
+```
+
+参照由项目依赖的那个 drugox 版本生成，所以写出的代码和 `module new` 生成的一样分层、一样命名，数据库和租户方式也和项目一致。
 
 ### 新模块调用 book 模块
 

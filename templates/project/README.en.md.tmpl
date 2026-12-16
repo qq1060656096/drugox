@@ -87,6 +87,11 @@ change other modules or existing migrations, and only `--with-queue` changes the
 code belongs to the project; change it freely, generating other modules later never overwrites it. If a run
 is interrupted, running it again first removes what the last run left.
 
+`module new` only generates new modules. To add an HTTP API, commands, a background job, messages or another
+resource to an existing module, have an AI coding assistant (Claude Code, Codex and so on) follow the guides in
+`docs/agent/` (in Chinese): it generates a temporary reference module with `module new`, changes the target module
+after it, then deletes the reference. `AGENTS.md` lists the guides.
+
 Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewData` and `data.NewOrderRepo`
 → `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderRequest`
 and return a `*CreateOrderReply`. The data layer reaches the business database only

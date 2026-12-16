@@ -14,6 +14,15 @@
 3. 数据层只通过 `internal/infra/bizdb` 访问业务库，不要绕过它直接用 `a.DB`。模块在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开（`bizdb.NoTenant`、`TenantRows`、`TenantDBs`），库、缓存的 bin（`Tenancy.CacheBin()`）、迁移的分组都随它；分租户的模块认不出租户时返回 `bizdb.ErrUnknownTenant`，单库多租户的每条查询都要按 `tenant_id` 过滤。修改、删除后删除缓存。
 4. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，`migrations/business/` 或 `migrations/tenant/`），已经执行过的迁移不要改。
 5. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
-{{- if ne .Queue "none"}}
-6. 给已有的模块加消息时，自己在 `config/config.yaml` 的 `queue` 段声明 topic、生产者和消费组，再 `make init`；可以先用 `--with-queue` 生成一个模块对照着写。
-{{- end}}
+
+## 给已有模块加功能
+
+不要凭记忆写：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，再删掉参照。公共步骤（看清目标模块、生成参照、改名、清理、检查）见 `docs/agent/module-reference.md`，每项功能另有一份说明：
+
+| 要加的 | 说明 |
+| --- | --- |
+| HTTP 接口 | `docs/agent/module-http.md` |
+| 命令行子命令 | `docs/agent/module-cmd.md` |
+| 后台任务 | `docs/agent/module-job.md` |
+| 发消息、处理消息{{if eq .Queue "none"}}（项目没有队列，不能加）{{end}} | `docs/agent/module-queue.md` |
+| 模块里再加一个资源（新表的增删改查） | `docs/agent/module-crud.md` |
