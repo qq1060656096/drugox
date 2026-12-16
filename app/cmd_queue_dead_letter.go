@@ -28,7 +28,7 @@ import (
 const deadLetterTimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // deadLetterCommand 返回 queue dead-letter 命令及其子命令：list 列出各消费组待处理的死信，show 查看死信，
-// replay 把死信交给消费组的处理函数重新处理，skip 不处理、只把游标移过去。
+// replay 把死信交给消费组的处理函数重新处理，skip 不处理、只把游标移过去（这两个加 --dry-run 时只打印选中的死信）。
 // replay 要调用处理函数，所以用 a 启动应用（New 并 Boot，不启动 HTTP）；其余只 New 不 Boot。
 // 帮助、提示和命令自己的错误信息用 lctx 翻译；表格和 show 的各项是给脚本解析的，不翻译。
 func deadLetterCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
@@ -189,9 +189,14 @@ func deadLetterReplayCommand(lctx context.Context, opts *Options, a *App) *cobra
 			"When the handler fails, the command stops at that dead letter and reports its partition,\n"+
 			"offset and error: it is not retried and no new dead letter is written. Fix the cause and\n"+
 			"replay again, skip it with skip --limit 1, or handle other partitions with --partition.\n"+
-			"On SIGINT or SIGTERM the dead letter being handled is finished first."),
-		example: "  queue dead-letter replay order.inventory --limit 1\n  queue dead-letter replay order.inventory --all",
+			"On SIGINT or SIGTERM the dead letter being handled is finished first.\n"+
+			"With --dry-run nothing is changed: the application is booted all the same, and the dead\n"+
+			"letters that would be replayed are printed without calling the handler."),
+		example: "  queue dead-letter replay order.inventory --limit 1\n" +
+			"  queue dead-letter replay order.inventory --all\n" +
+			"  queue dead-letter replay order.inventory --all --dry-run",
 		noCount: mlang.T(lctx, "app: say how many dead letters to replay with --all or a positive --limit"),
+		dryRun:  mlang.T(lctx, "change nothing: print the dead letters that would be replayed"),
 	},
 		func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error {
 			return withApp(cmd, a, *opts, func() error {
@@ -202,11 +207,16 @@ func deadLetterReplayCommand(lctx context.Context, opts *Options, a *App) *cobra
 			})
 		},
 		(*mqueue.Connection).ReplayDeadLetters,
-		func(groupID string, n int) string {
+		func(groupID string, n int, dryRun bool) string {
+			data := map[string]any{"GroupID": groupID}
+			if dryRun {
+				return mlang.FormatPlural(lctx, n,
+					"would replay {{.Count}} dead letter of {{.GroupID}}",
+					"would replay {{.Count}} dead letters of {{.GroupID}}", data)
+			}
 			return mlang.FormatPlural(lctx, n,
 				"replayed {{.Count}} dead letter of {{.GroupID}}",
-				"replayed {{.Count}} dead letters of {{.GroupID}}",
-				map[string]any{"GroupID": groupID})
+				"replayed {{.Count}} dead letters of {{.GroupID}}", data)
 		})
 }
 
@@ -218,19 +228,28 @@ func deadLetterSkipCommand(lctx context.Context, opts *Options) *cobra.Command {
 		long: mlang.T(lctx, "Move the cursor past the pending dead letters of the consumer group, all of them or the first\n"+
 			"--limit in order of partition and offset, without calling the handler. They stay in the dead\n"+
 			"letter topic until its retention deletes them, and show --partition --offset can still read them.\n"+
+			"With --dry-run nothing is changed: the dead letters that would be skipped are printed.\n"+
 			"The application is created but not booted."),
-		example: "  queue dead-letter skip order.inventory --partition 2 --limit 1\n  queue dead-letter skip order.inventory --all",
+		example: "  queue dead-letter skip order.inventory --partition 2 --limit 1\n" +
+			"  queue dead-letter skip order.inventory --all\n" +
+			"  queue dead-letter skip order.inventory --all --dry-run",
 		noCount: mlang.T(lctx, "app: say how many dead letters to skip with --all or a positive --limit"),
+		dryRun:  mlang.T(lctx, "change nothing: print the dead letters that would be skipped"),
 	},
 		func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error {
 			return withQueue(lctx, cmd, opts, fn)
 		},
 		(*mqueue.Connection).SkipDeadLetters,
-		func(groupID string, n int) string {
+		func(groupID string, n int, dryRun bool) string {
+			data := map[string]any{"GroupID": groupID}
+			if dryRun {
+				return mlang.FormatPlural(lctx, n,
+					"would skip {{.Count}} dead letter of {{.GroupID}}",
+					"would skip {{.Count}} dead letters of {{.GroupID}}", data)
+			}
 			return mlang.FormatPlural(lctx, n,
 				"skipped {{.Count}} dead letter of {{.GroupID}}",
-				"skipped {{.Count}} dead letters of {{.GroupID}}",
-				map[string]any{"GroupID": groupID})
+				"skipped {{.Count}} dead letters of {{.GroupID}}", data)
 		})
 }
 
@@ -241,6 +260,7 @@ type advanceTexts struct {
 	long    string // 详细说明
 	example string // 示例
 	noCount string // 没写 --all 也没写 --limit 时的错误信息
+	dryRun  string // --dry-run 的说明
 }
 
 // noPendingDeadLetters 返回消费组 groupID 没有待处理的死信时的提示，用 lctx 翻译。
@@ -250,19 +270,22 @@ func noPendingDeadLetters(lctx context.Context, groupID string) string {
 
 // advanceCommand 返回移动死信游标的子命令 replay 或 skip：必须写 --all 或 --limit 指明处理多少。
 // texts 是这个命令的文字；with 准备好队列后调用给它的函数（replay 要启动应用，skip 不用）；
-// run 处理选中的死信；summary 返回第一行的总结（已经翻译）。
+// run 处理选中的死信；summary 返回第一行的总结（已经翻译），dryRun 为 true 时是 --dry-run 的“would ...”。
 //
 // 收到 SIGINT、SIGTERM 时取消 ctx：已经移过游标的算处理完，正在处理的那条处理完才停，剩下的仍然待处理；
 // 这时打印已经处理的并提示被打断，正常退出。第二次收到信号时直接退出。
+//
+// --dry-run 时照样检查参数、准备队列（replay 照样启动应用），再用只读的 DeadLetters 按同样的条件选出死信打印出来，
+// 不调用 run：不调用处理函数，也不移动游标。
 func advanceCommand(lctx context.Context, texts advanceTexts,
 	with func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error,
 	run func(c *mqueue.Connection, ctx context.Context, groupID string, f mqueue.DeadLetterFilter) ([]mqueue.DeadLetterProgress, error),
-	summary func(groupID string, n int) string,
+	summary func(groupID string, n int, dryRun bool) string,
 ) *cobra.Command {
 	var conn string
 	var partitions []int
 	var limit int
-	var all bool
+	var all, dryRun bool
 	cmd := &cobra.Command{
 		Use:     texts.use + " <group_id> (--all | --limit n)",
 		Short:   texts.short,
@@ -285,8 +308,11 @@ func advanceCommand(lctx context.Context, texts advanceTexts,
 				if err != nil {
 					return err
 				}
-				id := groups[0].item.GroupID
-				progress, err := run(groups[0].conn, cmd.Context(), id, mqueue.DeadLetterFilter{Partitions: partitions, Limit: limit})
+				id, f := groups[0].item.GroupID, mqueue.DeadLetterFilter{Partitions: partitions, Limit: limit}
+				if dryRun {
+					return previewAdvance(lctx, cmd, groups[0].conn, id, f, summary)
+				}
+				progress, err := run(groups[0].conn, cmd.Context(), id, f)
 				interrupted := err != nil && errors.Is(err, context.Canceled) && ctx.Err() != nil
 				if interrupted {
 					err = nil
@@ -296,7 +322,7 @@ func advanceCommand(lctx context.Context, texts advanceTexts,
 					for _, p := range progress {
 						total += p.Count
 					}
-					fmt.Fprintln(cmd.OutOrStdout(), summary(id, total))
+					fmt.Fprintln(cmd.OutOrStdout(), summary(id, total, false))
 					if werr := writeDeadLetterProgress(cmd.OutOrStdout(), progress); werr != nil {
 						return errors.Join(err, werr)
 					}
@@ -316,7 +342,25 @@ func advanceCommand(lctx context.Context, texts advanceTexts,
 	cmd.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "handle all pending dead letters"))
 	cmd.Flags().IntVar(&limit, "limit", 0, mlang.T(lctx, "handle at most this many pending dead letters"))
 	cmd.Flags().IntSliceVar(&partitions, "partition", nil, mlang.T(lctx, "handle only these partitions of the dead letter topic"))
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, texts.dryRun)
 	return cmd
+}
+
+// previewAdvance 实现 replay、skip 的 --dry-run：在 stdout 打印第一行的总结（summary）和 f 选中的死信，
+// 选法和真的处理时一样；没有待处理的死信时同样在 stderr 提示。
+func previewAdvance(lctx context.Context, cmd *cobra.Command, c *mqueue.Connection, groupID string, f mqueue.DeadLetterFilter,
+	summary func(groupID string, n int, dryRun bool) string,
+) error {
+	letters, err := c.DeadLetters(cmd.Context(), groupID, f)
+	if err != nil {
+		return err
+	}
+	if len(letters) == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), noPendingDeadLetters(lctx, groupID))
+		return nil
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), summary(groupID, len(letters), true))
+	return writeDeadLetterRows(cmd.OutOrStdout(), letters)
 }
 
 // groupPending 是一个消费组在死信 topic 的一个分区上待处理的死信。
@@ -346,6 +390,17 @@ func writeDeadLetterProgress(w io.Writer, progress []mqueue.DeadLetterProgress) 
 	fmt.Fprintln(tw, "PARTITION\tCOUNT\tNEXT_OFFSET")
 	for _, p := range progress {
 		fmt.Fprintf(tw, "%d\t%d\t%d\n", p.Partition, p.Count, p.Next)
+	}
+	return tw.Flush()
+}
+
+// writeDeadLetterRows 把 replay、skip 的 --dry-run 选中的死信写成对齐的表格，一条一行：死信 topic、
+// 在死信 topic 上的分区和位置（show --partition --offset 用它查看这一条）、写进死信 topic 的时间。
+func writeDeadLetterRows(w io.Writer, letters []mqueue.DeadLetter) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TOPIC\tPARTITION\tOFFSET\tTIME")
+	for _, dl := range letters {
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\n", dl.Topic, dl.Partition, dl.Offset, formatTime(dl.Time))
 	}
 	return tw.Flush()
 }

@@ -45,6 +45,9 @@ func TestDeadLetterCommands(t *testing.T) {
 		assert.Equal(t, "no pending dead letters of order.inventory\n", errOut)
 		_, errOut = f.mustRun(t, "dead-letter", "skip", "order.inventory", "--all")
 		assert.Equal(t, "no pending dead letters of order.inventory\n", errOut)
+		out, errOut = f.mustRun(t, "dead-letter", "replay", "order.inventory", "--all", "--dry-run")
+		assert.Empty(t, out)
+		assert.Equal(t, "no pending dead letters of order.inventory\n", errOut)
 	})
 
 	t.Run("groups without dead letters", func(t *testing.T) {
@@ -52,6 +55,8 @@ func TestDeadLetterCommands(t *testing.T) {
 		assert.ErrorIs(t, err, mqueue.ErrNoDeadLetter)
 		_, _, err = f.run(t, "dead-letter", "skip", "audit", "--all")
 		assert.ErrorIs(t, err, mqueue.ErrNoDeadLetter)
+		_, _, err = f.run(t, "dead-letter", "skip", "audit", "--all", "--dry-run")
+		assert.ErrorIs(t, err, mqueue.ErrNoDeadLetter, "a dry run fails as the real one does")
 	})
 
 	t.Run("flags", func(t *testing.T) {
@@ -62,6 +67,7 @@ func TestDeadLetterCommands(t *testing.T) {
 			{[]string{"replay", "order.inventory"}, "app: say how many dead letters to replay with --all or a positive --limit"},
 			{[]string{"skip", "order.inventory", "--limit", "0"}, "app: say how many dead letters to skip with --all or a positive --limit"},
 			{[]string{"skip", "order.inventory", "--all", "--limit", "2"}, "app: --all and --limit cannot be used together"},
+			{[]string{"replay", "order.inventory", "--dry-run"}, "app: say how many dead letters to replay with --all or a positive --limit"},
 			{[]string{"show", "order.inventory", "--offset", "3"}, "app: --offset needs exactly one --partition"},
 			{[]string{"show", "order.inventory", "--offset", "-1", "--partition", "0"}, "app: --offset must not be negative"},
 			{[]string{"show", "order.inventory", "--limit", "-1"}, "app: --limit must not be negative"},
@@ -113,6 +119,34 @@ func TestDeadLetterCommands(t *testing.T) {
 
 		_, _, err := f.run(t, "dead-letter", "show", "order.inventory", "--partition", "0", "--offset", "99")
 		assert.ErrorIs(t, err, mqueue.ErrDeadLetterNotFound)
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		// 处理函数现在会失败：replay 真的调用它时会报错，--dry-run 不调用，也不移动游标
+		for _, c := range []struct {
+			args    []string
+			summary string
+			offsets []string
+		}{
+			{[]string{"skip", "order.inventory", "--limit", "2"}, "would skip 2 dead letters of order.inventory", []string{"0", "1"}},
+			{[]string{"replay", "order.inventory", "--all"}, "would replay 5 dead letters of order.inventory", []string{"0", "1", "2", "3", "4"}},
+			{[]string{"replay", "order.inventory", "--limit", "1", "--partition", "0"}, "would replay 1 dead letter of order.inventory", []string{"0"}},
+		} {
+			out, errOut := f.mustRun(t, append(append([]string{"dead-letter"}, c.args...), "--dry-run")...)
+			assert.Empty(t, errOut, c.args)
+			summary, rows, _ := strings.Cut(out, "\n")
+			assert.Equal(t, c.summary, summary, c.args)
+			want := [][]string{{"TOPIC", "PARTITION", "OFFSET", "TIME"}}
+			for _, o := range c.offsets {
+				want = append(want, []string{"order.inventory.dlq", "0", o, "<time>"})
+			}
+			assert.Equal(t, want, table(timePattern.ReplaceAllString(rows, "<time>")), c.args)
+		}
+		assert.Equal(t, 5, pendingTotal(t, f), "nothing is skipped or replayed")
+		assert.Empty(t, f.handled, "the handler is not called")
+
+		_, _, err := f.run(t, "dead-letter", "skip", "order.inventory", "--all", "--partition", "7", "--dry-run")
+		assert.ErrorContains(t, err, "has no partition 7", "the same checks as a real run")
 	})
 
 	t.Run("skip", func(t *testing.T) {
@@ -177,6 +211,13 @@ func TestDeadLetterReplayBoots(t *testing.T) {
 
 	f.booted.Store(false)
 	f.failing.Store(false)
+	out, _ := f.mustRun(t, "dead-letter", "replay", "order.inventory", "--all", "--dry-run")
+	assert.True(t, strings.HasPrefix(out, "would replay 1 dead letter of order.inventory\n"), out)
+	assert.True(t, f.booted.Load(), "a dry run boots the application all the same")
+	assert.Empty(t, f.handled, "a dry run does not call the handler")
+	assert.Equal(t, 1, pendingTotal(t, f))
+
+	f.booted.Store(false)
 	f.mustRun(t, "dead-letter", "replay", "order.inventory", "--all")
 	assert.True(t, f.booted.Load())
 	assert.Equal(t, "m0", string(f.receive(t).Value))
