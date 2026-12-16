@@ -853,3 +853,23 @@ func TestNewQuotesDirInNextSteps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "\n  cd '"+dir+"'\n", "the directory can be pasted into a shell")
 }
+
+// TestNewNextStepsLanguage 检查生成后的提示按命令行的语言指向 README：英文指向 README.en.md，
+// 并说明应用默认用中文回复；中文指向 README.md，不再提应用的语言。
+func TestNewNextStepsLanguage(t *testing.T) {
+	for _, tt := range []struct {
+		lang, readme string
+		appLang      bool
+	}{
+		{lang: "en", readme: "README.en.md describes the project", appLang: true},
+		{lang: "zh-CN", readme: "README.md 介绍了项目"},
+	} {
+		t.Run(tt.lang, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "demo")
+			out, _, code := execCLI(t, testLangEnv(t, nil), "--lang", tt.lang, "new", dir, "--mod-path", "example.com/demo", "--no-tidy")
+			require.Equal(t, 0, code)
+			assert.Contains(t, out, tt.readme)
+			assert.Equal(t, tt.appLang, strings.Contains(out, "lang.default_language"))
+		})
+	}
+}

@@ -265,7 +265,12 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	if ex == nil {
 		fmt.Fprintf(out, "  make module name=product   # %s\n", mlang.T(ctx, "add your first module"))
 	}
-	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "README.md describes the project and what to try next"))
+	// 英文原文指向 README.en.md，中文译文指向 README.md
+	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "README.en.md describes the project and what to try next"))
+	if lang, _ := mlang.LanguageFromContext(ctx); lang != "zh-CN" {
+		// 生成的应用默认用中文回复（config/config.yaml 的 lang.default_language），和 drugox 命令行的语言无关
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "the app answers in Chinese when a request or command names no language; for English, set lang.default_language to en in config/config.yaml"))
+	}
 	return nil
 }
 

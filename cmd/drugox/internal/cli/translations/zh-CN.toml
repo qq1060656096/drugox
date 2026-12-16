@@ -127,7 +127,7 @@ other = "注意：已设置 {{.Var}}={{.Value}}，它优先于保存的默认语
 ["Print the drugox version"]
 other = "打印 drugox 的版本"
 
-["README.md describes the project and what to try next"]
+["README.en.md describes the project and what to try next"]
 other = "README.md 介绍了项目和接下来可以做什么"
 
 ["Registered the module in {{.File}}:"]
@@ -460,6 +460,9 @@ other = "单库多租户：表里有 tenant_id 列，按当前租户过滤"
 
 ["the --lang flag"]
 other = "--lang 参数"
+
+["the app answers in Chinese when a request or command names no language; for English, set lang.default_language to en in config/config.yaml"]
+other = "请求或命令没有指定语言时，应用用中文回复；要用英文时把 config/config.yaml 的 lang.default_language 改成 en"
 
 ["the app has no built-in commands, only the modules' commands"]
 other = "应用没有自带命令，只有模块的命令"
