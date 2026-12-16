@@ -81,7 +81,7 @@ func bodyError(ctx context.Context, err error) *Error {
 	case errors.As(err, &maxErr):
 		detail = mlang.T(ctx, "Request body must not exceed {{.Limit}} bytes", map[string]any{"Limit": maxErr.Limit})
 	case errors.As(err, &typeErr) && typeErr.Field != "":
-		detail = mlang.T(ctx, "Field {{.Field}} has an invalid type", map[string]any{"Field": typeErr.Field})
+		detail = mlang.T(ctx, "Field {{.Field}} has an invalid type", map[string]any{"Field": fieldPath(typeErr.Field)})
 	case unknown:
 		detail = mlang.T(ctx, "Request body contains unknown field {{.Field}}", map[string]any{"Field": field})
 	case errors.As(err, &syntaxErr), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, errTrailingData):
@@ -92,6 +92,36 @@ func bodyError(ctx context.Context, err error) *Error {
 		detail = mlang.T(ctx, "Request body is invalid")
 	}
 	return &Error{Status: http.StatusBadRequest, Detail: detail, Err: err}
+}
+
+// fieldPath 把 encoding/json 给的字段路径（如 items.0.sku）写成和 mvalid 一样的形式（items[0].sku）：
+// 数字的一段是数组、切片的下标（或数字的 map 键），接在前一段后面写成 [n]。
+func fieldPath(field string) string {
+	var b strings.Builder
+	for i, seg := range strings.Split(field, ".") {
+		switch {
+		case i > 0 && isIndex(seg):
+			b.WriteString("[" + seg + "]")
+		case i > 0:
+			b.WriteString("." + seg)
+		default:
+			b.WriteString(seg)
+		}
+	}
+	return b.String()
+}
+
+// isIndex 判断 seg 是不是非负整数。
+func isIndex(seg string) bool {
+	if seg == "" {
+		return false
+	}
+	for _, r := range seg {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // unknownField 从 DisallowUnknownFields 产生的错误里取出未知字段名。

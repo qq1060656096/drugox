@@ -50,6 +50,7 @@ func TestBindBadRequest(t *testing.T) {
 		{name: "unknown field", body: `{"name":"a","extra":1}`, wantDetail: "Request body contains unknown field extra"},
 		{name: "field type", body: `{"name":"a","age":"ten"}`, wantDetail: "Field age has an invalid type"},
 		{name: "nested field type", body: `{"name":"a","author":{"name":1}}`, wantDetail: "Field author.name has an invalid type"},
+		{name: "element type", body: `{"name":"a","tags":["x",true]}`, wantDetail: "Field tags[1] has an invalid type"},
 		{name: "body type", body: `["a"]`, wantDetail: "Request body is invalid"},
 		{
 			name:       "too large",
@@ -196,4 +197,19 @@ func TestBindReadError(t *testing.T) {
 	require.ErrorAs(t, err, &he)
 	assert.Equal(t, "Request body is invalid", he.Detail)
 	assert.ErrorIs(t, err, errRead)
+}
+
+func TestFieldPath(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"", ""},
+		{"age", "age"},
+		{"author.name", "author.name"},
+		{"tags.0", "tags[0]"},
+		{"items.12.sku", "items[12].sku"},
+		{"grid.1.2", "grid[1][2]"},
+		{"m.k", "m.k"},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, fieldPath(tt.in), "fieldPath(%q)", tt.in)
+	}
 }

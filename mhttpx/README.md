@@ -281,7 +281,7 @@ err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 service 里做
 | 空、只有空白、`r.Body` 为 nil | `Request body is empty` |
 | 不是合法 JSON、被截断、后面还有数据 | `Request body is not valid JSON` |
 | 有结构体里没有的字段 | `Request body contains unknown field author` |
-| 字段类型不对，如 `{"age":"ten"}` | `Field age has an invalid type` |
+| 字段类型不对，如 `{"age":"ten"}` | `Field age has an invalid type`；数组元素和校验错误一样写成 `tags[0]`、`items[1].sku` |
 | 超过 `MaxBodyBytes` | `Request body must not exceed 1048576 bytes` |
 | 其他，如顶层类型不对（结构体收到数组）、读请求体出错 | `Request body is invalid` |
 
