@@ -26,6 +26,8 @@ type Status struct {
 	Latest int
 	// Pending 是还没执行的序号，升序。
 	Pending []int
+	// PendingFiles 是 Pending 里每个序号在 Driver 上要执行的迁移文件名，和 Pending 一一对应。
+	PendingFiles []string
 }
 
 // Up 在 f 选中的每个目标库上执行序号比已执行到的序号大的迁移；已经是最新版本不算错误。
@@ -74,6 +76,7 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 		st := Status{Target: tk.target, Driver: tk.driver, Version: version, Latest: len(tk.steps)}
 		for _, s := range tk.steps[min(version, len(tk.steps)):] {
 			st.Pending = append(st.Pending, s.version)
+			st.PendingFiles = append(st.PendingFiles, s.file)
 		}
 		out = append(out, st)
 	}

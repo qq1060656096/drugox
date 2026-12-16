@@ -316,7 +316,8 @@ func testStatusAndNewMigration(t *testing.T, b backend) {
 	// 还没执行过：所有迁移都待执行，Status 不建记录表
 	statuses, err := m.Status(ctx, Filter{})
 	require.NoError(t, err)
-	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Latest: 2, Pending: []int{1, 2}}}, statuses)
+	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Latest: 2, Pending: []int{1, 2},
+		PendingFiles: []string{"000001_20261210_create_users.user." + b.driver + ".sql", "000002_20261211_add_users_email.user._.sql"}}}, statuses)
 	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
 		exists, err := hasHistory(tx, b.driver)
 		require.NoError(t, err)
@@ -332,7 +333,8 @@ func testStatusAndNewMigration(t *testing.T, b backend) {
 	m, _ = newMigrator(mgr, shop)
 	statuses, err = m.Status(ctx, Filter{})
 	require.NoError(t, err)
-	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 2, Latest: 4, Pending: []int{3, 4}}}, statuses)
+	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 2, Latest: 4, Pending: []int{3, 4},
+		PendingFiles: []string{"000003_20261212_create_order_settings.order._.sql", "000004_20261213_add_order_settings_note.order._.sql"}}}, statuses)
 	require.NoError(t, m.Up(ctx, Filter{}))
 	assertHistory(t, ctx, b, mgr, defaultTarget, shopHistory...)
 	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
@@ -413,7 +415,8 @@ func testFailureAndRerun(t *testing.T, b backend) {
 	assertHistory(t, ctx, b, mgr, defaultTarget, "broken 20261210_create_broken_ok")
 	statuses, err := m.Status(ctx, Filter{})
 	require.NoError(t, err)
-	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 1, Latest: 2, Pending: []int{2}}}, statuses)
+	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 1, Latest: 2, Pending: []int{2},
+		PendingFiles: []string{"000002_20261211_create_broken_bad.broken._.sql"}}}, statuses)
 
 	if transactional[b.driver] {
 		// 整个文件在一个事务里，第一条语句也回滚了
