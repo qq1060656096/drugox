@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -516,6 +517,49 @@ func (errWriter) Write([]byte) (int, error) { return 0, errWrite }
 func TestUnknownCommand(t *testing.T) {
 	_, _, err := execute(t, testContext(t), nil, "nope")
 	assert.Error(t, err)
+}
+
+// TestBuiltinCommands 检查 Options.BuiltinCommands 只挂列出的自带命令：没挂的不在帮助里、不能执行，名字可以给模块用。
+func TestBuiltinCommands(t *testing.T) {
+	// names 返回根命令下的命令名，排好序
+	names := func(opts Options) []string {
+		var out []string
+		for _, c := range Command(opts).Commands() {
+			out = append(out, c.Name())
+		}
+		slices.Sort(out)
+		return out
+	}
+	all := []string{"completion", "config", "help", "job", "lang", "migrate", "module", "queue", "route", "serve", "version"}
+	assert.Equal(t, all, names(Options{}), "nil mounts every built-in command")
+
+	only := Options{BuiltinCommands: []string{"version"}}
+	assert.Equal(t, []string{"help", "version"}, names(only))
+	out, _, err := executeOptions(t, testContext(t), only, "version")
+	require.NoError(t, err)
+	assert.Contains(t, out, "drugox:")
+	out, _, err = executeOptions(t, testContext(t), only, "--help")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "serve")
+	assert.NotContains(t, out, "completion")
+	for _, args := range [][]string{{"serve"}, {"migrate", "up"}, {"completion", "bash"}} {
+		_, _, err = executeOptions(t, testContext(t), only, args...)
+		assert.ErrorContains(t, err, `unknown command "`+args[0]+`"`, args)
+	}
+
+	// 一个都不挂：只剩模块的命令，模块可以用自带命令的名字
+	agent := Module{Name: "agent", Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "config"}, {Use: "ask"}} }}
+	none := Options{Modules: []Module{agent}, BuiltinCommands: []string{}}
+	assert.Equal(t, []string{"ask", "config", "help"}, names(none))
+	assert.Equal(t, []string{"completion", "help", "migrate"}, names(Options{BuiltinCommands: []string{"migrate", "completion"}}))
+
+	assert.PanicsWithValue(t, `app: command "config" of module agent already exists`, func() {
+		Command(Options{Modules: []Module{agent}, BuiltinCommands: []string{"config"}})
+	}, "a mounted built-in command still clashes")
+	assert.PanicsWithValue(t, `app: unknown built-in command "jobs" in BuiltinCommands; `+
+		`choose from completion, config, job, lang, migrate, module, queue, route, serve, version`, func() {
+		Command(Options{BuiltinCommands: []string{"version", "jobs"}})
+	})
 }
 
 // TestMainRunsCommand 检查 Main 按 os.Args 执行根命令：version 不读配置，输出写到标准输出。

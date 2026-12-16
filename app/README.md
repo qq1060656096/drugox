@@ -24,7 +24,7 @@ func main() {
 | 名称 | 用途 |
 | --- | --- |
 | `Main(opts)` | 执行命令行，`main.go` 里调用 |
-| `Options` | 注册的模块（`Modules`）、项目的迁移目录（`Migrations`）等 |
+| `Options` | 注册的模块（`Modules`）、项目的迁移目录（`Migrations`）、挂哪些自带命令（`BuiltinCommands`）等 |
 | `Module` | 声明一个模块：名字、依赖、翻译、启动、路由、关闭、命令、任务、消费者 |
 | `App` | 模块在 `Boot`、`Routes` 里拿到它，取 `DB`、`Cache`、`Queue`、`Log` 等组件 |
 | `New`、`Boot`、`Handler`、`Shutdown` | 不经过命令行使用内核，主要用于测试 |
@@ -295,7 +295,7 @@ go run ./cmd/shop article reindex
 - 执行命令时先 `New` 并 `Boot`（调用所有模块的 `Boot` 和 `Routes`，但不启动 HTTP），命令结束后用 `http.shutdown_timeout` 调用 `Shutdown`。`Boot` 失败时不执行命令，返回错误。
 - 执行时 `cmd.Context()` 里已经放好 `a.Lang`，`mlang.T(cmd.Context(), ...)` 按 `lang.default_language` 翻译。
 - 子命令同样处理；只用来分组、没有 `Run` 的父命令不初始化 `a`。
-- 和内置命令（`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`version`）或其他模块的命令重名时，`Command`、`Main` panic。
+- 和挂上的内置命令（`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`）或其他模块的命令重名时，`Command`、`Main` panic。用 [`BuiltinCommands`](#只挂需要的自带命令) 不挂的自带命令，名字可以给模块用。
 
 ### 模块任务
 
@@ -651,6 +651,32 @@ Flags:
 | `queue dead-letter skip` | 不处理，只移动死信的游标 | 是，不 `Boot` |
 | `version` | 打印应用、drugox 和 Go 的版本 | 否 |
 | 模块的命令 | 见[模块命令](#模块命令) | 是，不启动 HTTP |
+
+### 只挂需要的自带命令
+
+上面的自带命令默认都挂上。只有命令的应用（比如一个 agent 工具）不需要 `serve`、`queue` 这些，用 `Options.BuiltinCommands` 只挂列出的：
+
+```go
+app.Main(app.Options{
+	Modules:         []app.Module{agent.Module()},
+	BuiltinCommands: []string{"version"}, // 只挂 version
+})
+```
+
+```text
+$ ./agent --help
+...
+Available Commands:
+  ask         Ask the agent
+  help        Help about any command
+  version     Print the application and drugox versions
+```
+
+- 按顶层命令名写：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`。`queue` 要么整个挂上，要么整个不挂，不能只挂其中的子命令。
+- 为 `nil`（不写）时全部挂上；空切片 `[]string{}` 一个都不挂，只剩模块的命令和 `help`。
+- 没挂的命令既不在帮助里显示，也不能执行，执行时和不存在的命令一样报 `unknown command`。它的名字可以给模块的命令用。
+- 写了不认识的名字时 `Command`、`Main` panic，列出能写的名字。
+- 用了数据库、队列的应用部署时还要执行 `migrate up`、`queue topic create` 等。可以另做一个入口（如 `cmd/ops/main.go`）用同样的模块、不写 `BuiltinCommands`，给运维用；对外发布的入口只挂需要的。
 
 ### 命令行的语言
 
@@ -1097,7 +1123,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
 | `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
 | `New(opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
-| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Migrations`、`LookupEnv` |
+| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Migrations`、`BuiltinCommands`、`LookupEnv` |
 | `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |
 | `(*App).Boot(ctx) error` | Ping 依赖服务，按注册顺序调用模块的 `Boot` 和 `Routes` |
 | `(*App).Run(ctx) error` | 启动 HTTP 服务并阻塞到 ctx 取消 |

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -85,7 +86,8 @@ func cliContext() context.Context {
 //	queue dead-letter      查看（list、show）、重新处理（replay，启动应用）、跳过（skip）消费组的死信
 //	version              打印应用和 drugox 的版本
 //
-// 模块的 Commands 返回的命令也挂到根命令下，和内置命令重名时 panic；模块的 Jobs 返回的任务名不合法
+// 这些命令和 cobra 的 completion 默认都挂上；opts 的 BuiltinCommands 不为 nil 时只挂其中列出的，写了不认识的名字时 panic。
+// 模块的 Commands 返回的命令也挂到根命令下，和挂上的内置命令重名时 panic；模块的 Jobs 返回的任务名不合法
 // 或者重复时也 panic。
 //
 // 自带命令的帮助、提示和命令自己的错误信息按命令行的语言翻译，见 cliContext。
@@ -116,8 +118,14 @@ func command(lctx context.Context, opts Options) *cobra.Command {
 	// 模块的命令和任务共用一个 App，执行时才初始化
 	a := new(App)
 	commands := make([][]string, len(modules)) // commands[i] 是 modules[i] 加的命令名，给 module list 用
-	root.AddCommand(serveCommand(lctx, o), langCommand(lctx, o), configCommand(lctx, o), moduleCommand(lctx, modules, commands),
-		routeCommand(lctx, o), jobCommand(lctx, o, a, moduleJobs(modules, a)), migrateCommand(lctx, o), queueCommand(lctx, o, a), versionCommand(lctx))
+	builtins := []*cobra.Command{serveCommand(lctx, o), langCommand(lctx, o), configCommand(lctx, o), moduleCommand(lctx, modules, commands),
+		routeCommand(lctx, o), jobCommand(lctx, o, a, moduleJobs(modules, a)), migrateCommand(lctx, o), queueCommand(lctx, o, a), versionCommand(lctx)}
+	mount := mountedBuiltins(opts.BuiltinCommands, builtins)
+	for _, c := range builtins {
+		if mount(c.Name()) {
+			root.AddCommand(c)
+		}
+	}
 
 	for i, m := range modules {
 		if m.Commands == nil {
@@ -136,17 +144,44 @@ func command(lctx context.Context, opts Options) *cobra.Command {
 	}
 
 	// cobra 在执行时才加 completion 命令，这里先加上，翻译它在命令列表里的说明；它的子命令的帮助是 cobra 的英文原文
-	// 模块自己加了 completion 命令时 cobra 不再加，说明也是模块自己的
-	if !slices.ContainsFunc(commands, func(names []string) bool { return slices.Contains(names, "completion") }) {
+	switch {
+	case slices.ContainsFunc(commands, func(names []string) bool { return slices.Contains(names, completionCommand) }):
+		// 模块自己加了 completion 命令时 cobra 不再加，说明也是模块自己的
+	case !mount(completionCommand):
+		// BuiltinCommands 没列 completion：执行时 cobra 也不能自己加上
+		root.CompletionOptions.DisableDefaultCmd = true
+	default:
 		root.InitDefaultCompletionCmd()
 		for _, c := range root.Commands() {
-			if c.Name() == "completion" {
+			if c.Name() == completionCommand {
 				c.Short = mlang.T(lctx, "Generate the autocompletion script for the specified shell")
 			}
 		}
 	}
 	clilang.LocalizeHelp(lctx, root)
 	return root
+}
+
+// completionCommand 是 cobra 自带的 completion 命令的名字，BuiltinCommands 里可以写它。
+const completionCommand = "completion"
+
+// mountedBuiltins 返回判断自带命令 name 要不要挂的函数：names 是 Options.BuiltinCommands，为 nil 时全部挂。
+// builtins 是 drugox 的自带命令，加上 completion 就是 names 里能写的名字；有不认识的名字时 panic。
+func mountedBuiltins(names []string, builtins []*cobra.Command) func(name string) bool {
+	if names == nil {
+		return func(string) bool { return true }
+	}
+	known := []string{completionCommand}
+	for _, c := range builtins {
+		known = append(known, c.Name())
+	}
+	for _, n := range names {
+		if !slices.Contains(known, n) {
+			slices.Sort(known)
+			panic(fmt.Sprintf("app: unknown built-in command %q in BuiltinCommands; choose from %s", n, strings.Join(known, ", ")))
+		}
+	}
+	return func(name string) bool { return slices.Contains(names, name) }
 }
 
 // serveCommand 返回 serve 命令：New → Boot → Run，收到 SIGINT、SIGTERM 后用 http.shutdown_timeout 调用 Shutdown。

@@ -89,6 +89,11 @@ type Options struct {
 	// <序号>_<日期>_<名字>.<模块>.<驱动>.sql，见 mmigrate 包；通常是项目的 migrations 包用 embed 嵌入的 FS。
 	// 迁移由 migrate up 命令执行，应用启动时不执行。为 nil 时没有迁移。
 	Migrations fs.FS
+	// BuiltinCommands 是要挂到根命令下的自带命令，见 Command 的命令列表，按顶层命令名写：serve、lang、config、module、
+	// route、job、migrate、queue、version、completion。为 nil 时全部挂上；不为 nil 时只挂列出的，空切片表示一个都不挂。
+	// 没挂的命令既不在帮助里显示也不能执行，名字可以给模块的命令用。只有命令的应用用它只留需要的，如 []string{"version"}；
+	// 部署还要用 migrate up 等命令时，另做一个挂全部自带命令的入口给运维用。名字不认识时 Command panic。
+	BuiltinCommands []string
 	// LookupEnv 替换读取环境变量的函数，默认 os.LookupEnv，测试用。
 	LookupEnv func(string) (string, bool)
 }

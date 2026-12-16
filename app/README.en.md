@@ -24,7 +24,7 @@ These are the names business code uses most:
 | Name | Purpose |
 | --- | --- |
 | `Main(opts)` | Runs the command line; called from `main.go` |
-| `Options` | The registered modules (`Modules`), the project's migrations directory (`Migrations`), and more |
+| `Options` | The registered modules (`Modules`), the project's migrations directory (`Migrations`), which built-in commands to attach (`BuiltinCommands`), and more |
 | `Module` | Declares a module: name, requirements, translations, boot, routes, shutdown, commands, jobs, consumers |
 | `App` | Modules receive it in `Boot` and `Routes` and get components such as `DB`, `Cache`, `Queue`, and `Log` from it |
 | `New`, `Boot`, `Handler`, `Shutdown` | Use the kernel without the command line, mainly for tests |
@@ -295,7 +295,7 @@ go run ./cmd/shop article reindex
 - Running a command first does `New` and `Boot` (calling every module's `Boot` and `Routes`, but not starting HTTP), and after the command finishes calls `Shutdown` with `http.shutdown_timeout`. If `Boot` fails, the command is not run and the error is returned.
 - While the command runs, `cmd.Context()` already carries `a.Lang`, so `mlang.T(cmd.Context(), ...)` translates into `lang.default_language`.
 - Subcommands are handled the same way; a parent command that only groups and has no `Run` does not initialize `a`.
-- If a name collides with a built-in command (`serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `version`) or another module's command, `Command` and `Main` panic.
+- If a name collides with an attached built-in command (`serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`, `completion`) or another module's command, `Command` and `Main` panic. A built-in command left out with [`BuiltinCommands`](#attaching-only-the-built-in-commands-you-need) gives its name up to modules.
 
 ### Module jobs
 
@@ -651,6 +651,32 @@ Flags:
 | `queue dead-letter skip` | Only moves the dead letter cursor, without handling them | Yes, without `Boot` |
 | `version` | Prints the application, drugox, and Go versions | No |
 | Module commands | See [Module commands](#module-commands) | Yes, without starting HTTP |
+
+### Attaching only the built-in commands you need
+
+All of the built-in commands above are attached by default. An application that is only commands (an agent tool, say) needs none of `serve`, `queue` and the like; `Options.BuiltinCommands` attaches only the ones it lists:
+
+```go
+app.Main(app.Options{
+	Modules:         []app.Module{agent.Module()},
+	BuiltinCommands: []string{"version"}, // only version
+})
+```
+
+```text
+$ ./agent --help
+...
+Available Commands:
+  ask         Ask the agent
+  help        Help about any command
+  version     Print the application and drugox versions
+```
+
+- List top-level command names: `serve`, `lang`, `config`, `module`, `route`, `job`, `migrate`, `queue`, `version`, `completion`. `queue` is attached whole or not at all; its subcommands cannot be picked one by one.
+- `nil` (left out) attaches all of them; an empty slice `[]string{}` attaches none, leaving the modules' commands and `help`.
+- A command left out is neither shown in the help nor runnable: running it fails with `unknown command`, as for a command that does not exist. Its name is free for a module's command.
+- An unknown name makes `Command` and `Main` panic, listing the names you can use.
+- An application with databases or queues still runs `migrate up`, `queue topic create` and the like when it is deployed. Give the operators a second entry point (such as `cmd/ops/main.go`) with the same modules and no `BuiltinCommands`, and attach only what is needed in the entry point you ship.
 
 ### Command-line language
 
@@ -1097,7 +1123,7 @@ Errors that modules return from `Boot` and `Shutdown` are wrapped as `app: boot 
 | `Main(opts)` | Runs the root command; on error prints the error and exits with status 1 |
 | `Command(opts) *cobra.Command` | The root command: `serve`, `lang extract`, `config check`, `module list`, `route list`, `job list`, `job run`, `migrate status`, `migrate up`, `queue topic list`, `queue topic create`, `queue consumer list`, `queue consumer create`, `queue consumer lag`, `queue consumer run`, `queue dead-letter list`, `show`, `replay`, `skip`, `version`, and the modules' commands |
 | `New(opts) (*App, error)` | Reads config, creates components on demand, wires up routes, and returns an `App` that has not been `Boot`ed |
-| `Options` | Arguments of `Main`, `Command` and `New`: `ConfigFile`, `EnvFile` (in `Command`, the defaults of `--config` and `--env-file`), `Modules`, `Migrations`, `LookupEnv` |
+| `Options` | Arguments of `Main`, `Command` and `New`: `ConfigFile`, `EnvFile` (in `Command`, the defaults of `--config` and `--env-file`), `Modules`, `Migrations`, `BuiltinCommands`, `LookupEnv` |
 | `App` | The application kernel: `Name`, `Env`, `Config`, `Log`, `Lang`, `DB`, `Redis`, `Cache`, `Queue`, `Router`, `Modules` |
 | `(*App).Boot(ctx) error` | Pings dependent services and calls the modules' `Boot` and `Routes` in registration order |
 | `(*App).Run(ctx) error` | Starts the HTTP server and blocks until ctx is canceled |

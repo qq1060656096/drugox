@@ -164,6 +164,9 @@
 // Commands 一样先 New 并 Boot（不启动 HTTP），结束后 Shutdown；queue consumer run、queue dead-letter replay 也是这样。
 // migrate status、migrate up 和 queue 的其他子命令只 New 不 Boot（模块的 Boot 可能要用到迁移建的表），结束后 Shutdown。模块的 Commands 返回的命令也挂到根命令下。
 //
+// 这些自带命令和 completion 默认都挂上。只有命令的应用用 Options.BuiltinCommands 只挂需要的，按顶层命令名写，
+// 如 []string{"version"}，空切片一个都不挂；没挂的命令不在帮助里，也不能执行，名字可以给模块的命令用。
+//
 // 自带命令的帮助、提示和命令自己的错误信息有英语和简体中文两种，语言和 drugox 命令行用同一套设置，取第一个设置了的：
 // DRUGOX_LANG 环境变量、drugox lang set 保存的默认语言、系统语言、英语；没有 --lang 参数。
 // 表格、config check 和 version 的输出、示例命令、组件返回的错误和日志不翻译，脚本里要固定用英语时设 DRUGOX_LANG=en。
