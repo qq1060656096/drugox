@@ -2,7 +2,7 @@
 
 命令在生成项目的根目录运行。改代码的地方只列出要加的内容，其余保持生成时的样子。
 
-新模块直接用 `--with-queue`，见[开发业务模块](../../README.md#开发业务模块)。下面是给已经生成的模块自己加的做法，也能看清 `--with-queue` 做了哪些事；交给 AI 编程助手做见[让 AI 编程助手给已有的模块加功能](ai-assistant.md)。
+新模块直接用 `--with-queue`，见 [drugox 命令行：添加模块和迁移](../../cmd/drugox/README.md#添加模块和迁移)。下面是给已经生成的模块自己加的做法，也能看清 `--with-queue` 做了哪些事；交给 AI 编程助手做见[让 AI 编程助手给已有的模块加功能](ai-assistant.md)。
 
 例子：新建 product 后发一条消息到 topic `product.created`，消费组 `product.audit` 收到后写一行日志。按下面几步加。
 

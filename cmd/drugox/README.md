@@ -44,12 +44,12 @@ drugox new myshop --mod-path example.com/myshop
 
 | 参数 | 可选值 | 默认 |
 | --- | --- | --- |
-| `--db` | `sqlite`、`mysql`、`postgres`、`sqlserver`、`oracle` | `sqlite` |
-| `--cache` | `none`、`memory`、`redis` | `none` |
-| `--queue` | `none`、`database`、`kafka` | `none` |
+| `--db` | `sqlite`：单机文件；`mysql`、`postgres`、`sqlserver`、`oracle` | `sqlite` |
+| `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多个实例共享 | `none` |
+| `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 | `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块用 | 没有租户库 |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。其他数据库由 `make up` 用 docker compose 启动；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant-rows`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant-rows`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
 
 `--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example queue --queue none`）。查看示例列表：
 
@@ -63,15 +63,15 @@ drugox new library --example plus --mod-path example.com/library
 
 没指定的能力参数按下表补上，指定了的以命令行为准：
 
-| 示例名称 | 业务场景 | 业务模块 | 补上的能力 |
-| --- | --- | --- | --- |
-| `lite` | 图书管理 | 图书管理（`book`） | 无 |
-| `queue` | 图书管理、批量导入 | 图书管理（`book`）<br>批量导入（`bookimport`） | `--queue database` |
-| `standard` | 图书管理、借阅管理 | 图书管理（`book`）<br>借阅管理（`lending`） | `--cache memory` |
-| `plus` | 图书管理、借阅管理、可借提醒 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--cache memory --queue database` |
-| `saas` | 多图书馆运营 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | `--tenant-dbs --cache memory --queue database`，其中 `--tenant-dbs` 不能去掉；其他示例不能加 `--tenant-dbs` |
+| 示例名称 | 学习主题 | 业务模块 | 核心能力 | 补上的能力 |
+| --- | --- | --- | --- | --- |
+| `lite` | 基础入门 | 图书管理（`book`） | HTTP、CLI、CRUD、参数校验 | 无 |
+| `queue` | 异步任务 | 图书管理（`book`）<br>批量导入（`bookimport`） | 异步消费、幂等、重试、死信 | `--queue database` |
+| `standard` | 事务与并发 | 图书管理（`book`）<br>借阅管理（`lending`） | 数据库事务、并发控制、缓存一致性 | `--cache memory` |
+| `plus` | 可靠事件 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 事务发件箱、事件驱动、失败补偿 | `--cache memory --queue database` |
+| `saas` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--tenant-dbs --cache memory --queue database`，其中 `--tenant-dbs` 不能去掉；其他示例不能加 `--tenant-dbs` |
 
-示例的操作步骤写在生成项目的 `README.md` 里。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant_dbs` 和 `queue` 检查能用哪些功能。
+示例按表里的顺序从基础入门讲到多租户。示例的操作步骤写在生成项目的 `README.md` 里。带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。示例名只表示学习主题，不是项目档位：开自己的项目时，用上面的参数选能力。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant_dbs` 和 `queue` 检查能用哪些功能。
 
 ### 只要部分自带命令
 
@@ -110,7 +110,11 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 | `--with-tenant-rows` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
 | `--with-tenant-dbs` | 独立库多租户 | 每个租户一个库，按当前租户选库，表建在每个租户库里 | `drugox new --tenant-dbs`，以及 `tenant` 段、`cache.bins.tenant` |
 
-两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant-id`；任务自己处理所有租户，不用 `--tenant-id`。新生成的项目这些配置都有。
+两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant-id`，没有租户时拒绝（HTTP 400）；任务自己处理所有租户，不用 `--tenant-id`。新生成的项目这些配置都有。分租户和不分租户的模块可以在同一个项目里混用。`--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，它按当前租户加上条件；自己加的查询也要从 `rows()` 开始，`bizdb` 不会替你加条件，见[架构概览：租户从请求走到库](../../docs/architecture.md#租户从请求走到库)。
+
+`--with-queue` 的模块，收到事件后要做的事写在 `service/event.go` 里，如 `HandleOrderCreated`。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两件事都要成功时用发件箱，做法见示例 `plus`。`--with-job` 的任务用 `job run` 执行一次，定时执行交给 crontab 或 K8s CronJob，见 [mjob](../../mjob/README.md)。
+
+生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 `lite` 示例里图书的 ISBN。
 
 它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job`、`--with-queue` 要求列表里有 `job`、`queue`。
 
