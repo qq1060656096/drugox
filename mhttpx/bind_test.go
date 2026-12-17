@@ -48,6 +48,7 @@ func TestBindBadRequest(t *testing.T) {
 		{name: "trailing value", body: `{"name":"a"} {"name":"b"}`, wantDetail: "Request body is not valid JSON"},
 		{name: "trailing garbage", body: `{"name":"a"}]`, wantDetail: "Request body is not valid JSON"},
 		{name: "unknown field", body: `{"name":"a","extra":1}`, wantDetail: "Request body contains unknown field extra"},
+		{name: "nested unknown field", body: `{"name":"a","author":{"name":"b","nick":"c"}}`, wantDetail: "Request body contains unknown field author.nick"},
 		{name: "field type", body: `{"name":"a","age":"ten"}`, wantDetail: "Field age has an invalid type"},
 		{name: "nested field type", body: `{"name":"a","author":{"name":1}}`, wantDetail: "Field author.name has an invalid type"},
 		{name: "element type", body: `{"name":"a","tags":["x",true]}`, wantDetail: "Field tags[1] has an invalid type"},

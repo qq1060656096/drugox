@@ -1,6 +1,8 @@
 package mhttpx
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,12 +47,14 @@ func Decode[T any](r *http.Request) (T, error) {
 // 不允许未知字段，最大 MaxBodyBytes，只能有一个 JSON 值。
 //
 // 请求体为空、不是合法 JSON、有未知字段、类型不对、超过 MaxBodyBytes 时返回 400 的 *Error，
-// 说明已用 mlang.T 翻译；v 不是非 nil 指针时原样返回 *json.InvalidUnmarshalError（调用方的错误，响应 500）。
+// 说明已用 mlang.T 翻译，里面的字段写完整路径（如 author.name、tags[0]）；v 不是非 nil 指针时原样返回 *json.InvalidUnmarshalError（调用方的错误，响应 500）。
 func ReadJSON(r *http.Request, v any) error {
 	if r.Body == nil {
-		return bodyError(r.Context(), io.EOF)
+		return bodyError(r.Context(), io.EOF, "")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, MaxBodyBytes))
+	// read 留着读过的请求体：有未知字段时 encoding/json 只给最后一级的名字，要按它找出完整路径
+	var read bytes.Buffer
+	dec := json.NewDecoder(io.TeeReader(http.MaxBytesReader(nil, r.Body, MaxBodyBytes), &read))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(v)
 	if err == nil {
@@ -65,25 +69,30 @@ func ReadJSON(r *http.Request, v any) error {
 	if _, ok := errors.AsType[*json.InvalidUnmarshalError](err); ok {
 		return err // v 不是非 nil 指针，是调用方的错误
 	}
-	return bodyError(r.Context(), err)
+	var path string
+	if leaf, ok := unknownField(err); ok {
+		path = cmp.Or(unknownFieldPath(read.Bytes(), reflect.TypeOf(v), leaf), leaf)
+	}
+	return bodyError(r.Context(), err, path)
 }
 
 // bodyError 把解码请求体的错误转成 400 的 *Error，说明用 ctx 里的语言翻译。
-func bodyError(ctx context.Context, err error) *Error {
+// 是未知字段的错误时，unknown 是这个字段的完整路径。
+func bodyError(ctx context.Context, err error, unknown string) *Error {
+	_, isUnknown := unknownField(err)
 	var (
 		detail    string
 		maxErr    *http.MaxBytesError
 		typeErr   *json.UnmarshalTypeError
 		syntaxErr *json.SyntaxError
 	)
-	field, unknown := unknownField(err)
 	switch {
 	case errors.As(err, &maxErr):
 		detail = mlang.T(ctx, "Request body must not exceed {{.Limit}} bytes", map[string]any{"Limit": maxErr.Limit})
 	case errors.As(err, &typeErr) && typeErr.Field != "":
 		detail = mlang.T(ctx, "Field {{.Field}} has an invalid type", map[string]any{"Field": fieldPath(typeErr.Field)})
-	case unknown:
-		detail = mlang.T(ctx, "Request body contains unknown field {{.Field}}", map[string]any{"Field": field})
+	case isUnknown:
+		detail = mlang.T(ctx, "Request body contains unknown field {{.Field}}", map[string]any{"Field": unknown})
 	case errors.As(err, &syntaxErr), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, errTrailingData):
 		detail = mlang.T(ctx, "Request body is not valid JSON")
 	case errors.Is(err, io.EOF):

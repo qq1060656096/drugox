@@ -280,7 +280,7 @@ If there is a problem with the body, it returns a 400 `*Error` whose `Detail` is
 | --- | --- |
 | Empty, whitespace only, or `r.Body` is nil | `Request body is empty` |
 | Not valid JSON, truncated, or followed by extra data | `Request body is not valid JSON` |
-| Has a field the struct does not have | `Request body contains unknown field author` |
+| Has a field the struct does not have | `Request body contains unknown field author`; a nested field is written with its full path, such as `author.nick` or `items[1].qty` |
 | A field has the wrong type, such as `{"age":"ten"}` | `Field age has an invalid type`; array elements are written as in validation errors: `tags[0]`, `items[1].sku` |
 | Exceeds `MaxBodyBytes` | `Request body must not exceed 1048576 bytes` |
 | Anything else, such as a wrong top-level type (an array for a struct) or a body read error | `Request body is invalid` |
