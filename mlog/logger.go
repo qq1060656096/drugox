@@ -58,7 +58,11 @@ func newLogger(cfg Config, fallback io.Writer) (*Logger, error) {
 		if c != nil {
 			closers = append(closers, c)
 		}
-		outputs = append(outputs, output{h: &outputHandler{Handler: h, name: name}, priority: o.Priority})
+		h = &outputHandler{Handler: h, name: name}
+		if len(o.Channels) > 0 {
+			h = &channelHandler{Handler: h, channels: slices.Clone(o.Channels)}
+		}
+		outputs = append(outputs, output{h: h, priority: o.Priority})
 	}
 	// priority 大的先执行；稳定排序，相同时保持配置顺序
 	slices.SortStableFunc(outputs, func(a, b output) int { return cmp.Compare(b.priority, a.priority) })
@@ -73,12 +77,15 @@ func newLogger(cfg Config, fallback io.Writer) (*Logger, error) {
 	return &Logger{root: slog.New(h), closers: closers}, nil
 }
 
+// channelKey 是 Channel 加的属性名。
+const channelKey = "channel"
+
 // Channel 返回带 channel=name 属性的 logger，同名通道复用同一个实例。
 func (l *Logger) Channel(name string) *slog.Logger {
 	if v, ok := l.channels.Load(name); ok {
 		return v.(*slog.Logger)
 	}
-	v, _ := l.channels.LoadOrStore(name, l.root.With(slog.String("channel", name)))
+	v, _ := l.channels.LoadOrStore(name, l.root.With(slog.String(channelKey, name)))
 	return v.(*slog.Logger)
 }
 

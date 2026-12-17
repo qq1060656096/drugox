@@ -30,7 +30,7 @@ type Config struct {
 	// Level 是全局默认级别，为空时是 info。可以写 debug、info、warn（warning）、error，
 	// 不区分大小写，也可以带偏移，如 info+2。
 	Level string `mapstructure:"level"`
-	// Outputs 是输出列表，每个输出都会收到所有通道的日志。
+	// Outputs 是输出列表，没有配 Channels 的输出收到所有通道的日志。
 	Outputs []OutputConfig `mapstructure:"outputs"`
 }
 
@@ -46,6 +46,9 @@ type OutputConfig struct {
 	AddSource bool `mapstructure:"add_source"`
 	// Priority 决定一条日志交给各输出的先后：数字大的先执行，默认 0，相同时按配置顺序。
 	Priority int `mapstructure:"priority"`
+	// Channels 不为空时这个输出只写这些通道（Logger.Channel 的名字）的日志，不带通道的日志（Logger.Slog）也不写；
+	// 为空时写所有日志。
+	Channels []string `mapstructure:"channels"`
 	// Options 收集其余的 key，是驱动自己的参数。
 	Options map[string]any `mapstructure:",remain"`
 }

@@ -2,7 +2,7 @@
 // 一份日志同时输出到多个地方（控制台、文件……），每个输出可以单独设置级别和格式，
 // 放进 ctx 的请求字段（request_id、x-tenant-id 等）会自动加到每条日志上。
 //
-// 每个输出都会收到所有通道的日志；通道名作为 channel 属性写进日志。
+// 通道名作为 channel 属性写进日志；输出默认写所有通道的日志，配了 channels 时只写这些通道的。
 // 输出按 priority 从大到小执行，相同时按配置顺序。
 //
 // # 配置
@@ -23,8 +23,11 @@
 //	      max_backups: 10      # 保留的旧文件个数，默认 10
 //	      max_age: 30          # 旧文件保留天数，默认 30
 //	      compress: true       # 是否 gzip 压缩旧文件，默认 true
+//	    - driver: file
+//	      channels: [audit]    # 只写这些通道的日志，默认写所有日志
+//	      path: runtime/logs/audit.log
 //
-// driver、level、format、add_source、priority 之外的 key 都是驱动自己的参数，驱动不认识的参数会报错。
+// driver、level、format、add_source、priority、channels 之外的 key 都是驱动自己的参数，驱动不认识的参数会报错。
 //
 // # 级别
 //

@@ -93,6 +93,7 @@ type OutputConfig struct {
 	Format    string         `mapstructure:"format"`
 	AddSource bool           `mapstructure:"add_source"`
 	Priority  int            `mapstructure:"priority"`
+	Channels  []string       `mapstructure:"channels"`
 	Options   map[string]any `mapstructure:",remain"` // the remaining keys, passed to the driver
 }
 ```
@@ -100,12 +101,13 @@ type OutputConfig struct {
 | Field | Description |
 | --- | --- |
 | `level` | Global default level, `info` by default; see [Levels](#levels) for the syntax |
-| `outputs` | Required, at least one output; every output receives the logs of all channels |
+| `outputs` | Required, at least one output; outputs without `channels` receive the logs of all channels |
 | `outputs[].driver` | Required; the driver name, which must already be registered |
 | `outputs[].level` | This output's own level; the global `level` is used when omitted |
 | `outputs[].format` | `text` or `json`; when omitted the driver decides: console defaults to text, file defaults to json |
 | `outputs[].add_source` | When true, records the source file and line that called the log method (the `source` field); false by default |
 | `outputs[].priority` | Execution order: larger numbers run first, 0 by default, and ties follow the configuration order |
+| `outputs[].channels` | Write only the logs of these [channels](#channels), not even the logs without a channel; without it, write all logs |
 | `outputs[].<other>` | Keys other than the above are the driver's own options; see [Drivers](#drivers). Options the driver doesn't recognize make `New` return an error |
 
 Full configuration:
@@ -127,6 +129,9 @@ log:
       max_backups: 10
       max_age: 30
       compress: true
+    - driver: file
+      channels: [audit]
+      path: runtime/logs/audit.log
 ```
 
 `Config.Validate` validates levels, `driver` and `format`, and returns all errors at once, each with its configuration path:
@@ -163,7 +168,8 @@ orderLog.Info("order created", "id", 42) // ... channel=order id=42
 ```
 
 - `Channel` returns a `*slog.Logger`, and the same channel name always returns the same instance.
-- Channels don't configure their own outputs: every output receives the logs of all channels, distinguished by the `channel` field.
+- Outputs write the logs of all channels by default, distinguished by the `channel` field. An output with `channels` writes only those channels, such as `audit.log` in the [configuration](#configuration) above, which only gets what `l.Channel("audit")` logs; the other outputs without `channels` still write them too.
+- `channels` looks at the logger's `channel` attribute (added by `Channel`, or by `With("channel", ...)`); a `channel` field passed when logging does not count.
 - `l.Slog()` returns the root logger without a `channel` field; `l.Handler()` returns the root handler, which can be handed to third-party libraries that accept a `slog.Handler`.
 
 ## Request fields

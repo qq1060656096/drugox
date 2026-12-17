@@ -196,6 +196,37 @@ func TestChannel(t *testing.T) {
 	assert.NotContains(t, recs[2], "channel")
 }
 
+// TestOutputChannels 检查配了 channels 的输出只写这些通道的日志，没配的输出写所有日志。
+func TestOutputChannels(t *testing.T) {
+	all, audit, two := &memOutput{}, &memOutput{}, &memOutput{}
+	auditCfg, twoCfg := memConfig(audit, ""), memConfig(two, "")
+	auditCfg.Channels = []string{"audit"}
+	twoCfg.Channels = []string{"order", "audit"}
+	l, err := New(Config{Outputs: []OutputConfig{memConfig(all, ""), auditCfg, twoCfg}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	l.Channel("order").Info("created")
+	l.Channel("audit").Info("login")
+	l.Channel("user").With("k", 1).WithGroup("g").Info("profile")
+	l.Slog().Info("root")
+	l.Slog().Info("field, not a channel", "channel", "audit")
+	l.Channel("order").WithGroup("g").With("channel", "audit").Info("in a group")
+	l.Slog().With("channel", "audit").Info("with")
+
+	msgs := func(out *memOutput) []string {
+		var m []string
+		for _, r := range out.records(t) {
+			m = append(m, r["msg"].(string))
+		}
+		return m
+	}
+	assert.Equal(t, []string{"created", "login", "profile", "root", "field, not a channel", "in a group", "with"}, msgs(all))
+	assert.Equal(t, []string{"login", "with"}, msgs(audit))
+	assert.Equal(t, []string{"created", "login", "in a group", "with"}, msgs(two))
+	assert.False(t, l.Channel("audit").Handler().Enabled(context.Background(), slog.LevelDebug), "levels still apply")
+}
+
 func TestChannelConcurrent(t *testing.T) {
 	out := &memOutput{}
 	l := newMemLogger(t, "", out)

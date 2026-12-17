@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"sync/atomic"
 )
 
@@ -124,6 +125,42 @@ func (h *rootHandler) report(ctx context.Context, r slog.Record, err error) {
 	r = r.Clone()
 	r.AddAttrs(slog.String("log_error", err.Error()))
 	_ = h.fallback.Handle(ctx, r)
+}
+
+// channelHandler 包装配了 channels 的输出，只把这些通道的日志交给它。通道是 Logger.Channel 用 WithAttrs 加的
+// channel 属性，在 WithAttrs 时记下；记录日志时传入的 channel 字段、组里的 channel 属性都不算。
+type channelHandler struct {
+	slog.Handler
+	channels []string // 要写的通道
+	channel  string   // 当前的通道，没有时为空
+	grouped  bool     // 打开过组：之后 WithAttrs 的属性在组里
+}
+
+// Enabled 在当前通道是要写的通道时交给被包装的 handler 判断，否则返回 false：MultiHandler 不会把日志交给它。
+func (h *channelHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.channel != "" && slices.Contains(h.channels, h.channel) && h.Handler.Enabled(ctx, l)
+}
+
+// WithAttrs 返回带上 attrs 的 handler，attrs 里有不在组里的 channel 属性时更新当前通道。
+func (h *channelHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	c := *h
+	c.Handler = h.Handler.WithAttrs(attrs)
+	if !h.grouped {
+		for _, a := range attrs {
+			if a.Key == channelKey {
+				c.channel = a.Value.String()
+			}
+		}
+	}
+	return &c
+}
+
+// WithGroup 返回打开组 name 的 handler。
+func (h *channelHandler) WithGroup(name string) slog.Handler {
+	c := *h
+	c.Handler = h.Handler.WithGroup(name)
+	c.grouped = c.grouped || name != "" // slog 约定空的组名不打开组
+	return &c
 }
 
 // outputHandler 包装一个输出的 handler，写失败时在错误前加上输出的位置，如 outputs[1] (file)。

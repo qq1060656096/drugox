@@ -93,6 +93,7 @@ type OutputConfig struct {
 	Format    string         `mapstructure:"format"`
 	AddSource bool           `mapstructure:"add_source"`
 	Priority  int            `mapstructure:"priority"`
+	Channels  []string       `mapstructure:"channels"`
 	Options   map[string]any `mapstructure:",remain"` // 其余的 key，交给驱动
 }
 ```
@@ -100,12 +101,13 @@ type OutputConfig struct {
 | 字段 | 说明 |
 | --- | --- |
 | `level` | 全局默认级别，默认 `info`，写法见[级别](#级别) |
-| `outputs` | 必填，至少一个输出；每个输出都会收到所有通道的日志 |
+| `outputs` | 必填，至少一个输出；没配 `channels` 的输出收到所有通道的日志 |
 | `outputs[].driver` | 必填，驱动名，必须已经注册 |
 | `outputs[].level` | 这个输出单独的级别；不写就用全局 `level` |
 | `outputs[].format` | `text` 或 `json`；不写由驱动决定，console 默认 text，file 默认 json |
 | `outputs[].add_source` | 为 true 时记下调用日志方法的源文件和行号（`source` 字段），默认 false |
 | `outputs[].priority` | 执行顺序：数字大的先执行，默认 0，相同时按配置顺序 |
+| `outputs[].channels` | 只写这些[通道](#通道)的日志，不带通道的日志也不写；不写时写所有日志 |
 | `outputs[].<其他>` | 以上之外的 key 都是驱动自己的参数，见[驱动](#驱动)；驱动不认识的参数会让 `New` 报错 |
 
 完整的配置：
@@ -127,6 +129,9 @@ log:
       max_backups: 10
       max_age: 30
       compress: true
+    - driver: file
+      channels: [audit]
+      path: runtime/logs/audit.log
 ```
 
 `Config.Validate` 校验级别、`driver` 和 `format`，所有错误一次返回，每条错误都带配置路径：
@@ -163,7 +168,8 @@ orderLog.Info("order created", "id", 42) // ... channel=order id=42
 ```
 
 - `Channel` 返回 `*slog.Logger`，同名通道每次返回同一个实例。
-- 通道不单独配置输出：每个输出都会收到所有通道的日志，用 `channel` 字段区分。
+- 输出默认写所有通道的日志，用 `channel` 字段区分。输出配了 `channels` 时只写这些通道的，如上面[配置](#配置)里的 `audit.log` 只有 `l.Channel("audit")` 记的日志；其他没配 `channels` 的输出照样也写。
+- `channels` 看的是 logger 上的 `channel` 属性（`Channel` 加的，或 `With("channel", ...)` 加的）；记录日志时传入的 `channel` 字段不算。
 - `l.Slog()` 返回不带 `channel` 字段的根 logger；`l.Handler()` 返回根 handler，可以交给接受 `slog.Handler` 的第三方库。
 
 ## 请求字段

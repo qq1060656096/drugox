@@ -19,7 +19,7 @@ http:
 # 日志
 log:
   level: info                   # 全局级别：debug / info / warn / error
-  outputs:                      # 输出列表，每个输出都会收到所有日志
+  outputs:                      # 输出列表，每个输出都写所有日志；加 channels: [order] 时只写这些通道的
     - driver: console           # 输出到控制台
       format: text              # 格式：text / json
       stream: stdout            # 输出流：stdout / stderr
