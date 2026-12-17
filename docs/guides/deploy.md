@@ -64,8 +64,20 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 两个地址的响应里可能有内部地址，不要对公网开放，见 [app：健康检查](../../app/README.md#健康检查)。
 
-- `serve` 收到 SIGTERM 后不再接新连接，等正在处理的请求完成，最多等 `http.shutdown_timeout`；K8s 的 `terminationGracePeriodSeconds` 要比它长。
-- 消费者收到 SIGTERM 后不再取新消息，等正在处理的那条返回再提交。mqueue 不强行中断处理函数，所以宽限时间要比消费组的 `handle_timeout` 长。没处理完的消息下次重新处理（至少一次），处理函数要能重复执行。
+- `serve` 收到 SIGTERM 后马上关掉监听、不再接新连接，等正在处理的请求完成，再关闭模块，两步一共最多 `http.shutdown_timeout`（默认 30s）。`/readyz` 不会先变成 503，负载均衡还没摘掉这个实例时发来的请求会连接失败，所以先让 K8s 等几秒再发 SIGTERM。镜像是 distroless，没有 shell 和 `sleep`，用 K8s 1.30 起的 `sleep` 动作：
+
+  ```yaml
+  spec:
+    terminationGracePeriodSeconds: 45   # 比 preStop 的 5s 加 http.shutdown_timeout 的 30s 长，留出余量
+    containers:
+      - name: app
+        lifecycle:
+          preStop:
+            sleep: {seconds: 5}
+  ```
+
+  `terminationGracePeriodSeconds` 默认也是 30s，和 `shutdown_timeout` 的默认值一样，不改时请求没处理完进程就被 SIGKILL。要么调大宽限时间，要么调小 `shutdown_timeout`。
+- 消费者收到 SIGTERM 后不再取新消息，等正在处理的那条返回，再用最多 10s 提交处理到的位置，最后用 `http.shutdown_timeout` 关闭模块。mqueue 不强行中断处理函数，所以宽限时间要比 `handle_timeout + 10s + http.shutdown_timeout` 长，`handle_timeout` 取各消费组里最大的。没处理完的消息下次重新处理（至少一次），处理函数要能重复执行。
 - `job run` 收到信号时取消任务的 ctx，任务应该尽快返回；`migrate up` 在两个迁移之间停下。
 
 ## 多实例

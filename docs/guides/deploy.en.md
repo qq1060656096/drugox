@@ -64,8 +64,20 @@ app queue consumer create --all    # set the start offsets of the consumer group
 
 Their responses may contain internal addresses, so do not expose them to the internet, see [app: Health checks](../../app/README.en.md#health-checks).
 
-- On SIGTERM `serve` stops accepting connections and waits for the requests in flight, at most `http.shutdown_timeout`; set the K8s `terminationGracePeriodSeconds` longer than that.
-- On SIGTERM consumers stop taking new messages and wait for the one being handled to return before committing. mqueue never interrupts a handler, so the grace period must be longer than the consumer group's `handle_timeout`. A message not finished is handled again next time (at least once), so handlers must be safe to repeat.
+- On SIGTERM `serve` closes the listener at once, stops accepting connections, waits for the requests in flight, and then shuts the modules down, both within `http.shutdown_timeout` (30s by default). `/readyz` does not turn 503 first, so requests the load balancer sends before it drops the instance fail to connect; have K8s wait a few seconds before sending SIGTERM. The image is distroless, with no shell and no `sleep`, so use the `sleep` action of K8s 1.30 and later:
+
+  ```yaml
+  spec:
+    terminationGracePeriodSeconds: 45   # longer than the 5s preStop plus the 30s http.shutdown_timeout, with room to spare
+    containers:
+      - name: app
+        lifecycle:
+          preStop:
+            sleep: {seconds: 5}
+  ```
+
+  `terminationGracePeriodSeconds` is also 30s by default, the same as the default `shutdown_timeout`; left as is, the process gets SIGKILL before the requests finish. Either raise the grace period or lower `shutdown_timeout`.
+- On SIGTERM consumers stop taking new messages, wait for the one being handled to return, take at most 10s to commit how far they got, and then shut the modules down within `http.shutdown_timeout`. mqueue never interrupts a handler, so the grace period must be longer than `handle_timeout + 10s + http.shutdown_timeout`, with the largest `handle_timeout` of the consumer groups. A message not finished is handled again next time (at least once), so handlers must be safe to repeat.
 - `job run` cancels the job's ctx on a signal and the job should return soon; `migrate up` stops between two migrations.
 
 ## Several instances
