@@ -125,7 +125,7 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 - 请求头由客户端填写，只用来选择租户，**不是访问授权**：上线前要在业务里检查当前用户能不能访问这个租户（如在中间件里核对登录用户所属的租户）。
 {{- end}}
 {{- if .TenantDBs}}
-- 新租户：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.tenant` 照着加一个连接 `tenant_<id>`{{else if eq .DB "postgres"}}在库里建 schema `tenant_<id>`（`CREATE SCHEMA tenant_<id>`），写进 `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}建 schema `tenant_<id>`（`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`），写进 `database.tenant.cluster_1.db_names`{{else}}在 {{.DBName}} 里建库 `tenant_<id>`，写进 `database.tenant.cluster_1.db_names`{{end}}，再执行 `make init` 建表。
+- 新租户：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.tenant` 照着加一个连接 `tenant_<id>`{{else if eq .DB "postgres"}}在库里建 schema `tenant_<id>`（`CREATE SCHEMA tenant_<id>`），写进 `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}建 schema `tenant_<id>`（`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`），写进 `database.tenant.cluster_1.db_names`{{else}}在 {{.DBName}} 里建库 `tenant_<id>`，写进 `database.tenant.cluster_1.db_names`{{end}}，再执行 `make init` 建表。生产环境只给新库执行迁移（`migrate up --group tenant {{if eq .DB "sqlite"}}--conn{{else}}--database{{end}} tenant_<id>`），并重启 `serve`{{if ne .Queue "none"}} 和消费者{{end}}，步骤见 drugox 的部署文档“新租户的库”一节。
 {{- end}}
 - 分租户的模块的缓存在 `cache.bins.tenant`，key 自动带上租户 ID{{if ne .Queue "none"}}；队列消息自动带上 `x-tenant-id`，消费和重放时放回 ctx{{end}}。
 {{- if ne .Queue "none"}}

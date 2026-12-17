@@ -85,7 +85,8 @@ In a project with a database per tenant (`drugox new --tenant-dbs`), to add a te
 1. Create the database: a database on MySQL and SQL Server, a schema on PostgreSQL, a user on Oracle, named `tenant_<tenant ID>`. The comments on the tenant group in the generated config show how for each database.
 2. Add it to `db_names` of the tenant group `database.tenant` in the config; on SQLite each tenant is a connection, so add one like the existing ones.
 3. Migrate only that database: `app migrate up --group tenant --database tenant_<tenant ID>`; on SQLite use `--conn tenant_<tenant ID>`.
-4. Do a rolling restart so every instance loads the new config.
+4. Do a rolling restart of every long-running process so it loads the new config: each `serve` instance and each `queue consumer run`. `job run` reads the config on every run and needs no restart, but run it only after the config is updated.
+5. Only after all of the above, let the tenant's requests and messages in. A process that has not loaded the new config does not know the tenant: HTTP requests get 400; message handling returns `bizdb.ErrUnknownTenant`, which counts as an error that will never succeed, so the message is not retried and goes by the consumer group's `on_exhausted` straight to the dead letter topic (or is dropped with `drop`). After the restart, dead letters can be handled again with `queue dead-letter replay`, see [mqueue: Dead letters](../../mqueue/README.en.md#dead-letters).
 
 To avoid the restart, your code can register the new database at run time with mdb's `AddDatabase`, but that changes only the current process, so every instance has to do it, see [mdb: Registering new databases](../../mdb/README.en.md#registering-new-databases).
 
