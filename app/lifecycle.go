@@ -106,7 +106,7 @@ func (a *App) Run(ctx context.Context) error {
 
 // Shutdown 关闭应用，和 http.Server.Shutdown 一样用 ctx 控制等待时间：
 //
-//  1. 优雅关闭 HTTP 服务（Run 过才有），ctx 到期时强制关闭剩下的连接；
+//  1. 优雅关闭 HTTP 服务（Run 过才有），ctx 到期时强制关闭剩下的连接；返回时监听的端口已经释放；
 //  2. 按注册顺序的倒序调用 Boot 成功的模块的 Shutdown；
 //  3. 依次关闭 cache、redis、database、log。
 //
@@ -120,7 +120,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 func (a *App) shutdown(ctx context.Context) error {
 	var errs []error
 	a.mu.Lock()
-	srv := a.server
+	srv, ln := a.server, a.listener
 	a.stopped = true // 之后的 Run 直接返回错误
 	a.mu.Unlock()
 	if srv != nil {
@@ -128,6 +128,10 @@ func (a *App) shutdown(ctx context.Context) error {
 			_ = srv.Close()
 			errs = append(errs, fmt.Errorf("app: shutdown http server: %w", err))
 		}
+		// Run 在另一个 goroutine 里调用 Serve，ctx 一取消就返回；Serve 还没开始时 srv.Shutdown 不知道这个监听，
+		// 要等 Serve 开始后才关掉。这里自己关掉，Shutdown 返回时端口已经释放，可以马上重新监听。
+		// Serve 已经关掉它时返回的错误不用管
+		_ = ln.Close()
 	}
 	for i := a.started - 1; i >= 0; i-- {
 		m := a.Modules[i]

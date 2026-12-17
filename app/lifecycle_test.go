@@ -146,6 +146,28 @@ func TestRunCanceledContext(t *testing.T) {
 	require.NoError(t, a.Run(ctx), "ctx canceled before run")
 }
 
+// TestShutdownReleasesPort 检查 Shutdown 返回时端口已经释放，可以马上重新监听：
+// ctx 已取消时 Run 立刻返回，Serve 可能还没开始，Shutdown 也要关掉监听。
+func TestShutdownReleasesPort(t *testing.T) {
+	for i := range 50 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		addr := ln.Addr().String()
+		require.NoError(t, ln.Close())
+
+		a := newTestApp(t, "")
+		a.http.Addr = addr
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.NoError(t, a.Run(ctx))
+		require.NoError(t, a.Shutdown(testContext(t)))
+
+		ln, err = net.Listen("tcp", addr)
+		require.NoError(t, err, "round %d: listen again right after shutdown", i)
+		require.NoError(t, ln.Close())
+	}
+}
+
 func TestRunListenError(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

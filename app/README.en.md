@@ -448,6 +448,7 @@ return a.Run(ctx)
 ### Shutdown
 
 - Like `http.Server.Shutdown`, ctx controls the wait time: when ctx expires, remaining connections are closed forcibly. `serve` uses `http.shutdown_timeout` (default 30s).
+- When it returns, the listening port has been released, so the same address can be listened on again right away (such as when tests start and stop the app repeatedly).
 - Only modules whose `Boot` succeeded have `Shutdown` called: if module B's `Boot` fails, only the modules before B are shut down.
 - A failed step does not stop later steps; all errors are combined with `errors.Join`.
 - Safe to call multiple times; later calls return the result of the first.

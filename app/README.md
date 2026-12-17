@@ -448,6 +448,7 @@ return a.Run(ctx)
 ### Shutdown
 
 - 和 `http.Server.Shutdown` 一样用 ctx 控制等待时间：ctx 到期时强制关闭剩下的连接。`serve` 用 `http.shutdown_timeout`（默认 30s）。
+- 返回时监听的端口已经释放，同一个地址可以马上重新监听（如测试里反复启停）。
 - 只调用 `Boot` 成功的模块的 `Shutdown`：模块 B 的 `Boot` 失败时，只关闭 B 之前的模块。
 - 某一步出错不影响后面的步骤，所有错误用 `errors.Join` 汇总。
 - 多次调用安全，之后的调用返回第一次的结果。
