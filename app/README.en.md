@@ -1044,7 +1044,7 @@ go run ./cmd/shop lang extract --src . --module-root internal/module --lang zh-C
 | `--src` | `.` | Directory to scan |
 | `--module-root` | `internal/module` | Directory that holds the modules |
 | `--lang` | All languages in `lang.languages` except the source language | Languages to generate translation files for |
-| `--prune` | `false` | Remove entries no longer used in code |
+| `--prune` | `false` | Remove entries no longer used in code; entries that override drugox's own translations (texts from the translations of mhttpx, mvalid and app, such as `["Not Found"]`) count as used and stay |
 | `--dry-run` | `false` | Write no file, only print what would happen to each file and its entries |
 
 It scans the source for `mlang.T`, `TC`, and `FormatPlural`. Text under `<module-root>/<module>/` is written to `<module-root>/<module>/translations/<language>.toml`, and text outside modules is written to the project's `translations/<language>.toml`. Existing translations are kept, new text is written as empty placeholders, and comments in the files are not preserved:

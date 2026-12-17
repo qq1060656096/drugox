@@ -1044,7 +1044,7 @@ go run ./cmd/shop lang extract --src . --module-root internal/module --lang zh-C
 | `--src` | `.` | 要扫描的目录 |
 | `--module-root` | `internal/module` | 模块所在的目录 |
 | `--lang` | 配置里 `lang.languages` 除源语言外的所有语言 | 要生成翻译文件的语言 |
-| `--prune` | `false` | 删除代码里已经不用的条目 |
+| `--prune` | `false` | 删除代码里已经不用的条目；覆盖 drugox 自带译文的条目（原文在 mhttpx、mvalid、app 自带的翻译里，如 `["Not Found"]`）不算不用，照样保留 |
 | `--dry-run` | `false` | 不写文件，只打印每个文件和其中的条目会怎样变 |
 
 扫描源码里的 `mlang.T`、`TC`、`FormatPlural`，`<module-root>/<模块>/` 下的文本写进 `<module-root>/<模块>/translations/<语言>.toml`，模块外的写进项目的 `translations/<语言>.toml`。已有的翻译保留，新文本写成空占位，文件里的注释不保留：

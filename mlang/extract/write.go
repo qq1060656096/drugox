@@ -20,13 +20,16 @@ import (
 type WriteOptions struct {
 	// Prune 为 true 时删除代码里已经不用的条目。
 	Prune bool
+	// Keep 不为 nil 时，代码里没有用到、但 Keep 返回 true 的条目照样保留，算进 Kept，不算已经不用，
+	// Prune 也不删除。用来留下覆盖别处（如框架自带）译文的条目：这些原文不在扫描的代码里。
+	Keep func(id string) bool
 }
 
 // WriteResult 是 WriteFile 的统计结果。
 type WriteResult struct {
 	// Added 是新增的条目数，新条目写空值占位。
 	Added int
-	// Kept 是文件里已经有、代码里仍在用的条目数，它们的翻译原样保留。
+	// Kept 是文件里已经有、代码里仍在用（或者 WriteOptions.Keep 要保留）的条目数，它们的翻译原样保留。
 	Kept int
 	// Obsolete 是文件里有、代码里已经不用的条目数，不论是否删除。
 	Obsolete int
@@ -73,6 +76,10 @@ func WriteFile(path string, msgs []Message, opts WriteOptions) (WriteResult, err
 	}
 	for id := range entries {
 		if used[id] {
+			continue
+		}
+		if opts.Keep != nil && opts.Keep(id) {
+			res.Kept++
 			continue
 		}
 		res.Obsolete++

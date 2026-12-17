@@ -131,6 +131,19 @@ other = ""
 			wantRes: WriteResult{Added: 1, Obsolete: 1, Pruned: 1},
 		},
 		{
+			name: "keep entries not in code",
+			old:  "[\"Not Found\"]\nother = \"找不到\"\n\n[\"Old\"]\nother = \"旧的\"\n",
+			msgs: []Message{text("Save")},
+			opts: WriteOptions{Prune: true, Keep: func(id string) bool { return id == "Not Found" }},
+			want: `["Not Found"]
+other = "找不到"
+
+["Save"]
+other = ""
+`,
+			wantRes: WriteResult{Added: 1, Kept: 1, Obsolete: 1, Pruned: 1},
+		},
+		{
 			name:    "shorthand value",
 			old:     "\"Save\" = \"保存\"\n",
 			msgs:    []Message{text("Save")},

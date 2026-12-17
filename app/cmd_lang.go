@@ -76,6 +76,11 @@ func langExtractCommand(lctx context.Context, opts *Options) *cobra.Command {
 			for _, w := range warnings {
 				fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "warning: {{.Msg}}", map[string]any{"Msg": w.String()}))
 			}
+			builtin, err := builtinMessageIDs()
+			if err != nil {
+				return err
+			}
+			wopts := extract.WriteOptions{Prune: prune, Keep: func(id string) bool { return builtin[id] }}
 			groups := extract.GroupByDir(msgs, moduleRoot)
 			for _, module := range slices.Sorted(maps.Keys(groups)) {
 				dir := translationsDir
@@ -85,12 +90,12 @@ func langExtractCommand(lctx context.Context, opts *Options) *cobra.Command {
 				for _, lang := range targets {
 					path := filepath.Join(dir, lang+".toml")
 					if dryRun {
-						if err := previewTranslations(lctx, cmd, path, groups[module], extract.WriteOptions{Prune: prune}); err != nil {
+						if err := previewTranslations(lctx, cmd, path, groups[module], wopts); err != nil {
 							return err
 						}
 						continue
 					}
-					res, err := extract.WriteFile(path, groups[module], extract.WriteOptions{Prune: prune})
+					res, err := extract.WriteFile(path, groups[module], wopts)
 					if err != nil {
 						return err
 					}
@@ -154,7 +159,7 @@ func previewTranslations(lctx context.Context, cmd *cobra.Command, path string, 
 		used[m.ID] = true
 	}
 	for id := range entries {
-		if !used[id] {
+		if !used[id] && (opts.Keep == nil || !opts.Keep(id)) {
 			obsolete = append(obsolete, id)
 		}
 	}
@@ -184,6 +189,33 @@ func previewTranslations(lctx context.Context, cmd *cobra.Command, path string, 
 		}
 	}
 	return nil
+}
+
+// builtinMessageIDs 返回 drugox 自带翻译（mhttpx、mvalid、app）里所有条目的原文。项目、模块的翻译文件里
+// 写同样的原文是在覆盖自带的译文，扫描项目的代码找不到这些原文，lang extract 用它保留这些条目，--prune 也不删。
+// 这些文件是内嵌的，TestTranslationsComplete 保证能解析，所以出错时的信息不翻译。
+func builtinMessageIDs() (map[string]bool, error) {
+	ids := make(map[string]bool)
+	for _, b := range builtinTranslations {
+		files, err := fs.Glob(b.fsys, "*.toml")
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range files {
+			data, err := fs.ReadFile(b.fsys, name)
+			if err != nil {
+				return nil, fmt.Errorf("app: read %s translations %s: %w", b.name, name, err)
+			}
+			var entries map[string]any
+			if err := toml.Unmarshal(data, &entries); err != nil {
+				return nil, fmt.Errorf("app: parse %s translations %s: %w", b.name, name, err)
+			}
+			for id := range entries {
+				ids[id] = true
+			}
+		}
+	}
+	return ids, nil
 }
 
 // extractLanguages 返回要生成翻译文件的语言（规范化的 BCP 47 标签）：传了 langs 就用 langs，

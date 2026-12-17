@@ -219,6 +219,28 @@ func TestLangExtract(t *testing.T) {
 		assert.Contains(t, out, "would update "+projectFile+": 0 added, 2 kept, 0 obsolete, 0 pruned\n")
 	})
 
+	t.Run("overrides of built-in texts are kept", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		writeFile(t, "config/config.yaml", base)
+		writeFile(t, "go.mod", "module example.com/shop\n")
+		writeFile(t, "main.go", "package main\n\nfunc main() { mlang.T(ctx, \"Project text\") }\n")
+		// "Not Found" 是 mhttpx 自带的原文，项目的代码里没有；项目写它是在覆盖自带的译文
+		const project = "[\"Not Found\"]\nother = \"页面不存在\"\n\n[\"Old text\"]\nother = \"旧文字\"\n\n[\"Project text\"]\nother = \"项目文字\"\n"
+		writeFile(t, "translations/zh-CN.toml", project)
+		projectFile := filepath.FromSlash("translations/zh-CN.toml")
+
+		out, _, err := execute(t, testContext(t), nil, "lang", "extract", "--dry-run", "--prune")
+		require.NoError(t, err)
+		assert.Equal(t, "would update "+projectFile+": 0 added, 2 kept, 1 obsolete, 1 pruned\n"+
+			"  pruned: \"Old text\"\n", out)
+		_, _, err = execute(t, testContext(t), nil, "lang", "extract", "--prune")
+		require.NoError(t, err)
+		b, err := os.ReadFile(projectFile)
+		require.NoError(t, err)
+		assert.Contains(t, string(b), "[\"Not Found\"]\nother = \"页面不存在\"", "the override stays")
+		assert.NotContains(t, string(b), "Old text")
+	})
+
 	t.Run("no target languages", func(t *testing.T) {
 		cfg, env := writeConfig(t, "app: {name: x}\nlog: {level: error}\n")
 		t.Chdir(t.TempDir())
