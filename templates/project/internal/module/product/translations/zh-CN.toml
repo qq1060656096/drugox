@@ -27,11 +27,11 @@ other = "描述，最多 2000 个字符"
 ["name, required, at most 100 characters"]
 other = "名称，必填，最多 100 个字符"
 
-["page number, starting at 1 (default 1)"]
-other = "页码，从 1 开始（默认 1）"
+["page number, 1 to 1000000; 0 or unset means 1"]
+other = "页码，1 到 1000000；0 或不给时是 1"
 
-["records per page, 1 to 100 (default 20)"]
-other = "每页条数，1 到 100（默认 20）"
+["records per page, 1 to 100; 0 or unset means 20"]
+other = "每页条数，1 到 100；0 或不给时是 20"
 
 ["status: active or inactive (default active)"]
 other = "状态：active 或 inactive（默认 active）"

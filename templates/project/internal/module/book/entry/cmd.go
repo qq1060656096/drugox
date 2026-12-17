@@ -88,8 +88,8 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 			return PrintJSON(cmd, reply)
 		},
 	}
-	list.Flags().IntVar(&listReq.Page, "page", 0, mlang.T(lctx, "page number, starting at 1 (default 1)"))
-	list.Flags().IntVar(&listReq.Size, "size", 0, mlang.T(lctx, "books per page, 1 to 100 (default 20)"))
+	list.Flags().IntVar(&listReq.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; 0 or unset means 1"))
+	list.Flags().IntVar(&listReq.Size, "size", 0, mlang.T(lctx, "books per page, 1 to 100; 0 or unset means 20"))
 
 	cmd.AddCommand(add, get, list)
 	return cmd

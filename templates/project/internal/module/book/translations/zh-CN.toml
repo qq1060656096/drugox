@@ -31,14 +31,14 @@ other = "登记和查询图书"
 ["Some copies of the book are on loan"]
 other = "这本书还有借出未还的册数"
 
-["books per page, 1 to 100 (default 20)"]
-other = "每页本数，1 到 100（默认 20）"
+["books per page, 1 to 100; 0 or unset means 20"]
+other = "每页本数，1 到 100；0 或不给时是 20"
 
 ["number of copies, 1 to 1000"]
 other = "册数，1 到 1000"
 
-["page number, starting at 1 (default 1)"]
-other = "页码，从 1 开始（默认 1）"
+["page number, 1 to 1000000; 0 or unset means 1"]
+other = "页码，1 到 1000000；0 或不给时是 1"
 
 ["title, at most 200 characters"]
 other = "书名，最多 200 个字符"

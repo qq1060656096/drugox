@@ -108,8 +108,8 @@ func listCommand(lctx context.Context, svc func() *service.ProductService) *cobr
 			return printJSON(cmd, reply)
 		},
 	}
-	cmd.Flags().IntVar(&req.Page, "page", 0, mlang.T(lctx, "page number, starting at 1 (default 1)"))
-	cmd.Flags().IntVar(&req.Size, "size", 0, mlang.T(lctx, "records per page, 1 to 100 (default 20)"))
+	cmd.Flags().IntVar(&req.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; 0 or unset means 1"))
+	cmd.Flags().IntVar(&req.Size, "size", 0, mlang.T(lctx, "records per page, 1 to 100; 0 or unset means 20"))
 	return cmd
 }
 
