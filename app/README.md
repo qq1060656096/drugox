@@ -839,6 +839,7 @@ time=... level=INFO msg="job finished" channel=job duration=206.125µs job=artic
 - 任务返回错误或 panic 时记 `job failed`，`job run` 以状态码 1 退出，定时任务那边可以据此报警。panic 会被恢复，日志里带调用栈。
 - 收到 SIGINT、SIGTERM 时取消任务的 ctx，任务应当尽快返回；任务返回后照常 `Shutdown`。
 - 任务名要写完整，只写 `clean_drafts` 找不到；任务不存在时不启动应用，直接返回错误。`Boot` 失败时不执行任务。
+- 要读配置：配置文件至少要有 `app.name`，没有 `app` 段时报 `app: section is required`。
 
 ### migrate status 和 migrate up
 

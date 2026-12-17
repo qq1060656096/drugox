@@ -839,6 +839,7 @@ time=... level=INFO msg="job finished" channel=job duration=206.125µs job=artic
 - When the job returns an error or panics, it logs `job failed` and `job run` exits with status 1, so the scheduler can alert. Panics are recovered and logged with the stack.
 - SIGINT and SIGTERM cancel the job's ctx, and the job should return soon; after it returns, `Shutdown` runs as usual.
 - The job name must be the full name; `clean_drafts` alone is not found. An unknown job returns an error without starting the application. If `Boot` fails, the job is not run.
+- It reads the configuration: the config file needs at least `app.name`, and without an `app` section it fails with `app: section is required`.
 
 ### migrate status and migrate up
 

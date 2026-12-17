@@ -50,6 +50,15 @@ func Module() app.Module {
 ./shop job run article:clean_drafts
 ```
 
+`job list` 不读配置；`job run` 和模块命令一样先创建应用，配置文件至少要有 `app.name`，否则报 `app: section is required`：
+
+```yaml
+app:
+  name: shop
+```
+
+其他段按任务要用的组件配，见 [app：配置](../app/README.md#配置)。
+
 crontab 里每天 3 点执行一次：
 
 ```text

@@ -50,6 +50,15 @@ List and run:
 ./shop job run article:clean_drafts
 ```
 
+`job list` reads no configuration; `job run` creates the application first, like module commands, so the config file needs at least `app.name`, or it fails with `app: section is required`:
+
+```yaml
+app:
+  name: shop
+```
+
+Configure the other sections for the components the job uses, see [app: Configuration](../app/README.en.md#configuration).
+
 Run it at 3 a.m. every day from crontab:
 
 ```text
