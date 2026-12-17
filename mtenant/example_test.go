@@ -1,6 +1,7 @@
 package mtenant_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,7 @@ func ExampleMiddleware() {
 	mw := mtenant.Middleware([]mtenant.Resolver{mtenant.Header("X-Tenant-ID")}, mtenant.Required(true))
 	h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 本包只提取 ID；ID 对应哪个库、能不能访问由业务决定
-		id, _ := mtenant.IDFromContext(r.Context())
+		id, _ := mtenant.ID(r.Context())
 		fmt.Fprintf(w, "tenant=%s", id)
 	}))
 
@@ -44,8 +45,8 @@ func ExampleFromConfig() {
 		return
 	}
 	h := mtenant.Middleware(resolvers)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id, ok := mtenant.IDFromContext(r.Context())
-		fmt.Printf("%q %v\n", id, ok)
+		id, err := mtenant.ID(r.Context())
+		fmt.Printf("%q %v\n", id, err)
 	}))
 
 	// 子域名优先：acme.example.com → acme
@@ -62,9 +63,21 @@ func ExampleFromConfig() {
 	req = httptest.NewRequest(http.MethodGet, "http://example.com/orders", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
 	// Output:
-	// "acme" true
-	// "globex" true
-	// "" false
+	// "acme" <nil>
+	// "globex" <nil>
+	// "" mtenant: not found
+}
+
+// 业务用整数做租户 ID 时用 IDInt64 取：只认规范写法的正整数，7 和 007 不会被当成同一个租户。
+func ExampleIDInt64() {
+	for _, id := range []string{"1024", "007", "acme"} {
+		n, err := mtenant.IDInt64(mtenant.WithID(context.Background(), id))
+		fmt.Println(n, err)
+	}
+	// Output:
+	// 1024 <nil>
+	// 0 mtenant: invalid id "007": not a positive integer
+	// 0 mtenant: invalid id "acme": not a positive integer
 }
 
 // 配置写错时，Validate（FromConfig 也会调用它）一次返回所有错误。

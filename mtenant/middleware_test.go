@@ -46,7 +46,8 @@ func serve(t *testing.T, r *http.Request, resolvers []Resolver, opts ...Option) 
 	var res result
 	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		res.nextCalled = true
-		res.id, res.hasID = IDFromContext(r.Context())
+		id, err := ID(r.Context())
+		res.id, res.hasID = id, err == nil
 	})
 	opts = append(opts, OnError(func(_ http.ResponseWriter, _ *http.Request, err error) {
 		res.err = err
@@ -84,7 +85,7 @@ func TestMiddleware(t *testing.T) {
 		},
 		{
 			name:      "invalid id",
-			resolvers: []Resolver{static("acme.com", true), never},
+			resolvers: []Resolver{static("acme/com", true), never},
 			wantErr:   ErrInvalidID,
 		},
 		{name: "empty id reported as ok", resolvers: []Resolver{static("", true)}, wantErr: ErrInvalidID},
@@ -116,27 +117,18 @@ func TestMiddleware(t *testing.T) {
 	}
 }
 
-// TestMiddlewareChain 按 doc.go 的组合示例：凭证优先，其次子域名，最后请求头。
+// TestMiddlewareChain 按配置的顺序：子域名优先，其次请求头。
 func TestMiddlewareChain(t *testing.T) {
-	resolvers := []Resolver{
-		Credential(func(r *http.Request) (string, bool) {
-			id, ok := r.Context().Value(tenantKey{}).(string)
-			return id, ok
-		}),
-		Subdomain("example.com"),
-		Header("X-Tenant-ID"),
-	}
+	resolvers := []Resolver{Subdomain("example.com"), Header("X-Tenant-ID")}
 
 	tests := []struct {
 		name   string
 		target string
 		header string
-		cred   string
 		wantID string
 	}{
-		{name: "credential first", target: "http://sub.example.com/", header: "hdr", cred: "cred", wantID: "cred"},
-		{name: "subdomain second", target: "http://sub.example.com/", header: "hdr", wantID: "sub"},
-		{name: "header last", target: "http://example.com/", header: "hdr", wantID: "hdr"},
+		{name: "subdomain first", target: "http://sub.example.com/", header: "hdr", wantID: "sub"},
+		{name: "header second", target: "http://example.com/", header: "hdr", wantID: "hdr"},
 		{name: "none", target: "http://example.com/"},
 	}
 	for _, tt := range tests {
@@ -144,9 +136,6 @@ func TestMiddlewareChain(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, tt.target, nil)
 			if tt.header != "" {
 				r.Header.Set("X-Tenant-ID", tt.header)
-			}
-			if tt.cred != "" {
-				r = r.WithContext(context.WithValue(r.Context(), tenantKey{}, tt.cred))
 			}
 			got := serve(t, r, resolvers)
 			require.NoError(t, got.err)
@@ -199,7 +188,7 @@ func TestMiddlewareOnResolved(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var calls []string
 			onResolved := OnResolved(func(ctx context.Context, id string) context.Context {
-				ctxID, _ := IDFromContext(ctx)
+				ctxID, _ := ID(ctx)
 				assert.Equal(t, id, ctxID, "id should be in ctx before OnResolved")
 				calls = append(calls, id)
 				return context.WithValue(ctx, extraKey{}, "extra")

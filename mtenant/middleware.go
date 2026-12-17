@@ -8,9 +8,9 @@ import (
 )
 
 var (
-	// ErrNotFound 表示 Required 为 true 时所有识别方式都没有识别出租户。
+	// ErrNotFound 表示没有租户：Required 为 true 时所有识别方式都没有识别出租户，或者 ID 取的 ctx 里没有租户。
 	ErrNotFound = errors.New("mtenant: not found")
-	// ErrInvalidID 表示识别出的租户 ID 没有通过 ValidID 校验。
+	// ErrInvalidID 表示租户 ID 不合法：没有通过 ValidID，或者 IDInt64 取的 ID 不是规范写法的正整数。
 	ErrInvalidID = errors.New("mtenant: invalid id")
 )
 
@@ -46,7 +46,7 @@ func OnResolved(fn func(ctx context.Context, id string) context.Context) Option 
 // Middleware 返回识别租户 ID 的 HTTP 中间件。
 //
 // 按顺序调用 resolvers：某个返回错误时调用 OnError；第一个识别出的 ID 用 ValidID 校验，
-// 不合法时调用 OnError 并传入 ErrInvalidID，合法时放进 ctx（用 IDFromContext 取）、
+// 不合法时调用 OnError 并传入 ErrInvalidID，合法时放进 ctx（用 ID 取）、
 // 调用 OnResolved 后继续处理请求，后面的 resolvers 不再尝试。
 // 都没有识别出来时，Required 为 true 就调用 OnError 并传入 ErrNotFound，否则直接放行。
 // resolvers 里有 nil 时 panic。

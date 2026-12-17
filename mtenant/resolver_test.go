@@ -1,7 +1,6 @@
 package mtenant
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,21 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tenantKey 是测试里模拟鉴权中间件放进 ctx 的身份 key。
-type tenantKey struct{}
-
-// hosts 是测试用的自定义域名表。
-var hosts = map[string]string{"shop.acme.com": "acme"}
-
 func TestResolvers(t *testing.T) {
-	credential := Credential(func(r *http.Request) (string, bool) {
-		id, ok := r.Context().Value(tenantKey{}).(string)
-		return id, ok
-	})
-	host := Host(func(h string) (string, bool) {
-		id, ok := hosts[h]
-		return id, ok
-	})
 	errBoom := errors.New("boom")
 
 	tests := []struct {
@@ -33,7 +18,6 @@ func TestResolvers(t *testing.T) {
 		resolver Resolver
 		target   string
 		header   http.Header
-		tenant   string // 非空时模拟鉴权中间件放进 ctx 的租户
 		wantID   string
 		wantOK   bool
 		wantErr  error
@@ -91,16 +75,6 @@ func TestResolvers(t *testing.T) {
 		{name: "path empty segment", resolver: PathSegment(2), target: "/acme//orders"},
 		{name: "path index zero", resolver: PathSegment(0), target: "/acme/orders"},
 
-		{name: "host hit", resolver: host, target: "http://shop.acme.com/", wantID: "acme", wantOK: true},
-		{
-			name: "host normalized before lookup", resolver: host,
-			target: "http://Shop.ACME.com.:8443/", wantID: "acme", wantOK: true,
-		},
-		{name: "host miss", resolver: host, target: "http://shop.globex.com/"},
-
-		{name: "credential hit", resolver: credential, target: "/", tenant: "acme", wantID: "acme", wantOK: true},
-		{name: "credential miss", resolver: credential, target: "/"},
-
 		{
 			name: "resolver func error",
 			resolver: ResolverFunc(func(*http.Request) (string, bool, error) {
@@ -115,9 +89,6 @@ func TestResolvers(t *testing.T) {
 			for k, v := range tt.header {
 				r.Header[k] = v
 			}
-			if tt.tenant != "" {
-				r = r.WithContext(context.WithValue(r.Context(), tenantKey{}, tt.tenant))
-			}
 			id, ok, err := tt.resolver.Resolve(r)
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
@@ -130,9 +101,4 @@ func TestResolvers(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestResolverNilFuncPanics(t *testing.T) {
-	assert.PanicsWithValue(t, "mtenant: nil host lookup", func() { Host(nil) })
-	assert.PanicsWithValue(t, "mtenant: nil credential func", func() { Credential(nil) })
 }

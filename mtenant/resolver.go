@@ -78,30 +78,6 @@ func PathSegment(index int) Resolver {
 	})
 }
 
-// Host 用 lookup 按主机名识别租户 ID，用于自定义域名（如 shop.acme.com → acme）。
-// 传给 lookup 的主机名已去掉端口和末尾的点，并转成小写。lookup 为 nil 时 panic。
-func Host(lookup func(host string) (string, bool)) Resolver {
-	if lookup == nil {
-		panic("mtenant: nil host lookup")
-	}
-	return ResolverFunc(func(r *http.Request) (string, bool, error) {
-		id, ok := lookup(hostname(r))
-		return id, ok, nil
-	})
-}
-
-// Credential 用 fn 从登录凭证识别租户 ID，通常从鉴权中间件放进 ctx 的身份里取，
-// 所以租户中间件要放在鉴权中间件之后。fn 为 nil 时 panic。
-func Credential(fn func(r *http.Request) (string, bool)) Resolver {
-	if fn == nil {
-		panic("mtenant: nil credential func")
-	}
-	return ResolverFunc(func(r *http.Request) (string, bool, error) {
-		id, ok := fn(r)
-		return id, ok, nil
-	})
-}
-
 // hostname 返回 r.Host 去掉端口和末尾的点、转成小写后的主机名。
 func hostname(r *http.Request) string {
 	host := r.Host
