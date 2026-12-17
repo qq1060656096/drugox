@@ -34,7 +34,7 @@ curl -s localhost:8080/notifications
 | --- | --- | --- |
 | 部分发送失败后补发 | `fail_reader_ids: [2]`<br>`fail_attempts: 2` | 第 1 次处理 Alice 收到、Bob 失败，消息原地重试，第 3 次给 Bob 补发。`go run ./cmd/app notice subscriptions --book 1` 里 Bob 这次订阅的 `attempts` 是 2 |
 | 死信重放 | `fail_reader_ids: [2]`<br>`fail_attempts: 0` | Bob 3 次都失败，消息进死信：`go run ./cmd/app queue dead-letter list` 里 `notice.notifier` 有 1 条。把 `fail_reader_ids` 改回 `[]`，执行 `go run ./cmd/app queue dead-letter replay notice.notifier --all`，只给 Bob 补发 |
-| 发件箱补发 | `publish_after_commit: false` | 还书后事件留在发件箱：`go run ./cmd/app notice outbox` 有 1 条。执行 `go run ./cmd/app job run notice:relay` 发出去，消费者随后发提醒。上线时用定时任务定期执行它 |
+| 发件箱补发 | `publish_after_commit: false` | 还书后事件留在发件箱：`go run ./cmd/app notice outbox` 有 1 条。执行 `go run ./cmd/app job run notice:relay` 发出去，消费者随后发提醒；`notice outbox --all` 也列出已经发出的，`sent_at` 是发出的时间。上线时用定时任务定期执行它 |
 
 每一轮之后 `curl -s 'localhost:8080/notifications?reader_id=1'` 和 `reader_id=2` 都只多一条，`reader_id=3` 始终没有。
 同一条消息投递多次不重复通知在 `internal/module/notice/service` 的测试里覆盖（`make test`）。演练完把 `notice` 段改回默认值。

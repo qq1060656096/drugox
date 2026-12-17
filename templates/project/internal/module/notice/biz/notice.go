@@ -93,6 +93,8 @@ type NoticeRepo interface {
 	AddOutbox(tx *gorm.DB, ev event.Return) error
 	// ListPendingOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
 	ListPendingOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error)
+	// ListRecentOutbox 返回发件箱里最近的 limit 条事件，已经发出的也算，按 ID 排序。
+	ListRecentOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error)
 	// MarkOutboxSent 把发件箱里的事件 id 标成已发送。
 	MarkOutboxSent(ctx context.Context, id uint64) error
 	// MarkOutboxFailed 记下发件箱里的事件 id 发送失败一次和原因。
@@ -139,8 +141,12 @@ func (uc *NoticeUsecase) ListNotification(ctx context.Context, readerID uint64) 
 	return uc.repo.ListNotifications(ctx, readerID)
 }
 
-// ListOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
-func (uc *NoticeUsecase) ListOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error) {
+// ListOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条；all 为 true 时返回最近的 limit 条事件，
+// 已经发出的也算，用来查一个事件什么时候发出（SentAt）。
+func (uc *NoticeUsecase) ListOutbox(ctx context.Context, all bool, limit int) ([]*OutboxEntry, error) {
+	if all {
+		return uc.repo.ListRecentOutbox(ctx, limit)
+	}
 	return uc.repo.ListPendingOutbox(ctx, limit)
 }
 

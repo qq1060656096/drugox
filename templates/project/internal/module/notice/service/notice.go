@@ -55,8 +55,11 @@ type ListNotificationRequest struct {
 	ReaderID uint64 `json:"reader_id"`
 }
 
-// ListOutboxRequest 是 ListOutbox 的请求，没有参数。
-type ListOutboxRequest struct{}
+// ListOutboxRequest 是 ListOutbox 的请求。
+type ListOutboxRequest struct {
+	// All 为 true 时返回最近的事件，已经发出的也算（SentAt 是发出的时间）；为 false 时只返回还没发出的。
+	All bool `json:"all"`
+}
 
 // Subscription 是返回给调用方的一条订阅。
 type Subscription struct {
@@ -108,7 +111,7 @@ type ListNotificationReply struct {
 	Items []Notification `json:"items"`
 }
 
-// ListOutboxReply 是 ListOutbox 的返回：发件箱里还没发到队列的事件，按 ID 排序。
+// ListOutboxReply 是 ListOutbox 的返回：发件箱里的事件，按 ID 排序。
 type ListOutboxReply struct {
 	Items []OutboxEntry `json:"items"`
 }
@@ -166,9 +169,10 @@ func (s *NoticeService) ListNotification(ctx context.Context, req *ListNotificat
 	return &ListNotificationReply{Items: convert(ns, func(x *biz.Notification) Notification { return Notification(*x) })}, nil
 }
 
-// ListOutbox 返回发件箱里还没发到队列的事件，最多 FlushOutbox 一次发送的条数。
-func (s *NoticeService) ListOutbox(ctx context.Context, _ *ListOutboxRequest) (*ListOutboxReply, error) {
-	es, err := s.uc.ListOutbox(ctx, flushBatch)
+// ListOutbox 返回发件箱里还没发到队列的事件，req.All 为 true 时返回最近的事件、已经发出的也算；
+// 最多 FlushOutbox 一次发送的条数。
+func (s *NoticeService) ListOutbox(ctx context.Context, req *ListOutboxRequest) (*ListOutboxReply, error) {
+	es, err := s.uc.ListOutbox(ctx, req.All, flushBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +182,7 @@ func (s *NoticeService) ListOutbox(ctx context.Context, _ *ListOutboxRequest) (*
 // FlushOutbox 把发件箱里还没发的事件按顺序发到队列，返回发出的条数。一条发送失败时记下原因、停止，留到下次。
 // 同一个事件可能被发出多次（如服务和任务 notice:relay 同时发送），消费者按 (event_id, reader_id) 去重。
 func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
-	entries, err := s.uc.ListOutbox(ctx, flushBatch)
+	entries, err := s.uc.ListOutbox(ctx, false, flushBatch)
 	if err != nil {
 		return 0, err
 	}

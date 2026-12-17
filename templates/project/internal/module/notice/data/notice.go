@@ -229,6 +229,22 @@ func (r *noticeRepo) ListPendingOutbox(ctx context.Context, limit int) ([]*biz.O
 	return out, nil
 }
 
+// ListRecentOutbox 返回发件箱里最近的 limit 条事件，已经发出的也算，按 ID 排序。
+func (r *noticeRepo) ListRecentOutbox(ctx context.Context, limit int) ([]*biz.OutboxEntry, error) {
+	var recs []outboxRecord
+	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
+		return tx.Order("id DESC").Limit(limit).Find(&recs).Error
+	})
+	if err != nil {
+		return nil, fmt.Errorf("notice: list outbox: %w", err)
+	}
+	out := make([]*biz.OutboxEntry, len(recs))
+	for i, rec := range recs {
+		out[len(recs)-1-i] = rec.toBiz() // 倒序取出最近的，再按 ID 正序返回
+	}
+	return out, nil
+}
+
 // MarkOutboxSent 把发件箱里的事件 id 标成已发送。
 func (r *noticeRepo) MarkOutboxSent(ctx context.Context, id uint64) error {
 	return r.data.db.Use(ctx, func(tx *gorm.DB) error {

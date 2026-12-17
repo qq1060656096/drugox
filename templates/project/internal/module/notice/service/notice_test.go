@@ -216,6 +216,11 @@ func TestOutbox(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sent)
 	assert.Empty(t, l.outbox(t, ctx))
+	reply, err := l.svc.ListOutbox(ctx, &ListOutboxRequest{All: true})
+	require.NoError(t, err)
+	require.Len(t, reply.Items, 1, "All lists the events already sent")
+	assert.Equal(t, "return:1", reply.Items[0].EventID)
+	assert.NotNil(t, reply.Items[0].SentAt)
 	require.NoError(t, l.deliver(ctx, 0, 1))
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 }

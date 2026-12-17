@@ -19,6 +19,9 @@ other = "查询参数 {{.Name}} 必须是整数"
 ["Reader not found"]
 other = "读者不存在"
 
+["also print the events already sent, the latest 100; sent_at is when each was sent"]
+other = "也打印已经发出的事件，最近的 100 条；sent_at 是发出的时间"
+
 ["only notices to this reader"]
 other = "只看发给这位读者的通知"
 

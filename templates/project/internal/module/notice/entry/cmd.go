@@ -14,7 +14,7 @@ import (
 
 // Command 返回 notice 命令，打印的是 service 返回里的列表（Items）：
 //
-//	notice outbox                       打印发件箱里还没发到队列的还书事件
+//	notice outbox [--all]               打印发件箱里还没发到队列的还书事件，--all 时也打印已经发出的（最近的 100 条）
 //	notice subscriptions [--book <id>]  打印订阅：status、attempts、last_error 看发送情况
 //	notice list [--reader <id>]         打印已发出的通知
 //
@@ -23,6 +23,7 @@ import (
 func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Command {
 	cmd := &cobra.Command{Use: "notice", Short: mlang.T(lctx, "Inspect book-available notices")}
 
+	var all bool
 	outbox := &cobra.Command{
 		Use:   "outbox",
 		Short: mlang.T(lctx, "Print the return events not yet sent to the queue"),
@@ -32,13 +33,15 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 			if err != nil {
 				return err
 			}
-			reply, err := svc().ListOutbox(ctx, &service.ListOutboxRequest{})
+			reply, err := svc().ListOutbox(ctx, &service.ListOutboxRequest{All: all})
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
 			return bookentry.PrintJSON(cmd, reply.Items)
 		},
 	}
+
+	outbox.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "also print the events already sent, the latest 100; sent_at is when each was sent"))
 
 	var bookID uint64
 	subs := &cobra.Command{
