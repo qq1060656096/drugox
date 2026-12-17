@@ -530,6 +530,15 @@ if errors.Is(err, mdb.ErrDatabaseNotFound) {
 
 本包自己产生的其他错误都以 `mdb:` 开头并带上连接路径，如 `mdb: open default.default: ...`、`mdb: use business.tenant_1: ...`、`mdb: ping business.cluster_1: ...`。`Use` 回调返回的错误、`Use` 借连接时 `database/sql` 的错误原样返回；用 `*gorm.DB` 执行语句的错误是 gorm 和驱动自己的。
 
+先看 `Error` 再看 `RowsAffected`：出错时 `RowsAffected` 不是写进库的条数。如 `CreateInBatches` 有多批时在一个事务里执行，某一批失败时整个回滚、一条也没写进去，`RowsAffected` 却是失败之前几批的条数之和；关了默认事务（`SkipDefaultTransaction`）时失败之前的几批已经写进去了。要知道库里实际有多少条时重新查询：
+
+```go
+res := db.WithContext(ctx).CreateInBatches(items, 100)
+if res.Error != nil {
+	return res.Error // 不要用 res.RowsAffected 当作写进去的条数
+}
+```
+
 ## API 一览
 
 | 名称 | 说明 |

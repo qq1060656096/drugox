@@ -530,6 +530,15 @@ if errors.Is(err, mdb.ErrDatabaseNotFound) {
 
 Other errors produced by this package start with `mdb:` and include the connection path, such as `mdb: open default.default: ...`, `mdb: use business.tenant_1: ...`, and `mdb: ping business.cluster_1: ...`. Errors returned by a `Use` callback and `database/sql` errors from borrowing a connection in `Use` are returned as is; errors from running statements through a `*gorm.DB` come from gorm and the driver.
 
+Check `Error` before `RowsAffected`: after an error, `RowsAffected` is not the number of rows written. For example, `CreateInBatches` with several batches runs in one transaction; when a batch fails everything is rolled back and no row is written, yet `RowsAffected` is the sum of the batches before the failure. With the default transaction turned off (`SkipDefaultTransaction`), the batches before the failure have been written. Query again to learn how many rows are in the database:
+
+```go
+res := db.WithContext(ctx).CreateInBatches(items, 100)
+if res.Error != nil {
+	return res.Error // do not take res.RowsAffected as the number of rows written
+}
+```
+
 ## API overview
 
 | Name | Description |
