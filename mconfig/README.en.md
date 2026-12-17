@@ -116,6 +116,8 @@ From highest to lowest:
 1. Process environment variables (`os.LookupEnv` by default, replaceable with `WithLookupEnv`);
 2. The `.env` file given by `WithEnvFile`, ignored if the file doesn't exist.
 
+The paths of the config file and of `.env` are each resolved against the current working directory; `.env` is not looked up next to the config file: `Load("/srv/app/config.yaml", WithEnvFile(".env"))` run in `runner/` reads `runner/.env`. When the files are not in the working directory, give both as absolute paths, or build the `.env` next to the config file with `filepath.Join(filepath.Dir(file), ".env")`.
+
 Variables in `.env` are only used to expand `${VAR}` and are **not written into the process environment**. This package also never maps environment variables such as `DRUGOX_*` to configuration keys automatically; only explicit `${VAR}` is supported.
 
 So any value that should change per environment (including sensitive values such as passwords) must be written as `${VAR}` or `${VAR:-default value}` in `config.yaml`; a value not written as `${VAR}` is the same in every environment and can only be changed by editing `config.yaml`.

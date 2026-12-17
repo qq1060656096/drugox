@@ -116,6 +116,8 @@ mconfig: missing environment variables: DB_PASSWORD, DB_USER
 1. 进程环境变量（默认用 `os.LookupEnv`，可以用 `WithLookupEnv` 替换）；
 2. `WithEnvFile` 指定的 `.env` 文件，文件不存在时忽略。
 
+配置文件和 `.env` 的路径各自按当前工作目录解析，`.env` 不会去配置文件所在的目录找：在 `runner/` 下执行 `Load("/srv/app/config.yaml", WithEnvFile(".env"))` 读的是 `runner/.env`。两个文件不在工作目录下时都写绝对路径，或者用 `filepath.Join(filepath.Dir(file), ".env")` 拼出配置文件旁边的 `.env`。
+
 `.env` 里的变量只用于展开 `${VAR}`，**不会写进进程环境变量**。本包也不会把 `DRUGOX_*` 之类的环境变量自动映射到配置 key，只支持显式的 `${VAR}`。
 
 因此，要按环境改的值（包括密码等敏感值）都要在 `config.yaml` 里写成 `${VAR}` 或 `${VAR:-默认值}`；没写成 `${VAR}` 的值在所有环境都一样，要改只能改 `config.yaml`。
