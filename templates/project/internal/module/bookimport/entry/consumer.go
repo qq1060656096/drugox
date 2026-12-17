@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
@@ -38,9 +39,17 @@ func (c *Consumer) BookImport(ctx context.Context, msg mqueue.TopicMessage) erro
 }
 
 // consumeError 把 service 返回的错误转成队列的错误：图书不合法（*mvalid.Error）、租户不存在时再试也不会成功，
-// 包成 mqueue.Permanent 直接进死信，错误里写着原因；其他错误（如数据库故障）原样返回，由队列按配置重试。
+// 包成 mqueue.Permanent 直接进死信；图书不合法时错误后面接上各字段翻译后的提示语，用 "; " 连接，死信里能看到原因。
+// 其他错误（如数据库故障）原样返回，由队列按配置重试。
 func consumeError(err error) error {
-	if _, ok := errors.AsType[*mvalid.Error](err); ok || errors.Is(err, bizdb.ErrUnknownTenant) {
+	if ve, ok := errors.AsType[*mvalid.Error](err); ok {
+		msgs := make([]string, len(ve.Fields))
+		for i, f := range ve.Fields {
+			msgs[i] = f.Message
+		}
+		return mqueue.Permanent(fmt.Errorf("%w: %s", err, strings.Join(msgs, "; ")))
+	}
+	if errors.Is(err, bizdb.ErrUnknownTenant) {
 		return mqueue.Permanent(err)
 	}
 	return err

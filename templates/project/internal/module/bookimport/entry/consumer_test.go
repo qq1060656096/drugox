@@ -23,12 +23,23 @@ func TestConsumerUndecodable(t *testing.T) {
 	assert.ErrorContains(t, err, "decode message")
 }
 
-// TestConsumeError 检查图书不合法、租户不存在时直接进死信，其他错误原样返回，由队列重试。
+// TestConsumeError 检查图书不合法、租户不存在时直接进死信，不合法时错误里带各字段的提示语；其他错误原样返回，
+// 由队列重试。
 func TestConsumeError(t *testing.T) {
 	for _, err := range []error{&mvalid.Error{}, bizdb.ErrUnknownTenant} {
 		wrapped := fmt.Errorf("bookimport: import book %q: %w", "x", err)
 		assert.True(t, mqueue.IsPermanent(consumeError(wrapped)), "%v", err)
 	}
+
+	ve := &mvalid.Error{Fields: []mvalid.FieldError{
+		{Field: "isbn", Rule: "isbn13", Message: "ISBN x is invalid"},
+		{Field: "title", Rule: "required", Message: "title is required"},
+	}}
+	got := consumeError(fmt.Errorf("bookimport: import book %q: %w", "x", ve))
+	require.True(t, mqueue.IsPermanent(got))
+	assert.ErrorContains(t, got, "ISBN x is invalid; title is required")
+	assert.ErrorIs(t, got, ve)
+
 	down := errors.New("database down")
 	assert.Equal(t, down, consumeError(down))
 }

@@ -23,11 +23,22 @@ func TestConsumerUndecodable(t *testing.T) {
 	assert.ErrorContains(t, err, "decode message")
 }
 
-// TestConsumeError 检查再试也不会成功的错误直接进死信，其他错误原样返回，由队列重试。
+// TestConsumeError 检查再试也不会成功的错误直接进死信，校验失败时错误里带各字段的提示语；其他错误原样返回，
+// 由队列重试。
 func TestConsumeError(t *testing.T) {
 	for _, err := range []error{&mvalid.Error{}, biz.ErrReaderNotFound, biz.ErrBookNotFound, bizdb.ErrUnknownTenant} {
 		assert.True(t, mqueue.IsPermanent(consumeError(err)), "%v", err)
 	}
+
+	ve := &mvalid.Error{Fields: []mvalid.FieldError{
+		{Field: "isbn", Rule: "isbn13", Message: "ISBN x is invalid"},
+		{Field: "title", Rule: "required", Message: "title is required"},
+	}}
+	got := consumeError(ve)
+	require.True(t, mqueue.IsPermanent(got))
+	assert.ErrorContains(t, got, "ISBN x is invalid; title is required")
+	assert.ErrorIs(t, got, ve)
+
 	failed := errors.New("reader 1 not notified")
 	assert.Equal(t, failed, consumeError(failed))
 }

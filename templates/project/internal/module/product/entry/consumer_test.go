@@ -41,13 +41,24 @@ func TestConsumer(t *testing.T) {
 	}
 }
 
-// TestConsumeError 检查再试也不会成功的错误包成 Permanent，其他错误原样返回，由队列重试。
+// TestConsumeError 检查再试也不会成功的错误包成 Permanent，校验失败时错误里带各字段的提示语；其他错误原样返回，
+// 由队列重试。
 func TestConsumeError(t *testing.T) {
 	for _, err := range []error{&mvalid.Error{}, biz.ErrNotFound, bizdb.ErrUnknownTenant} {
 		got := consumeError(err)
 		assert.True(t, mqueue.IsPermanent(got), "%v", err)
 		assert.ErrorIs(t, got, err)
 	}
+
+	ve := &mvalid.Error{Fields: []mvalid.FieldError{
+		{Field: "isbn", Rule: "isbn13", Message: "ISBN x is invalid"},
+		{Field: "title", Rule: "required", Message: "title is required"},
+	}}
+	got := consumeError(ve)
+	require.True(t, mqueue.IsPermanent(got))
+	assert.ErrorContains(t, got, "ISBN x is invalid; title is required")
+	assert.ErrorIs(t, got, ve)
+
 	down := errors.New("database down")
 	assert.Equal(t, down, consumeError(down))
 }
