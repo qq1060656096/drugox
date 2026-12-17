@@ -116,7 +116,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 
 生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 `lite` 示例里图书的 ISBN。
 
-它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job`、`--with-queue` 要求列表里有 `job`、`queue`。
+它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份，文件名如 `000001_<日期>_create_order_items.order_item.mysql.sql`）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job`、`--with-queue` 要求列表里有 `job`、`queue`。
 
 `--with-queue` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。应用实际用的配置不在 `config/config.yaml` 时（如按环境分了几份、放在配置中心），加 `--no-save-config`：不改也不检查这个文件，改为打印要加的内容；`.drugox.yaml` 照样检查。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
 

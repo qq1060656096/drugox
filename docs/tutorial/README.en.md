@@ -35,10 +35,10 @@ Apart from the tutorial and the root README, the documentation, including the co
 | --- | --- | --- |
 | [Chapter 1 Install and run the library](01-run.en.md) | `lite` | Install the CLI, generate and run a project, the command line and HTTP |
 | [Chapter 2 Write your own module: reviews](02-module.en.md) | `lite` | `module new`, the four layers of a module, new migrations, calling another module |
-| Chapter 3 Bulk import: message queues | `queue` | Sending and consuming, idempotency, retries, dead letters |
-| Chapter 4 Lending: transactions, concurrency and caching | `standard` | Transactions, concurrency control, cache consistency |
-| Chapter 5 Availability notices: the outbox and background jobs | `plus` | Transactional outbox, background jobs, recovering from failures |
-| Chapter 6 Running several branches: multi-tenancy | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
+| [Chapter 3 Bulk import: message queues](03-queue.en.md) | `queue` | Sending and consuming, idempotency, retries, dead letters |
+| [Chapter 4 Lending: transactions, concurrency and caching](04-transactions.en.md) | `standard` | Transactions, concurrency control, cache consistency |
+| [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) | `plus` | Transactional outbox, background jobs, recovering from failures |
+| [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
 | Chapter 7 Going live | `lite` | Building the image, running the deployment steps in order |
 
-Chapters 3 to 7 are being written.
+Chapter 7 is being written.

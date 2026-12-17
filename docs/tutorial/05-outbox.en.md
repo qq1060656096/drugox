@@ -1,0 +1,75 @@
+# Chapter 5 Availability notices: the outbox and background jobs
+
+[简体中文](05-outbox.md) | English
+
+Readers can subscribe to a book that is all lent out. When someone returns it and it can be borrowed again, the subscribed readers get a notice. Writing the return and sending the message must both succeed, and a notice must not be sent twice. This chapter uses the `plus` example to show the outbox, the relay job and per-reader deduplication, and then adds a background job to your own module.
+
+## Goal
+
+- Use an outbox so that neither the database write nor the message is lost.
+- Even when the same event is delivered several times, each reader gets only one notice.
+- Resend events that were not sent with a background job, and know how jobs are scheduled.
+
+## Prerequisites
+
+- Chapter 3 (message queues) and chapter 4 (transactions).
+- The example adds `--cache memory --queue database`.
+
+## Steps
+
+1. Generate the project and initialize it:
+
+   ```bash
+   drugox new library-plus --example plus --mod-path example.com/library
+   cd library-plus
+   make init
+   ```
+
+2. Follow the steps in the "Example: plus" section of the generated project's `README.en.md`:
+   - run `make run` in one terminal and `make consumer` in another;
+   - one reader borrows the only copy, two readers subscribe to the book, and after the return each of them gets one notice;
+   - then rehearse three failures: resending after some readers failed, replaying a dead letter, and relaying from the outbox.
+
+3. Read the code: why an outbox. The `order` module in chapter 3 sends its event after the record is saved; when saving succeeds and sending fails, the record is in the database but the event is lost. `plus` writes the event in the same transaction as the return:
+   - the lending module calls the hook `Hook.Returned` (`internal/module/lending/event`) inside the return transaction;
+   - the notice module's hook writes the return event to the outbox table `notice_outbox` (`data.AddOutbox`), which commits or rolls back with the return.
+
+4. Read the code: send after commit, relay what was not sent. After the transaction commits, the hook's `Committed` sends the event to the topic `notice.available` right away. A failed send does not affect the return; the event stays in the outbox and the job `notice:relay` sends it later. Set `notice.publish_after_commit` to `false` in the configuration to only write the outbox and leave all sending to the job:
+
+   ```bash
+   go run ./cmd/app notice outbox                # events not sent yet
+   go run ./cmd/app job run notice:relay         # send them, then exit
+   ```
+
+   The job is defined in `Jobs` in `module.go`. In production, schedule it with crontab or a Kubernetes CronJob.
+
+5. Read the code: how the two modules connect. Lending does not depend on notice. `cmd/app/main.go` registers `lending.Module(notice.ReturnHook)`, and lending creates the hook with this function in `Boot`. Only lending reads and writes its own tables; notice writes only its own tables, inside the transaction the hook receives.
+
+6. Read the code: per-reader deduplication. The consumer group `notice.notifier` handles an event by calling `NotifySubscribers` in `biz`:
+   - it notifies only subscriptions still waiting for the book, and after sending it records the notification and marks the subscription as notified in one transaction (`SaveNotification`). So on redelivery, readers already notified get nothing more.
+   - when sending to some reader fails, it returns an error and the whole message is retried or goes to the dead letter queue. On retry or replay only the readers not yet notified remain.
+
+7. Add a background job to your own module:
+
+   ```bash
+   go tool drugox module new order --with-job
+   make init
+   go run ./cmd/app job list                       # order:purge_inactive
+   go run ./cmd/app job run order:purge_inactive   # run once, then exit
+   ```
+
+   The job is registered in `Jobs` in `module.go`, named `<module>:<job>`. The generated job deletes records that have been inactive for more than 30 days, 500 at a time. When the job fails, `job run` exits with a non-zero code, so the scheduler can raise an alert.
+
+## Expand your understanding
+
+- **mqueue does not send inside transactions**: the business makes sure nothing is lost between the write and the send with a local outbox table, for the reasons in [mqueue: what it does not do](../../mqueue/README.md#不做的事) (in Chinese).
+- **Writing and scheduling jobs**: job names, logs, and crontab and Kubernetes CronJob setups, see [mjob](../../mjob/README.md), [app: module jobs](../../app/README.md#模块任务) and [app: job list and job run](../../app/README.md#job-list-和-job-run) (in Chinese).
+- **Job processes in production**: each scheduled run starts a process that exits when done, see [Deployment: processes](../guides/deploy.md#进程) (in Chinese).
+- **Events in the outbox**: `go run ./cmd/app notice outbox --all` also lists events already sent; `sent_at` is when each was sent.
+
+## Related concepts
+
+- [mqueue: failure handling](../../mqueue/README.md#失败处理) (in Chinese): in-place retries and dead letters.
+- [mjob](../../mjob/README.md) (in Chinese): jobs that run to completion and are scheduled by the system scheduler.
+
+Previous: [Chapter 4 Lending: transactions, concurrency and caching](04-transactions.en.md) · Next: [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md)

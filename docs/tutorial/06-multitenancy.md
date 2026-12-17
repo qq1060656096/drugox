@@ -1,0 +1,99 @@
+# 第 6 章 多馆运营：多租户
+
+简体中文 | [English](06-multitenancy.en.md)
+
+图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用示例 `saas` 看租户怎么从请求一路走到数据库，开一个新馆，再给自己的模块选一种多租户方式。
+
+## 目标
+
+- 知道请求、命令和消息怎么带上租户。
+- 知道数据、缓存和消息怎么按租户隔离。
+- 开一个新馆。
+- 给自己的模块在共享库多租户和独立库多租户之间做选择。
+
+## 前提
+
+- 第 5 章（发件箱）：`saas` 的模块和 `plus` 相同。
+- 示例会补上 `--tenant-dbs --cache memory --queue database`。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
+
+## 步骤
+
+1. 生成项目并初始化：
+
+   ```bash
+   drugox new library-saas --example saas --mod-path example.com/library
+   cd library-saas
+   make init      # 在每个馆的库里建表
+   ```
+
+2. 照生成项目 `README.md` 里“示例：saas”一节的步骤跑一遍：
+   - 两个馆的数据 ID 相同，书名和借阅规则不同；
+   - 交替查询两个馆的图书 1，各自返回自己的书名；
+   - 请求没带租户，或者带的租户不存在，都返回 400。
+
+3. 读配置：租户从哪里来。`config/config.yaml` 的 `tenant` 段：
+   - `resolvers: [header]`、`header: x-tenant-id`：从请求头取租户 ID，放进 ctx；
+   - `required: false`：识别不出租户也放行，由分租户的模块拒绝，所以不分租户的接口照常可用。
+
+   命令行用 `--tenant-id` 指定租户。消息的租户写在 `x-tenant-id` header 里：发送时从 ctx 取，处理时放回 ctx。
+
+4. 读代码：按租户选库。每个模块在 `data` 包用常量 `Tenancy` 声明数据怎么按租户分开，这个示例里三个模块都是 `bizdb.TenantDBs`。读写经过 `internal/infra/bizdb`，它用 ctx 里的租户 ID 选库 `tenant_<租户 ID>`。下面三种情况都返回 `bizdb.ErrUnknownTenant`，HTTP 返回 400：
+   - ctx 里没有租户；
+   - 租户 ID 不合规；
+   - 这个租户没有库。
+
+   租户 ID 的规则写在 `bizdb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
+
+5. 读代码：缓存和任务也按租户分开。分租户的模块用缓存 bin `tenant`，key 里自动带上租户 ID，所以两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。任务 `notice:relay` 用 `bizdb.Each` 逐个馆执行。
+
+6. 开一个新馆 `c`。SQLite 每个租户是租户分组 `database.tenant` 里的一个连接，照着 `tenant_b` 加一个：
+
+   ```yaml
+       tenant_c:
+         driver: sqlite
+         dsn: "runtime/tenant_c.db?_journal_mode=WAL&_busy_timeout=5000"
+         max_open_conns: 1
+   ```
+
+   然后建表，试一下：
+
+   ```bash
+   make init                                                       # 在 tenant_c 里建表
+   go run ./cmd/app book add --tenant-id c --isbn 9780132350884 --title "Branch c: Clean Code"
+   go run ./cmd/app book list --tenant-id zzz                      # 错误：租户不存在
+   ```
+
+   正在运行的 `serve` 和消费者要重启，才会加载新配置。
+
+7. 给自己的模块选一种多租户方式。同一个项目里可以混用：
+
+   | 参数 | 数据在哪 | 项目要有 |
+   | --- | --- | --- |
+   | 不加 | 共享业务库，所有租户看到同一份 | — |
+   | `--with-tenant-rows` | 共享业务库，表多一列 `tenant_id`，读写都按当前租户过滤 | 任何项目都行 |
+   | `--with-tenant-dbs` | 当前租户自己的库，表里没有 `tenant_id` | `drugox new --tenant-dbs` 生成的项目 |
+
+   ```bash
+   go tool drugox module new order --with-tenant-rows
+   go tool drugox module new invoice --with-tenant-dbs   # 迁移在 migrations/tenant/
+   make init
+   go run ./cmd/app order create --tenant-id a --name Desk
+   go run ./cmd/app order list --tenant-id b             # "total": 0：租户 b 看不到租户 a 的数据
+   go run ./cmd/app order list                           # 错误：缺少租户，用 --tenant-id 指定
+   ```
+
+   `--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`。自己加的查询也要从 `rows()` 开始：`bizdb` 不会替你加条件，漏掉了就会读写到别的租户的行。
+
+## 进一步了解
+
+- **请求里的租户只是客户端选的**：它只用来选库，不是访问授权。鉴权中间件要核对当前用户是不是属于这个租户，不属于时返回 403，见 [mtenant：业务自己确定的租户](../../mtenant/README.md#业务自己确定的租户)。
+- **别的识别方式**：子域名、查询参数、路径，见 [mtenant：识别方式](../../mtenant/README.md#识别方式)。
+- **部署时开新租户**：MySQL、PostgreSQL、SQL Server、Oracle 上怎么建库，只给新库执行迁移，以及新库什么时候能用，见[部署和运维：新租户的库](../guides/deploy.md#新租户的库)。
+- **按租户切库的细节**：几个租户库怎么共用一个连接池，见 [mdb：多租户](../../mdb/README.md#多租户)。
+
+## 相关概念
+
+- [架构概览：租户从请求走到库](../architecture.md#租户从请求走到库)：租户 ID 怎么进来、经过哪几层、在哪里落库。
+- [mtenant](../../mtenant/README.md)：识别请求里的租户 ID 的中间件。
+
+上一章：[第 5 章 可借提醒：发件箱和后台任务](05-outbox.md) · 下一章：第 7 章 上线

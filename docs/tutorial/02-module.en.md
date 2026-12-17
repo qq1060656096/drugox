@@ -173,4 +173,4 @@ In this chapter you add a review module `review` to the library: generate it wit
 - [app: module dependencies](../../app/README.md#模块依赖)
 - [mmigrate: forward only](../../mmigrate/README.md#只能往前)
 
-Previous: [Chapter 1 Install and run the library](01-run.en.md) · Next: Chapter 3 Bulk import: message queues
+Previous: [Chapter 1 Install and run the library](01-run.en.md) · Next: [Chapter 3 Bulk import: message queues](03-queue.en.md)

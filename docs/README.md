@@ -8,9 +8,11 @@
 
 - [第 1 章 安装并运行图书馆](tutorial/01-run.md)：安装命令行，生成并运行项目。
 - [第 2 章 写自己的模块：书评](tutorial/02-module.md)：`module new`，新建迁移，调用别的模块，让 AI 编程助手加功能。
+- [第 3 章 批量导入：消息队列](tutorial/03-queue.md)：发送和消费，幂等，重试和死信，`--with-queue`。
+- [第 4 章 借阅：事务、并发和缓存](tutorial/04-transactions.md)：事务，带条件的更新防超借，提交后删缓存。
+- [第 5 章 可借提醒：发件箱和后台任务](tutorial/05-outbox.md)：发件箱，补发任务，按读者去重，`--with-job`。
+- [第 6 章 多馆运营：多租户](tutorial/06-multitenancy.md)：租户识别，按租户选库，开新馆，`--with-tenant-rows` 和 `--with-tenant-dbs`。
 - [图书示例](../cmd/drugox/README.md#创建项目)：五个示例按顺序从基础入门讲到多租户；运行步骤写在生成项目的 `README.md` 里。
-- [给已有的模块加消息队列](guides/add-queue.md)：手工加一遍，看清 `--with-queue` 做了哪些事。
-- [在不同的项目里加模块](guides/modules-in-projects.md)：各种数据库的项目，两种多租户。
 
 ## 组件参考
 
