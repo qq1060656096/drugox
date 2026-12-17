@@ -20,7 +20,7 @@
 - [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)：运行应用和连数据库的测试时要用，安装方法见 [godror 的说明](https://godror.github.io/godror/doc/installation.html)。macOS 上也可以在 DSN 里用 `libDir` 参数指定它的目录。
 {{- end}}
 {{- if .Compose}}
-- Docker：`make up` 启动 {{.Services}}，应用在本机运行。
+- Docker 和它的 compose 插件：`make up` 启动 {{.Services}}，应用在本机运行。只装了独立的 `docker-compose`（v2 以上）时用 `make up COMPOSE=docker-compose`。
 {{- else}}
 - 不需要 Docker 或其他服务。
 {{- end}}

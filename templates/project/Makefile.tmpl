@@ -27,6 +27,12 @@ AIR := $(BIN)/air
 {{- end}}
 GOLANGCI_LINT_VERSION := v2.16.0
 GOLANGCI_LINT := $(BIN)/golangci-lint
+{{- if .Compose}}
+
+# 启动依赖服务的命令，默认用 Docker 的 compose 插件。只装了独立的 docker-compose（v2 以上，up 要用 --wait）时
+# 执行 make up COMPOSE=docker-compose，或者设置环境变量 COMPOSE=docker-compose
+COMPOSE ?= docker compose
+{{- end}}
 
 .DEFAULT_GOAL := help
 
@@ -71,11 +77,11 @@ consumer:
 
 ## up: Start the services this project needs ({{.Services}}) in the background
 up:
-	docker compose up -d --wait
+	$(COMPOSE) up -d --wait
 
 ## down: Stop the services (data volumes are kept)
 down:
-	docker compose down
+	$(COMPOSE) down
 {{- end}}
 
 ## module: Generate a module with the drugox version in go.mod, e.g. make module name=order_item with="queue job tenant-rows"

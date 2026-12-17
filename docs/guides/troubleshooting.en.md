@@ -48,6 +48,10 @@ The config refers to `${VAR}`, but the variable is not set and has no default. S
 
 Top-level sections can only be the components' sections and the names of registered modules. Either the section name is misspelled, or the module was removed from `cmd/app/main.go` and its config section was left behind.
 
+### `make up` reports `docker: unknown command: docker compose`
+
+Docker has no compose plugin. Docker Desktop includes it; on Linux install the `docker-compose-plugin` package. With only the standalone `docker-compose` (v2 or later, since `make up` uses `--wait`), run `make up COMPOSE=docker-compose` and `make down COMPOSE=docker-compose`, or `export COMPOSE=docker-compose` first.
+
 ### `app: ping database: ...`
 
 The database cannot be reached at startup. For projects on MySQL and the other databases, start the services with `make up` (docker compose) first, then check the DSN that `config check` prints (with the password masked). When Redis cannot be reached the error is `app: ping redis: ...`.

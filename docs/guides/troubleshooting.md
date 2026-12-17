@@ -48,6 +48,10 @@ Oracle 驱动运行时要 Oracle Instant Client。在运行的机器上装好它
 
 顶层段只能是组件的段和已注册模块的名字。段名拼错了；或者模块已经从 `cmd/app/main.go` 里删掉，它的配置段还在。
 
+### `make up` 报 `docker: unknown command: docker compose`
+
+Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-compose-plugin` 包。只装了独立的 `docker-compose`（v2 以上，`make up` 用了 `--wait`）时，执行 `make up COMPOSE=docker-compose`、`make down COMPOSE=docker-compose`，或者先 `export COMPOSE=docker-compose`。
+
 ### `app: ping database: ...`
 
 启动时连不上数据库。MySQL 等数据库的项目先 `make up` 用 docker compose 启动服务，再检查 `config check` 打印的 DSN（密码已打码）。Redis 连不上时是 `app: ping redis: ...`。
