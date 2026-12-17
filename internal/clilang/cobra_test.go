@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"testing"
 
@@ -200,6 +201,48 @@ func TestExecuteHelpOfUnknownCommands(t *testing.T) {
 			}
 			assert.EqualError(t, err, tt.want)
 			assert.Empty(t, out, "no help is shown for an unknown command")
+		})
+	}
+}
+
+func TestExecuteFlagErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		en, zhCN string
+	}{
+		{name: "unknown flag", args: []string{"serve", "--lang", "en"}, en: "unknown flag: --lang", zhCN: "未知参数：--lang"},
+		{name: "unknown shorthand", args: []string{"serve", "-vx"}, en: "unknown shorthand flag: 'x' in -x", zhCN: "未知的短参数：-x 里的 'x'"},
+		{name: "missing value", args: []string{"serve", "--port"}, en: "flag needs an argument: --port", zhCN: "参数 --port 需要一个值"},
+		{name: "missing shorthand value", args: []string{"serve", "-p"}, en: "flag needs an argument: 'p' in -p", zhCN: "-p 里的参数 'p' 需要一个值"},
+		{
+			name: "invalid value", args: []string{"serve", "--port", "abc"},
+			en:   `invalid argument "abc" for "-p, --port" flag: strconv.ParseInt: parsing "abc": invalid syntax`,
+			zhCN: `参数 "-p, --port" 的值 "abc" 不合法：strconv.ParseInt: parsing "abc": invalid syntax`,
+		},
+		{name: "bad syntax", args: []string{"serve", "---port"}, en: "bad flag syntax: ---port", zhCN: "参数格式不对：---port"},
+		{name: "persistent flag of the root", args: []string{"get", "1", "--confg", "c.yaml"}, en: "unknown flag: --confg", zhCN: "未知参数：--confg"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for lang, want := range map[string]string{"en": tt.en, "zh-CN": tt.zhCN} {
+				ctx, err := NewContext(lang)
+				require.NoError(t, err)
+				root := testRoot(ctx)
+				serve, _, err := root.Find([]string{"serve"})
+				require.NoError(t, err)
+				serve.Flags().BoolP("verbose", "v", false, "verbose")
+				serve.Flags().IntP("port", "p", 0, "port")
+				root.SetOut(io.Discard)
+				root.SetErr(io.Discard)
+				root.SetArgs(tt.args)
+				root.SetContext(ctx)
+				err = Execute(ctx, root)
+				require.EqualError(t, err, want, lang)
+				if lang == "en" {
+					assert.EqualError(t, errors.Unwrap(err), want, "the English text is pflag's")
+				}
+			}
 		})
 	}
 }

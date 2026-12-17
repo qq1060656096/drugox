@@ -719,7 +719,7 @@ Error: app: say which consumer groups to run with their group ids or --all
 Not translated, the same in every language:
 
 - The headers and cells of tables (`module list`, `route list`, `queue consumer lag`, and so on), the fields of `queue dead-letter show`, and the output of `config check` and `version`: scripts parse them.
-- The example commands in the help, the help of the `completion` subcommands, and flag parsing errors (such as `unknown flag: --x`).
+- The example commands in the help, the help of the `completion` subcommands, and the reason Go gives for an invalid flag value (such as `strconv.ParseInt: ...`; the `invalid argument ...` before it is translated).
 - Errors a command does not produce itself: errors from loading the config, `New`, `Boot`, and the components stay in English; only the leading `Error:` is translated.
 - Logs.
 

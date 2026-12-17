@@ -3,9 +3,12 @@ package clilang
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/qq1060656096/drugox/mlang"
 )
@@ -65,9 +68,12 @@ func UnknownCommand(ctx context.Context, cmd *cobra.Command, name string) error 
 //   - 没有 Run 的分组命令后面跟了未知的子命令，如 tool queue bogus；
 //   - help 命令后面跟了未知的命令，如 tool help serve。
 //
+// 参数解析的错误（未知参数、缺少参数值、参数值不对）也用 ctx 翻译，见 flagError。
+//
 // ctx 只用来翻译错误；执行时的 context 是 root 自己的（SetContext 设置，没有设置时是 context.Background()）。
 // 要在 LocalizeHelp 之后调用。
 func Execute(ctx context.Context, root *cobra.Command) error {
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return flagError(ctx, err) })
 	var helpErr error
 	show := root.HelpFunc()
 	root.SetHelpFunc(func(c *cobra.Command, args []string) {
@@ -98,6 +104,45 @@ func Execute(ctx context.Context, root *cobra.Command) error {
 		return err
 	}
 	return helpErr
+}
+
+// flagError 翻译 pflag 解析参数的错误 err，英文原文和 pflag 的一样；参数值不对时原因（如 strconv 的错误）不翻译。
+// 不认识的错误原样返回。
+func flagError(ctx context.Context, err error) error {
+	var msg string
+	if e, ok := errors.AsType[*pflag.NotExistError](err); ok {
+		if group := e.GetSpecifiedShortnames(); group != "" {
+			msg = mlang.T(ctx, "unknown shorthand flag: {{.Flag}} in -{{.Group}}",
+				map[string]any{"Flag": shorthand(e.GetSpecifiedName()), "Group": group})
+		} else {
+			msg = mlang.T(ctx, "unknown flag: --{{.Flag}}", map[string]any{"Flag": e.GetSpecifiedName()})
+		}
+	} else if e, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
+		if group := e.GetSpecifiedShortnames(); group != "" {
+			msg = mlang.T(ctx, "flag needs an argument: {{.Flag}} in -{{.Group}}",
+				map[string]any{"Flag": shorthand(e.GetSpecifiedName()), "Group": group})
+		} else {
+			msg = mlang.T(ctx, "flag needs an argument: --{{.Flag}}", map[string]any{"Flag": e.GetSpecifiedName()})
+		}
+	} else if e, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
+		name := "--" + e.GetFlag().Name
+		if s := e.GetFlag().Shorthand; s != "" {
+			name = "-" + s + ", " + name
+		}
+		msg = mlang.T(ctx, "invalid argument {{.Value}} for {{.Flag}} flag: {{.Err}}",
+			map[string]any{"Value": strconv.Quote(e.GetValue()), "Flag": strconv.Quote(name), "Err": e.Unwrap()})
+	} else if e, ok := errors.AsType[*pflag.InvalidSyntaxError](err); ok {
+		msg = mlang.T(ctx, "bad flag syntax: {{.Flag}}", map[string]any{"Flag": e.GetSpecifiedFlag()})
+	} else {
+		return err
+	}
+	return WrapError(msg, err)
+}
+
+// shorthand 返回短参数名 name（一个字符）加上单引号的写法，同 pflag 错误里的 %q。
+func shorthand(name string) string {
+	r, _ := utf8.DecodeRuneInString(name)
+	return strconv.QuoteRune(r)
 }
 
 // checkHelpArgs 检查要显示帮助的命令 c 后面的位置参数 args：有子命令时 args[0] 是未知命令，

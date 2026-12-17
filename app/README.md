@@ -719,7 +719,7 @@ Error: app: say which consumer groups to run with their group ids or --all
 不翻译的部分，在哪种语言下都一样：
 
 - 表格（`module list`、`route list`、`queue consumer lag` 等）的表头和内容、`queue dead-letter show` 的各项、`config check` 和 `version` 的输出：脚本会解析它们。
-- 帮助里的示例命令、`completion` 子命令的帮助、参数解析的错误（如 `unknown flag: --x`）。
+- 帮助里的示例命令、`completion` 子命令的帮助，以及参数值不合法时 Go 给出的原因（如 `strconv.ParseInt: ...`；前面的 `invalid argument ...` 会翻译）。
 - 不是命令自己产生的错误：加载配置、`New`、`Boot` 和各组件返回的错误是英文原文，只有前面的 `Error:` 会翻译。
 - 日志。
 

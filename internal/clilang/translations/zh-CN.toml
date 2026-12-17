@@ -34,11 +34,29 @@ other = "用法："
 ["Use \"{{.Command}} [command] --help\" for more information about a command."]
 other = "执行 \"{{.Command}} [command] --help\" 查看命令的详细说明。"
 
+["bad flag syntax: {{.Flag}}"]
+other = "参数格式不对：{{.Flag}}"
+
+["flag needs an argument: --{{.Flag}}"]
+other = "参数 --{{.Flag}} 需要一个值"
+
+["flag needs an argument: {{.Flag}} in -{{.Group}}"]
+other = "-{{.Group}} 里的参数 {{.Flag}} 需要一个值"
+
 ["help for {{.Command}}"]
 other = "{{.Command}} 的帮助"
 
+["invalid argument {{.Value}} for {{.Flag}} flag: {{.Err}}"]
+other = "参数 {{.Flag}} 的值 {{.Value}} 不合法：{{.Err}}"
+
 ["unknown command \"{{.Name}}\" for \"{{.Command}}\""]
 other = "\"{{.Command}}\" 的未知命令 \"{{.Name}}\""
+
+["unknown flag: --{{.Flag}}"]
+other = "未知参数：--{{.Flag}}"
+
+["unknown shorthand flag: {{.Flag}} in -{{.Group}}"]
+other = "未知的短参数：-{{.Group}} 里的 {{.Flag}}"
 
 ["{{.Command}} takes {{.Count}} arguments, got {{.Got}}"]
 one = "{{.Command}} 需要 {{.Count}} 个参数，实际 {{.Got}} 个"
