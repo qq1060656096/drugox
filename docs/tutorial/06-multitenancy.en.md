@@ -96,4 +96,4 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 - [Architecture: from the request to the database](../architecture.md#租户从请求走到库) (in Chinese): how the tenant ID comes in, which layers it passes, and where it reaches the database.
 - [mtenant](../../mtenant/README.md) (in Chinese): the middleware that resolves the tenant ID from requests.
 
-Previous: [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) · Next: Chapter 7 Going live
+Previous: [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) · Next: [Chapter 7 Going live](07-ship.en.md)

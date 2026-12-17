@@ -39,6 +39,4 @@ Apart from the tutorial and the root README, the documentation, including the co
 | [Chapter 4 Lending: transactions, concurrency and caching](04-transactions.en.md) | `standard` | Transactions, concurrency control, cache consistency |
 | [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) | `plus` | Transactional outbox, background jobs, recovering from failures |
 | [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
-| Chapter 7 Going live | `lite` | Building the image, running the deployment steps in order |
-
-Chapter 7 is being written.
+| [Chapter 7 Going live](07-ship.en.md) | `lite` | Building the image, running the deployment steps in order |
