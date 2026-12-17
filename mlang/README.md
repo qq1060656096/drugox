@@ -243,6 +243,8 @@ other = ""                       # 空值：还没翻译，输出原文
 
 除了复数形式，表里只能有 go-i18n 认识的字段（如 `description`）；写了别的字段（如 `note`）`Load` 报错。
 
+普通文本也可以简写成 `"Save" = "保存"`，和写成表、只有 `other` 一样；`lang extract` 重写文件时会改成表的写法。值不是字符串也不是表时（如 `"Save" = 42`）`Load` 和 `lang extract` 都报错。
+
 ### 加载
 
 ```go
@@ -464,7 +466,7 @@ one = ""
 other = ""
 ```
 
-翻译文件格式不对时返回错误，如 `extract: parse zh-CN.toml: message "Save" is not a table`。
+翻译文件格式不对时返回错误，如 `"Save" = 42` 时是 `extract: parse zh-CN.toml: message "Save" is not a table`；简写的 `"Save" = "保存"` 不算错，按 `other` 读进来。
 
 ## 不做的事
 

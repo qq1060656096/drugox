@@ -243,6 +243,8 @@ other = ""                       # empty value: not translated yet, the source t
 
 Besides the plural forms, a table may only contain fields go-i18n recognizes (such as `description`); `Load` returns an error if it finds other fields (such as `note`).
 
+Plain text may also use the shorthand `"Save" = "保存"`, the same as a table with only `other`; `lang extract` rewrites it as a table. A value that is neither a string nor a table (such as `"Save" = 42`) is an error for both `Load` and `lang extract`.
+
 ### Loading
 
 ```go
@@ -464,7 +466,7 @@ one = ""
 other = ""
 ```
 
-A malformed translation file returns an error, such as `extract: parse zh-CN.toml: message "Save" is not a table`.
+A malformed translation file returns an error, such as `extract: parse zh-CN.toml: message "Save" is not a table` for `"Save" = 42`; the shorthand `"Save" = "保存"` is not an error and is read as `other`.
 
 ## Not provided
 
