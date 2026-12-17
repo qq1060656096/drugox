@@ -85,7 +85,7 @@ func TestCommandLanguage(t *testing.T) {
 			{[]string{"queue", "dead-letter", "skip", "order.inventory", "--all", "--limit", "2"}, "--all 和 --limit 不能同时使用"},
 			{[]string{"queue", "dead-letter", "show", "order.inventory", "--offset", "3"}, "--offset 需要正好一个 --partition"},
 			{[]string{"job", "run", "user:missing"}, `没有任务 "user:missing"，任务名是 <module>:<job>，用 job list 查看有哪些任务`},
-			{[]string{"job", "run"}, name + " job run 需要 1 个参数，实际 0 个"},
+			{[]string{"job", "run"}, name + " job run 需要 1 个参数，实际 0 个\n\n用法：\n  " + name + " job run <module>:<job> [flags]"},
 			{[]string{"serve", "extra"}, `"` + name + ` serve" 的未知命令 "extra"`},
 			{[]string{"serv"}, `"` + name + `" 的未知命令 "serv"` + "\n\n你是不是要找：\n\tserve"},
 		}

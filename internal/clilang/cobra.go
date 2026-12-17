@@ -25,7 +25,7 @@ func (e *uiError) Unwrap() error { return e.err }
 // WrapError 返回消息是已翻译的 msg、包装 err（可以为 nil）的错误。
 func WrapError(msg string, err error) error { return &uiError{msg: msg, err: err} }
 
-// ExactArgs 同 cobra.ExactArgs(n)，错误信息经过翻译。
+// ExactArgs 同 cobra.ExactArgs(n)，错误信息经过翻译，后面附上命令的用法行，说明各个参数是什么。
 func ExactArgs(ctx context.Context, n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if len(args) == n {
@@ -34,7 +34,8 @@ func ExactArgs(ctx context.Context, n int) cobra.PositionalArgs {
 		return errors.New(mlang.FormatPlural(ctx, n,
 			"{{.Command}} takes {{.Count}} argument, got {{.Got}}",
 			"{{.Command}} takes {{.Count}} arguments, got {{.Got}}",
-			map[string]any{"Command": cmd.CommandPath(), "Got": len(args)}))
+			map[string]any{"Command": cmd.CommandPath(), "Got": len(args)}) +
+			"\n\n" + mlang.T(ctx, "Usage:") + "\n  " + cmd.UseLine())
 	}
 }
 
