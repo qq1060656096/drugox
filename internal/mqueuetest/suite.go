@@ -649,8 +649,8 @@ func testTenant(t *testing.T, f *fixture) {
 	var failing atomic.Bool
 	failing.Store(true)
 	c.MustConsumer(f.name("g"), func(ctx context.Context, msg mqueue.TopicMessage) error {
-		id, ok := mtenant.IDFromContext(ctx)
-		got <- seen{string(msg.Value), id, ok, msg.Headers}
+		id, err := mtenant.ID(ctx)
+		got <- seen{string(msg.Value), id, err == nil, msg.Headers}
 		if string(msg.Value) == "bad" && failing.Load() {
 			return errors.New("boom")
 		}

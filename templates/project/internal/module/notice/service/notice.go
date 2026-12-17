@@ -204,7 +204,7 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 // 多租户项目里带上租户 ID（<租户>:book:<id>），不同馆 ID 相同的书不会挤在一起排队。
 func Key(ctx context.Context, bookID uint64) string {
 	key := "book:" + strconv.FormatUint(bookID, 10)
-	if id, ok := mtenant.IDFromContext(ctx); ok {
+	if id, err := mtenant.ID(ctx); err == nil {
 		key = id + ":" + key
 	}
 	return key

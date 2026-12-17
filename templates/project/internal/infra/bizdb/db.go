@@ -88,9 +88,9 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 		}
 		return fn(db.WithContext(ctx))
 	}
-	id, ok := mtenant.IDFromContext(ctx)
-	if !ok {
-		return fmt.Errorf("%w: no tenant id in context", ErrUnknownTenant)
+	id, err := mtenant.ID(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnknownTenant, err)
 	}
 	name, err := Database(id)
 	if err != nil {

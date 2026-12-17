@@ -21,7 +21,7 @@ func TestBinLoadKeyPrefixError(t *testing.T) {
 		wantErr string
 	}{
 		{name: "no tenant ID", ctx: context.Background(), wantIs: ErrNoTenant, wantErr: "mcache: tenant id not in context"},
-		{name: "tenant ID contains a colon", ctx: mtenant.WithID(context.Background(), "a:b"), wantErr: `mcache: invalid tenant id "a:b"`},
+		{name: "tenant ID contains a colon", ctx: mtenant.WithID(context.Background(), "a:b"), wantErr: `mcache: mtenant: invalid id "a:b"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

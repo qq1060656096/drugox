@@ -89,6 +89,14 @@ func TestSend(t *testing.T) {
 		}
 	})
 
+	t.Run("invalid tenant id", func(t *testing.T) {
+		before := lagOf(t, c, "order.statistics")
+		_, err := p.Send(mtenant.WithID(ctx, "a b"), "order.created", mqueue.Message{})
+		require.ErrorIs(t, err, mtenant.ErrInvalidID)
+		assert.EqualError(t, err, `mqueue: send to order.created: mtenant: invalid id "a b"`)
+		assert.Equal(t, before, lagOf(t, c, "order.statistics"), "nothing is sent")
+	})
+
 	t.Run("exactly the size limit", func(t *testing.T) {
 		_, err := p.Send(ctx, "order.created", mqueue.Message{Key: "k", Value: make([]byte, mqueue.MaxMessageBytes-1)})
 		assert.NoError(t, err)

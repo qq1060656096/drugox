@@ -106,7 +106,7 @@ func TestBinTenantRequired(t *testing.T) {
 	}{
 		{name: "no tenant ID", ctx: context.Background(), wantIs: mcache.ErrNoTenant, wantErr: "mcache: tenant id not in context"},
 		{name: "empty tenant ID", ctx: mtenant.WithID(context.Background(), ""), wantIs: mcache.ErrNoTenant, wantErr: "mcache: tenant id not in context"},
-		{name: "tenant ID contains a colon", ctx: mtenant.WithID(context.Background(), "a:b"), wantErr: `mcache: invalid tenant id "a:b"`},
+		{name: "tenant ID contains a colon", ctx: mtenant.WithID(context.Background(), "a:b"), wantErr: `mcache: mtenant: invalid id "a:b"`},
 	}
 	for _, tn := range tenants {
 		for _, op := range ops {

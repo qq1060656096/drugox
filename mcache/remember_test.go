@@ -66,7 +66,7 @@ func TestRememberMergeByFullKey(t *testing.T) {
 		fn := func(ctx context.Context) (string, error) {
 			calls.Add(1)
 			<-release
-			id, _ := mtenant.IDFromContext(ctx)
+			id, _ := mtenant.ID(ctx)
 			return id, nil
 		}
 

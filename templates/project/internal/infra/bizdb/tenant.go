@@ -35,14 +35,11 @@ func CacheError(err error) error {
 }
 
 // TenantID 返回 ctx 里的租户 ID，TenantRows 的模块读写前调用，按 tenant_id 过滤。
-// ctx 里没有租户、或者租户 ID 不合规（mtenant.ValidID）时返回包装 ErrUnknownTenant 的错误。
+// ctx 里没有租户、或者租户 ID 不合规（mtenant.ID）时返回包装 ErrUnknownTenant 的错误。
 func TenantID(ctx context.Context) (string, error) {
-	id, ok := mtenant.IDFromContext(ctx)
-	if !ok {
-		return "", fmt.Errorf("%w: no tenant id in context", ErrUnknownTenant)
-	}
-	if !mtenant.ValidID(id) {
-		return "", fmt.Errorf("%w %q", ErrUnknownTenant, id)
+	id, err := mtenant.ID(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrUnknownTenant, err)
 	}
 	return id, nil
 }

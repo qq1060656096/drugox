@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -83,9 +84,14 @@ func (a *App) methodNotAllowed(w http.ResponseWriter, r *http.Request) {
 	mhttpx.WriteProblem(w, r, mhttpx.Problem{Status: http.StatusMethodNotAllowed})
 }
 
-// tenantError 把租户识别失败写成 400 Problem，原因只写日志。
+// tenantError 把租户识别失败写成 400 Problem：没有租户时是 "Missing tenant"，其他是 "Invalid tenant ID"，
+// 原因只写日志。
 func tenantError(w http.ResponseWriter, r *http.Request, err error) {
-	e := mhttpx.BadRequest(mlang.T(r.Context(), "Invalid or missing tenant"))
+	msg := mlang.T(r.Context(), "Invalid tenant ID")
+	if errors.Is(err, mtenant.ErrNotFound) {
+		msg = mlang.T(r.Context(), "Missing tenant")
+	}
+	e := mhttpx.BadRequest(msg)
 	e.Err = err
 	mhttpx.WriteError(w, r, e)
 }

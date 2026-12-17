@@ -549,21 +549,22 @@ http.shutdown_timeout: must be positive
 
 ```yaml
 tenant:
-  resolvers: [header, subdomain]   # 按顺序尝试：header、subdomain、query、path
+  resolvers: [subdomain]           # 按顺序尝试：header、subdomain、query、path，见下面的说明
   required: true                   # 识别不出租户时返回 400
   header: x-tenant-id              # 默认 x-tenant-id，不区分大小写
   base_domain: example.com         # 用了 subdomain 时必填
 ```
 
-- 识别出的租户 ID 放进请求的 ctx（`mtenant.IDFromContext`），同时加到这次请求的所有日志里（`x-tenant-id`）。
-- 识别出的租户 ID 不合法，或 `required: true` 时识别不出租户，返回 400，`detail` 是 `Invalid or missing tenant`（中文是“租户无效或缺失”），具体原因只写日志：
+- 识别出的租户 ID 放进请求的 ctx（用 `mtenant.ID` 取），同时加到这次请求的所有日志里（`x-tenant-id`）。
+- 面向公网时用 `subdomain` 或 `path` 一种；网关之后、服务之间用 `header`。不要几种混着用：客户端可以用排在前面的方式随意指定租户。
+- `required: true` 时识别不出租户返回 400，`detail` 是 `Missing tenant`（中文是“缺少租户”）；识别出的租户 ID 不合法返回 400，`detail` 是 `Invalid tenant ID`（中文是“租户 ID 不合法”）。具体原因只写日志：
 
 ```json
-{"type":"about:blank","title":"Bad Request","status":400,"detail":"Invalid or missing tenant","instance":"/whoami","request_id":"..."}
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"Missing tenant","instance":"/whoami","request_id":"..."}
 ```
 
 - `/healthz`、`/readyz` 和没有匹配的路由（404）不经过租户中间件。
-- 登录凭证、自定义域名这些需要业务函数的识别方式不能从配置构造，需要时由模块在自己的分组上挂 `mtenant.Middleware`。
+- 识别出的租户只是客户端选的，不是访问授权：模块的鉴权中间件要确认当前用户属于这个租户，不一致时返回 403。登录凭证里的租户、按自定义域名查到的租户，也由模块的中间件用 `mtenant.WithID` 放进 ctx，写法见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
 
 ### 健康检查
 

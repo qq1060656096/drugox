@@ -35,7 +35,7 @@
 | --- | --- |
 | 选共享库多租户还是独立库多租户 | [在不同的项目里加模块](guides/modules-in-projects.md)、示例 `saas` |
 | 租户从请求怎么走到库 | [架构概览：租户从请求走到库](architecture.md#租户从请求走到库) |
-| 从请求头、子域名、登录凭证取租户 | [app：租户](../app/README.md#租户)、[mtenant](../mtenant/README.md) |
+| 从请求头、子域名取租户，检查用户能不能访问这个租户 | [app：租户](../app/README.md#租户)、[mtenant](../mtenant/README.md) |
 | 按租户选库、登记新租户的库 | [mdb：多租户](../mdb/README.md#多租户)、[部署和运维：新租户的库](guides/deploy.md#新租户的库) |
 
 ## 消息队列和任务

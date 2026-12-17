@@ -17,7 +17,7 @@ var ErrUnauthenticated = errors.New("mhttpx: unauthenticated")
 type Account struct {
 	// ID 是身份标识，如用户 ID。
 	ID string
-	// TenantID 是身份所属的租户，可以交给 mtenant.Credential 识别租户。
+	// TenantID 是身份所属的租户，鉴权后的中间件用 mtenant.WithID 把它放进 ctx。
 	TenantID string
 	// Claims 是其他身份信息，如角色、权限、令牌声明。
 	Claims map[string]any

@@ -455,21 +455,29 @@ r.With(mhttpx.RequireAuth).Get("/me", meHandler)
 
 ### 和 tenant 一起用
 
-身份里的 `TenantID` 可以交给 `mtenant.Credential` 识别租户。租户中间件依赖鉴权结果，要放在 `Authenticate` 之后：
+身份里的 `TenantID` 是用户所属的租户。请求头、子域名里的租户是客户端随意填的，只能用来选租户，要由鉴权后的中间件确认用户属于这个租户，再用 `mtenant.WithID` 换成身份里的租户。这个中间件放在 `Authenticate` 之后：
 
 ```go
-resolvers := []mtenant.Resolver{
-	mtenant.Credential(func(r *http.Request) (string, bool) {
-		p, ok := mhttpx.AccountFromContext(r.Context())
+// tenantFromAccount 用登录身份里的租户；请求里也带了租户时先检查两者一致。
+func tenantFromAccount(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		p, ok := mhttpx.AccountFromContext(ctx)
 		if !ok || p.TenantID == "" {
-			return "", false
+			next.ServeHTTP(w, r)
+			return
 		}
-		return p.TenantID, true
-	}),
-	mtenant.Header(mtenant.Key),
+		if id, err := mtenant.ID(ctx); err == nil && id != p.TenantID {
+			mhttpx.WriteError(w, r, mhttpx.Forbidden("tenant mismatch")) // 请求的租户不是用户所属的租户
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(mtenant.WithID(ctx, p.TenantID)))
+	})
 }
+
+r.Use(mtenant.Middleware([]mtenant.Resolver{mtenant.Header(mtenant.Key)}))
 r.Use(mhttpx.Authenticate(auth))
-r.Use(mtenant.Middleware(resolvers))
+r.Use(tenantFromAccount)
 ```
 
 ## 不做的事

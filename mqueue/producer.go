@@ -2,6 +2,7 @@ package mqueue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -35,7 +36,8 @@ func (p *Producer) Name() string { return p.name }
 // 最多等 delivery_timeout，ctx 的截止时间更早时以它为准。
 //
 // 发送前先检查，有一项不过就一条都不发：topic 没有在这个连接上声明，或者是某个消费组的死信 topic，返回 ErrTopicNotAllowed；
-// 有消息用了 mqueue 自己的 header，返回 ErrReservedHeader；有消息超过 MaxMessageBytes，返回 ErrMessageTooLarge。
+// 有消息用了 mqueue 自己的 header，返回 ErrReservedHeader；有消息超过 MaxMessageBytes，返回 ErrMessageTooLarge；
+// ctx 里的租户 ID 不合法，返回包装 mtenant.ErrInvalidID 的错误。
 // topic 在后端里不存在时返回 ErrTopicNotFound，一条都不发，也不会把它建出来。
 //
 // 因为超时、后端不通返回错误时没有结果，消息可能已经写进了任意几条。mqueue 不替调用方重发：要不要重发由调用方定，
@@ -51,7 +53,10 @@ func (p *Producer) Send(ctx context.Context, topic string, msgs ...Message) ([]S
 	if len(msgs) == 0 {
 		return nil, nil
 	}
-	tenant, _ := mtenant.IDFromContext(ctx)
+	tenant, err := mtenant.ID(ctx)
+	if err != nil && !errors.Is(err, mtenant.ErrNotFound) {
+		return nil, fmt.Errorf("mqueue: send to %s: %w", topic, err)
+	}
 	records := make([]Record, len(msgs))
 	for i, msg := range msgs {
 		for k := range msg.Headers {

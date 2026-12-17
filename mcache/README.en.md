@@ -272,7 +272,7 @@ For concurrent calls with the same full key (including the tenant ID) in the sam
 
 ## Per-tenant isolation
 
-A bin with `scope: tenant` takes the tenant ID from ctx with `mtenant.IDFromContext` and puts it into the key, so data of different tenants is invisible to each other. The tenant ID is usually put into ctx on the request path by `mtenant.Middleware`.
+A bin with `scope: tenant` takes the tenant ID from ctx with `mtenant.ID` and puts it into the key, so data of different tenants is invisible to each other. The tenant ID is usually put into ctx on the request path by `mtenant.Middleware`.
 
 ```go
 c := m.MustBin("tenant_data")
@@ -289,7 +289,7 @@ errors.Is(err, mcache.ErrNoTenant)                // true
 ```
 
 - When ctx has no tenant ID, every `Cache` method (including `Remember`) returns `ErrNoTenant` directly and never reads or writes a global key.
-- The tenant ID must pass `mtenant.ValidID` (1 to 64 characters, only `A-Z`, `a-z`, `0-9`, `_` and `-`), otherwise an error is returned, so that tenant `a`'s `DeleteAll` can't delete tenant `a:b`'s keys.
+- The tenant ID must pass `mtenant.ValidID` (1 to 64 characters, starting with a letter or digit, followed by letters, digits or `_` `.` `@` `+` `-`), otherwise an error wrapping `mtenant.ErrInvalidID` is returned, so that tenant `a`'s `DeleteAll` can't delete tenant `a:b`'s keys.
 - `DeleteAll` deletes only the current tenant's keys.
 - A bin with `global` scope ignores the tenant ID in ctx and is shared by all tenants.
 
@@ -431,7 +431,7 @@ if errors.Is(err, mcache.ErrBinNotFound) {
 }
 ```
 
-Other errors returned by this package start with `mcache:`, such as `mcache: invalid tenant id "a:b"` for an invalid tenant ID, and `mcache: decode "user:1": ...` for a JSON decoding failure. Driver network errors (such as Redis being unreachable) are returned as is.
+Other errors returned by this package start with `mcache:`, such as `mcache: mtenant: invalid id "a:b"` for an invalid tenant ID, and `mcache: decode "user:1": ...` for a JSON decoding failure. Driver network errors (such as Redis being unreachable) are returned as is.
 
 ## API overview
 

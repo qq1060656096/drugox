@@ -83,10 +83,10 @@
 //
 // # 按租户隔离
 //
-// scope: tenant 的 bin 从 ctx 取租户 ID（mtenant.IDFromContext，通常由 tenant 中间件放进 ctx），
+// scope: tenant 的 bin 从 ctx 取租户 ID（mtenant.ID，通常由 tenant 中间件放进 ctx），
 // 拼进 key 里，不同租户的数据互不可见；DeleteAll 只删除当前租户的 key。
 // ctx 里没有租户 ID 时 Cache 的所有方法都直接返回 ErrNoTenant（Remember 也一样），
-// 不会悄悄读写全局 key。租户 ID 不能通过 mtenant.ValidID 校验时也返回错误。
+// 不会悄悄读写全局 key。租户 ID 不合法时返回包装 mtenant.ErrInvalidID 的错误。
 //
 // global 范围的 bin 不看 ctx 里的租户 ID，所有租户共用。
 //

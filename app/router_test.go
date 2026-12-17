@@ -91,7 +91,7 @@ func TestRouterTenant(t *testing.T) {
 		Name: "demo",
 		Routes: func(r chi.Router, _ *App) {
 			r.Get("/whoami", func(w http.ResponseWriter, r *http.Request) {
-				id, _ := mtenant.IDFromContext(r.Context())
+				id, _ := mtenant.ID(r.Context())
 				_, _ = w.Write([]byte(id))
 			})
 		},
@@ -107,9 +107,10 @@ func TestRouterTenant(t *testing.T) {
 		detail string // 400 时 problem 的 detail
 	}{
 		{name: "resolved", path: "/whoami", header: map[string]string{"X-Tenant-ID": "acme"}, status: http.StatusOK, body: "acme"},
-		{name: "missing", path: "/whoami", status: http.StatusBadRequest, detail: "Invalid or missing tenant"},
-		{name: "missing in chinese", path: "/whoami", header: map[string]string{"Accept-Language": "zh-CN"}, status: http.StatusBadRequest, detail: "租户无效或缺失"},
-		{name: "invalid", path: "/whoami", header: map[string]string{"X-Tenant-ID": "a:b"}, status: http.StatusBadRequest, detail: "Invalid or missing tenant"},
+		{name: "missing", path: "/whoami", status: http.StatusBadRequest, detail: "Missing tenant"},
+		{name: "missing in chinese", path: "/whoami", header: map[string]string{"Accept-Language": "zh-CN"}, status: http.StatusBadRequest, detail: "缺少租户"},
+		{name: "invalid", path: "/whoami", header: map[string]string{"X-Tenant-ID": "a:b"}, status: http.StatusBadRequest, detail: "Invalid tenant ID"},
+		{name: "invalid in chinese", path: "/whoami", header: map[string]string{"X-Tenant-ID": "a:b", "Accept-Language": "zh-CN"}, status: http.StatusBadRequest, detail: "租户 ID 不合法"},
 		{name: "health checks need no tenant", path: "/healthz", status: http.StatusOK},
 		{name: "readiness checks need no tenant", path: "/readyz", status: http.StatusOK},
 		{name: "unknown routes need no tenant", path: "/nope", status: http.StatusNotFound},

@@ -121,14 +121,14 @@ func TestCommandLanguage(t *testing.T) {
 			return []*cobra.Command{{
 				Use: "greet",
 				RunE: func(cmd *cobra.Command, _ []string) error {
-					cmd.Println(mlang.T(cmd.Context(), "Invalid or missing tenant"))
+					cmd.Println(mlang.T(cmd.Context(), "Missing tenant"))
 					return nil
 				},
 			}}
 		}}
 		out, _, err := executeOptions(t, testContext(t), Options{ConfigFile: cfg, Modules: []Module{hello}}, "greet")
 		require.NoError(t, err)
-		assert.Equal(t, "Invalid or missing tenant\n", out)
+		assert.Equal(t, "Missing tenant\n", out)
 	})
 
 	t.Run("a module's completion command is left alone", func(t *testing.T) {

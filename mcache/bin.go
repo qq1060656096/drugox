@@ -78,17 +78,17 @@ func newBin(prefix, name string, bc BinConfig, s Store) *bin {
 // keyPrefix 返回 ctx 下这个 bin 的 key 前缀：global 是 <prefix>:<bin>:，
 // tenant 是 <prefix>:<bin>:t:<租户ID>:。
 //
-// 租户 ID 必须通过 mtenant.ValidID 校验（不含 :），否则租户 a 的 DeleteAll 可能删到租户 a:b 的 key。
+// 租户 ID 用 mtenant.ID 取，它检查 ID 合法（不含 :、*、? 等），否则租户 a 的 DeleteAll 可能删到租户 a:b 的 key。
 func (b *bin) keyPrefix(ctx context.Context) (string, error) {
 	if !b.tenant {
 		return b.prefix, nil
 	}
-	id, ok := mtenant.IDFromContext(ctx)
-	if !ok {
+	id, err := mtenant.ID(ctx)
+	if errors.Is(err, mtenant.ErrNotFound) {
 		return "", ErrNoTenant
 	}
-	if !mtenant.ValidID(id) {
-		return "", fmt.Errorf("mcache: invalid tenant id %q", id)
+	if err != nil {
+		return "", fmt.Errorf("mcache: %w", err)
 	}
 	return b.prefix + "t:" + id + ":", nil
 }

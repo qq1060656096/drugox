@@ -68,8 +68,8 @@ func TestShared(t *testing.T) {
 			calls := 0
 			require.NoError(t, db.Each(t.Context(), func(ctx context.Context) error {
 				calls++
-				_, ok := mtenant.IDFromContext(ctx)
-				assert.False(t, ok, "the ctx is passed as it is")
+				_, err := mtenant.ID(ctx)
+				assert.ErrorIs(t, err, mtenant.ErrNotFound, "the ctx is passed as it is")
 				return nil
 			}))
 			assert.Equal(t, 1, calls)
@@ -101,7 +101,7 @@ func TestTenantDBs(t *testing.T) {
 	assert.Equal(t, bizdbtest.Tenants, ids)
 	var seen []string
 	err = db.Each(t.Context(), func(ctx context.Context) error {
-		id, _ := mtenant.IDFromContext(ctx)
+		id, _ := mtenant.ID(ctx)
 		seen = append(seen, id)
 		if id == "a" {
 			return assert.AnError
@@ -165,7 +165,7 @@ func TestCommandContext(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			got, _ = mtenant.IDFromContext(ctx)
+			got, _ = mtenant.ID(ctx)
 			return nil
 		}})
 		root.SilenceErrors, root.SilenceUsage = true, true

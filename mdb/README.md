@@ -204,12 +204,12 @@ err := m.Use(ctx, "business", "tenant_1", func(tx *gorm.DB) error {
 - 交给回调的 `tx` 是固定连接上的新会话，先写后读、开事务都留在这个连接上。
 - ctx 控制借连接和回调里的每条语句。连接池满时 `Use` 会排队等连接，直到 ctx 结束。
 
-租户 ID 到库名的映射由应用决定，本包不处理。比如用 `mtenant` 包识别出的租户 ID 拼出库名（租户 ID 允许 `-`，库名不允许，要自己转换或查表）：
+租户 ID 到库名的映射由应用决定，本包不处理。比如用 `mtenant` 包识别出的租户 ID 拼出库名（租户 ID 允许 `-`、`.`、`@` 等，库名不允许，要自己检查、转换或查表）：
 
 ```go
-id, ok := mtenant.IDFromContext(ctx)
-if !ok {
-	return errNoTenant
+id, err := mtenant.ID(ctx) // 没有租户时 mtenant.ErrNotFound
+if err != nil {
+	return err
 }
 err := m.Use(ctx, "business", tenantDB(id), fn) // tenantDB 由应用实现
 ```

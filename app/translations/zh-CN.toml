@@ -64,8 +64,8 @@ other = "查看注册的模块"
 ["Inspect the registered routes"]
 other = "查看注册的路由"
 
-["Invalid or missing tenant"]
-other = "租户无效或缺失"
+["Invalid tenant ID"]
+other = "租户 ID 不合法"
 
 ["List and create topics"]
 other = "列出和创建 topic"
@@ -114,6 +114,9 @@ other = "管理界面翻译"
 
 ["Mark pending dead letters as handled without handling them"]
 other = "不处理，直接把待处理的死信标为已处理"
+
+["Missing tenant"]
+other = "缺少租户"
 
 ["Move the cursor past the pending dead letters of the consumer group, all of them or the first\n--limit in order of partition and offset, without calling the handler. They stay in the dead\nletter topic until its retention deletes them, and show --partition --offset can still read them.\nWith --dry-run nothing is changed: the dead letters that would be skipped are printed.\nThe application is created but not booted."]
 other = "不调用处理函数，只把游标移过消费组待处理的死信（全部，或者按分区、位置的顺序取前 --limit 条）。\n死信留在死信 topic 里，直到过了保留时间被删除，show --partition --offset 仍然能看到。\n加 --dry-run 时什么都不改：打印会跳过的死信。\n只创建应用，不 Boot。"

@@ -455,21 +455,29 @@ r.With(mhttpx.RequireAuth).Get("/me", meHandler)
 
 ### Using it with tenant
 
-The `TenantID` in the identity can be passed to `mtenant.Credential` to identify the tenant. The tenant middleware depends on the authentication result, so place it after `Authenticate`:
+The `TenantID` in the identity is the user's tenant. Clients can put any tenant in a request header or subdomain, so it only chooses a tenant: a middleware after authentication must make sure the user belongs to it, then replace it with the identity's tenant using `mtenant.WithID`. Place this middleware after `Authenticate`:
 
 ```go
-resolvers := []mtenant.Resolver{
-	mtenant.Credential(func(r *http.Request) (string, bool) {
-		p, ok := mhttpx.AccountFromContext(r.Context())
+// tenantFromAccount uses the tenant of the signed-in identity; when the request also names a tenant, both must agree.
+func tenantFromAccount(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		p, ok := mhttpx.AccountFromContext(ctx)
 		if !ok || p.TenantID == "" {
-			return "", false
+			next.ServeHTTP(w, r)
+			return
 		}
-		return p.TenantID, true
-	}),
-	mtenant.Header(mtenant.Key),
+		if id, err := mtenant.ID(ctx); err == nil && id != p.TenantID {
+			mhttpx.WriteError(w, r, mhttpx.Forbidden("tenant mismatch")) // the request names a tenant the user does not belong to
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(mtenant.WithID(ctx, p.TenantID)))
+	})
 }
+
+r.Use(mtenant.Middleware([]mtenant.Resolver{mtenant.Header(mtenant.Key)}))
 r.Use(mhttpx.Authenticate(auth))
-r.Use(mtenant.Middleware(resolvers))
+r.Use(tenantFromAccount)
 ```
 
 ## Not provided

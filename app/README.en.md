@@ -549,21 +549,22 @@ When a `tenant` section is configured, module routes identify the tenant first:
 
 ```yaml
 tenant:
-  resolvers: [header, subdomain]   # tried in order: header, subdomain, query, path
+  resolvers: [subdomain]           # tried in order: header, subdomain, query, path; see below
   required: true                   # return 400 if no tenant can be identified
   header: x-tenant-id              # default x-tenant-id, case-insensitive
   base_domain: example.com         # required when subdomain is used
 ```
 
-- The identified tenant ID is put into the request's ctx (`mtenant.IDFromContext`) and added to every log line of that request (`x-tenant-id`).
-- If the identified tenant ID is invalid, or no tenant can be identified when `required: true`, it returns 400 with `detail` set to `Invalid or missing tenant` (in Chinese, "租户无效或缺失"); the specific reason goes only to the log:
+- The identified tenant ID is put into the request's ctx (get it with `mtenant.ID`) and added to every log line of that request (`x-tenant-id`).
+- On the public internet use one of `subdomain` or `path`; behind a gateway or between services use `header`. Do not mix them: clients could pick any tenant with whichever comes first.
+- With `required: true`, a request with no tenant gets 400 with `detail` set to `Missing tenant` (in Chinese, "缺少租户"); an invalid tenant ID gets 400 with `detail` set to `Invalid tenant ID` (in Chinese, "租户 ID 不合法"). The specific reason goes only to the log:
 
 ```json
-{"type":"about:blank","title":"Bad Request","status":400,"detail":"Invalid or missing tenant","instance":"/whoami","request_id":"..."}
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"Missing tenant","instance":"/whoami","request_id":"..."}
 ```
 
 - `/healthz`, `/readyz`, and unmatched routes (404) do not go through the tenant middleware.
-- Identification methods that need business functions, such as login credentials or custom domains, cannot be built from config; when needed, a module mounts `mtenant.Middleware` on its own group.
+- The tenant identified is only what the client chose, not authorization: the module's auth middleware must make sure the current user belongs to that tenant and answer 403 otherwise. A tenant from the login credentials or looked up by custom domain is also put into the ctx by the module's middleware with `mtenant.WithID`, see [mtenant: Tenants your code determines](../mtenant/README.en.md#tenants-your-code-determines).
 
 ### Health checks
 

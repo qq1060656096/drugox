@@ -35,7 +35,7 @@ Find the documentation by what you want to do. The reference is the README in ea
 | --- | --- |
 | Choose tenants in a shared database or a database per tenant | [Add modules to different projects](guides/modules-in-projects.en.md), the `saas` example |
 | How the tenant travels from a request to the database | [Architecture overview: From the request to the tenant's database](architecture.en.md#from-the-request-to-the-tenants-database) |
-| Take the tenant from a request header, a subdomain or the login credentials | [app: Tenants](../app/README.en.md#tenants), [mtenant](../mtenant/README.en.md) |
+| Take the tenant from a request header or a subdomain, and check the user may access it | [app: Tenants](../app/README.en.md#tenants), [mtenant](../mtenant/README.en.md) |
 | Choose the database by tenant and register new tenant databases | [mdb: Multi-tenancy](../mdb/README.en.md#multi-tenancy), [Deployment and operations: A new tenant's database](guides/deploy.en.md#a-new-tenants-database) |
 
 ## Message queues and jobs

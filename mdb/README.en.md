@@ -204,12 +204,12 @@ err := m.Use(ctx, "business", "tenant_1", func(tx *gorm.DB) error {
 - The `tx` passed to the callback is a new session on the dedicated connection, so read-after-write and transactions stay on that connection.
 - ctx governs borrowing the connection and every statement in the callback. When the pool is full, `Use` queues for a connection until ctx is done.
 
-Mapping a tenant ID to a database name is up to the application; this package does not handle it. For example, build the name from the tenant ID identified by the `mtenant` package (tenant IDs may contain `-`, database names may not, so convert or look it up yourself):
+Mapping a tenant ID to a database name is up to the application; this package does not handle it. For example, build the name from the tenant ID identified by the `mtenant` package (tenant IDs may contain `-`, `.`, `@` and more, database names may not, so check, convert or look it up yourself):
 
 ```go
-id, ok := mtenant.IDFromContext(ctx)
-if !ok {
-	return errNoTenant
+id, err := mtenant.ID(ctx) // mtenant.ErrNotFound without a tenant
+if err != nil {
+	return err
 }
 err := m.Use(ctx, "business", tenantDB(id), fn) // tenantDB is implemented by the application
 ```

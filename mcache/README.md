@@ -272,7 +272,7 @@ u, err := mcache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context)
 
 ## 按租户隔离
 
-`scope: tenant` 的 bin 用 `mtenant.IDFromContext` 从 ctx 取租户 ID 拼进 key，不同租户的数据互不可见。租户 ID 通常由 `mtenant.Middleware` 在请求链路里放进 ctx。
+`scope: tenant` 的 bin 用 `mtenant.ID` 从 ctx 取租户 ID 拼进 key，不同租户的数据互不可见。租户 ID 通常由 `mtenant.Middleware` 在请求链路里放进 ctx。
 
 ```go
 c := m.MustBin("tenant_data")
@@ -289,7 +289,7 @@ errors.Is(err, mcache.ErrNoTenant)                // true
 ```
 
 - ctx 里没有租户 ID 时，`Cache` 的所有方法（包括 `Remember`）都直接返回 `ErrNoTenant`，不会读写全局 key。
-- 租户 ID 必须通过 `mtenant.ValidID` 校验（1~64 个字符，只能是 `A-Z`、`a-z`、`0-9`、`_`、`-`），否则返回错误，避免租户 `a` 的 `DeleteAll` 删到租户 `a:b` 的 key。
+- 租户 ID 必须通过 `mtenant.ValidID` 校验（1~64 个字符，第一个是字母或数字，其余是字母、数字或 `_` `.` `@` `+` `-`），否则返回包装 `mtenant.ErrInvalidID` 的错误，避免租户 `a` 的 `DeleteAll` 删到租户 `a:b` 的 key。
 - `DeleteAll` 只删除当前租户的 key。
 - `global` 范围的 bin 不看 ctx 里的租户 ID，所有租户共用。
 
@@ -431,7 +431,7 @@ if errors.Is(err, mcache.ErrBinNotFound) {
 }
 ```
 
-本包返回的其他错误都以 `mcache:` 开头，如租户 ID 不合法时的 `mcache: invalid tenant id "a:b"`、JSON 解码失败时的 `mcache: decode "user:1": ...`。驱动的网络错误（如 Redis 连不上）原样返回。
+本包返回的其他错误都以 `mcache:` 开头，如租户 ID 不合法时的 `mcache: mtenant: invalid id "a:b"`、JSON 解码失败时的 `mcache: decode "user:1": ...`。驱动的网络错误（如 Redis 连不上）原样返回。
 
 ## API 一览
 
