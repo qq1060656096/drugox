@@ -1,6 +1,7 @@
 package mhttpx
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -198,4 +199,23 @@ func TestWriteJSONEncodeError(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, "Internal Server Error", decodeProblem(t, rec).Title)
 	assert.Contains(t, logs.String(), "mhttpx: encode json")
+}
+
+// TestErrorLog 检查 ErrorLog 放进 ctx 的 logger 记录 WriteError 的日志，默认 logger 收不到；l 为 nil 时用默认 logger。
+func TestErrorLog(t *testing.T) {
+	defaultLogs := captureDefaultLog(t)
+	failing := Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("db down") })
+
+	var buf bytes.Buffer
+	rec := httptest.NewRecorder()
+	ErrorLog(newLogger(&buf))(failing).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	records := logRecords(t, &buf)
+	require.Len(t, records, 1)
+	assert.Equal(t, "http request failed", records[0]["msg"])
+	assert.Equal(t, "/boom", records[0]["path"])
+	assert.Empty(t, defaultLogs.String(), "the default logger gets nothing")
+
+	ErrorLog(nil)(failing).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/boom", nil))
+	assert.Contains(t, defaultLogs.String(), "http request failed", "without a logger WriteError uses the default one")
 }

@@ -428,7 +428,7 @@ return a.Run(ctx)
 ### New
 
 - `New` 之后、`Boot` 之前就可以使用所有组件。
-- 日志创建后，`slog` 的默认 logger 被设为 `app` 通道（mhttpx 记录 5xx 用的是默认 logger）。这是整个进程的设置：`Shutdown` 不会恢复原来的默认 logger；一个进程里 `New` 了几个 `App` 时，最后一个生效。宿主程序要保留自己的默认 logger，在 `New` 之后自己再调用 `slog.SetDefault`，这时 mhttpx 的 5xx 日志也记到它那里。
+- 不改 `slog` 的默认 logger：各组件和 HTTP 的日志都用 `a.Log` 的通道，一个进程里 `New` 几个 `App`、关掉哪一个都不影响别的和宿主程序。模块或第三方库里 `slog.Info` 这类全局调用写到默认 logger；要让它们也写进 `log` 段配置的输出，自己调用 `slog.SetDefault(a.Log.Slog())`，这是整个进程的设置，`Shutdown` 不会恢复。
 - 中途失败时关闭已经创建的组件，返回的 `*App` 为 nil，不用再调用 `Shutdown`。
 - 创建 mdb、mredis 的客户端不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
 
@@ -533,9 +533,10 @@ http.shutdown_timeout: must be positive
 | 2 | `Translator.Middleware`（语言协商） | 所有请求 |
 | 3 | `mhttpx.AccessLog`，`http` 通道 | 所有请求 |
 | 4 | `mhttpx.Recoverer`，`http` 通道 | 所有请求 |
-| 5 | `mhttpx.Timeout`，`http.request_timeout` > 0 时 | 所有请求 |
-| 6 | `mtenant.Middleware`，配了 `tenant` 段时 | 只作用于模块的路由 |
-| 7 | 模块在自己的分组上 `Use` 的中间件 | 只作用于本模块的路由 |
+| 5 | `mhttpx.ErrorLog`，`http` 通道：`mhttpx.WriteError` 记 5xx 用它 | 所有请求 |
+| 6 | `mhttpx.Timeout`，`http.request_timeout` > 0 时 | 所有请求 |
+| 7 | `mtenant.Middleware`，配了 `tenant` 段时 | 只作用于模块的路由 |
+| 8 | 模块在自己的分组上 `Use` 的中间件 | 只作用于本模块的路由 |
 
 语言协商放在 `Recoverer` 前面，panic 返回的 500 也能用协商出的语言。中间件的细节见 [mhttpx](../mhttpx/README.md#中间件) 和 [mlang](../mlang/README.md#语言协商)。
 
@@ -1218,4 +1219,4 @@ func TestArticle(t *testing.T) {
 - 数据库驱动由 `main` 包空导入（drugox 生成的项目在 `cmd/app/driver.go`），测试编译不到 `main` 包。配置里用了 app 没有自带的驱动（如 SQLite）时，测试文件也要空导入，如 `_ "github.com/qq1060656096/drugox/mdb/sqlite"`，否则 `New` 报 `unknown driver "sqlite"`，见[驱动](#驱动)。
 - drugox 生成的项目里业务库在 `business` 分组：测试里用 `a.DB.MustConn("business", "default")` 取；`MustDefault` 取的是 `default` 分组，这样的项目里没有。
 - 项目的 `translations/` 按当前目录查找；测试在包目录下运行，需要时用 `t.Chdir` 切到项目根目录。
-- `New` 会替换 `slog` 的默认 logger，并行的测试之间会互相影响。
+- `New` 不改 `slog` 的默认 logger，并行的测试各自用自己的 `a.Log`。

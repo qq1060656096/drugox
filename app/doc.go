@@ -70,7 +70,7 @@
 //
 // # 生命周期
 //
-//	New        读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog（并设为 slog 默认 logger）
+//	New        读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog（不改 slog 的默认 logger）
 //	           → 创建 mlang，依次加载 mhttpx、mvalid、app、各模块、项目 translations/ 的翻译（后加载的覆盖先加载的）
 //	           → 按需创建 mdb、mredis、mcache → 按需创建 mqueue，调用模块的 Consumers 注册消费者并对照配置 → 装配路由。
 //	           中途失败时关闭已经创建的组件。

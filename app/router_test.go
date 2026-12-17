@@ -2,9 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -12,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mtenant"
 )
 
@@ -204,4 +209,29 @@ func TestTranslationOrder(t *testing.T) {
 			assert.Equal(t, tt.want, decodeProblem(t, rec).Title)
 		})
 	}
+}
+
+// TestRouterErrorLog 检查 New 不改 slog 的默认 logger，处理器返回的错误（WriteError）记在应用日志的 http 通道。
+func TestRouterErrorLog(t *testing.T) {
+	before := slog.Default()
+	logFile := filepath.Join(t.TempDir(), "app.log")
+	cfg := strings.Replace(baseConfig(t), "    - driver: console\n      stream: stderr\n",
+		fmt.Sprintf("    - driver: file\n      path: %q\n", logFile), 1)
+	file, env := writeConfig(t, cfg)
+	a, err := New(Options{ConfigFile: file, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
+		Name: "demo",
+		Routes: func(r chi.Router, _ *App) {
+			r.Get("/fail", mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("db down") }))
+		},
+	}}})
+	require.NoError(t, err)
+	cleanupShutdown(t, a)
+	assert.Same(t, before, slog.Default(), "New leaves the default logger alone")
+
+	require.NoError(t, a.Boot(t.Context()))
+	rec := serve(a.Handler(), http.MethodGet, "/fail", nil)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	b, err := os.ReadFile(logFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"msg":"http request failed","channel":"http"`)
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 
 	"github.com/qq1060656096/drugox/mcache"
@@ -46,7 +45,7 @@ var builtinTranslations = []struct {
 //  1. 校验模块名，读取配置文件和 .env；
 //  2. 检查顶层段名：只允许核心段和模块名；
 //  3. 解码各段，所有校验错误一次返回；
-//  4. 创建日志，并把 slog 的默认 logger 设为 app 通道（整个进程的设置，Shutdown 不恢复）；
+//  4. 创建日志（不改 slog 的默认 logger，见 a.Log）；
 //  5. 创建翻译器，依次加载 mhttpx、mvalid、app、各模块（注册顺序）、项目 translations/ 目录的翻译；
 //  6. 按需创建 database、redis、cache；
 //  7. 配了 queue 段时创建队列，调用各模块的 Consumers 注册消费者，并对照配置里的消费组；
@@ -79,7 +78,6 @@ func (a *App) init(opts Options) (err error) {
 	if a.Log, err = mlog.New(s.log); err != nil {
 		return err
 	}
-	slog.SetDefault(a.Log.Channel("app")) // mhttpx 记录 5xx 用的是默认 logger
 	if a.Lang, err = newTranslator(s.lang, opts.Modules); err != nil {
 		return err
 	}

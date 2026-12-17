@@ -24,12 +24,12 @@ var allMethods = []string{
 // newRouter 创建根路由：公共中间件、404/405、/healthz、/readyz；
 // tc 不为 nil 时，给模块用的 a.Router 再加上租户中间件（健康检查不需要租户）。
 //
-// 中间件顺序：RequestID → 语言协商 → AccessLog → Recoverer → Timeout（request_timeout > 0）→ 租户。
-// 语言协商放在 Recoverer 前面，panic 返回的 500 也能用协商出的语言。
+// 中间件顺序：RequestID → 语言协商 → AccessLog → Recoverer → ErrorLog → Timeout（request_timeout > 0）→ 租户。
+// 语言协商放在 Recoverer 前面，panic 返回的 500 也能用协商出的语言。访问日志、panic 和 WriteError 记的错误都用 http 通道。
 func (a *App) newRouter(tc *mtenant.Config) error {
 	httpLog := a.Log.Channel("http")
 	mux := chi.NewRouter()
-	mux.Use(mhttpx.RequestID, a.Lang.Middleware, mhttpx.AccessLog(httpLog), mhttpx.Recoverer(httpLog))
+	mux.Use(mhttpx.RequestID, a.Lang.Middleware, mhttpx.AccessLog(httpLog), mhttpx.Recoverer(httpLog), mhttpx.ErrorLog(httpLog))
 	if a.http.RequestTimeout > 0 {
 		mux.Use(mhttpx.Timeout(a.http.RequestTimeout))
 	}

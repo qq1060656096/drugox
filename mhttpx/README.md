@@ -20,7 +20,7 @@ import "github.com/qq1060656096/drugox/mhttpx"
 
 中间件和处理器都是标准库形态（`func(http.Handler) http.Handler`、`http.Handler`），`http.ServeMux`、chi 等路由都能直接用，本包不依赖 chi。
 
-用 `app` 包启动的项目不用自己装配：`app` 已经设好 slog 默认 logger、最先加载 mhttpx 的翻译，按[推荐的顺序](#中间件)装好中间件，把 404、405 也写成 Problem，并注册了 `/healthz`、`/readyz`。模块里直接用 `Handle`、`Decode`、`*Error` 这些就行。下面的[快速开始](#快速开始)是不用 `app`、单独使用 mhttpx 的写法。
+用 `app` 包启动的项目不用自己装配：`app` 已经装好 `ErrorLog`、最先加载 mhttpx 的翻译，按[推荐的顺序](#中间件)装好中间件，把 404、405 也写成 Problem，并注册了 `/healthz`、`/readyz`。模块里直接用 `Handle`、`Decode`、`*Error` 这些就行。下面的[快速开始](#快速开始)是不用 `app`、单独使用 mhttpx 的写法。
 
 本包不做用户模块、登录、JWT 解析，也不做权限和角色授权、响应缓存。
 
@@ -79,7 +79,6 @@ func run() error {
 		return err
 	}
 	defer logger.Close()
-	slog.SetDefault(logger.Slog()) // WriteError 用默认 logger 记录 5xx
 
 	var langCfg mlang.Config
 	if err := src.Decode("lang", &langCfg); err != nil {
@@ -103,9 +102,10 @@ func run() error {
 		"db": func(ctx context.Context) error { return db.PingContext(ctx) },
 	}))
 
-	// 从里往外包，请求经过的顺序是 RequestID → 语言协商 → AccessLog → Recoverer → Timeout → mux
+	// 从里往外包，请求经过的顺序是 RequestID → 语言协商 → AccessLog → Recoverer → ErrorLog → Timeout → mux
 	var h http.Handler = mux
 	h = mhttpx.Timeout(30 * time.Second)(h)
+	h = mhttpx.ErrorLog(logger.Channel("http"))(h) // WriteError 用它记录 5xx
 	h = mhttpx.Recoverer(logger.Channel("http"))(h)
 	h = mhttpx.AccessLog(logger.Channel("access"))(h)
 	h = tr.Middleware(h)
@@ -188,16 +188,16 @@ return mhttpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, 
 | `*mvalid.Error` | 422，`errors` 是字段错误列表 |
 | 其他 | 500，响应里不带任何错误信息 |
 
-日志用 slog 的默认 logger 记录，消息是 `http request failed`，字段有 `error`（`mlog.Err`）、`method`、`path`：
+日志用 [`ErrorLog`](#errorlog) 放进请求 ctx 的 logger 记录，没装 `ErrorLog` 时用 slog 的默认 logger。消息是 `http request failed`，字段有 `error`（`mlog.Err`）、`method`、`path`：
 
-- 5xx 用 `slog.ErrorContext` 记录；
-- 4xx 的 `*Error` 带了 `Err` 时用 `slog.DebugContext` 记录，方便排查；其他 4xx 不记录。
+- 5xx 记 Error 日志；
+- 4xx 的 `*Error` 带了 `Err` 时记 Debug 日志，方便排查；其他 4xx 不记录。
 
 ```text
 time=2026-12-10T23:32:55.817+08:00 level=ERROR msg="http request failed" error.msg="db: connection refused" error.type=*errors.errorString method=GET path=/boom request_id=req-5
 ```
 
-要写进 mlog 配置的输出、带上 `request_id`，启动时 `slog.SetDefault(logger.Slog())`。
+要写进 mlog 配置的输出、带上 `request_id`，装上 `mhttpx.ErrorLog(logger.Channel("http"))`，不用改进程的默认 logger。
 
 ### 路由没匹配上
 
@@ -347,6 +347,7 @@ r.Use(mhttpx.RequestID) // 请求 ID：响应头、ctx、日志字段
 r.Use(tr.Middleware)    // 语言协商：之后写的错误响应才有对应语言
 r.Use(mhttpx.AccessLog(logger.Channel("access")))
 r.Use(mhttpx.Recoverer(logger.Channel("http")))
+r.Use(mhttpx.ErrorLog(logger.Channel("http"))) // WriteError 记错误日志用的 logger
 r.Use(mhttpx.Timeout(30 * time.Second))
 ```
 
@@ -375,6 +376,10 @@ r.Use(mhttpx.Timeout(30 * time.Second))
 `l` 为 nil 时用 `slog.Default()`。
 
 `AccessLog` 和 `Recoverer` 包装了 `http.ResponseWriter`，包装后仍然支持 `http.Flusher`、`http.Hijacker` 和 `http.ResponseController`，SSE、WebSocket 不受影响。
+
+### ErrorLog
+
+`ErrorLog(l)` 把 `l` 放进请求的 ctx，之后 `WriteError`（包括 `Handle` 出错时）用它记录错误日志，见 [WriteError 的规则](#writeerror-的规则)。没装它或 `l` 为 nil 时 `WriteError` 用 `slog.Default()`。一个进程里有几个服务、各自用自己的 logger 时，不用为了它改进程的默认 logger。
 
 ### Timeout
 
@@ -529,6 +534,7 @@ if errors.As(err, &ve) {
 | `RequestID`、`RequestIDFromContext(ctx)` | 请求 ID 中间件，取 ctx 里的请求 ID |
 | `AccessLog(l)` | 访问日志中间件 |
 | `Recoverer(l)` | panic 恢复中间件 |
+| `ErrorLog(l)` | 把 `WriteError` 记日志用的 logger 放进 ctx 的中间件 |
 | `Timeout(d)` | 设置 ctx 截止时间的中间件 |
 | `Health(checks) http.Handler`、`Check` | 健康检查处理器和检查函数 |
 | `Authenticator`、`AuthenticatorFunc`、`Account` | 鉴权接口和身份 |

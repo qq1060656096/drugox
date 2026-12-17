@@ -20,7 +20,7 @@ These are the names business code uses most:
 
 Middleware and handlers use the standard library shapes (`func(http.Handler) http.Handler`, `http.Handler`), so routers such as `http.ServeMux` and chi work directly; this package does not depend on chi.
 
-Projects started with the `app` package need no wiring of their own: `app` has already set the slog default logger, loaded mhttpx's translations first, installed the middleware in the [recommended order](#middleware), written 404 and 405 as Problems too, and registered `/healthz` and `/readyz`. Modules just use `Handle`, `Decode`, the `*Error` helpers, and so on. The [Quick start](#quick-start) below shows how to use mhttpx on its own, without `app`.
+Projects started with the `app` package need no wiring of their own: `app` has already installed `ErrorLog`, loaded mhttpx's translations first, installed the middleware in the [recommended order](#middleware), written 404 and 405 as Problems too, and registered `/healthz` and `/readyz`. Modules just use `Handle`, `Decode`, the `*Error` helpers, and so on. The [Quick start](#quick-start) below shows how to use mhttpx on its own, without `app`.
 
 This package does not provide a user module, login, or JWT parsing, nor permission and role authorization or response caching.
 
@@ -79,7 +79,6 @@ func run() error {
 		return err
 	}
 	defer logger.Close()
-	slog.SetDefault(logger.Slog()) // WriteError logs 5xx with the default logger
 
 	var langCfg mlang.Config
 	if err := src.Decode("lang", &langCfg); err != nil {
@@ -103,9 +102,10 @@ func run() error {
 		"db": func(ctx context.Context) error { return db.PingContext(ctx) },
 	}))
 
-	// wrap from the inside out; a request passes RequestID → language negotiation → AccessLog → Recoverer → Timeout → mux
+	// wrap from the inside out; a request passes RequestID → language negotiation → AccessLog → Recoverer → ErrorLog → Timeout → mux
 	var h http.Handler = mux
 	h = mhttpx.Timeout(30 * time.Second)(h)
+	h = mhttpx.ErrorLog(logger.Channel("http"))(h) // WriteError logs 5xx with it
 	h = mhttpx.Recoverer(logger.Channel("http"))(h)
 	h = mhttpx.AccessLog(logger.Channel("access"))(h)
 	h = tr.Middleware(h)
@@ -188,16 +188,16 @@ return mhttpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, 
 | `*mvalid.Error` | 422, with `errors` as the field error list |
 | Anything else | 500, with no error information in the response |
 
-Logging uses slog's default logger with the message `http request failed` and the fields `error` (`mlog.Err`), `method`, and `path`:
+Logging uses the logger that [`ErrorLog`](#errorlog) put in the request's ctx, or slog's default logger without `ErrorLog`. The message is `http request failed` and the fields are `error` (`mlog.Err`), `method`, and `path`:
 
-- 5xx is logged with `slog.ErrorContext`;
-- A 4xx `*Error` that carries `Err` is logged with `slog.DebugContext` to help troubleshooting; other 4xx are not logged.
+- 5xx is logged at Error level;
+- A 4xx `*Error` that carries `Err` is logged at Debug level to help troubleshooting; other 4xx are not logged.
 
 ```text
 time=2026-12-10T23:32:55.817+08:00 level=ERROR msg="http request failed" error.msg="db: connection refused" error.type=*errors.errorString method=GET path=/boom request_id=req-5
 ```
 
-To write to the outputs from your mlog config and include `request_id`, call `slog.SetDefault(logger.Slog())` at startup.
+To write to the outputs from your mlog config and include `request_id`, install `mhttpx.ErrorLog(logger.Channel("http"))`; there is no need to change the process's default logger.
 
 ### Unmatched routes
 
@@ -347,6 +347,7 @@ r.Use(mhttpx.RequestID) // request ID: response header, ctx, log field
 r.Use(tr.Middleware)    // language negotiation: error responses written afterward get the right language
 r.Use(mhttpx.AccessLog(logger.Channel("access")))
 r.Use(mhttpx.Recoverer(logger.Channel("http")))
+r.Use(mhttpx.ErrorLog(logger.Channel("http"))) // the logger WriteError logs errors with
 r.Use(mhttpx.Timeout(30 * time.Second))
 ```
 
@@ -375,6 +376,10 @@ After each request is handled, `AccessLog(l)` writes one Info log with `l`: the 
 When `l` is nil, `slog.Default()` is used.
 
 `AccessLog` and `Recoverer` wrap `http.ResponseWriter`, and the wrapper still supports `http.Flusher`, `http.Hijacker`, and `http.ResponseController`, so SSE and WebSocket are unaffected.
+
+### ErrorLog
+
+`ErrorLog(l)` puts `l` in the request's ctx, and `WriteError` (also when `Handle` gets an error) then logs errors with it, see [WriteError rules](#writeerror-rules). Without it, or when `l` is nil, `WriteError` uses `slog.Default()`. When a process runs several services, each with its own logger, none of them needs to change the process's default logger for it.
 
 ### Timeout
 
@@ -529,6 +534,7 @@ Caller programming errors panic: `BearerAuthenticator(nil)` and a nil check func
 | `RequestID`, `RequestIDFromContext(ctx)` | The request ID middleware, and getting the request ID from ctx |
 | `AccessLog(l)` | Access log middleware |
 | `Recoverer(l)` | Panic recovery middleware |
+| `ErrorLog(l)` | Middleware that puts the logger `WriteError` logs with in ctx |
 | `Timeout(d)` | Middleware that sets a ctx deadline |
 | `Health(checks) http.Handler`, `Check` | The health check handler and check function |
 | `Authenticator`, `AuthenticatorFunc`, `Account` | Authentication interfaces and identity |

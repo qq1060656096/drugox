@@ -37,7 +37,8 @@ type App struct {
 	Env string
 	// Config 是配置源，模块用它解码自己的配置段：a.Config.Decode("<模块名>", &cfg)。
 	Config *mconfig.Source
-	// Log 是日志，按通道取 logger：a.Log.Channel("<模块名>")。
+	// Log 是日志，按通道取 logger：a.Log.Channel("<模块名>")。New 不改 slog 的默认 logger：一个进程里可以有几个 App，
+	// 关掉哪个都不影响别的；要让 slog.Info 这类全局调用也写到这里，自己调用 slog.SetDefault(a.Log.Slog())。
 	Log *mlog.Logger
 	// Lang 是翻译器，已按"框架 → 模块 → 项目"的顺序加载好翻译。
 	Lang *mlang.Translator

@@ -108,8 +108,8 @@ func WriteJSON(w http.ResponseWriter, status int, v any) error {
 //   - *mvalid.Error：422，errors 是字段错误列表；
 //   - 其他错误：500，响应里不带任何错误信息。
 //
-// 用 errors.As 判断，包装过的错误也可以。5xx 用 slog.ErrorContext 记录 err，
-// 4xx 的 *Error 带内部原因时用 slog.DebugContext 记录。
+// 用 errors.As 判断，包装过的错误也可以。5xx 用 Error 级别记录 err，4xx 的 *Error 带内部原因时用 Debug 级别记录；
+// logger 是 ErrorLog 放进请求 ctx 的，没有时用 slog.Default()。
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
 	p := Problem{Status: http.StatusInternalServerError}
@@ -133,9 +133,9 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	attrs := []any{mlog.Err(err), slog.String("method", r.Method), slog.String("path", r.URL.Path)}
 	switch {
 	case p.Status >= 500:
-		slog.ErrorContext(ctx, "http request failed", attrs...)
+		errorLogger(ctx).ErrorContext(ctx, "http request failed", attrs...)
 	case he != nil && he.Err != nil:
-		slog.DebugContext(ctx, "http request failed", attrs...)
+		errorLogger(ctx).DebugContext(ctx, "http request failed", attrs...)
 	}
 	WriteProblem(w, r, p)
 }

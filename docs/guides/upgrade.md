@@ -101,6 +101,7 @@ v0.3.0 及更早的项目按 profile 生成，之后改成按运行能力（`--d
 | `module new` 用 `--profile` 选模板模块、`--dir` 指定目录 | 这两个参数没有了：模块按 `.drugox.yaml` 里的能力生成，总在 `internal/module` 下；要发消息、加清理任务、分租户时加 `--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` |
 | 用 `mtenant.IDFromContext` 取租户，用 `mtenant.Credential`、`mtenant.Host` 识别租户 | 这三个没有了：取租户用 `mtenant.ID`（整数 ID 用 `mtenant.IDInt64`），没有租户时返回 `mtenant.ErrNotFound`；登录凭证、自定义域名里的租户由自己的中间件用 `mtenant.WithID` 放进 ctx，写法见 [mtenant：业务自己确定的租户](../../mtenant/README.md#业务自己确定的租户) |
 | 租户识别失败时 HTTP 400 的 `detail` 都是 `Invalid or missing tenant` | 拆成没有租户时的 `Missing tenant` 和 ID 不合法时的 `Invalid tenant ID`，按这段文字判断的客户端跟着改 |
+| `app.New` 把 `slog` 的默认 logger 设成 `app` 通道，`mhttpx.WriteError` 记的 5xx 在 `app` 通道 | `New` 不再改默认 logger，5xx 记在 `http` 通道；代码里 `slog.Info` 这类全局调用要写进配置的输出时，自己调用 `slog.SetDefault(a.Log.Slog())` |
 | Oracle 的表名、列名加了引号（小写） | 新版本不加引号，按大写的名字找表，包括迁移记录表 `MMIGRATE_HISTORY`。升级前把老表和列改成大写（如 `ALTER TABLE "books" RENAME TO BOOKS`、`ALTER TABLE BOOKS RENAME COLUMN "title" TO TITLE`），`"mmigrate_history"` 也要改；不改时 `migrate up` 找不到记录表，会从第一个迁移重新执行 |
 
 ## 升级全局的 drugox

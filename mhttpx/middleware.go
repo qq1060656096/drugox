@@ -114,6 +114,30 @@ func Recoverer(l *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
+// errorLogKey 是 ErrorLog 放进 ctx 的 logger 的 key。
+type errorLogKey struct{}
+
+// ErrorLog 返回中间件：把 l 放进请求的 ctx，之后的 WriteError（包括 Handle 出错时）用它记录错误日志。
+// 没装这个中间件或 l 为 nil 时 WriteError 用 slog.Default()。用它就不用为了 WriteError 改进程的默认 logger。
+func ErrorLog(l *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if l == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), errorLogKey{}, l)))
+		})
+	}
+}
+
+// errorLogger 返回 ErrorLog 放进 ctx 的 logger，没有时返回 slog.Default()。
+func errorLogger(ctx context.Context) *slog.Logger {
+	if l, ok := ctx.Value(errorLogKey{}).(*slog.Logger); ok {
+		return l
+	}
+	return slog.Default()
+}
+
 // Timeout 返回给请求 ctx 设置 d 后截止的中间件。只设置截止时间，不中断处理器，
 // 处理器和它调用的数据库、Redis 等操作要通过 ctx 感知超时。
 func Timeout(d time.Duration) func(http.Handler) http.Handler {
