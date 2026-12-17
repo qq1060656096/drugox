@@ -11,14 +11,20 @@
 
 ## 版本在哪里
 
-项目的 `go.mod` 里有两行：
+v0.3.1 起生成的项目，`go.mod` 里有两行：
 
 ```text
 require github.com/qq1060656096/drugox v0.3.0
 tool github.com/qq1060656096/drugox/cmd/drugox
 ```
 
-`tool` 指令让 `go tool drugox` 用的就是 `require` 里的版本，所以在项目里生成模块和迁移，总是和项目依赖的框架一致。全局装的 `drugox` 版本不同时，`module new` 会报错并提示改用 `go tool drugox`。查看版本：
+`tool` 指令让 `go tool drugox` 用的就是 `require` 里的版本，所以在项目里生成模块和迁移，总是和项目依赖的框架一致。全局装的 `drugox` 版本不同时，`module new` 会报错并提示改用 `go tool drugox`。更早生成的项目没有 `tool` 这一行，`go tool drugox` 用不了，先加上：
+
+```bash
+go get -tool github.com/qq1060656096/drugox/cmd/drugox@<项目依赖的版本>
+```
+
+查看版本：
 
 ```bash
 go list -m github.com/qq1060656096/drugox   # 项目依赖的版本
@@ -27,7 +33,13 @@ go tool drugox version                      # 项目里的命令行，和上面�
 
 ## 升级步骤
 
-**1. 看改了什么。** 发布的版本是仓库的 tag，两个版本之间的改动看提交记录，如 `git log v0.3.0..v0.3.1`，提交信息按 Conventional Commits 写，`feat`、`fix`、`refactor` 里改名、删除的地方要特别留意。
+**1. 看改了什么。** 发布的版本是仓库的 tag，两个版本之间的改动看提交记录，如 `git log v0.3.0..v0.3.1`，提交信息按 Conventional Commits 写，类型后面带 `!` 的（如 `feat(mdb)!:`）是不兼容的改动，升级时逐条看：
+
+```bash
+git log --oneline v0.3.0..v0.3.1 | grep '!:'
+```
+
+`fix(templates)` 修的是生成的代码，已经生成的项目不会跟着变，要照着自己改。
 
 **2. 换版本。**
 
@@ -44,19 +56,22 @@ go mod tidy
 make check                        # 格式、vet、lint、单元测试
 go run ./cmd/app config check     # 新版本可能加了配置项、改了校验，不通过时启动也会失败
 go run ./cmd/app migrate status   # 数据库的状态，升级本身不加迁移
+go run ./cmd/app version          # drugox 一行是新版本
 ```
+
+用数据库或 Kafka 做队列的项目，再用 `queue topic create --all --dry-run`、`queue consumer list` 看队列的配置是否还对得上；都没问题后启动 `serve` 访问 `/readyz`，并运行一次 `queue consumer run`。
 
 编译不过、配置校验不过时，按错误改项目的代码和配置；改名的地方在提交记录里能找到。
 
 **4. 对照新版本生成的文件（按需）。** 生成的文件不会自动更新。想用新版本骨架里的改进（`Makefile` 的新目标、`Dockerfile` 的改动、新的配置写法）时，用新版本的命令行、同样的参数生成一个参照项目，再对比。骨架在命令行里，所以要运行新版本的 `drugox`，不能只改 `--drugox-version`：
 
 ```bash
-go run github.com/qq1060656096/drugox/cmd/drugox@v0.3.1 new /tmp/ref --mod-path <本项目的模块路径> [和本项目相同的 --db、--cache、--queue、--tenant-dbs、--commands]
+go run github.com/qq1060656096/drugox/cmd/drugox@v0.3.1 new /tmp/ref --mod-path <本项目的模块路径> --name <本项目的名字> [和本项目相同的 --db、--cache、--queue、--tenant-dbs、--commands]
 diff -ru /tmp/ref/Makefile Makefile
 diff -ru /tmp/ref/internal/infra/bizdb internal/infra/bizdb
 ```
 
-用到的参数见项目的 `.drugox.yaml`；`--commands` 的列表在 `cmd/app/main.go` 的 `BuiltinCommands` 里。要看新版本生成的模块和旧模块有什么不同，在参照项目里用 `go tool drugox module new` 生成一个同名的模块再对比。只挑需要的改过来，不用整份覆盖。
+不带 `--name` 时项目名取目录名 `ref`，应用名、库名都会不同，对比时满是无关的差别。用到的参数见项目的 `.drugox.yaml`；`--commands` 的列表在 `cmd/app/main.go` 的 `BuiltinCommands` 里。要看新版本生成的模块和旧模块有什么不同，在参照项目里用 `go tool drugox module new` 生成一个同名的模块再对比。只挑需要的改过来，不用整份覆盖。
 
 **5. 框架带来的表结构（按需）。** 用数据库做消息队列后端的项目，队列的表是生成项目时从 `mqueue/database` 复制进 `migrations/queue/` 的迁移。新版本的表结构变了时，不改已经执行过的迁移，新增一个迁移补上差别：
 
@@ -65,6 +80,25 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 ```
 
 新的表结构在 `mqueue/database/schema/<数据库>.sql`（或者 `database.Schema("<数据库>")`），和项目里的迁移对比着写。
+
+改了列名、主键这类变化（如 v0.3.0 之后 `seq` 改成 `msg_offset`），表里还没消费的消息不能直接带过去，按这个顺序做：停掉生产者（`serve` 和发消息的任务），等消费者把积压处理完（`queue consumer lag` 为 0），停掉消费者，执行新的迁移（删掉旧表、按新结构重建，或者改列名），再 `queue topic create --all`、`queue consumer create --all`，最后用新版本启动。
+
+## 从 v0.3.0 及更早的版本升级
+
+v0.3.0 及更早的项目按 profile 生成，之后改成按运行能力（`--db`、`--cache`、`--queue`、`--tenant-dbs`）生成，结构变化大，只换版本编译不过。建议按上面第 4 步用新版本、同样的能力生成一个参照项目，把模块搬过去，再对照下表逐项检查：
+
+| 改了什么 | 怎么改 |
+| --- | --- |
+| `go.mod` 没有 `tool` 指令 | `go get -tool github.com/qq1060656096/drugox/cmd/drugox@<新版本>` |
+| `.drugox.yaml` 只记了 `profile`，`module new` 报错说项目是 drugox v0.3.0 或更早的版本生成的 | 照参照项目写上 `db`、`tenant_dbs`、`cache`、`queue` |
+| 共享业务库的分组叫 `default`，迁移在 `migrations/default/` | 配置里的分组改名 `business`，迁移目录跟着改；迁移记录表在各自的库里、不记分组名，已执行的迁移不会重跑 |
+| 独立库多租户用 `internal/infra/tenantdb` | 换成参照项目的 `internal/infra/bizdb`，每个模块在 `data` 包声明 `Tenancy` |
+| 队列配置是 `queue: {connections, topics, consumers}`，失败后转到重试 topic | 照参照项目改成连接列表，每个连接下写 topic、生产者和消费组；次数用完后由 `on_exhausted` 决定进死信还是丢弃，没有重试 topic 了 |
+| 数据库队列的表改了列名（`seq` → `msg_offset`、`next_seq` → `next_offset`），消费组 ID 最长 128 | 见上面第 5 步 |
+| `queue consumer run`、`queue topic create` 不写名字时处理全部 | 要写名字或者 `--all`，部署脚本、`Makefile` 里的命令跟着改 |
+| `app.Module` 的 `Consumers` 返回 `[]mqueue.Consumer`：`Name` 兼作消费组 ID，`Topics` 写订阅的 topic | 改成返回 `[]app.Consumer`，每项写 `Connection`、`GroupID`、`Handler`；订阅的 topic、失败后怎么办写在配置里这个消费组下 |
+| `module new` 用 `--profile` 选模板模块、`--dir` 指定目录 | 这两个参数没有了：模块按 `.drugox.yaml` 里的能力生成，总在 `internal/module` 下；要发消息、加清理任务、分租户时加 `--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` |
+| Oracle 的表名、列名加了引号（小写） | 新版本不加引号，按大写的名字找表，包括迁移记录表 `MMIGRATE_HISTORY`。升级前把老表和列改成大写（如 `ALTER TABLE "books" RENAME TO BOOKS`、`ALTER TABLE BOOKS RENAME COLUMN "title" TO TITLE`），`"mmigrate_history"` 也要改；不改时 `migrate up` 找不到记录表，会从第一个迁移重新执行 |
 
 ## 升级全局的 drugox
 

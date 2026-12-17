@@ -54,6 +54,7 @@
 | --- | --- |
 | 从构建、配置到上线的完整步骤，多实例要注意的事 | [部署和运维](guides/deploy.md) |
 | 把项目升级到新版本的 drugox | [升级 drugox](guides/upgrade.md) |
+| 升级 v0.3.0 及更早生成的项目（`.drugox.yaml` 里只有 `profile`） | [升级 drugox：从 v0.3.0 及更早的版本升级](guides/upgrade.md#从-v030-及更早的版本升级) |
 | 检查配置、看环境变量怎么取值 | [config check](../app/README.md#config-check)、[mconfig：环境变量](../mconfig/README.md#环境变量) |
 | 执行迁移 | [migrate status 和 migrate up](../app/README.md#migrate-status-和-migrate-up) |
 | 建 topic 和消费组，运行消费者 | [app：queue 命令](../app/README.md#queue-命令)、[mqueue：命令行](../mqueue/README.md#命令行) |
