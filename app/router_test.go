@@ -135,7 +135,7 @@ func TestRouterTenant(t *testing.T) {
 func TestNewRouterInvalidTenant(t *testing.T) {
 	a := newTestApp(t, "")
 	err := a.newRouter(&mtenant.Config{Resolvers: []string{"cookie"}})
-	require.ErrorContains(t, err, `mtenant: resolvers[0]: unknown resolver "cookie"`)
+	require.ErrorContains(t, err, `tenant.resolvers[0]: mtenant: unknown resolver "cookie"`)
 	assert.Same(t, a.mux, a.Router, "modules get the plain router")
 }
 

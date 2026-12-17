@@ -72,7 +72,7 @@ func ExampleConfig_Validate() {
 	err := mtenant.Config{Resolvers: []string{"subdomain", "path", "cookie"}}.Validate()
 	fmt.Println(err)
 	// Output:
-	// mtenant: base_domain is required by subdomain resolver
-	// mtenant: path_segment must be >= 1 for path resolver, got 0
-	// mtenant: resolvers[2]: unknown resolver "cookie"
+	// tenant.base_domain: mtenant: required by the subdomain resolver
+	// tenant.path_segment: mtenant: must be >= 1 for the path resolver, got 0
+	// tenant.resolvers[2]: mtenant: unknown resolver "cookie"
 }

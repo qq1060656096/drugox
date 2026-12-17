@@ -29,22 +29,22 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name:    "unknown resolver",
 			cfg:     Config{Resolvers: []string{"header", "cookie"}},
-			wantMsg: []string{`mtenant: resolvers[1]: unknown resolver "cookie"`},
+			wantMsg: []string{`tenant.resolvers[1]: mtenant: unknown resolver "cookie"`},
 		},
 		{
 			name:    "resolver name is case sensitive",
 			cfg:     Config{Resolvers: []string{"Header"}},
-			wantMsg: []string{`resolvers[0]: unknown resolver "Header"`},
+			wantMsg: []string{`tenant.resolvers[0]: mtenant: unknown resolver "Header"`},
 		},
 		{
 			name:    "subdomain without base domain",
 			cfg:     Config{Resolvers: []string{"subdomain"}},
-			wantMsg: []string{"mtenant: base_domain is required by subdomain resolver"},
+			wantMsg: []string{"tenant.base_domain: mtenant: required by the subdomain resolver"},
 		},
 		{
 			name:    "path segment zero",
 			cfg:     Config{Resolvers: []string{"path"}},
-			wantMsg: []string{"mtenant: path_segment must be >= 1 for path resolver, got 0"},
+			wantMsg: []string{"tenant.path_segment: mtenant: must be >= 1 for the path resolver, got 0"},
 		},
 		{
 			name:    "path segment negative",
@@ -55,9 +55,9 @@ func TestConfigValidate(t *testing.T) {
 			name: "all errors reported",
 			cfg:  Config{Resolvers: []string{"subdomain", "path", "cookie"}},
 			wantMsg: []string{
-				"base_domain is required",
-				"path_segment must be >= 1",
-				`resolvers[2]: unknown resolver "cookie"`,
+				"tenant.base_domain: mtenant: required",
+				"tenant.path_segment: mtenant: must be >= 1",
+				`tenant.resolvers[2]: mtenant: unknown resolver "cookie"`,
 			},
 		},
 	}

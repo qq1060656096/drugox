@@ -131,7 +131,7 @@ r.Use(mtenant.Middleware(resolvers,
 | `ErrNotFound` | `Required(true)` 时所有识别方式都没有识别出租户 |
 | `ErrInvalidID` | 识别出的 ID 没有通过 `ValidID` |
 | `Resolver` 返回的错误 | 原样交给 `OnError` |
-| `mtenant: base_domain is required by subdomain resolver` 等 | `Config.Validate`、`FromConfig`：配置写错 |
+| `tenant.base_domain: mtenant: required by the subdomain resolver` 等，以配置路径开头 | `Config.Validate`、`FromConfig`：配置写错 |
 
 `Middleware` 的 `resolvers` 里有 nil、`Host` 或 `Credential` 传入 nil 函数时 panic：这是代码写错，启动时就会发现。
 

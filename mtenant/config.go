@@ -35,7 +35,8 @@ type Config struct {
 }
 
 // Validate 校验配置：识别方式名合法，用了 subdomain 时 base_domain 不能为空，
-// 用了 path 时 path_segment 不能小于 1。所有错误用 errors.Join 一次返回。
+// 用了 path 时 path_segment 不能小于 1。所有错误用 errors.Join 一次返回，每条以配置路径开头，
+// 如 tenant.resolvers[0]: mtenant: unknown resolver "cookie"。
 func (c Config) Validate() error {
 	var errs []error
 	for i, name := range c.Resolvers {
@@ -43,14 +44,14 @@ func (c Config) Validate() error {
 		case resolverHeader, resolverQuery:
 		case resolverSubdomain:
 			if c.BaseDomain == "" {
-				errs = append(errs, errors.New("mtenant: base_domain is required by subdomain resolver"))
+				errs = append(errs, errors.New("tenant.base_domain: mtenant: required by the subdomain resolver"))
 			}
 		case resolverPath:
 			if c.PathSegment < 1 {
-				errs = append(errs, fmt.Errorf("mtenant: path_segment must be >= 1 for path resolver, got %d", c.PathSegment))
+				errs = append(errs, fmt.Errorf("tenant.path_segment: mtenant: must be >= 1 for the path resolver, got %d", c.PathSegment))
 			}
 		default:
-			errs = append(errs, fmt.Errorf("mtenant: resolvers[%d]: unknown resolver %q", i, name))
+			errs = append(errs, fmt.Errorf("tenant.resolvers[%d]: mtenant: unknown resolver %q", i, name))
 		}
 	}
 	return errors.Join(errs...)

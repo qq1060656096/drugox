@@ -131,7 +131,7 @@ On an error the middleware calls the function set with `OnError` and stops handl
 | `ErrNotFound` | With `Required(true)`, no resolver found a tenant |
 | `ErrInvalidID` | The ID found fails `ValidID` |
 | An error returned by a `Resolver` | Passed to `OnError` as it is |
-| `mtenant: base_domain is required by subdomain resolver` and the like | `Config.Validate`, `FromConfig`: a config mistake |
+| `tenant.base_domain: mtenant: required by the subdomain resolver` and the like, starting with the config path | `Config.Validate`, `FromConfig`: a config mistake |
 
 `Middleware` panics when `resolvers` contains nil, and `Host` and `Credential` panic on a nil function: these are code mistakes, found at startup.
 
