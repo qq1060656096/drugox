@@ -1,6 +1,7 @@
 package data
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -106,7 +107,7 @@ func TestTakeLastCopy(t *testing.T) {
 		switch err := <-errs; {
 		case err == nil:
 			ok++
-		case err == stock.ErrUnavailable:
+		case errors.Is(err, stock.ErrUnavailable):
 			unavailable++
 		default:
 			t.Fatalf("unexpected error: %v", err)

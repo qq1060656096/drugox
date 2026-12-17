@@ -63,9 +63,10 @@ func TestCreateProduct(t *testing.T) {
 	reply, err := svc.CreateProduct(t.Context(), req)
 	require.NoError(t, err)
 	// 字段经 reply.Product 读：模块名和字段同名时（如 status），reply.Status 是嵌入的整条记录，不是状态
-	assert.Equal(t, "Pen", reply.Product.Name)
-	assert.Equal(t, "blue", reply.Product.Description)
-	assert.Equal(t, biz.StatusActive, reply.Product.Status)
+	got := reply.Product
+	assert.Equal(t, "Pen", got.Name)
+	assert.Equal(t, "blue", got.Description)
+	assert.Equal(t, biz.StatusActive, got.Status)
 	assert.Equal(t, uint64(4), reply.ID)
 	assert.Equal(t, "  Pen  ", req.Name, "the caller's request is not changed")
 
@@ -91,10 +92,12 @@ func TestUpdateGetDeleteProduct(t *testing.T) {
 	ctx := t.Context()
 	updated, err := svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "Renamed", Status: biz.StatusInactive})
 	require.NoError(t, err)
-	assert.Equal(t, "Renamed", updated.Product.Name)
+	p := updated.Product
+	assert.Equal(t, "Renamed", p.Name)
 	got, err := svc.GetProduct(ctx, &GetProductRequest{ID: 1})
 	require.NoError(t, err)
-	assert.Equal(t, biz.StatusInactive, got.Product.Status)
+	p = got.Product
+	assert.Equal(t, biz.StatusInactive, p.Status)
 
 	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 99, Name: "x"})
 	require.ErrorIs(t, err, biz.ErrNotFound)
