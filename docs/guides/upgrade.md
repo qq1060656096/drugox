@@ -98,6 +98,8 @@ v0.3.0 及更早的项目按 profile 生成，之后改成按运行能力（`--d
 | `queue consumer run`、`queue topic create` 不写名字时处理全部 | 要写名字或者 `--all`，部署脚本、`Makefile` 里的命令跟着改 |
 | `app.Module` 的 `Consumers` 返回 `[]mqueue.Consumer`：`Name` 兼作消费组 ID，`Topics` 写订阅的 topic | 改成返回 `[]app.Consumer`，每项写 `Connection`、`GroupID`、`Handler`；订阅的 topic、失败后怎么办写在配置里这个消费组下 |
 | `module new` 用 `--profile` 选模板模块、`--dir` 指定目录 | 这两个参数没有了：模块按 `.drugox.yaml` 里的能力生成，总在 `internal/module` 下；要发消息、加清理任务、分租户时加 `--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` |
+| 用 `mtenant.IDFromContext` 取租户，用 `mtenant.Credential`、`mtenant.Host` 识别租户 | 这三个没有了：取租户用 `mtenant.ID`（整数 ID 用 `mtenant.IDInt64`），没有租户时返回 `mtenant.ErrNotFound`；登录凭证、自定义域名里的租户由自己的中间件用 `mtenant.WithID` 放进 ctx，写法见 [mtenant：业务自己确定的租户](../../mtenant/README.md#业务自己确定的租户) |
+| 租户识别失败时 HTTP 400 的 `detail` 都是 `Invalid or missing tenant` | 拆成没有租户时的 `Missing tenant` 和 ID 不合法时的 `Invalid tenant ID`，按这段文字判断的客户端跟着改 |
 | Oracle 的表名、列名加了引号（小写） | 新版本不加引号，按大写的名字找表，包括迁移记录表 `MMIGRATE_HISTORY`。升级前把老表和列改成大写（如 `ALTER TABLE "books" RENAME TO BOOKS`、`ALTER TABLE BOOKS RENAME COLUMN "title" TO TITLE`），`"mmigrate_history"` 也要改；不改时 `migrate up` 找不到记录表，会从第一个迁移重新执行 |
 
 ## 升级全局的 drugox

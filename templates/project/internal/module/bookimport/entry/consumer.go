@@ -38,7 +38,7 @@ func (c *Consumer) BookImport(ctx context.Context, msg mqueue.TopicMessage) erro
 	return nil
 }
 
-// consumeError 把 service 返回的错误转成队列的错误：图书不合法（*mvalid.Error）、租户不存在时再试也不会成功，
+// consumeError 把 service 返回的错误转成队列的错误：图书不合法（*mvalid.Error）、租户有问题（bizdb.ErrUnknownTenant）时再试也不会成功，
 // 包成 mqueue.Permanent 直接进死信；图书不合法时错误后面接上各字段翻译后的提示语，用 "; " 连接，死信里能看到原因。
 // 其他错误（如数据库故障）原样返回，由队列按配置重试。
 func consumeError(err error) error {

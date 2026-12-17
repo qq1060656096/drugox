@@ -23,7 +23,7 @@ import (
 //	book get <id>                                         打印一本书
 //	book list [--page 1] [--size 20]                      打印一页图书
 //
-// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
+// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant-id <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
 func Command(svc func() *service.BookService) *cobra.Command {
 	cmd := &cobra.Command{Use: "book", Short: "Register and look up books"}
 
@@ -111,7 +111,7 @@ func CommandError(ctx context.Context, err error) error {
 	case errors.Is(err, biz.ErrNotFound):
 		return errors.New(mlang.T(ctx, "Book not found"))
 	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return errors.New(mlang.T(ctx, "Unknown tenant"))
+		return errors.New(bizdb.TenantMessage(ctx, err))
 	}
 	return err
 }

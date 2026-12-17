@@ -148,7 +148,7 @@ func httpError(ctx context.Context, err error) error {
 	case errors.Is(err, biz.ErrOnLoan):
 		return mhttpx.Conflict(mlang.T(ctx, "Some copies of the book are on loan"))
 	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return mhttpx.BadRequest(mlang.T(ctx, "Unknown tenant"))
+		return mhttpx.BadRequest(bizdb.TenantMessage(ctx, err))
 	}
 	return err
 }

@@ -77,7 +77,7 @@ func (d *DB) Tenancy() Tenancy { return d.tenancy }
 //  2. 登记了库 tenant_<id> 的连接（db_names），用 mdb.Manager.Use 切过去：一个数据库实例放多个租户库
 //     （PostgreSQL、Oracle 是 schema）。
 //
-// TenantDBs 在 ctx 里没有租户、租户 ID 不合规、两处都找不到时返回包装 ErrUnknownTenant 的错误，不调用 fn。
+// TenantDBs 在 ctx 里没有租户、租户 ID 不合 TenantID 的规则、两处都找不到时返回包装 ErrUnknownTenant 的错误，不调用 fn。
 // TenantRows 不检查 ctx 里的租户，由模块用 TenantID 取出后按 tenant_id 过滤。
 // 回调里只用 tx，不要把 tx 带出回调，不要在回调里再调用 Use，不要做慢操作；往下传 ctx 时用 tx.Statement.Context。
 func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
@@ -88,14 +88,11 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 		}
 		return fn(db.WithContext(ctx))
 	}
-	id, err := mtenant.ID(ctx)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnknownTenant, err)
-	}
-	name, err := Database(id)
+	id, err := TenantID(ctx)
 	if err != nil {
 		return err
 	}
+	name := prefix + id
 	if db, err := d.dbs.Conn(TenantGroup, name); err == nil {
 		return fn(db.WithContext(ctx))
 	} else if errors.Is(err, mdb.ErrGroupNotFound) {

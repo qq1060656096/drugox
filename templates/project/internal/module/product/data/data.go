@@ -15,14 +15,14 @@ import (
 
 // Tenancy 是本模块的数据按租户分开的方式：单库多租户。表在共享业务库里，有 tenant_id 列，
 // 每次读写都按 ctx 里的租户过滤（见 rows），新建时填上 ctx 里的租户；ctx 里没有租户时返回 bizdb.ErrUnknownTenant。
-// HTTP 请求用请求头 x-tenant-id、命令行用 --tenant 指定租户。
+// HTTP 请求用请求头 x-tenant-id、命令行用 --tenant-id 指定租户。
 const Tenancy = bizdb.TenantRows
 
 //drugox:elif tenant_dbs
 
 // // Tenancy 是本模块的数据按租户分开的方式：多库多租户。每个租户一个库，按 ctx 里的租户切库；
 // // ctx 里没有租户、或者这个租户没有库时返回 bizdb.ErrUnknownTenant。
-// // HTTP 请求用请求头 x-tenant-id、命令行用 --tenant 指定租户。
+// // HTTP 请求用请求头 x-tenant-id、命令行用 --tenant-id 指定租户。
 // const Tenancy = bizdb.TenantDBs
 
 //drugox:else

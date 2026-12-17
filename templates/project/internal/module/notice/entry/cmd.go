@@ -14,7 +14,7 @@ import (
 //	notice subscriptions [--book <id>]  打印订阅：status、attempts、last_error 看发送情况
 //	notice list [--reader <id>]         打印已发出的通知
 //
-// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant <租户 ID>。
+// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant-id <租户 ID>。
 func Command(svc func() *service.NoticeService) *cobra.Command {
 	cmd := &cobra.Command{Use: "notice", Short: "Inspect book-available notices"}
 

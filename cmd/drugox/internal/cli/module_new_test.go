@@ -118,7 +118,7 @@ func TestModuleNewVariants(t *testing.T) {
 		name := "000001_" + today() + "_create_products.product.mysql.sql"
 		assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
 		assert.Contains(t, readText(t, dir, "migrations/business/"+name), "tenant_id   VARCHAR(64)     NOT NULL")
-		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
+		assert.Contains(t, out, "go run ./cmd/app product create --tenant-id a --name test")
 		assert.Contains(t, out, "curl -H 'x-tenant-id: a' 'localhost:8080/products?page=1&size=20'")
 	})
 	t.Run("tenant databases", func(t *testing.T) {
@@ -128,7 +128,7 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "tenant"))
 		assert.Empty(t, migrationFiles(t, dir, "business"))
 		assert.Contains(t, out, "Created migration files:\n  migrations/tenant/000001_")
-		assert.Contains(t, out, "go run ./cmd/app product create --tenant a --name test")
+		assert.Contains(t, out, "go run ./cmd/app product create --tenant-id a --name test")
 
 		// 同一个项目里的其他模块：不分租户的、单库多租户的在 business，多库多租户的接在 tenant 后面
 		_, err = moduleNew(t, dir, moduleNewOptions{Name: "invoice", TenantRows: true}, "v0.1.0")
@@ -152,7 +152,7 @@ func TestModuleNewVariants(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, readText(t, dir, "internal/module/order/module.go"), `Name:        "purge_inactive"`)
 		assert.Contains(t, out, "  go run ./cmd/app job run order:purge_inactive   # delete the records inactive for more than 30 days\n")
-		assert.NotContains(t, out, "--tenant")
+		assert.NotContains(t, out, "--tenant-id")
 	})
 	t.Run("after an example", func(t *testing.T) {
 		dir := newProject(t, "--example", "standard")
@@ -457,7 +457,7 @@ func TestModuleNewQueueVariants(t *testing.T) {
 		config := readText(t, dir, "config/config.yaml")
 		assert.Contains(t, config, "      - name: order                         # 生产者名，代码里用它取生产者\n        delivery_timeout: 5s")
 		assert.Contains(t, config, "        acks: all ")
-		assert.Contains(t, out, "go run ./cmd/app order create --tenant a --name test")
+		assert.Contains(t, out, "go run ./cmd/app order create --tenant-id a --name test")
 	})
 	t.Run("after the queue example", func(t *testing.T) {
 		dir := newProject(t, "--example", "queue")

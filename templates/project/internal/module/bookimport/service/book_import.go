@@ -67,7 +67,7 @@ func (s *BookImportService) ImportBooks(ctx context.Context, req *ImportBooksReq
 
 // HandleBookImport 处理一条导入消息里的图书 it：校验后按 ISBN 登记（bookbiz.BookUsecase.RegisterBookIfAbsent），
 // 已登记的什么都不做（重复投递也一样）。消费者（entry.Consumer）把消息解码后调用它。
-// 图书不合法时返回 *mvalid.Error，租户不存在时返回 bizdb.ErrUnknownTenant，由 entry 转成直接进死信；
+// 图书不合法时返回 *mvalid.Error，租户有问题时返回 bizdb.ErrUnknownTenant，由 entry 转成直接进死信；
 // 数据库故障原样返回，由队列按配置重试。
 func (s *BookImportService) HandleBookImport(ctx context.Context, it *Item) error {
 	_, err := s.books.RegisterBookIfAbsent(ctx, &bookbiz.Book{ISBN: it.ISBN, Title: it.Title, Copies: it.Copies})

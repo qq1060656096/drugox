@@ -17,7 +17,7 @@ go tool drugox module new order_ref --no-register [租户参数]
 | `module.go` 的 `Commands`：`entry.Command(func() *service.OrderRefService { return svc })` 和 `bizdb.Flags(cmd, data.Tenancy)` | `module.go` 的 `app.Module`；已经有 `Commands` 时在它返回的命令里加 |
 
 - 交给命令的是取 service 的函数，不是 service 本身：构造命令时模块还没有 `Boot`，执行命令时才有。
-- `bizdb.Flags` 在分租户的模块上给命令加 `--tenant`，不分租户时什么都不加；不要删。
+- `bizdb.Flags` 在分租户的模块上给命令加 `--tenant-id`，不分租户时什么都不加；不要删。
 - 命令名用模块名（`order`），子命令用动词（`create`、`get`、`list`）；flag 名用英文小写、中划线连接。
 - 命令的帮助文字和自己的错误信息用 `mlang.T` 翻译，结果打印成 JSON（`printJSON`），方便脚本解析。
 - 命令调用的 `service` 方法目标没有时，照参照的 `service`、`biz`、`data` 补上。
@@ -28,4 +28,4 @@ go tool drugox module new order_ref --no-register [租户参数]
 
 ## 检查
 
-改了文字后 `make lang` 并填译文；`make check`；再 `go run ./cmd/app order --help` 看帮助，执行一次子命令（分租户时带 `--tenant a`）。
+改了文字后 `make lang` 并填译文；`make check`；再 `go run ./cmd/app order --help` 看帮助，执行一次子命令（分租户时带 `--tenant-id a`）。

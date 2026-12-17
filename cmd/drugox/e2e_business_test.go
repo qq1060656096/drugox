@@ -59,8 +59,8 @@ func TestE2EBusiness(t *testing.T) {
 		p.init()
 		p.build()
 
-		decode[product](t, p.app("product", "create", "--tenant", "a", "--name", "Desk"))
-		p.appFails("product", "get", "1", "--tenant", "b")
+		decode[product](t, p.app("product", "create", "--tenant-id", "a", "--name", "Desk"))
+		p.appFails("product", "get", "1", "--tenant-id", "b")
 		p.appFails("product", "get", "1")
 
 		s := p.serve()
@@ -94,12 +94,12 @@ func TestE2EBusiness(t *testing.T) {
 
 		// 多库多租户：每个租户一个库，ID 各自从 1 开始；不认识的租户没有库
 		for _, tn := range []string{"a", "b"} {
-			created := decode[product](t, p.app("product", "create", "--tenant", tn, "--name", "Desk "+tn))
+			created := decode[product](t, p.app("product", "create", "--tenant-id", tn, "--name", "Desk "+tn))
 			assert.Equal(t, uint64(1), created.ID)
-			decode[product](t, p.app("invoice", "create", "--tenant", tn, "--name", "Invoice "+tn))
+			decode[product](t, p.app("invoice", "create", "--tenant-id", tn, "--name", "Invoice "+tn))
 		}
 		p.appFails("product", "get", "1")
-		p.appFails("product", "get", "1", "--tenant", "zzz")
+		p.appFails("product", "get", "1", "--tenant-id", "zzz")
 		// 不分租户的模块在共享业务库，不看租户
 		decode[product](t, p.app("setting", "create", "--name", "Theme"))
 
@@ -114,7 +114,7 @@ func TestE2EBusiness(t *testing.T) {
 		expect(t, http.StatusNotFound, http.MethodGet, s.url+"/invoices/2", nil, "x-tenant-id", "a")
 		assert.Equal(t, "Theme", decode[product](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/settings/1", nil)).Name)
 
-		// 任务逐个租户库处理，不用 --tenant
+		// 任务逐个租户库处理，不用 --tenant-id
 		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "inactive records purged")
 	})
 
@@ -149,7 +149,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 		p.build()
 
 		// 不运行消费者，事件留在队列里
-		decode[product](t, p.app("order", "create", "--tenant", "a", "--name", "Desk"))
+		decode[product](t, p.app("order", "create", "--tenant-id", "a", "--name", "Desk"))
 		s := p.serve()
 		expect(t, http.StatusCreated, http.MethodPost, s.url+"/orders", map[string]any{"name": "Lamp"}, "x-tenant-id", "b")
 		assert.Equal(t, 2, tableSum(t, p.app("queue", "consumer", "lag"), "order.audit", "LAG"))
@@ -170,7 +170,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 		// 刚停用的记录不到 30 天，任务不删
 		expect(t, http.StatusOK, http.MethodPut, s.url+"/orders/1", map[string]any{"name": "Desk", "status": "inactive"}, "x-tenant-id", "a")
 		assert.Contains(t, p.app("job", "run", "order:purge_inactive"), "count=0")
-		decode[product](t, p.app("order", "get", "1", "--tenant", "a"))
+		decode[product](t, p.app("order", "get", "1", "--tenant-id", "a"))
 		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "count=0")
 	})
 
@@ -183,7 +183,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 		p.build()
 
 		for _, tn := range []string{"a", "b"} {
-			decode[product](t, p.app("order", "create", "--tenant", tn, "--name", "Desk "+tn))
+			decode[product](t, p.app("order", "create", "--tenant-id", tn, "--name", "Desk "+tn))
 		}
 		c := p.consume()
 		waitFor(t, time.Minute, func() (bool, string) {

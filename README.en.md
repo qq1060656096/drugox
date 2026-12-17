@@ -96,11 +96,11 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 - `--with-tenant-rows`: the table is in the shared business database with an extra `tenant_id` column, and every generated read and write is filtered by the current tenant; queries you add must also start from `rows()` in the `data` package, because `bizdb` adds no conditions for you.
 - `--with-tenant-dbs`: each tenant has its own database; the table is created in every tenant database and the migration goes to `migrations/tenant/`. The project must be generated with `drugox new --tenant-dbs`.
 
-Only one of the two tenant flags can be used. Modules with tenants take the tenant from the `x-tenant-id` header or `--tenant` on the command line, and refuse requests without one (HTTP 400); modules without tenants ignore it, and one project can mix both.
+Only one of the two tenant flags can be used. Modules with tenants take the tenant from the `x-tenant-id` header or `--tenant-id` on the command line, and refuse requests without one (HTTP 400); modules without tenants ignore it, and one project can mix both.
 
 ```bash
 make init                                              # create the orders table, the topics and the consumer group
-go run ./cmd/app order create --tenant a --name Desk   # saves it, then sends a created event
+go run ./cmd/app order create --tenant-id a --name Desk   # saves it, then sends a created event
 go run ./cmd/app queue consumer lag                    # LAG of order.audit is 1: not consumed yet
 make consumer                                          # in another terminal; the log has msg="order created" ... id=1
 ```

@@ -9,7 +9,7 @@
 | SQLite (default) | `drugox new shop -m example.com/shop` | `migrations/business/000001_<date>_create_products.product.sqlite.sql` | Just `make init` |
 | MySQL | `drugox new shop -m example.com/shop --db mysql --cache redis` | `migrations/business/000001_<date>_create_products.product.mysql.sql` | `cp .env.example .env` and `make up` first, then `make init` |
 | PostgreSQL, SQL Server, Oracle | `drugox new shop -m example.com/shop --db postgres` (or `sqlserver`, `oracle`) | `migrations/business/000001_<date>_create_products.product.postgres.sql` (or `.sqlserver.sql`, `.oracle.sql`) | As for MySQL; install Oracle Instant Client first for Oracle |
-| With tenant databases | `drugox new saas -m example.com/saas --tenant-dbs` | Modules with `--with-tenant-dbs` in `migrations/tenant/`, and `make init` creates the table in every tenant's database; other modules in `migrations/business/` | For modules with tenants, add `--tenant <tenant>` on the command line and the `x-tenant-id` header over HTTP |
+| With tenant databases | `drugox new saas -m example.com/saas --tenant-dbs` | Modules with `--with-tenant-dbs` in `migrations/tenant/`, and `make init` creates the table in every tenant's database; other modules in `migrations/business/` | For modules with tenants, add `--tenant-id <tenant>` on the command line and the `x-tenant-id` header over HTTP |
 | Book example | `drugox new library -m example.com/library --example lite` | `migrations/business/000002_<date>_create_authors.author.sqlite.sql`, numbered after the `book` migration | As for SQLite |
 
 Both kinds of multi-tenancy keep each tenant's data to itself:
@@ -18,16 +18,16 @@ Both kinds of multi-tenancy keep each tenant's data to itself:
 # Tenants in a shared database: works in any project
 go tool drugox module new product --with-tenant-rows
 make init                                               # the products table gets a tenant_id column
-go run ./cmd/app product create --tenant a --name Desk
-go run ./cmd/app product list --tenant b                # "total": 0: tenant b does not see tenant a's data
-go run ./cmd/app product list                           # Error: Invalid or missing tenant; pass it with --tenant
+go run ./cmd/app product create --tenant-id a --name Desk
+go run ./cmd/app product list --tenant-id b             # "total": 0: tenant b does not see tenant a's data
+go run ./cmd/app product list                           # Error: Missing tenant; pass it with --tenant-id
 
 # A database per tenant: the project needs tenant databases
 drugox new saas -m example.com/saas --tenant-dbs
 cd saas
 go tool drugox module new product --with-tenant-dbs
 make init                                               # creates the products table in both tenant_a and tenant_b
-go run ./cmd/app product create --tenant a --name Desk
+go run ./cmd/app product create --tenant-id a --name Desk
 curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # while make run is running
 ```
 

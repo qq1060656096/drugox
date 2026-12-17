@@ -72,9 +72,13 @@ Oracle 驱动运行时要 Oracle Instant Client。在运行的机器上装好它
 
 ## 多租户
 
-### `Invalid or missing tenant`（HTTP 400）、`Invalid or missing tenant; pass it with --tenant`
+### `Missing tenant`、`Invalid tenant ID`、`Unknown tenant`（HTTP 400）
 
-分租户的模块要知道当前租户：HTTP 请求带上请求头 `x-tenant-id`，命令行加 `--tenant <租户>`。独立库多租户时，这个租户还要在配置里有库，见[部署和运维：新租户的库](deploy.md#新租户的库)。不分租户的模块不看租户。
+三种都是分租户的模块用不了当前租户，不分租户的模块不看租户：
+
+- `Missing tenant`（命令行是 `Missing tenant; pass it with --tenant-id`）：没有指定租户。HTTP 请求带上请求头 `x-tenant-id`，命令行加 `--tenant-id <租户>`。
+- `Invalid tenant ID`：租户 ID 不合规。框架只接受 1~64 个字母、数字或 `_` `.` `@` `+` `-`，第一个是字母或数字；生成的项目在 `internal/infra/bizdb` 的 `TenantID` 里再要求只用小写字母、数字和 `_`（这样才能做库名 `tenant_<id>`），项目可以改这条规则。
+- `Unknown tenant`：独立库多租户时，这个租户在配置里没有库，见[部署和运维：新租户的库](deploy.md#新租户的库)。
 
 ## 消息队列
 

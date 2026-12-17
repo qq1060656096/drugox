@@ -221,7 +221,7 @@ type BookAvailableEvent struct {
 
 // HandleBookAvailable 处理一条可借事件（biz.NoticeUsecase.NotifySubscribers）：给在等这本书的每位读者发提醒。
 // attempt 是这条消息第几次处理（mqueue.TopicMessage 的 Attempt），演练开关按它模拟失败。消费者（entry.Consumer）
-// 把消息解码后调用它。事件不合法时返回 *mvalid.Error，租户不存在时返回 bizdb.ErrUnknownTenant，由 entry 转成
+// 把消息解码后调用它。事件不合法时返回 *mvalid.Error，租户有问题时返回 bizdb.ErrUnknownTenant，由 entry 转成
 // 直接进死信；有读者发送失败时返回错误，由队列重试或进死信，重试和重放死信时只补发失败的读者。
 func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailableEvent, attempt int) error {
 	if err := mvalid.Validate(ctx, ev); err != nil {

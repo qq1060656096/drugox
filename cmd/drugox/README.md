@@ -112,7 +112,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 | `--with-tenant-rows` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
 | `--with-tenant-dbs` | 独立库多租户 | 每个租户一个库，按当前租户选库，表建在每个租户库里 | `drugox new --tenant-dbs`，以及 `tenant` 段、`cache.bins.tenant` |
 
-两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant`；任务自己处理所有租户，不用 `--tenant`。新生成的项目这些配置都有。
+两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant-id`；任务自己处理所有租户，不用 `--tenant-id`。新生成的项目这些配置都有。
 
 它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job`、`--with-queue` 要求列表里有 `job`、`queue`。
 

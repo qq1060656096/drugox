@@ -96,11 +96,11 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 - `--with-tenant-rows`：表在共享业务库里，多一列 `tenant_id`，生成的读写都按当前租户过滤；自己加的查询也要从 `data` 包的 `rows()` 开始，`bizdb` 不替你加条件。
 - `--with-tenant-dbs`：每个租户一个库，表建在每个租户库里，迁移在 `migrations/tenant/`。项目要用 `drugox new --tenant-dbs` 生成。
 
-两个租户参数只能选一个。分租户的模块用请求头 `x-tenant-id` 或命令行的 `--tenant` 指定租户，没有租户时拒绝（HTTP 400）；不分租户的模块不看租户，同一个项目里可以混用。
+两个租户参数只能选一个。分租户的模块用请求头 `x-tenant-id` 或命令行的 `--tenant-id` 指定租户，没有租户时拒绝（HTTP 400）；不分租户的模块不看租户，同一个项目里可以混用。
 
 ```bash
 make init                                              # 建 orders 表、topic 和消费组
-go run ./cmd/app order create --tenant a --name Desk   # 保存后发一条新建事件
+go run ./cmd/app order create --tenant-id a --name Desk   # 保存后发一条新建事件
 go run ./cmd/app queue consumer lag                    # order.audit 的 LAG 是 1：还没有消费
 make consumer                                          # 另开终端运行，日志里有 msg="order created" ... id=1
 ```

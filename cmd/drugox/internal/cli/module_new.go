@@ -120,7 +120,7 @@ line create and read, input validation, translations and tests. Flags add featur
                       (drugox new --tenant-dbs)
 
 Only one of the two tenant flags can be used; without either, the data is not split by tenant. Modules with
-tenants take the tenant from the x-tenant-id header, or --tenant on the command line.
+tenants take the tenant from the x-tenant-id header, or --tenant-id on the command line.
 
 It follows BuiltinCommands in cmd/app/main.go (drugox new --commands): when the app has no serve command it
 generates no HTTP interface, and --with-job and --with-queue need the job and queue commands there.
@@ -754,7 +754,7 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 	}
 	tenantFlag, tenantHeader := "", ""
 	if opts.TenantRows || opts.TenantDBs {
-		tenantFlag, tenantHeader = " --tenant a", " -H 'x-tenant-id: a'"
+		tenantFlag, tenantHeader = " --tenant-id a", " -H 'x-tenant-id: a'"
 	}
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
 	if opts.Queue {
@@ -773,7 +773,7 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the created events"))
 	}
 	if opts.Job {
-		// 任务自己处理所有租户，不带 --tenant
+		// 任务自己处理所有租户，不带 --tenant-id
 		fmt.Fprintf(out, "  go run ./cmd/app job run %s:purge_inactive   # %s\n", p.name,
 			mlang.T(ctx, "delete the records inactive for more than 30 days"))
 	}

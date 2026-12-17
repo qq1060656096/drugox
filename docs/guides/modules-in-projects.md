@@ -9,7 +9,7 @@
 | SQLite（默认） | `drugox new shop -m example.com/shop` | `migrations/business/000001_<日期>_create_products.product.sqlite.sql` | 直接 `make init` |
 | MySQL | `drugox new shop -m example.com/shop --db mysql --cache redis` | `migrations/business/000001_<日期>_create_products.product.mysql.sql` | 先 `cp .env.example .env`、`make up`，再 `make init` |
 | PostgreSQL、SQL Server、Oracle | `drugox new shop -m example.com/shop --db postgres`（或 `sqlserver`、`oracle`） | `migrations/business/000001_<日期>_create_products.product.postgres.sql`（或 `.sqlserver.sql`、`.oracle.sql`） | 同 MySQL；Oracle 要先装 Oracle Instant Client |
-| 有租户库 | `drugox new saas -m example.com/saas --tenant-dbs` | 带 `--with-tenant-dbs` 的模块在 `migrations/tenant/`，`make init` 在每个租户的库里建表；其他模块在 `migrations/business/` | 分租户的模块命令行加 `--tenant <租户>`，HTTP 加请求头 `x-tenant-id` |
+| 有租户库 | `drugox new saas -m example.com/saas --tenant-dbs` | 带 `--with-tenant-dbs` 的模块在 `migrations/tenant/`，`make init` 在每个租户的库里建表；其他模块在 `migrations/business/` | 分租户的模块命令行加 `--tenant-id <租户>`，HTTP 加请求头 `x-tenant-id` |
 | 图书示例 | `drugox new library -m example.com/library --example lite` | `migrations/business/000002_<日期>_create_authors.author.sqlite.sql`，序号接在 `book` 的迁移后面 | 和 SQLite 一样 |
 
 两种多租户都能让每个租户只看到自己的数据：
@@ -18,16 +18,16 @@
 # 共享库多租户：任何项目都能用
 go tool drugox module new product --with-tenant-rows
 make init                                               # products 表多一列 tenant_id
-go run ./cmd/app product create --tenant a --name Desk
-go run ./cmd/app product list --tenant b                # "total": 0：租户 b 看不到租户 a 的数据
-go run ./cmd/app product list                           # 错误：租户不合法或者没有指定，用 --tenant 指定
+go run ./cmd/app product create --tenant-id a --name Desk
+go run ./cmd/app product list --tenant-id b             # "total": 0：租户 b 看不到租户 a 的数据
+go run ./cmd/app product list                           # 错误：缺少租户，用 --tenant-id 指定
 
 # 独立库多租户：项目要有租户库
 drugox new saas -m example.com/saas --tenant-dbs
 cd saas
 go tool drugox module new product --with-tenant-dbs
 make init                                               # 在 tenant_a、tenant_b 两个库里都建 products 表
-go run ./cmd/app product create --tenant a --name Desk
+go run ./cmd/app product create --tenant-id a --name Desk
 curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # make run 运行时
 ```
 

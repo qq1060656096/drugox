@@ -72,9 +72,13 @@ The project was generated with `drugox new --commands`, and the shipped binary h
 
 ## Multi-tenancy
 
-### `Invalid or missing tenant` (HTTP 400), `Invalid or missing tenant; pass it with --tenant`
+### `Missing tenant`, `Invalid tenant ID`, `Unknown tenant` (HTTP 400)
 
-A module with tenants needs the current tenant: send the `x-tenant-id` header with HTTP requests, add `--tenant <tenant>` on the command line. With a database per tenant, the tenant also needs a database in the config, see [Deployment and operations: A new tenant's database](deploy.en.md#a-new-tenants-database). Modules without tenants ignore the tenant.
+All three mean a module with tenants cannot use the current tenant; modules without tenants ignore the tenant:
+
+- `Missing tenant` (`Missing tenant; pass it with --tenant-id` on the command line): no tenant was given. Send the `x-tenant-id` header with HTTP requests, add `--tenant-id <tenant>` on the command line.
+- `Invalid tenant ID`: the tenant ID breaks the rules. The framework accepts only 1 to 64 letters, digits or `_` `.` `@` `+` `-`, starting with a letter or digit; a generated project also requires lowercase letters, digits and `_` only in `TenantID` of `internal/infra/bizdb` (so that it makes a database name `tenant_<id>`), and the project can change that rule.
+- `Unknown tenant`: with a database per tenant, the tenant has no database in the config, see [Deployment and operations: A new tenant's database](deploy.en.md#a-new-tenants-database).
 
 ## Message queues
 

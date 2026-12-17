@@ -309,13 +309,13 @@ func TestE2ESaaS(t *testing.T) {
 	p.build()
 	tenants := []string{"a", "b"}
 	for _, tn := range tenants {
-		p.app("book", "add", "--tenant", tn, "--isbn", "9780132350884", "--title", "Branch "+tn+": Clean Code", "--copies", "10")
-		p.app("book", "add", "--tenant", tn, "--isbn", "9780134190440", "--title", "The Go Programming Language")
-		p.app("lending", "reader", "add", "--tenant", tn, "--name", "Alice")
-		p.app("lending", "reader", "add", "--tenant", tn, "--name", "Bob")
+		p.app("book", "add", "--tenant-id", tn, "--isbn", "9780132350884", "--title", "Branch "+tn+": Clean Code", "--copies", "10")
+		p.app("book", "add", "--tenant-id", tn, "--isbn", "9780134190440", "--title", "The Go Programming Language")
+		p.app("lending", "reader", "add", "--tenant-id", tn, "--name", "Alice")
+		p.app("lending", "reader", "add", "--tenant-id", tn, "--name", "Bob")
 	}
-	p.app("lending", "policy", "set", "--tenant", "a", "--max-loans", "3", "--loan-days", "15")
-	p.app("lending", "policy", "set", "--tenant", "b", "--max-loans", "10", "--loan-days", "30")
+	p.app("lending", "policy", "set", "--tenant-id", "a", "--max-loans", "3", "--loan-days", "15")
+	p.app("lending", "policy", "set", "--tenant-id", "b", "--max-loans", "10", "--loan-days", "30")
 	h := func(tn string) []string { return []string{"x-tenant-id", tn} }
 
 	s, c := p.serve(), p.consume()
@@ -356,7 +356,7 @@ func TestE2ESaaS(t *testing.T) {
 	expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/books/1", nil)
 	expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/books/1", nil, h("zzz")...)
 	p.appFails("book", "get", "1")
-	p.appFails("book", "get", "1", "--tenant", "zzz")
+	p.appFails("book", "get", "1", "--tenant-id", "zzz")
 
 	// 死信按馆重放：两馆各一条消息进死信，重放回到各自的馆
 	s.stop()

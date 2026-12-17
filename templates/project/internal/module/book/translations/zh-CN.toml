@@ -15,6 +15,3 @@ other = "查询参数 {{.Name}} 必须是整数"
 
 ["Some copies of the book are on loan"]
 other = "这本书还有借出未还的册数"
-
-["Unknown tenant"]
-other = "租户不存在"

@@ -56,7 +56,7 @@ func Module() app.Module {
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(*app.App) []*cobra.Command {
 			cmd := entry.Command(func() *service.NoticeService { return svc })
-			bizdb.Flags(cmd, data.Tenancy) // 分租户时加 --tenant
+			bizdb.Flags(cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 		Jobs: func(a *app.App) []mjob.Job {

@@ -14,7 +14,7 @@ import (
 //	lending policy show                                    打印本馆的借阅规则
 //	lending policy set --max-loans 5 --loan-days 30        修改借阅规则
 //
-// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant <租户 ID>。借书、还书用 HTTP 接口。
+// 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant-id <租户 ID>。借书、还书用 HTTP 接口。
 func Command(svc func() *service.LendingService) *cobra.Command {
 	cmd := &cobra.Command{Use: "lending", Short: "Manage readers and the lending policy"}
 

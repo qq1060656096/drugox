@@ -102,7 +102,7 @@ func Module() app.Module {
 		// 构造命令时还没有 Boot，svc 是 nil，交给命令的是取 svc 的函数，执行命令时 Boot 已经创建好 svc
 		Commands: func(*app.App) []*cobra.Command {
 			cmd := entry.Command(func() *service.ProductService { return svc })
-			bizdb.Flags(cmd, data.Tenancy) // 分租户时加 --tenant
+			bizdb.Flags(cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 		//drugox:if queue

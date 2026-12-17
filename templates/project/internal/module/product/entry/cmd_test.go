@@ -33,7 +33,7 @@ func zhContext(t *testing.T) context.Context {
 }
 
 // runCommand 用 repo 组装 service，执行 Command 的子命令 args，返回标准输出和错误。
-// 测试里不加 --tenant（bizdb.Flags）：内存里的 repo 不分租户。
+// 测试里不加 --tenant-id（bizdb.Flags）：内存里的 repo 不分租户。
 func runCommand(t *testing.T, repo biz.ProductRepo, args ...string) (string, error) {
 	t.Helper()
 	svc := service.NewProductService(biz.NewProductUsecase(repo))

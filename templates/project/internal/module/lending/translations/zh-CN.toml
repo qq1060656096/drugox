@@ -18,6 +18,3 @@ other = "这次借阅已经还过了"
 
 ["The reader has reached the loan limit"]
 other = "读者借阅未还的数量已经到了上限"
-
-["Unknown tenant"]
-other = "租户不存在"

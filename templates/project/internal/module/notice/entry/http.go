@@ -95,7 +95,7 @@ func httpError(ctx context.Context, err error) error {
 	case errors.Is(err, biz.ErrBookNotFound):
 		return mhttpx.NotFound(mlang.T(ctx, "Book not found"))
 	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return mhttpx.BadRequest(mlang.T(ctx, "Unknown tenant"))
+		return mhttpx.BadRequest(bizdb.TenantMessage(ctx, err))
 	}
 	return err
 }

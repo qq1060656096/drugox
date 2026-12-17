@@ -46,7 +46,7 @@ func (c *Consumer) ProductCreated(ctx context.Context, msg mqueue.TopicMessage) 
 }
 
 // consumeError 把 service 返回的错误转成队列的错误，和 http.go 的 httpError 对应：事件不合法（*mvalid.Error）、
-// 记录不存在、租户不存在时再试也不会成功，包成 mqueue.Permanent 直接进死信；事件不合法时错误后面接上各字段翻译后的
+// 记录不存在、租户有问题（bizdb.ErrUnknownTenant）时再试也不会成功，包成 mqueue.Permanent 直接进死信；事件不合法时错误后面接上各字段翻译后的
 // 提示语，用 "; " 连接，死信里能看到原因。其他错误（如数据库故障）原样返回，按消费组配置的 attempts、backoff 重试。
 func consumeError(err error) error {
 	if ve, ok := errors.AsType[*mvalid.Error](err); ok {

@@ -23,7 +23,7 @@ func TestConsumerUndecodable(t *testing.T) {
 	assert.ErrorContains(t, err, "decode message")
 }
 
-// TestConsumeError 检查图书不合法、租户不存在时直接进死信，不合法时错误里带各字段的提示语；其他错误原样返回，
+// TestConsumeError 检查图书不合法、租户有问题时直接进死信，不合法时错误里带各字段的提示语；其他错误原样返回，
 // 由队列重试。
 func TestConsumeError(t *testing.T) {
 	for _, err := range []error{&mvalid.Error{}, bizdb.ErrUnknownTenant} {

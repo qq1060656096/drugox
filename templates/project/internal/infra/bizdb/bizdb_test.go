@@ -1,10 +1,10 @@
 package bizdb_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -122,22 +122,58 @@ func TestTenantsWithoutGroup(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestTenantID 检查 TenantID 只接受 ctx 里合规的租户 ID。
+// TestTenantID 检查 TenantID 只接受合项目规则的租户 ID：小写字母、数字、下划线，库名不超过 63 个字符。
 func TestTenantID(t *testing.T) {
-	id, err := bizdb.TenantID(mtenant.WithID(t.Context(), "Shop-1"))
-	require.NoError(t, err)
-	assert.Equal(t, "Shop-1", id)
-	_, err = bizdb.TenantID(t.Context())
+	for _, id := range []string{"a", "shop_1", "1024", strings.Repeat("a", 56)} {
+		got, err := bizdb.TenantID(mtenant.WithID(t.Context(), id))
+		require.NoError(t, err, id)
+		assert.Equal(t, id, got)
+	}
+
+	_, err := bizdb.TenantID(t.Context())
 	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
-	_, err = bizdb.TenantID(mtenant.WithID(t.Context(), "a b"))
-	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+	require.ErrorIs(t, err, mtenant.ErrNotFound)
+
+	// "a b" 是 mtenant 认为不合法的，其余是 mtenant 接受、项目的规则不接受的
+	for _, id := range []string{"a b", "Shop", "a-b", "a.b", "ops@acme.com", strings.Repeat("a", 57)} {
+		_, err := bizdb.TenantID(mtenant.WithID(t.Context(), id))
+		require.ErrorIs(t, err, bizdb.ErrUnknownTenant, id)
+		require.ErrorIs(t, err, mtenant.ErrInvalidID, id)
+	}
 }
 
-// TestCacheError 检查缓存里没有租户的错误换成 ErrUnknownTenant，其他错误原样返回。
+// TestTenantMessage 检查三种租户错误的提示语。
+func TestTenantMessage(t *testing.T) {
+	_, missing := bizdb.TenantID(t.Context())
+	_, invalid := bizdb.TenantID(mtenant.WithID(t.Context(), "Shop"))
+	_, dbs := bizdbtest.Open(t, bizdb.TenantDBs)
+	unknown := dbs.Use(mtenant.WithID(t.Context(), "zzz"), func(*gorm.DB) error { return nil })
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "missing", err: missing, want: "Missing tenant"},
+		{name: "missing in cache", err: bizdb.CacheError(mcache.ErrNoTenant), want: "Missing tenant"},
+		{name: "invalid", err: invalid, want: "Invalid tenant ID"},
+		{name: "no database", err: unknown, want: "Unknown tenant"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.ErrorIs(t, tt.err, bizdb.ErrUnknownTenant)
+			assert.Equal(t, tt.want, bizdb.TenantMessage(t.Context(), tt.err))
+		})
+	}
+}
+
+// TestCacheError 检查缓存因为租户返回的错误换成 ErrUnknownTenant，其他错误原样返回。
 func TestCacheError(t *testing.T) {
 	err := bizdb.CacheError(fmt.Errorf("get: %w", mcache.ErrNoTenant))
 	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
 	require.ErrorIs(t, err, mcache.ErrNoTenant)
+	err = bizdb.CacheError(fmt.Errorf("mcache: %w", mtenant.ErrInvalidID))
+	require.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+	require.ErrorIs(t, err, mtenant.ErrInvalidID)
 	other := errors.New("redis down")
 	assert.Equal(t, other, bizdb.CacheError(other))
 	assert.NoError(t, bizdb.CacheError(nil))
@@ -148,13 +184,14 @@ func TestDatabase(t *testing.T) {
 	name, err := bizdb.Database("shop_1")
 	require.NoError(t, err)
 	assert.Equal(t, "tenant_shop_1", name)
-	for _, id := range []string{"", "A", "a-b", string(bytes.Repeat([]byte("a"), 60))} {
+	for _, id := range []string{"", "A", "a-b", strings.Repeat("a", 57)} {
 		_, err := bizdb.Database(id)
 		assert.ErrorIs(t, err, bizdb.ErrUnknownTenant, id)
+		assert.ErrorIs(t, err, mtenant.ErrInvalidID, id)
 	}
 }
 
-// TestCommandContext 检查分租户的命令要用 --tenant 指定租户，NoTenant 的命令没有这个参数。
+// TestCommandContext 检查分租户的命令要用 --tenant-id 指定租户，NoTenant 的命令没有这个参数。
 func TestCommandContext(t *testing.T) {
 	run := func(tenancy bizdb.Tenancy, args ...string) (string, error) {
 		var got string
@@ -173,17 +210,17 @@ func TestCommandContext(t *testing.T) {
 		return got, root.ExecuteContext(t.Context())
 	}
 	for _, tenancy := range []bizdb.Tenancy{bizdb.TenantRows, bizdb.TenantDBs} {
-		got, err := run(tenancy, "--tenant", "a")
+		got, err := run(tenancy, "--tenant-id", "a")
 		require.NoError(t, err, tenancy)
 		assert.Equal(t, "a", got, tenancy)
 		_, err = run(tenancy)
-		require.Error(t, err, tenancy)
-		_, err = run(tenancy, "--tenant", "a b")
-		require.Error(t, err, tenancy)
+		require.EqualError(t, err, "Missing tenant; pass it with --tenant-id", tenancy)
+		_, err = run(tenancy, "--tenant-id", "Shop")
+		require.EqualError(t, err, "Invalid tenant ID; use lowercase letters, digits and _", tenancy)
 	}
 	got, err := run(bizdb.NoTenant)
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	_, err = run(bizdb.NoTenant, "--tenant", "a")
-	require.Error(t, err, "no --tenant flag without tenants")
+	_, err = run(bizdb.NoTenant, "--tenant-id", "a")
+	require.Error(t, err, "no --tenant-id flag without tenants")
 }

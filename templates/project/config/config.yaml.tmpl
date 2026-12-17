@@ -119,7 +119,8 @@ database:
 
 # 租户识别：从请求头 x-tenant-id 取租户 ID 放进 ctx，只作用于模块的路由（/healthz、/readyz 不受影响）。
 # 不强制带租户：不分租户的模块用不到；分租户的模块（--with-tenant-rows、--with-tenant-dbs）在 ctx 里没有租户时返回 400。
-# 请求头是客户端随意填写的，只用来选择租户，不能当作访问授权：业务里还要检查当前用户能不能访问这个租户。
+# 请求头是客户端随意填写的，只用来选择租户，不能当作访问授权：鉴权中间件还要确认当前用户属于这个租户，见 AGENTS.md。
+# 网关之后、服务之间用 header；直接面向公网时改用 subdomain 或 path 一种，不要几种混着用。
 tenant:
   resolvers: [header]           # 按顺序尝试：header / subdomain / query / path
   required: false               # 识别不出租户时也放行，由分租户的模块拒绝

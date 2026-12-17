@@ -148,7 +148,7 @@ func httpError(ctx context.Context, err error) error {
 	case errors.Is(err, biz.ErrAlreadyReturned):
 		return mhttpx.Conflict(mlang.T(ctx, "The loan has already been returned"))
 	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return mhttpx.BadRequest(mlang.T(ctx, "Unknown tenant"))
+		return mhttpx.BadRequest(bizdb.TenantMessage(ctx, err))
 	case errors.Is(err, biz.ErrDrill):
 		return &mhttpx.Error{Status: http.StatusInternalServerError, Code: "drill",
 			Detail: mlang.T(ctx, "Return failed on purpose (lending.fail_return); nothing was changed"), Err: err}

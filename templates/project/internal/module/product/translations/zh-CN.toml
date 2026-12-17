@@ -8,6 +8,3 @@ other = "查询参数 {{.Name}} 必须是整数"
 #drugox:end
 ["Record not found"]
 other = "记录不存在"
-
-["Unknown tenant"]
-other = "租户不存在"
