@@ -69,7 +69,7 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 			"not on every replica at startup. SIGINT and SIGTERM stop it between migrations.\n"+
 			"With --dry-run nothing is changed: the files that would be applied on each target database\n"+
 			"are printed in order, and databases ahead of the files are noted on stderr."),
-		Example: "  migrate up\n  migrate up --group business --database tenant_6\n  migrate up --dry-run",
+		Example: "  migrate up\n  migrate up --group tenant --database tenant_6\n  migrate up --dry-run",
 		Args:    clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)

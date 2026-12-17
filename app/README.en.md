@@ -846,9 +846,9 @@ Both commands run the [migrations](#database-migrations) in `Options.Migrations`
 
 ```text
 $ go run ./cmd/shop migrate status
-TARGET                       DRIVER  VERSION  LATEST  PENDING
-default.default              mysql   000002   000003  000003
-business.cluster_1.tenant_1  mysql   -        000001  000001
+TARGET                     DRIVER  VERSION  LATEST  PENDING
+business.default           mysql   000002   000003  000003
+tenant.cluster_1.tenant_1  mysql   -        000001  000001
 ```
 
 | Column | Content |
@@ -863,21 +863,21 @@ business.cluster_1.tenant_1  mysql   -        000001  000001
 
 ```text
 $ go run ./cmd/shop migrate up
-time=... level=INFO msg="mmigrate applied" channel=migrate group=default conn=default database="" version=3 module=article file=000003_20261212_add_articles_slug.article._.sql duration=12.3ms
+time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=default database="" version=3 module=article file=000003_20261212_add_articles_slug.article._.sql duration=12.3ms
 ```
 
 - It stops at the first error, which names the target, number, file and statement, and exits non-zero; fix it and run again to continue from the failed migration.
 - **No lock**: several processes running it on the same database conflict. Run it once as a step of the deployment, not in every replica's start command.
 - On SIGINT or SIGTERM it stops between two migrations.
-- After a new tenant's database is added to `db_names` in the configuration, run it for that database only: `migrate up --group business --database tenant_6`.
+- After a new tenant's database is added to `db_names` in the configuration, run it for that database only: `migrate up --group tenant --database tenant_6`.
 - If `Options.Migrations` is `nil`, it prints `no migrations registered` to standard error and does not read the configuration. It fails when there is no `database` section.
 - `--dry-run` applies nothing and creates no history table: like `migrate status` it only reads the databases, and it lists on standard output the files that would be applied on each target database, in order. With nothing pending it prints nothing, as the real run does; a target whose database is newer than the code, which the real run skips, is noted on standard error with `would skip <target>: the database is ahead of the files (...)`. Checks and errors are the same as in the real run:
 
   ```text
   $ go run ./cmd/shop migrate up --dry-run
-  would apply 1 migration on default.default:
+  would apply 1 migration on business.default:
     000003_20261212_add_articles_slug.article._.sql
-  would apply 1 migration on business.cluster_1.tenant_1:
+  would apply 1 migration on tenant.cluster_1.tenant_1:
     000001_20261210_create_tenants.tenant._.sql
   ```
 
