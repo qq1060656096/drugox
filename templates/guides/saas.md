@@ -51,6 +51,8 @@ curl -s localhost:8080/books/1                        # 400，"detail":"缺少�
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400，"detail":"租户不存在"：不会落到别的馆
 ```
 
+`detail` 按 `lang.default_language`（`zh-CN`）翻译，请求带 `-H 'Accept-Language: en'` 时是英文（`Missing tenant`、`Unknown tenant`），见下面的“提示语的语言”。
+
 故障恢复：`plus` 示例的三项演练在这里同样适用，请求加 `-H 'x-tenant-id: <馆>'`，命令加 `--tenant-id <馆>`。
 比如 `fail_reader_ids: [1]`、`fail_attempts: 0` 时两馆各有一条消息进死信，改回 `[]` 后一次
 `go run ./cmd/app queue dead-letter replay notice.notifier --all` 把两条都重放到各自的馆；

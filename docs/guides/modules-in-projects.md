@@ -31,6 +31,8 @@ go run ./cmd/app product create --tenant-id a --name Desk
 curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # make run 运行时
 ```
 
+上面缺少租户这类提示语按 `lang.default_language` 翻译，生成的项目是 `zh-CN`，改成 `en` 后是英文，见项目 `README.md` 的“提示语的语言”。
+
 模块名、注册和配置的几种写法：
 
 ```bash

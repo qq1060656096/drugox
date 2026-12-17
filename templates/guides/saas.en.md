@@ -56,6 +56,9 @@ curl -s localhost:8080/books/1                        # 400, "detail":"Missing t
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400, "detail":"Unknown tenant": never another library's data
 ```
 
+The project answers in `lang.default_language`, which is `zh-CN`, so without `-H 'Accept-Language: en'` the `detail` above is
+Chinese ("缺少租户", "租户不存在"); see Message language below.
+
 Recovery: the three drills of example `plus` work here too, with `-H 'x-tenant-id: <library>'` on requests and
 `--tenant-id <library>` on commands. With `fail_reader_ids: [1]` and `fail_attempts: 0`, each library gets a dead letter; set it
 back to `[]` and one `go run ./cmd/app queue dead-letter replay notice.notifier --all` replays both into their own

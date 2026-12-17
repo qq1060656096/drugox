@@ -31,6 +31,8 @@ go run ./cmd/app product create --tenant-id a --name Desk
 curl -s -H 'x-tenant-id: a' localhost:8080/products/1   # while make run is running
 ```
 
+Messages such as the missing tenant error above are in `lang.default_language`, which is `zh-CN` in a generated project, so they read "缺少租户，用 --tenant-id 指定" until it is set to `en`; see Message language in the project's `README.en.md`.
+
 Module names, registration and configuration:
 
 ```bash
