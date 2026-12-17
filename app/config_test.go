@@ -144,7 +144,8 @@ func TestValidateModules(t *testing.T) {
 		{name: "hyphen", modules: []Module{{Name: "my-module"}}, want: `name "my-module"`},
 		{name: "too long", modules: []Module{{Name: "a" + strings.Repeat("b", maxModuleName)}}, want: "at most 64"},
 		{name: "core section", modules: []Module{{Name: "cache"}}, want: "core config section"},
-		{name: "duplicate", modules: []Module{{Name: "article"}, {Name: "article"}}, want: `duplicate module name "article"`},
+		{name: "duplicate", modules: []Module{{Name: "article"}, {Name: "user"}, {Name: "article"}},
+			want: `modules[2] duplicate module name "article", first registered at modules[0]`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

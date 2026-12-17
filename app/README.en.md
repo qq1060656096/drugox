@@ -200,7 +200,7 @@ If a name is invalid, `New` returns `ErrInvalidModule`, with the errors for all 
 ```text
 app: invalid module: modules[0] name "Article", must match [a-z][a-z0-9_]* and be at most 64 characters
 app: invalid module: modules[1] name "cache" is a core config section
-app: invalid module: duplicate module name "user"
+app: invalid module: modules[3] duplicate module name "user", first registered at modules[2]
 ```
 
 The limit of 64 matches the longest module name in migration file names and the width of the `module` column in the migration history table `mmigrate_history`; see [Database migrations](#database-migrations).

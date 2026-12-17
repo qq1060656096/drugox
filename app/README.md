@@ -200,7 +200,7 @@ time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http me
 ```text
 app: invalid module: modules[0] name "Article", must match [a-z][a-z0-9_]* and be at most 64 characters
 app: invalid module: modules[1] name "cache" is a core config section
-app: invalid module: duplicate module name "user"
+app: invalid module: modules[3] duplicate module name "user", first registered at modules[2]
 ```
 
 64 和迁移文件名里模块名的最大长度、迁移记录表 `mmigrate_history` 的 `module` 列宽度一致，见[数据库迁移](#数据库迁移)。

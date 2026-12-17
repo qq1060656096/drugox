@@ -81,7 +81,7 @@ type Consumer struct {
 // validateModules 检查模块名合法、不重复、不和核心配置段重名，Requires 里的模块都已注册在前面，所有错误一次返回。
 func validateModules(modules []Module) error {
 	var errs []error
-	seen := make(map[string]bool, len(modules))
+	first := make(map[string]int, len(modules)) // 模块名 → 第一次出现的位置
 	for i, m := range modules {
 		switch {
 		case !validModuleName(m.Name):
@@ -89,10 +89,15 @@ func validateModules(modules []Module) error {
 				ErrInvalidModule, i, m.Name, maxModuleName))
 		case slices.Contains(coreSections, m.Name):
 			errs = append(errs, fmt.Errorf("%w: modules[%d] name %q is a core config section", ErrInvalidModule, i, m.Name))
-		case seen[m.Name]:
-			errs = append(errs, fmt.Errorf("%w: duplicate module name %q", ErrInvalidModule, m.Name))
+		default:
+			if j, dup := first[m.Name]; dup {
+				errs = append(errs, fmt.Errorf("%w: modules[%d] duplicate module name %q, first registered at modules[%d]",
+					ErrInvalidModule, i, m.Name, j))
+			}
 		}
-		seen[m.Name] = true
+		if _, ok := first[m.Name]; !ok {
+			first[m.Name] = i
+		}
 	}
 	return errors.Join(append(errs, checkRequires(modules)...)...)
 }
