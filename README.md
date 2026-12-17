@@ -41,7 +41,7 @@ curl -s -H 'Accept-Language: en' localhost:8080/books/1
 
 文档的入口是[文档首页](docs/README.md)：
 
-- **教程**：跟着图书示例，从运行第一个项目一直做到消息队列、事务、多租户和上线，见[文档首页：教程](docs/README.md#教程)。
+- **[教程](docs/tutorial/README.md)**：跟着图书示例，从运行第一个项目一直做到消息队列、事务、多租户和上线。
 - **组件参考**：每个包目录里的 README 讲这个包怎么用：`app` 是应用内核，`m` 开头的是各个组件，[`cmd/drugox`](cmd/drugox/README.md) 是命令行。见[文档首页：组件参考](docs/README.md#组件参考)。
 - **运维**：[部署和运维](docs/guides/deploy.md)、[升级 drugox](docs/guides/upgrade.md)、[常见问题](docs/guides/troubleshooting.md)。
 

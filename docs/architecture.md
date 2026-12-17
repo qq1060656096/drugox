@@ -74,7 +74,7 @@ entry → service → biz ← data
 | `biz` | 领域对象、存取接口 `XxxRepo`、业务规则 `XxxUsecase` | 不依赖 HTTP、数据库和缓存 |
 | `data` | `Data`（业务库和缓存）、`XxxRepo` 的实现；通过 `bizdb` 读写表、读写缓存 | 不写业务规则 |
 
-模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[新模块调用 book 模块](guides/call-another-module.md)。
+模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
 
 ## 配置
 

@@ -39,9 +39,9 @@ Next, add your own module with `go tool drugox module new <name>`; see [drugox C
 
 ## Documentation
 
-Apart from this README, the documentation is in Chinese. Start from the [documentation index](docs/README.md):
+Apart from this README and the tutorial, the documentation is in Chinese. Start from the [documentation index](docs/README.md):
 
-- **Tutorial**: follow the book examples from your first project to message queues, transactions, multi-tenancy and going live; see [the tutorial section](docs/README.md#教程).
+- **[Tutorial](docs/tutorial/README.en.md)**: follow the book examples from your first project to message queues, transactions, multi-tenancy and going live.
 - **Component reference**: the README in each package directory explains how to use the package: `app` is the application kernel, the packages starting with `m` are the components, and [`cmd/drugox`](cmd/drugox/README.md) is the CLI. See [the component reference](docs/README.md#组件参考).
 - **Operations**: [deployment and operations](docs/guides/deploy.md), [upgrading drugox](docs/guides/upgrade.md), [troubleshooting](docs/guides/troubleshooting.md).
 

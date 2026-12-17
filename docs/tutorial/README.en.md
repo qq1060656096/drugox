@@ -1,0 +1,44 @@
+# drugox tutorial
+
+[简体中文](README.md) | English
+
+This tutorial follows a library: you start by registering the first book and go on to message queues, transactions and multi-tenancy, and finally go live. Each chapter does one thing and ends with a project that runs.
+
+## Who it is for
+
+People who write Go and want to build backend services with drugox. You do not need to read the component reference first: wherever a component comes up, the chapter links to it.
+
+## How to read it
+
+Read the chapters in order. In chapters 1 and 2 you generate a project and write a module yourself. From chapter 3 on, each chapter uses one book example: run the example by following the generated project's README, read its code, then apply what you learned to your own module.
+
+Every chapter has the same sections:
+
+- **Goal**: what you can do when you finish the chapter.
+- **Prerequisites**: what you need first.
+- **Steps**: what to do, in order, and what you should see.
+- **Expand your understanding**: related things you do not need to follow the steps.
+- **Related concepts**: documents that explain how things work.
+
+## Conventions
+
+- Run commands in the root of the generated project, the directory with the project's `go.mod`.
+- `go run ./cmd/app` runs the application during development; in production you run the compiled program with the same subcommands.
+- The default language of a generated project is zh-CN, so command output is in Chinese. HTTP messages follow the request's `Accept-Language`.
+- `...` in output stands for the parts left out.
+
+Apart from the tutorial and the root README, the documentation, including the component reference linked from here, is in Chinese.
+
+## Contents
+
+| Chapter | Example | What you learn |
+| --- | --- | --- |
+| [Chapter 1 Install and run the library](01-run.en.md) | `lite` | Install the CLI, generate and run a project, the command line and HTTP |
+| [Chapter 2 Write your own module: reviews](02-module.en.md) | `lite` | `module new`, the four layers of a module, new migrations, calling another module |
+| Chapter 3 Bulk import: message queues | `queue` | Sending and consuming, idempotency, retries, dead letters |
+| Chapter 4 Lending: transactions, concurrency and caching | `standard` | Transactions, concurrency control, cache consistency |
+| Chapter 5 Availability notices: the outbox and background jobs | `plus` | Transactional outbox, background jobs, recovering from failures |
+| Chapter 6 Running several branches: multi-tenancy | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
+| Chapter 7 Going live | `lite` | Building the image, running the deployment steps in order |
+
+Chapters 3 to 7 are being written.

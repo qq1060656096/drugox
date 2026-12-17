@@ -4,12 +4,13 @@
 
 ## 教程
 
-- [快速开始：运行图书示例](../README.md#快速开始运行图书示例)：安装命令行，生成并运行第一个项目。
-- [图书示例](../cmd/drugox/README.md#创建项目)：五个示例按顺序从基础入门讲到多租户，每个讲一个主题；运行步骤写在生成项目的 `README.md` 里。
-- [新模块调用 book 模块](guides/call-another-module.md)：生成自己的模块，跨模块调用。
+[教程](tutorial/README.md)围绕一个图书馆，从运行第一个项目讲到上线：
+
+- [第 1 章 安装并运行图书馆](tutorial/01-run.md)：安装命令行，生成并运行项目。
+- [第 2 章 写自己的模块：书评](tutorial/02-module.md)：`module new`，新建迁移，调用别的模块，让 AI 编程助手加功能。
+- [图书示例](../cmd/drugox/README.md#创建项目)：五个示例按顺序从基础入门讲到多租户；运行步骤写在生成项目的 `README.md` 里。
 - [给已有的模块加消息队列](guides/add-queue.md)：手工加一遍，看清 `--with-queue` 做了哪些事。
 - [在不同的项目里加模块](guides/modules-in-projects.md)：各种数据库的项目，两种多租户。
-- [让 AI 编程助手给已有的模块加功能](guides/ai-assistant.md)
 
 ## 组件参考
 
