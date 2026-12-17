@@ -93,7 +93,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 
 - `--with-queue`: after a record is created, an event is sent to topic `order.created`; consumer group `order.audit` handles it, retrying on failure and moving it to the dead letter topic `order.audit.dlq` when the attempts run out. The topics, the producer and the consumer group are added to the queue connection `main` in `config/config.yaml`, keeping the existing settings and comments. The project needs a queue (`--queue database` or `kafka`).
 - `--with-job`: registers the job `order:purge_inactive`, which deletes the records inactive for more than 30 days in batches of 500 and removes them from the cache. Run it once with `go run ./cmd/app job run order:purge_inactive`; schedule it with crontab or a Kubernetes CronJob.
-- `--with-tenant-rows`: the table is in the shared business database with an extra `tenant_id` column, and every read and write is filtered by the current tenant.
+- `--with-tenant-rows`: the table is in the shared business database with an extra `tenant_id` column, and every generated read and write is filtered by the current tenant; queries you add must also start from `rows()` in the `data` package, because `bizdb` adds no conditions for you.
 - `--with-tenant-dbs`: each tenant has its own database; the table is created in every tenant database and the migration goes to `migrations/tenant/`. The project must be generated with `drugox new --tenant-dbs`.
 
 Only one of the two tenant flags can be used. Modules with tenants take the tenant from the `x-tenant-id` header or `--tenant` on the command line, and refuse requests without one (HTTP 400); modules without tenants ignore it, and one project can mix both.

@@ -130,7 +130,8 @@ outbox instead.
 
 ## Tenants
 
-- Modules with tenants (`--with-tenant-rows`, `--with-tenant-dbs`) choose the tenant with {{if .Has "serve"}}the `x-tenant-id` header in HTTP requests and `--tenant` in commands{{else}}`--tenant` in commands{{end}}. Without a tenant, with an invalid tenant ID{{if .TenantDBs}} or a tenant without a database{{end}}, the operation is refused{{if .Has "serve"}} (HTTP 400){{end}} and never touches the data of another tenant. Modules without tenants ignore it.
+- Modules with tenants (`--with-tenant-rows`, `--with-tenant-dbs`) choose the tenant with {{if .Has "serve"}}the `x-tenant-id` header in HTTP requests and `--tenant` in commands{{else}}`--tenant` in commands{{end}}. Without a tenant, with an invalid tenant ID{{if .TenantDBs}} or a tenant without a database{{end}}, the operation is refused{{if .Has "serve"}} (HTTP 400){{end}}. Modules without tenants ignore it.
+- In a module with tenants in one database, every generated read and write starts from `rows()` in the `data` package, which filters by `tenant_id`; queries, joins and raw SQL you add must start from it too, because `bizdb` only chooses the database and adds no conditions.
 {{- if .Has "serve"}}
 - The header is set by the client and only selects the tenant; **it is not authorization**: before going live, check in your code that the current user may access the tenant (for example in a middleware that compares it with the signed-in user's tenant).
 {{- end}}

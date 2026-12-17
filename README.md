@@ -93,7 +93,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 
 - `--with-queue`：新建记录后把事件发到 topic `order.created`，消费组 `order.audit` 处理它，失败时重试，次数用完进死信 `order.audit.dlq`；这些 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`，原有的配置和注释不动。项目要带着队列（`--queue database` 或 `kafka`）。
 - `--with-job`：注册任务 `order:purge_inactive`，每批 500 条删除停用超过 30 天的记录并删掉缓存。用 `go run ./cmd/app job run order:purge_inactive` 执行一次，定时交给 crontab 或 K8s CronJob。
-- `--with-tenant-rows`：表在共享业务库里，多一列 `tenant_id`，所有读写都按当前租户过滤。
+- `--with-tenant-rows`：表在共享业务库里，多一列 `tenant_id`，生成的读写都按当前租户过滤；自己加的查询也要从 `data` 包的 `rows()` 开始，`bizdb` 不替你加条件。
 - `--with-tenant-dbs`：每个租户一个库，表建在每个租户库里，迁移在 `migrations/tenant/`。项目要用 `drugox new --tenant-dbs` 生成。
 
 两个租户参数只能选一个。分租户的模块用请求头 `x-tenant-id` 或命令行的 `--tenant` 指定租户，没有租户时拒绝（HTTP 400）；不分租户的模块不看租户，同一个项目里可以混用。

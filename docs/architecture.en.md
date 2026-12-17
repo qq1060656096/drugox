@@ -106,14 +106,14 @@ Each module declares how its data is split by tenant with the constant `Tenancy`
 | `Tenancy` | Generated with | Where the data is |
 | --- | --- | --- |
 | `NoTenant` | The default | The shared business database; every request sees the same data |
-| `TenantRows` | `--with-tenant-rows` | The shared business database, with a `tenant_id` column filtering every read and write by the current tenant |
+| `TenantRows` | `--with-tenant-rows` | The shared business database, with a `tenant_id` column; the module's repositories filter by the current tenant (see step 3 below) |
 | `TenantDBs` | `--with-tenant-dbs` | The current tenant's own database, without a `tenant_id` column |
 
 The current tenant travels down in the ctx:
 
 1. **In**: for HTTP requests, the tenant middleware set up by the config's `tenant` section finds it ([mtenant](../mtenant/README.en.md)), by default from the `x-tenant-id` header; on the command line `--tenant` gives it; when a message is handled, mqueue puts it back into the ctx from the message's `x-tenant-id` header.
 2. **Through**: entry, service and biz leave the tenant alone and only pass the ctx on.
-3. **Down to the database**: the data layer goes through `bizdb`, which chooses the database by `Tenancy`: the shared business database for modules without tenants; the shared business database filtered by `tenant_id` for `TenantRows`; the `tenant_<tenant ID>` database, switched to with mdb, for `TenantDBs`. When a module with tenants finds no tenant in the ctx, an invalid tenant ID, or no database for the tenant, it returns `bizdb.ErrUnknownTenant`: HTTP answers 400, and message handling does not retry.
+3. **Down to the database**: the data layer goes through `bizdb`, which chooses the database by `Tenancy`: the shared business database for modules without tenants and for `TenantRows`; the `tenant_<tenant ID>` database, switched to with mdb, for `TenantDBs`. `bizdb` only chooses the database and adds no conditions to queries: for `TenantRows` the module filters by itself. Every read and write in the generated repository starts from `rows()` in the `data` package, which adds `tenant_id = <current tenant>`, and new records get their `tenant_id` set. Queries, joins and raw SQL you add must also start from `rows()`, or they read and write other tenants' rows; when reviewing a module with tenants in one database, look for reads and writes that bypass `rows()`. When a module with tenants finds no tenant in the ctx, an invalid tenant ID, or no database for the tenant, it returns `bizdb.ErrUnknownTenant`: HTTP answers 400, and message handling does not retry.
 4. **Cache and logs**: modules with tenants use a cache bin isolated per tenant, with the tenant ID added to keys; logs of requests and messages carry `x-tenant-id`.
 
 When a message is sent, the tenant ID in the ctx goes with it, so the consumer handles it under the same tenant.

@@ -119,7 +119,8 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 
 ## 租户
 
-- 分租户的模块（`--with-tenant-rows`、`--with-tenant-dbs`）{{if .Has "serve"}}用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant`{{else}}在命令行用 `--tenant` 指定租户{{end}}。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作{{if .Has "serve"}}（HTTP 400）{{end}}，不会碰到别的租户的数据。不分租户的模块不看租户。
+- 分租户的模块（`--with-tenant-rows`、`--with-tenant-dbs`）{{if .Has "serve"}}用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant`{{else}}在命令行用 `--tenant` 指定租户{{end}}。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作{{if .Has "serve"}}（HTTP 400）{{end}}。不分租户的模块不看租户。
+- 单库多租户的模块，生成的读写都从 `data` 包的 `rows()` 开始，按 `tenant_id` 过滤；自己加的查询、Join、原生 SQL 也要从它开始，`bizdb` 只选库，不替查询加条件。
 {{- if .Has "serve"}}
 - 请求头由客户端填写，只用来选择租户，**不是访问授权**：上线前要在业务里检查当前用户能不能访问这个租户（如在中间件里核对登录用户所属的租户）。
 {{- end}}
