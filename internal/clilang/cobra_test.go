@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -221,7 +222,19 @@ func TestExecuteFlagErrors(t *testing.T) {
 			zhCN: `参数 "-p, --port" 的值 "abc" 不合法：strconv.ParseInt: parsing "abc": invalid syntax`,
 		},
 		{name: "bad syntax", args: []string{"serve", "---port"}, en: "bad flag syntax: ---port", zhCN: "参数格式不对：---port"},
-		{name: "persistent flag of the root", args: []string{"get", "1", "--confg", "c.yaml"}, en: "unknown flag: --confg", zhCN: "未知参数：--confg"},
+		{
+			name: "persistent flag of the root, suggested", args: []string{"get", "1", "--confg", "c.yaml"},
+			en: "unknown flag: --confg\n\nDid you mean this?\n\t--config", zhCN: "未知参数：--confg\n\n你是不是要找：\n\t--config",
+		},
+		{
+			name: "suggestions by spelling and prefix", args: []string{"serve", "--prot", "80"},
+			en: "unknown flag: --prot\n\nDid you mean this?\n\t--port", zhCN: "未知参数：--prot\n\n你是不是要找：\n\t--port",
+		},
+		{
+			name: "suggestion with a missing hyphen", args: []string{"serve", "--dryrun"},
+			en: "unknown flag: --dryrun\n\nDid you mean this?\n\t--dry-run", zhCN: "未知参数：--dryrun\n\n你是不是要找：\n\t--dry-run",
+		},
+		{name: "hidden flags are not suggested", args: []string{"serve", "--secrte"}, en: "unknown flag: --secrte", zhCN: "未知参数：--secrte"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -233,6 +246,9 @@ func TestExecuteFlagErrors(t *testing.T) {
 				require.NoError(t, err)
 				serve.Flags().BoolP("verbose", "v", false, "verbose")
 				serve.Flags().IntP("port", "p", 0, "port")
+				serve.Flags().Bool("dry-run", false, "dry run")
+				serve.Flags().Bool("secret", false, "secret")
+				require.NoError(t, serve.Flags().MarkHidden("secret"))
 				root.SetOut(io.Discard)
 				root.SetErr(io.Discard)
 				root.SetArgs(tt.args)
@@ -240,9 +256,28 @@ func TestExecuteFlagErrors(t *testing.T) {
 				err = Execute(ctx, root)
 				require.EqualError(t, err, want, lang)
 				if lang == "en" {
-					assert.EqualError(t, errors.Unwrap(err), want, "the English text is pflag's")
+					first, _, _ := strings.Cut(want, "\n")
+					assert.EqualError(t, errors.Unwrap(err), first, "the English text is pflag's")
 				}
 			}
 		})
+	}
+}
+
+func TestEditDistance(t *testing.T) {
+	tests := []struct {
+		a, b string
+		want int
+	}{
+		{"", "", 0},
+		{"port", "port", 0},
+		{"", "port", 4},
+		{"modpath", "mod-path", 1},
+		{"titel", "title", 2},
+		{"confg", "config", 1},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, editDistance(tt.a, tt.b), tt.a+" "+tt.b)
+		assert.Equal(t, tt.want, editDistance(tt.b, tt.a), tt.b+" "+tt.a)
 	}
 }

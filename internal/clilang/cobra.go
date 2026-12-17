@@ -74,7 +74,7 @@ func UnknownCommand(ctx context.Context, cmd *cobra.Command, name string) error 
 // ctx 只用来翻译错误；执行时的 context 是 root 自己的（SetContext 设置，没有设置时是 context.Background()）。
 // 要在 LocalizeHelp 之后调用。
 func Execute(ctx context.Context, root *cobra.Command) error {
-	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return flagError(ctx, err) })
+	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error { return flagError(ctx, c, err) })
 	var helpErr error
 	show := root.HelpFunc()
 	root.SetHelpFunc(func(c *cobra.Command, args []string) {
@@ -107,9 +107,9 @@ func Execute(ctx context.Context, root *cobra.Command) error {
 	return helpErr
 }
 
-// flagError 翻译 pflag 解析参数的错误 err，英文原文和 pflag 的一样；参数值不对时原因（如 strconv 的错误）不翻译。
-// 不认识的错误原样返回。
-func flagError(ctx context.Context, err error) error {
+// flagError 翻译命令 c 解析参数的错误 err，英文原文和 pflag 的一样；参数值不对时原因（如 strconv 的错误）不翻译。
+// 未知的长参数和 c 的某个参数拼写相近时，附上建议，写法同 UnknownCommand。不认识的错误原样返回。
+func flagError(ctx context.Context, c *cobra.Command, err error) error {
 	var msg string
 	if e, ok := errors.AsType[*pflag.NotExistError](err); ok {
 		if group := e.GetSpecifiedShortnames(); group != "" {
@@ -117,6 +117,9 @@ func flagError(ctx context.Context, err error) error {
 				map[string]any{"Flag": shorthand(e.GetSpecifiedName()), "Group": group})
 		} else {
 			msg = mlang.T(ctx, "unknown flag: --{{.Flag}}", map[string]any{"Flag": e.GetSpecifiedName()})
+			if s := flagSuggestions(c, e.GetSpecifiedName()); len(s) > 0 {
+				msg += "\n\n" + mlang.T(ctx, "Did you mean this?") + "\n\t" + strings.Join(s, "\n\t")
+			}
 		}
 	} else if e, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
 		if group := e.GetSpecifiedShortnames(); group != "" {
@@ -138,6 +141,43 @@ func flagError(ctx context.Context, err error) error {
 		return err
 	}
 	return WrapError(msg, err)
+}
+
+// flagSuggestions 返回命令 c 的参数里和 name 相近的，写成 --名字：编辑距离不超过 2（不分大小写），
+// 或者以 name 开头（name 至少 2 个字符）。隐藏的参数不算。
+func flagSuggestions(c *cobra.Command, name string) []string {
+	typed := strings.ToLower(name)
+	var s []string
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		if f.Hidden {
+			return
+		}
+		if editDistance(typed, strings.ToLower(f.Name)) <= 2 || (len(typed) >= 2 && strings.HasPrefix(f.Name, typed)) {
+			s = append(s, "--"+f.Name)
+		}
+	})
+	return s
+}
+
+// editDistance 返回 a、b 之间的编辑距离（Levenshtein），按字节算。
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
 }
 
 // shorthand 返回短参数名 name（一个字符）加上单引号的写法，同 pflag 错误里的 %q。
