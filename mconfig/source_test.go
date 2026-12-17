@@ -3,6 +3,7 @@ package mconfig
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,14 +294,14 @@ func TestDecodeError(t *testing.T) {
 			src:     typo,
 			key:     "database",
 			out:     &map[string]map[string]dbConn{},
-			wantErr: []string{"mconfig: decode database: ", "max_open_con"},
+			wantErr: []string{"database.default.default: mconfig: has invalid keys: max_open_con"},
 		},
 		{
 			name:    "unknown top level key",
 			src:     full,
 			key:     "",
 			out:     &struct{ App appConfig }{},
-			wantErr: []string{"mconfig: decode: ", "database", "http"},
+			wantErr: []string{"mconfig: decode: has invalid keys: ", "database", "http"},
 		},
 		{
 			name: "invalid duration",
@@ -310,7 +311,7 @@ func TestDecodeError(t *testing.T) {
 				Name   time.Duration
 				Secret string
 			}{},
-			wantErr: []string{"mconfig: decode app: ", "invalid duration"},
+			wantErr: []string{"app.Name: mconfig: ", "invalid duration"},
 		},
 	}
 	for _, tt := range tests {
@@ -321,6 +322,39 @@ func TestDecodeError(t *testing.T) {
 				assert.ErrorContains(t, err, want)
 			}
 		})
+	}
+}
+
+// TestDecodeErrorPaths 检查每个出错的地方一行，以完整的配置路径开头：映射的 key 用 . 连接，列表下标留在方括号里。
+func TestDecodeErrorPaths(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	content := "database:\n  tenant:\n    cluster_1:\n      db_names: [{bad: true}]\n      max_open_conns: many\n"
+	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+	src, err := Load(file, WithLookupEnv(noEnv))
+	require.NoError(t, err)
+
+	type conn struct {
+		DBNames      []string `mapstructure:"db_names"`
+		MaxOpenConns int      `mapstructure:"max_open_conns"`
+	}
+	err = src.Decode("database", &map[string]map[string]conn{})
+	require.Error(t, err)
+	assert.Equal(t, []string{
+		"database.tenant.cluster_1.db_names[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'",
+		`database.tenant.cluster_1.max_open_conns: mconfig: cannot parse value as 'int': strconv.ParseInt: invalid syntax`,
+	}, strings.Split(err.Error(), "\n"))
+}
+
+func TestConfigPath(t *testing.T) {
+	for _, tt := range []struct{ key, name, want string }{
+		{"database", "[tenant][cluster_1].db_names[0]", "database.tenant.cluster_1.db_names[0]"},
+		{"http", "", "http"},
+		{"log", "outputs[1].driver", "log.outputs[1].driver"},
+		{"", "App.Name", "App.Name"},
+		{"", "", ""},
+		{"queue", "[0]", "queue[0]"},
+	} {
+		assert.Equal(t, tt.want, configPath(tt.key, tt.name), "%q %q", tt.key, tt.name)
 	}
 }
 

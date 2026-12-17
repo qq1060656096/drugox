@@ -161,6 +161,7 @@ src.Decode("", &fileCfg)                                  // the whole file
 ```
 
 - **Strict mode**: fields that are in the configuration but not in `out` are an error, and the error lists the unknown keys (such as `has invalid keys: max_open_conn`).
+- Errors start with the configuration path that failed, one line per failure, such as `database.default.default: mconfig: has invalid keys: max_open_conn` and `database.tenant.cluster_1.db_names[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'`: map keys are joined with `.`, and list indexes stay in brackets.
 - When decoding the whole file with an empty key, the struct must cover all top-level keys in the file.
 - `time.Duration` fields accept strings such as `"30s"` and `"5m"`.
 - When the section to decode doesn't exist, `out` is left unchanged; when the section exists but lacks some fields, those fields also keep their values. So you can fill in default values in `out` before decoding.

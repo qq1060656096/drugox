@@ -76,7 +76,7 @@ typo: {a: 1}
 		{
 			name:    "strict decoding keeps checking other sections",
 			content: "app: {name: x}\nhttp: {adr: \":80\"}\nlog: {level: loud}\n",
-			want:    []string{"mconfig: decode http", "adr", "mlog: invalid level"},
+			want:    []string{"http: mconfig: has invalid keys: adr", "mlog: invalid level"},
 		},
 	}
 	for _, tt := range tests {

@@ -162,21 +162,103 @@ func readEnvFile(path string) (map[string]string, error) {
 // 解码是严格的：配置里有、out 里没有的字段会报错，用来发现拼写错误。
 // 字符串可以解码成 time.Duration（如 "30s"），数字形式的字符串可以解码成整数。
 // key 不存在时 out 保持不变，可以先在 out 里填好默认值。
+//
+// 错误以出错的配置路径开头，每个出错的地方一行，如
+// database.tenant.cluster_1.db_names[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'、
+// http: mconfig: has invalid keys: adr。
 func (s *Source) Decode(key string, out any) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
 		c.DecodeHook = mapstructure.StringToTimeDurationHookFunc()
 	}
+	var err error
 	if key == "" {
-		if err := s.v.Unmarshal(out, strict); err != nil {
-			return fmt.Errorf("mconfig: decode: %w", err)
-		}
-		return nil
+		err = s.v.Unmarshal(out, strict)
+	} else {
+		err = s.v.UnmarshalKey(key, out, strict)
 	}
-	if err := s.v.UnmarshalKey(key, out, strict); err != nil {
-		return fmt.Errorf("mconfig: decode %s: %w", key, err)
+	if err != nil {
+		return decodeError(key, err)
 	}
 	return nil
+}
+
+// decodeError 把 mapstructure 的解码错误改写成以配置路径开头的错误，多个错误用 errors.Join 连接。
+// 路径是 key 加上出错的字段，如 database.tenant.cluster_1.db_names[0]；整个文件顶层的错误没有路径，以 mconfig: decode: 开头。
+// 不是逐个字段的解码错误时（如创建解码器失败）包成 mconfig: decode <key>: ……。
+func decodeError(key string, err error) error {
+	des := decodeErrors(err)
+	if len(des) == 0 {
+		if key == "" {
+			return fmt.Errorf("mconfig: decode: %w", err)
+		}
+		return fmt.Errorf("mconfig: decode %s: %w", key, err)
+	}
+	errs := make([]error, len(des))
+	for i, de := range des {
+		if path := configPath(key, de.Name()); path != "" {
+			errs[i] = fmt.Errorf("%s: mconfig: %w", path, de.Unwrap())
+		} else {
+			errs[i] = fmt.Errorf("mconfig: decode: %w", de.Unwrap())
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// decodeErrors 找出 err 里所有的 *mapstructure.DecodeError，包括 errors.Join 连接的多个错误。
+func decodeErrors(err error) []*mapstructure.DecodeError {
+	switch e := err.(type) {
+	case *mapstructure.DecodeError:
+		return []*mapstructure.DecodeError{e}
+	case interface{ Unwrap() []error }:
+		var des []*mapstructure.DecodeError
+		for _, inner := range e.Unwrap() {
+			des = append(des, decodeErrors(inner)...)
+		}
+		return des
+	case interface{ Unwrap() error }:
+		return decodeErrors(e.Unwrap())
+	}
+	return nil
+}
+
+// configPath 把 mapstructure 的字段名接在 key 后面，写成配置路径：映射的 key 用 . 连接，列表的下标留在方括号里。
+// 如 key 是 database、name 是 [tenant][cluster_1].db_names[0] 时返回 database.tenant.cluster_1.db_names[0]。
+func configPath(key, name string) string {
+	var b strings.Builder
+	b.WriteString(key)
+	for name != "" {
+		switch {
+		case strings.HasPrefix(name, "["):
+			end := strings.IndexByte(name, ']')
+			if end < 0 {
+				end = len(name) - 1
+			}
+			part := name[1:end]
+			if part != "" && strings.Trim(part, "0123456789") == "" {
+				b.WriteString("[" + part + "]")
+			} else {
+				if b.Len() > 0 {
+					b.WriteByte('.')
+				}
+				b.WriteString(part)
+			}
+			name = name[end+1:]
+		case strings.HasPrefix(name, "."):
+			name = name[1:]
+		default:
+			end := strings.IndexAny(name, ".[")
+			if end < 0 {
+				end = len(name)
+			}
+			if b.Len() > 0 {
+				b.WriteByte('.')
+			}
+			b.WriteString(name[:end])
+			name = name[end:]
+		}
+	}
+	return b.String()
 }
 
 // Has 报告 key 是否在配置里，嵌套的 key 用 . 分隔，如 "database.default"。
