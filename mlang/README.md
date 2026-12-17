@@ -151,9 +151,9 @@ lang:
 `Config.Validate` 先填默认值再校验：语言标签都能解析、`default_language` 在 `languages` 里、协商方式名合法。所有错误一次返回：
 
 ```text
-mlang: languages[2] "zh CN": language: tag is not well-formed
-mlang: default_language "fr" is not in languages
-mlang: negotiation[1]: unknown method "session"
+lang.languages[2]: mlang: invalid language "zh CN": language: tag is not well-formed
+lang.default_language: mlang: "fr" is not in languages
+lang.negotiation[1]: mlang: unknown method "session"
 ```
 
 `New` 会先调用 `Validate`；`Config` 实现了 `mconfig.Validator`，也可以和其他组件的配置一起用 `mconfig.Validate` 校验。语言没有内置的复数规则时 `New` 报错，如 `mlang: language "tlh": no plural rule registered for tlh`。

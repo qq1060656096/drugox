@@ -31,32 +31,32 @@ func TestConfigValidate(t *testing.T) {
 		{
 			name:    "default not in languages",
 			cfg:     Config{Languages: []string{"zh-CN"}},
-			wantMsg: []string{`mlang: default_language "en" is not in languages`},
+			wantMsg: []string{`lang.default_language: mlang: "en" is not in languages`},
 		},
 		{
 			name:    "invalid source language",
 			cfg:     Config{SourceLanguage: "english", DefaultLanguage: "en"},
-			wantMsg: []string{`mlang: source_language "english": language:`},
+			wantMsg: []string{`lang.source_language: mlang: invalid language "english": language:`},
 		},
 		{
 			name:    "invalid default language",
 			cfg:     Config{DefaultLanguage: "xx", Languages: []string{"en"}},
-			wantMsg: []string{`mlang: default_language "xx": language:`},
+			wantMsg: []string{`lang.default_language: mlang: invalid language "xx": language:`},
 		},
 		{
 			name:    "invalid language",
 			cfg:     Config{Languages: []string{"en", "zh CN"}},
-			wantMsg: []string{`mlang: languages[1] "zh CN": language:`},
+			wantMsg: []string{`lang.languages[1]: mlang: invalid language "zh CN": language:`},
 		},
 		{
 			name:    "unknown negotiation",
 			cfg:     Config{Negotiation: []string{"query", "session"}},
-			wantMsg: []string{`mlang: negotiation[1]: unknown method "session"`},
+			wantMsg: []string{`lang.negotiation[1]: mlang: unknown method "session"`},
 		},
 		{
 			name:    "negotiation is case sensitive",
 			cfg:     Config{Negotiation: []string{"Query"}},
-			wantMsg: []string{`negotiation[0]: unknown method "Query"`},
+			wantMsg: []string{`lang.negotiation[0]: mlang: unknown method "Query"`},
 		},
 		{
 			name: "all errors reported",
@@ -65,10 +65,10 @@ func TestConfigValidate(t *testing.T) {
 				Negotiation: []string{"url"},
 			},
 			wantMsg: []string{
-				`source_language "?"`,
-				`default_language "?"`,
-				`languages[1] "!"`,
-				`negotiation[0]: unknown method "url"`,
+				`lang.source_language: mlang: invalid language "?"`,
+				`lang.default_language: mlang: invalid language "?"`,
+				`lang.languages[1]: mlang: invalid language "!"`,
+				`lang.negotiation[0]: mlang: unknown method "url"`,
 			},
 		},
 	}

@@ -305,7 +305,7 @@ func TestNewContext(t *testing.T) {
 		t.Cleanup(func() { Supported = saved })
 
 		ctx, err := NewContext(SourceLanguage)
-		require.ErrorContains(t, err, `languages[1] "not a language"`)
+		require.ErrorContains(t, err, `lang.languages[1]: mlang: invalid language "not a language"`)
 		assert.Nil(t, ctx)
 	})
 }

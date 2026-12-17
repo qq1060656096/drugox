@@ -66,33 +66,34 @@ func (c Config) withDefaults() Config {
 }
 
 // Validate 填充默认值后校验配置：语言标签都能被 language.Parse 解析，
-// default_language 在 languages 里，协商方式名合法。所有错误用 errors.Join 一次返回。
+// default_language 在 languages 里，协商方式名合法。所有错误用 errors.Join 一次返回，每条以配置路径开头，
+// 如 lang.default_language: mlang: "fr" is not in languages。
 func (c Config) Validate() error {
 	c = c.withDefaults()
 	var errs []error
 	if _, err := language.Parse(c.SourceLanguage); err != nil {
-		errs = append(errs, fmt.Errorf("mlang: source_language %q: %w", c.SourceLanguage, err))
+		errs = append(errs, fmt.Errorf("lang.source_language: mlang: invalid language %q: %w", c.SourceLanguage, err))
 	}
 	def, defErr := language.Parse(c.DefaultLanguage)
 	if defErr != nil {
-		errs = append(errs, fmt.Errorf("mlang: default_language %q: %w", c.DefaultLanguage, defErr))
+		errs = append(errs, fmt.Errorf("lang.default_language: mlang: invalid language %q: %w", c.DefaultLanguage, defErr))
 	}
 	tags := make([]language.Tag, 0, len(c.Languages))
 	for i, s := range c.Languages {
 		tag, err := language.Parse(s)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("mlang: languages[%d] %q: %w", i, s, err))
+			errs = append(errs, fmt.Errorf("lang.languages[%d]: mlang: invalid language %q: %w", i, s, err))
 			continue
 		}
 		tags = append(tags, tag)
 	}
 	// 按解析后的标签比较，zh-cn 和 zh-CN 算同一种语言
 	if defErr == nil && !slices.Contains(tags, def) {
-		errs = append(errs, fmt.Errorf("mlang: default_language %q is not in languages", c.DefaultLanguage))
+		errs = append(errs, fmt.Errorf("lang.default_language: mlang: %q is not in languages", c.DefaultLanguage))
 	}
 	for i, name := range c.Negotiation {
 		if !slices.Contains(defaultNegotiation, name) {
-			errs = append(errs, fmt.Errorf("mlang: negotiation[%d]: unknown method %q", i, name))
+			errs = append(errs, fmt.Errorf("lang.negotiation[%d]: mlang: unknown method %q", i, name))
 		}
 	}
 	return errors.Join(errs...)

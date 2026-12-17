@@ -151,9 +151,9 @@ lang:
 `Config.Validate` fills in default values and then validates: language tags must parse, `default_language` must be in `languages`, and negotiation method names must be valid. All errors are returned at once:
 
 ```text
-mlang: languages[2] "zh CN": language: tag is not well-formed
-mlang: default_language "fr" is not in languages
-mlang: negotiation[1]: unknown method "session"
+lang.languages[2]: mlang: invalid language "zh CN": language: tag is not well-formed
+lang.default_language: mlang: "fr" is not in languages
+lang.negotiation[1]: mlang: unknown method "session"
 ```
 
 `New` calls `Validate` first. `Config` implements `mconfig.Validator`, so it can also be validated together with other components' configuration using `mconfig.Validate`. `New` returns an error when a language has no built-in plural rule, such as `mlang: language "tlh": no plural rule registered for tlh`.

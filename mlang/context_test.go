@@ -110,7 +110,7 @@ func TestPackageFuncs(t *testing.T) {
 // TestMustNew 验证 mustNew 用合法配置创建 Translator，配置不合法时 panic，panic 的值是 New 的错误。
 func TestMustNew(t *testing.T) {
 	assert.Equal(t, []string{"en"}, mustNew(Config{}).Languages())
-	assert.PanicsWithError(t, `mlang: negotiation[0]: unknown method "session"`, func() {
+	assert.PanicsWithError(t, `lang.negotiation[0]: mlang: unknown method "session"`, func() {
 		mustNew(Config{Negotiation: []string{"session"}})
 	})
 }
