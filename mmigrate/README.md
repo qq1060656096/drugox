@@ -1,7 +1,5 @@
 # mmigrate
 
-简体中文 | [English](README.en.md)
-
 `mmigrate` 包按分组执行原生 SQL 迁移：项目的迁移放在一个迁移目录里，每个分组一条序号线，按序号只能往前执行，没有回退。
 
 ```go

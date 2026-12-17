@@ -64,7 +64,7 @@ Examples with a queue run the HTTP service and the consumers as two processes: `
 
 ## Develop business modules
 
-The [drugox CLI](cmd/drugox/README.en.md) generates code; `cmd/app` in the generated project runs the service, jobs, migrations, and consumers.
+The [drugox CLI](cmd/drugox/README.md) generates code; `cmd/app` in the generated project runs the service, jobs, migrations, and consumers.
 Run these commands **in the root of the generated project**:
 
 ```bash
@@ -111,12 +111,12 @@ Write what to do with an event in `HandleOrderCreated` in `service/event.go`. Th
 
 ## Documentation
 
-The [documentation index](docs/README.en.md) lists all the documentation by task: getting started, developing modules, multi-tenancy, message queues and jobs, deployment and operations, the command line, and the reference of each component. Guides that span packages:
+Apart from this README, the documentation is in Chinese. The [documentation index](docs/README.md) lists all the documentation by task: getting started, developing modules, multi-tenancy, message queues and jobs, deployment and operations, the command line, and the reference of each component. Guides that span packages:
 
-- [Add modules to different projects](docs/guides/modules-in-projects.en.md): projects on each database and with tenant databases, the two kinds of multi-tenancy, and how to name, register and configure modules
-- [Add a message queue to an existing module](docs/guides/add-queue.en.md): do it yourself, which also shows what `--with-queue` does
-- [Let an AI coding assistant add features to an existing module](docs/guides/ai-assistant.en.md)
-- [Call the book module from a new module](docs/guides/call-another-module.en.md): calls across modules and their order
+- [Add modules to different projects](docs/guides/modules-in-projects.md): projects on each database and with tenant databases, the two kinds of multi-tenancy, and how to name, register and configure modules
+- [Add a message queue to an existing module](docs/guides/add-queue.md): do it yourself, which also shows what `--with-queue` does
+- [Let an AI coding assistant add features to an existing module](docs/guides/ai-assistant.md)
+- [Call the book module from a new module](docs/guides/call-another-module.md): calls across modules and their order
 
 ## License
 

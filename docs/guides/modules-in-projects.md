@@ -1,7 +1,5 @@
 # 在不同的项目里加模块
 
-简体中文 | [English](modules-in-projects.en.md)
-
 `module new` 的命令在哪种项目里都一样，迁移的写法由项目的 `.drugox.yaml` 决定：
 
 | 项目 | 生成项目 | 新模块的迁移 | 试用时注意 |

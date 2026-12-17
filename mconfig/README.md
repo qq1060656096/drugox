@@ -1,7 +1,5 @@
 # mconfig
 
-简体中文 | [English](README.en.md)
-
 `mconfig` 包读取 YAML 配置文件和 `.env`，展开配置里的 `${VAR}`，按段解码成各组件自己的配置结构体，并汇总校验错误。
 
 ```go

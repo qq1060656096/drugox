@@ -1,7 +1,5 @@
 # app
 
-简体中文 | [English](README.en.md)
-
 `app` 包是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），装配路由和中间件，按顺序启动、关闭模块，并提供命令行（`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`queue dead-letter show`、`queue dead-letter replay`、`queue dead-letter skip`、`version`）。
 
 ```go

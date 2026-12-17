@@ -1,7 +1,5 @@
 # 升级 drugox
 
-简体中文 | [English](upgrade.en.md)
-
 这篇讲怎么把一个已经生成的项目升级到新版本的 drugox。先记住两点：
 
 - **升级只换框架，不换生成的代码。** `app` 和各组件包随 `go.mod` 里的版本变；项目里生成出来的文件（`Makefile`、`Dockerfile`、配置、`internal/infra/bizdb`、各个模块）属于项目，不会跟着变，要不要照新版本改由你决定。

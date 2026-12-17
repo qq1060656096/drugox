@@ -214,14 +214,10 @@ func TestLinks(t *testing.T) {
 	}
 }
 
-// paired 报告文档 name 是否必须有中英文两个版本：各目录的 README，以及 docs 目录下的文档。
-// 骨架里生成的项目的 README 是 .tmpl，不在这里检查。
+// paired 报告文档 name 是否必须有中英文两个版本：根目录的 README，以及教程 docs/tutorial 下的文档。
+// 其他文档只有中文版。
 func paired(name string) bool {
-	if strings.HasPrefix(name, "templates/project/") {
-		return false
-	}
-	base := path.Base(name)
-	return base == "README.md" || base == "README.en.md" || strings.HasPrefix(name, "docs/")
+	return name == "README.md" || name == "README.en.md" || strings.HasPrefix(name, "docs/tutorial/")
 }
 
 // counterpart 返回中文版 x.md 对应的英文版 x.en.md，或者反过来，以及 name 是不是英文版。
@@ -250,7 +246,7 @@ func switchLine(d *doc) (line string, n int) {
 }
 
 // TestTranslations 检查中英文版本：
-//   - README 和 docs 下的文档都有另一种语言的版本，标题下第一行是切换链接；
+//   - 根目录的 README 和教程都有另一种语言的版本，标题下第一行是切换链接；
 //   - 两个版本的标题层级一一对应；
 //   - 英文版链接到有英文版的文档时用英文版，中文版除了切换链接都链接中文版。
 func TestTranslations(t *testing.T) {

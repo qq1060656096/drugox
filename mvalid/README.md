@@ -1,7 +1,5 @@
 # mvalid
 
-简体中文 | [English](README.en.md)
-
 `mvalid` 包按结构体的 `validate` 标签校验数据（用 [validator](https://github.com/go-playground/validator)），提示语用 `mlang.T` 翻译，自带中文翻译。它不依赖 HTTP：HTTP 处理器、命令行、队列消费者、常驻任务都能用它校验输入。校验失败返回 `*mvalid.Error`，由各入口决定怎么输出，比如 [mhttpx](../mhttpx/README.md) 的 `WriteError` 把它写成 422 和字段错误列表。
 
 ```go

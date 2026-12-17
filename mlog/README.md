@@ -1,7 +1,5 @@
 # mlog
 
-简体中文 | [English](README.en.md)
-
 `mlog` 包基于标准库 `log/slog` 记录日志：按通道（channel）取 logger，一条日志同时写到多个输出（控制台、文件……），每个输出单独设置级别和格式；放进 ctx 的请求字段（`request_id`、`x-tenant-id` 等）自动加到每条日志上。
 
 ```go

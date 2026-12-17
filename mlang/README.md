@@ -1,7 +1,5 @@
 # mlang
 
-简体中文 | [English](README.en.md)
-
 `mlang` 包翻译界面文本：代码里直接写英文原文，原文就是消息 ID，没有翻译时原样输出；支持带语境的翻译和复数；按配置的顺序协商请求的语言；翻译文件可以来自多个地方，后加载的覆盖先加载的。底层是 [go-i18n](https://github.com/nicksnyder/go-i18n)。
 
 ```go

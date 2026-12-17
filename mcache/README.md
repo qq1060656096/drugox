@@ -1,7 +1,5 @@
 # mcache
 
-简体中文 | [English](README.en.md)
-
 `mcache` 包按 bin 管理缓存：每个 bin 单独配置驱动、默认过期时间和隔离范围，key 自动加前缀，bin 可以设为按租户隔离。
 
 ```go

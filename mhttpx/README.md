@@ -1,7 +1,5 @@
 # mhttpx
 
-简体中文 | [English](README.en.md)
-
 `mhttpx` 包给 HTTP 处理器提供统一的写法：处理器直接 `return err`，错误按 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)（problem details）写成 JSON；JSON 请求体严格解析，解码后可以直接用 [mvalid](../mvalid/README.md) 校验。另外有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，一个健康检查处理器，以及鉴权中间件的接口和一个 Bearer Token 示例。
 
 ```go

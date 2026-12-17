@@ -10,7 +10,7 @@
 
 ## 语言
 
-注释用中文；代码里的字符串用英文；文档默认用中文，并提供可以切换的英文版。
+注释用中文；代码里的字符串用英文；文档用中文，根目录的 README 和教程另有可以切换的英文版。
 
 ### 用中文
 
@@ -36,11 +36,20 @@
 - 改了文字后在改动的包里执行 `go generate`（`./cmd/drugox/internal/cli`、`./app`、`./internal/clilang`），再把这个包 `translations/zh-CN.toml` 里新增的空值填上译文。漏翻或有多余条目时这个包的 `TestTranslationsComplete` 会失败。
 - 命令行的语言按 `--lang`（只有 drugox 有）› `DRUGOX_LANG` › `drugox lang set` 保存的默认语言 › 系统语言 › 英语 的顺序决定，见 `cmd/drugox/main.go` 的包文档。`app` 的测试固定用英语（`app/helper_test.go` 的 `init`），要测中文输出时用 `useCLILang`。
 
-### 文档：中文为主，附英文版
+### 文档
 
-- 每个 `README.md` 用中文，同目录放一份英文的 `README.en.md`，两份内容一一对应。
-- 两份文件标题下的第一行放切换链接：中文版写 `简体中文 | [English](README.en.md)`，英文版写 `[简体中文](README.md) | English`。
-- 英文版里指向其他包文档的链接指向对方的 `README.en.md`。
-- 改其中一份时同步改另一份；新包加 README 时两份一起加。
-- 包的用法写在包目录的 README 里；跨包的指南放在 `docs/guides/`（`<名字>.md` 和 `<名字>.en.md`），`docs/README.md` 是按要做的事排的导航，加了文档或小节时在那里加一行。
-- `go test ./docs/` 检查所有 Markdown 文档：相对链接和锚点都有效，README 和 `docs/` 下的文档中英文两份都在、切换链接正确、标题层级一一对应，英文版链接英文版。
+文档分四类，每件事只在一个地方写全，别处写一句话再链接过去：
+
+| 类别 | 放在哪 | 写什么 |
+| --- | --- | --- |
+| 教程 | `docs/tutorial/` | 跟着图书示例从安装讲到上线，一章对应一个示例。每篇的小节依次是目标、前提、步骤、进一步了解、相关概念 |
+| 组件参考 | 各包目录的 `README.md` | 包的用法。小节依次是特点、快速开始、配置、各个用法、驱动、不做的事、错误处理、API 一览、测试；没有内容的小节不写 |
+| 运维和原理 | `docs/guides/`（部署、升级、排错）、`docs/architecture.md` | 怎么上线和维护；各部分怎么配合 |
+| API 参考 | doc 注释和 `example_test.go` | 在 pkg.go.dev 上看，不另写 |
+
+- 示例的运行步骤只写在 `templates/guides/<示例>.md` 里，它会渲染进生成项目的 README。教程链接过去，不抄一遍。生成的项目照旧有中英文两份 README，`templates/guides/` 也是中英文各一份。
+- 文档用中文。只有根目录的 `README.md` 和 `docs/tutorial/` 下的文档另有英文版 `<名字>.en.md`，两份内容一一对应，改其中一份时同步改另一份：
+  - 标题下的第一行放切换链接：中文版写 `简体中文 | [English](<名字>.en.md)`，英文版写 `[简体中文](<名字>.md) | English`。
+  - 英文版里，链接的文档有英文版时，链接到英文版。
+- `docs/README.md` 是首页，只放入口；加了教程的章节或新的包时，在这里加一行。
+- `go test ./docs/` 检查所有 Markdown 文档：相对链接和锚点都要有效；对有英文版的文档，检查两份都在、切换链接正确、标题层级一一对应、英文版链接到英文版。

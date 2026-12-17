@@ -1,7 +1,5 @@
 # mredis
 
-简体中文 | [English](README.en.md)
-
 `mredis` 包按名字管理多个 [go-redis](https://github.com/redis/go-redis) 客户端：配置里每个名字对应一个 `redis.UniversalClient`，一个地址是单机，多个地址是集群，配了 `master_name` 是哨兵。缓存、分布式锁、队列等需要 Redis 的地方都从这里取客户端，同一个名字始终是同一个客户端，共用一个连接池。
 
 ```go

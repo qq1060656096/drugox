@@ -1,7 +1,5 @@
 # templates
 
-简体中文 | [English](README.en.md)
-
 `templates` 内嵌 `drugox new` 和 `drugox module new` 用的项目骨架、模块样板和五个图书示例。改生成出来的项目、`product` 样板或示例时改这里。
 
 ## 图书示例
