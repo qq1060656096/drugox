@@ -39,9 +39,10 @@ hello:
   api_token: tok-123
   client_secret: ""
   greeting: hi
+quiet: {}
 `
 	cfg, env := writeConfig(t, content)
-	out, _, err := execute(t, testContext(t), []Module{{Name: "hello"}}, "config", "check", "--config", cfg, "--env-file", env)
+	out, _, err := execute(t, testContext(t), []Module{{Name: "hello"}, {Name: "quiet"}}, "config", "check", "--config", cfg, "--env-file", env)
 	require.NoError(t, err)
 
 	for _, want := range []string{
@@ -53,6 +54,7 @@ hello:
 		"greeting: hi",
 		"read_header_timeout: 10s", // 默认值也打印
 		"env: test",
+		"quiet: {}", // 空的段也打印
 	} {
 		assert.Contains(t, out, want)
 	}

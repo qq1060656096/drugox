@@ -338,6 +338,16 @@ func TestLoadEmptySections(t *testing.T) {
 	var redis map[string]struct{ Addrs []string }
 	require.NoError(t, s.Decode("redis", &redis))
 	assert.Contains(t, redis, "default", "an empty client is decoded, so its validation reports the missing fields")
+
+	all := s.AllSettings()
+	assert.Equal(t, map[string]any{
+		"app":   map[string]any{"name": "demo"},
+		"typo":  map[string]any{},
+		"redis": map[string]any{"default": map[string]any{}},
+		"log":   nil,
+	}, all, "AllSettings keeps empty sections")
+	all["app"].(map[string]any)["name"] = "changed"
+	assert.Equal(t, "demo", s.AllSettings()["app"].(map[string]any)["name"], "AllSettings returns a copy")
 }
 
 func TestLoadEmptyFile(t *testing.T) {

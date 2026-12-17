@@ -351,6 +351,7 @@ Errors returned by `Load`, `Decode`, `Expand` and `ParseEnv` all start with `mco
 | `(*Source).Decode(key, out) error` | Strictly decodes the section at `key`; an empty key means the whole file |
 | `(*Source).Has(key) bool` | Reports whether a key is in the configuration; nested keys are separated by `.` |
 | `(*Source).Keys() []string` | Returns the sorted top-level keys |
+| `(*Source).AllSettings() map[string]any` | Returns a copy of the whole expanded config, empty sections included (viper's `AllSettings` drops them) |
 | `(*Source).Viper() *viper.Viper` | Returns the underlying viper instance, as a fallback for cases this package doesn't cover; don't modify it |
 | `Expand(s, lookup) (string, error)` | Expands `${VAR}` in a single string, with the same rules as `Load` |
 | `ParseEnv(r) (map[string]string, error)` | Parses content in `.env` format |

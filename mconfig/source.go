@@ -189,6 +189,30 @@ func (s *Source) Keys() []string {
 	return slices.Sorted(maps.Keys(s.settings))
 }
 
+// AllSettings 返回展开后的整个配置的副本，可以修改。和 viper 的 AllSettings 不同，空的段（如 cache: {}）也在里面。
+func (s *Source) AllSettings() map[string]any {
+	return copyValue(s.settings).(map[string]any)
+}
+
+// copyValue 深拷贝解析出的配置值：映射和列表复制一份，其他值原样返回。
+func copyValue(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(v))
+		for k, x := range v {
+			m[k] = copyValue(x)
+		}
+		return m
+	case []any:
+		l := make([]any, len(v))
+		for i, x := range v {
+			l[i] = copyValue(x)
+		}
+		return l
+	}
+	return v
+}
+
 // Viper 返回底层的 viper 实例，供本包没有覆盖到的场景兜底使用，不要修改它。
 func (s *Source) Viper() *viper.Viper {
 	return s.v

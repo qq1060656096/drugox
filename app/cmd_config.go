@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
@@ -37,15 +37,18 @@ func configCommand(lctx context.Context, opts *Options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			all := src.Viper().AllSettings() // 每次返回新的 map，可以修改
+			all := src.AllSettings() // 副本，可以修改；空的段也在里面
 			all["app"] = map[string]any{"name": s.app.Name, "env": s.app.Env}
 			all["http"] = s.http.settings()
 
-			v := viper.New()
-			v.SetConfigType("yaml")
-			_ = v.MergeConfigMap(maskSecrets("", all).(map[string]any)) // viper 的 MergeConfigMap 只合并 map，总是返回 nil
+			// 和 viper 写 YAML 用的是同一个包，key 按字母排序
+			out, err := yaml.Marshal(maskSecrets("", all))
+			if err != nil {
+				return err
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "# %s: ok\n", cmp.Or(opts.ConfigFile, defaultConfigFile))
-			return v.WriteConfigTo(cmd.OutOrStdout())
+			_, err = cmd.OutOrStdout().Write(out)
+			return err
 		},
 	})
 	return cmd

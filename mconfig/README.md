@@ -351,6 +351,7 @@ case err != nil:
 | `(*Source).Decode(key, out) error` | 严格解码 `key` 对应的段，空 key 表示整个文件 |
 | `(*Source).Has(key) bool` | 报告 key 是否在配置里，嵌套 key 用 `.` 分隔 |
 | `(*Source).Keys() []string` | 返回排好序的顶层 key |
+| `(*Source).AllSettings() map[string]any` | 返回展开后的整个配置的副本，空的段也在里面（viper 的 `AllSettings` 会丢掉它们） |
 | `(*Source).Viper() *viper.Viper` | 返回底层 viper 实例，供本包没覆盖到的场景兜底使用，不要修改它 |
 | `Expand(s, lookup) (string, error)` | 展开单个字符串里的 `${VAR}`，规则和 `Load` 相同 |
 | `ParseEnv(r) (map[string]string, error)` | 解析 `.env` 格式的内容 |
