@@ -88,7 +88,7 @@ Flags add features on top of create, read, update and delete, and can be combine
 
 ```bash
 go tool drugox module new order --with-queue --with-job --with-tenant-rows
-# or make module name=order with="queue job tenant"
+# or make module name=order with="queue job tenant-rows"
 ```
 
 - `--with-queue`: after a record is created, an event is sent to topic `order.created`; consumer group `order.audit` handles it, retrying on failure and moving it to the dead letter topic `order.audit.dlq` when the attempts run out. The topics, the producer and the consumer group are added to the queue connection `main` in `config/config.yaml`, keeping the existing settings and comments. The project needs a queue (`--queue database` or `kafka`).

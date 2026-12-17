@@ -88,7 +88,7 @@ go run ./cmd/app product create --name Desk
 
 ```bash
 go tool drugox module new order --with-queue --with-job --with-tenant-rows
-# 也可以用 make module name=order with="queue job tenant"
+# 也可以用 make module name=order with="queue job tenant-rows"
 ```
 
 - `--with-queue`：新建记录后把事件发到 topic `order.created`，消费组 `order.audit` 处理它，失败时重试，次数用完进死信 `order.audit.dlq`；这些 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`，原有的配置和注释不动。项目要带着队列（`--queue database` 或 `kafka`）。

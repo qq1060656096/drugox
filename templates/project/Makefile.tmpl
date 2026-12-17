@@ -78,9 +78,9 @@ down:
 	docker compose down
 {{- end}}
 
-## module: Generate a module with the drugox version in go.mod, e.g. make module name=order_item with="queue job tenant"
+## module: Generate a module with the drugox version in go.mod, e.g. make module name=order_item with="queue job tenant-rows"
 module:
-	@test -n "$(name)" || (echo "usage: make module name=<module name> [with=\"queue job tenant tenant-dbs\"]"; exit 1)
+	@test -n "$(name)" || (echo "usage: make module name=<module name> [with=\"queue job tenant-rows tenant-dbs\"]"; exit 1)
 	go tool drugox module new $(name)$(foreach f,$(with), --with-$(f))
 
 ## build: Build the executable into ./bin
