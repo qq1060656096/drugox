@@ -403,28 +403,28 @@ func (c *Connection) group(groupID string) (*group, error) {
 
 // CreateGroup 给消费组 groupID 在它订阅的每个分区上定下起始位置：auto_offset_reset 是 earliest 时是还保留着的最早一条，
 // latest 时是这一刻的末尾。有死信的，死信消费组一起建，从死信 topic 的最早一条开始。已经有位置的分区不动，
-// 所以可以重复调用；返回这次定下位置的分区数。Kafka 上消费组有成员在运行时什么都不做：分区已经由运行中的成员定了。
+// 所以可以重复调用；分别返回这次在订阅的 topic 上、在死信 topic 上（给死信消费组）定下位置的分区数。
+// Kafka 上消费组有成员在运行时什么都不做：分区已经由运行中的成员定了。
 // 订阅的 topic、死信 topic 在后端里不存在时返回 ErrTopicNotFound。
-func (c *Connection) CreateGroup(ctx context.Context, groupID string) (int, error) {
+func (c *Connection) CreateGroup(ctx context.Context, groupID string) (partitions, deadLetter int, err error) {
 	g, err := c.group(groupID)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if err := c.requireTopics(ctx, g.readsAndWrites()); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	n, err := c.initOffsets(ctx, g.id, g.topics, g.reset)
+	partitions, err = c.initOffsets(ctx, g.id, g.topics, g.reset)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if g.deadGroup != "" {
-		dn, err := c.conn.InitOffsets(ctx, g.deadGroup, []string{g.deadTopic}, OffsetEarliest)
+		deadLetter, err = c.conn.InitOffsets(ctx, g.deadGroup, []string{g.deadTopic}, OffsetEarliest)
 		if err != nil {
-			return n, fmt.Errorf("mqueue: create dead letter group %s on connection %s: %w", g.deadGroup, c.name, err)
+			return partitions, 0, fmt.Errorf("mqueue: create dead letter group %s on connection %s: %w", g.deadGroup, c.name, err)
 		}
-		n += dn
 	}
-	return n, nil
+	return partitions, deadLetter, nil
 }
 
 // CreateGroupSQL 返回给消费组 groupID 和它的死信消费组定下起始位置的 SQL，不连后端、不执行，交给 DBA 执行。

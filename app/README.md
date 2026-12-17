@@ -939,11 +939,12 @@ order.statistics  main        order.created  drop          -                    
 
 `TOPICS` 是订阅的 topic，多个用逗号分隔。
 
-`queue consumer create (--all | group_id...)` 给消费组在它订阅的每个分区上定下起始位置：`auto_offset_reset` 是 `earliest` 时是还保留着的最早一条，`latest` 时是这一刻的末尾。死信消费组一起建，从最早一条死信开始。已经有位置的分区不动，正在运行的 Kafka 消费组也不动（它的分区已经由运行中的成员定了），所以可以每次部署都执行：
+`queue consumer create (--all | group_id...)` 给消费组在它订阅的每个分区上定下起始位置：`auto_offset_reset` 是 `earliest` 时是还保留着的最早一条，`latest` 时是这一刻的末尾。死信消费组一起建，从最早一条死信开始，结果单独一行。已经有位置的分区不动，正在运行的 Kafka 消费组也不动（它的分区已经由运行中的成员定了），所以可以每次部署都执行：
 
 ```text
 $ go run ./cmd/shop queue consumer create --all
-created consumer group order.inventory on connection main: start offsets set on 9 partitions
+created consumer group order.inventory on connection main: start offsets set on 6 partitions
+created consumer group order.inventory.dead-letter on connection main: start offsets set on 3 partitions
 consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
 

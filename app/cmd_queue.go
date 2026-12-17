@@ -806,10 +806,10 @@ func createGroups(lctx context.Context, cmd *cobra.Command, targets []createTarg
 	}
 	var errs []error
 	for _, t := range targets {
-		var n int
+		var n, dead int
 		var err error
 		if t.declared {
-			n, err = t.conn.CreateGroup(cmd.Context(), t.item.GroupID)
+			n, dead, err = t.conn.CreateGroup(cmd.Context(), t.item.GroupID)
 		} else {
 			n, err = t.conn.CreateGroupSpec(cmd.Context(), spec(t.item))
 		}
@@ -817,17 +817,26 @@ func createGroups(lctx context.Context, cmd *cobra.Command, targets []createTarg
 			errs = append(errs, err)
 			continue
 		}
-		data := map[string]any{"GroupID": t.item.GroupID, "Connection": t.conn.Name()}
-		if n == 0 {
-			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx,
-				"consumer group {{.GroupID}} on connection {{.Connection}}: no start offsets to set, its partitions have them or it is running", data))
-			continue
+		// 死信消费组这次定下了位置时单独一行，分区数和 queue consumer lag 列出的对得上
+		printGroupCreated(lctx, cmd, t.item.GroupID, t.conn.Name(), n)
+		if dead > 0 {
+			printGroupCreated(lctx, cmd, t.item.DeadLetterGroupID, t.conn.Name(), dead)
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), mlang.FormatPlural(lctx, n,
-			"created consumer group {{.GroupID}} on connection {{.Connection}}: start offset set on {{.Count}} partition",
-			"created consumer group {{.GroupID}} on connection {{.Connection}}: start offsets set on {{.Count}} partitions", data))
 	}
 	return errors.Join(errs...)
+}
+
+// printGroupCreated 打印 queue consumer create 给连接 conn 上的消费组 groupID 在 n 个分区上定下起始位置的结果。
+func printGroupCreated(lctx context.Context, cmd *cobra.Command, groupID, conn string, n int) {
+	data := map[string]any{"GroupID": groupID, "Connection": conn}
+	if n == 0 {
+		fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx,
+			"consumer group {{.GroupID}} on connection {{.Connection}}: no start offsets to set, its partitions have them or it is running", data))
+		return
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), mlang.FormatPlural(lctx, n,
+		"created consumer group {{.GroupID}} on connection {{.Connection}}: start offset set on {{.Count}} partition",
+		"created consumer group {{.GroupID}} on connection {{.Connection}}: start offsets set on {{.Count}} partitions", data))
 }
 
 // writeSQL 实现 --dry-run：把 sql 给每个 target 返回的语句一行一条打印出来，以分号结尾，不执行。

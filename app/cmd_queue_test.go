@@ -319,7 +319,8 @@ func TestQueueConsumerCommands(t *testing.T) {
 		assert.Equal(t, "created consumer group audit on connection events: start offset set on 1 partition\n", out)
 
 		out, _ = f.mustRun(t, "consumer", "create", "--all")
-		assert.Equal(t, "created consumer group order.inventory on connection main: start offsets set on 3 partitions\n"+
+		assert.Equal(t, "created consumer group order.inventory on connection main: start offsets set on 2 partitions\n"+
+			"created consumer group order.inventory.dead-letter on connection main: start offset set on 1 partition\n"+
 			"created consumer group order.statistics on connection main: start offsets set on 2 partitions\n"+
 			"consumer group audit on connection events: no start offsets to set, its partitions have them or it is running\n", out)
 

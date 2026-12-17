@@ -939,11 +939,12 @@ order.statistics  main        order.created  drop          -                    
 
 `TOPICS` are the topics subscribed to, separated by commas.
 
-`queue consumer create (--all | group_id...)` sets the start offset of consumer groups on every partition they subscribe to: the earliest message still kept with `auto_offset_reset: earliest`, the end at this moment with `latest`. The dead letter group is created with it, at the earliest dead letter. Partitions that already have an offset are left alone, and so are running Kafka groups (their partitions already have offsets from the running members), so it can run on every deployment:
+`queue consumer create (--all | group_id...)` sets the start offset of consumer groups on every partition they subscribe to: the earliest message still kept with `auto_offset_reset: earliest`, the end at this moment with `latest`. The dead letter group is created with it, at the earliest dead letter, and reported on a line of its own. Partitions that already have an offset are left alone, and so are running Kafka groups (their partitions already have offsets from the running members), so it can run on every deployment:
 
 ```text
 $ go run ./cmd/shop queue consumer create --all
-created consumer group order.inventory on connection main: start offsets set on 9 partitions
+created consumer group order.inventory on connection main: start offsets set on 6 partitions
+created consumer group order.inventory.dead-letter on connection main: start offsets set on 3 partitions
 consumer group order.statistics on connection main: no start offsets to set, its partitions have them or it is running
 ```
 

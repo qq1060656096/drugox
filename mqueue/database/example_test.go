@@ -144,7 +144,7 @@ func run(file string, lookup func(string) (string, bool)) error {
 			return err
 		}
 	}
-	if _, err := q.CreateGroup(ctx, "order.inventory"); err != nil {
+	if _, _, err := q.CreateGroup(ctx, "order.inventory"); err != nil {
 		return err
 	}
 
