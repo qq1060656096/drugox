@@ -27,6 +27,8 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 		Short: mlang.T(lctx, "Run and inspect the database migrations"),
 		Long: mlang.T(lctx, "Run the SQL migrations in Options.Migrations, the project's migrations directory with one subdirectory\n"+
 			"per database group, on every target database of the group (see the mmigrate package).\n"+
+			"Narrow the targets with --group, --conn and --database; the migrations of one module cannot be run\n"+
+			"on their own: every pending migration of a target database runs in order.\n"+
 			"The application is created but not booted: modules' Boot may need the tables the migrations create."),
 	}
 	pf := cmd.PersistentFlags()

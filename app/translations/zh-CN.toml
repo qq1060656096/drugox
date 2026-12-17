@@ -133,8 +133,8 @@ other = "执行和查看数据库迁移"
 ["Run consumers until stopped"]
 other = "运行消费者，直到被停止"
 
-["Run the SQL migrations in Options.Migrations, the project's migrations directory with one subdirectory\nper database group, on every target database of the group (see the mmigrate package).\nThe application is created but not booted: modules' Boot may need the tables the migrations create."]
-other = "执行 Options.Migrations 里的 SQL 迁移：它是项目的 migrations 目录，每个数据库分组一个子目录，\n迁移在这个分组的每个目标库上执行（见 mmigrate 包）。\n只创建应用，不执行 Boot：模块的 Boot 可能要用迁移建的表。"
+["Run the SQL migrations in Options.Migrations, the project's migrations directory with one subdirectory\nper database group, on every target database of the group (see the mmigrate package).\nNarrow the targets with --group, --conn and --database; the migrations of one module cannot be run\non their own: every pending migration of a target database runs in order.\nThe application is created but not booted: modules' Boot may need the tables the migrations create."]
+other = "执行 Options.Migrations 里的 SQL 迁移：它是项目的 migrations 目录，每个数据库分组一个子目录，\n迁移在这个分组的每个目标库上执行（见 mmigrate 包）。\n用 --group、--conn、--database 缩小目标库；不能只执行某个模块的迁移：\n一个目标库上所有待执行的迁移按顺序执行。\n只创建应用，不执行 Boot：模块的 Boot 可能要用迁移建的表。"
 
 ["Run the consumers and manage the topics and consumer groups of the queue"]
 other = "运行消费者，管理队列的 topic 和消费组"
