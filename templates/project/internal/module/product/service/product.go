@@ -21,7 +21,7 @@ const (
 
 // CreateProductRequest 是 CreateProduct 的请求。
 type CreateProductRequest struct {
-	// Name 是名称，去掉首尾空白后必填，最长 100 个字符。
+	// Name 是名称，去掉首尾空白后必填，最长 100 个字符；不要求唯一，重名时也新建一条记录。
 	Name string `json:"name" validate:"required,max=100"`
 	// Description 是描述，最长 2000 个字符。
 	Description string `json:"description" validate:"max=2000"`

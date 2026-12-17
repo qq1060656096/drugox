@@ -83,6 +83,8 @@ curl -s localhost:8080/products/1   # make run 运行时
 - 在迁移目录加建表迁移，序号接在这个分组已有的迁移后面；
 - 在 `cmd/app/main.go` 注册模块，并打印改了哪两行。
 
+生成的模块不检查重名，同样的 `create` 执行两次得到两条 ID 不同的记录；要唯一时在迁移里加唯一索引，并在 `biz` 里保存前先查。
+
 用参数加上功能，参数可以组合，如 `make module name=order with="queue job tenant-rows"`：
 
 | 参数 | 加上的功能 |

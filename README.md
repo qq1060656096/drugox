@@ -75,6 +75,8 @@ go run ./cmd/app product create --name Desk
 
 `module new` 生成 `internal/module/product/`（HTTP 增删改查和分页、命令行、校验、多语言提示和测试），在 `migrations/business/` 加一个建表迁移，并在 `cmd/app/main.go` 的 `Modules` 中注册它。之后改表结构用 `go tool drugox migrate new product <名字>` 新建迁移。
 
+生成的模块不检查重名：同样的 `create` 执行两次得到两条 ID 不同的记录。要唯一时在迁移里加唯一索引，并在 `biz` 里保存前先查，写法见 `lite` 示例里图书的 ISBN。
+
 ### 加功能：--with-*
 
 用参数在增删改查上加功能，参数可以组合：

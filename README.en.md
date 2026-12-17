@@ -75,6 +75,8 @@ go run ./cmd/app product create --name Desk
 
 `module new` generates `internal/module/product/` (HTTP create, read, update, delete and pagination, command line, validation, translated messages and tests), adds a migration that creates its table to `migrations/business/`, and registers it in `Modules` in `cmd/app/main.go`. To change the table later, create a migration with `go tool drugox migrate new product <name>`.
 
+The generated module does not check for duplicate names: running the same `create` twice gives two records with different IDs. To make a field unique, add a unique index in a migration and check in `biz` before saving, as the book ISBN does in the `lite` example.
+
 ### Add features: --with-*
 
 Flags add features on top of create, read, update and delete, and can be combined:
