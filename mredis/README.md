@@ -131,7 +131,7 @@ redis:
 
 - 集群只写一个种子节点时会被当成单机，集群至少写两个地址。
 - 集群模式下 `db` 不起作用，校验不会报错，Redis Cluster 只有 0 号库。
-- 哨兵模式下 `username`、`password` 用于连接主节点，哨兵本身需要认证时目前不支持，见[限制](#限制)。
+- 哨兵模式下 `username`、`password` 用于连接主节点，哨兵本身需要认证时目前不支持，见[配置里还没有的选项](#配置里还没有的选项)。
 
 ### 校验
 
@@ -254,7 +254,14 @@ func (r redisLogger) Printf(ctx context.Context, format string, v ...any) {
 redis.SetLogger(redisLogger{logger.Channel("redis")})
 ```
 
-## 限制
+## 不做的事
+
+| 不做 | 原因和替代办法 |
+| --- | --- |
+| 基于 Redis 的锁、队列、限流 | 本包只管理客户端；需要时拿客户端用 go-redis 自己实现 |
+| 封装 Redis 命令 | 直接用 go-redis 的 API，不再包一层 |
+
+### 配置里还没有的选项
 
 下面这些 go-redis 支持，但配置里还没有对应的项，需要时再加：
 
@@ -266,13 +273,6 @@ redis.SetLogger(redisLogger{logger.Channel("redis")})
 | 用 URL 配置（`redis://user:pass@host/0`） | 用 `addrs`、`password`、`db` 等字段 |
 | 重试次数、`pool_timeout`、读写分离（`ReadOnly`、`RouteByLatency`）等其他选项 | 用 go-redis 的默认值 |
 | 关闭超时（`-1`） | 负数报错 |
-
-## 不做的事
-
-| 不做 | 原因和替代办法 |
-| --- | --- |
-| 基于 Redis 的锁、队列、限流 | 本包只管理客户端；需要时拿客户端用 go-redis 自己实现 |
-| 封装 Redis 命令 | 直接用 go-redis 的 API，不再包一层 |
 
 ## 错误处理
 

@@ -70,9 +70,6 @@ log:
 lang:
   default_language: en
   languages: [en, zh-CN]
-cache:
-  bins:
-    default: {driver: memory}
 article:                     # 模块自己的配置段，段名是模块名
   page_size: 20
 ```
@@ -150,18 +147,11 @@ $ curl localhost:8080/articles/1
 $ curl -H 'Accept-Language: zh-CN' localhost:8080/articles/2
 {"type":"about:blank","title":"未找到","status":404,"detail":"文章不存在","instance":"/articles/2","request_id":"AIXPG2J3SRZYCQPSGROZDKBVTY"}
 
-$ curl localhost:8080/nope
-{"type":"about:blank","title":"Not Found","status":404,"instance":"/nope","request_id":"E4W2IHUSRJJFOSKYT4QU66IAIZ"}
-
-$ curl -i -X DELETE localhost:8080/articles/1
-HTTP/1.1 405 Method Not Allowed
-Allow: GET
-...
-{"type":"about:blank","title":"Method Not Allowed","status":405,"instance":"/articles/1","request_id":"2BL2SLTIADVKGW6TRWS4GII7UQ"}
-
 $ curl localhost:8080/healthz
 {"status":"ok","checks":{}}
 ```
+
+没有的路由、不支持的方法也返回 problem JSON，见 [404 和 405](#404-和-405)。
 
 每个请求一条访问日志：
 
