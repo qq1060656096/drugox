@@ -41,11 +41,11 @@ func helloModule() app.Module {
 		Shutdown: func(ctx context.Context) error {
 			return nil // 释放 Boot 里申请的资源
 		},
-		Commands: func(a *app.App) []*cobra.Command {
-			// 构造命令时 a 还没有初始化，只能在 Run/RunE 里使用
+		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+			// 构造命令时 a 还没有初始化，只能在 Run/RunE 里使用；lctx 用来翻译帮助文字
 			return []*cobra.Command{{
 				Use:   "greet",
-				Short: "Print a greeting",
+				Short: mlang.T(lctx, "Print a greeting"),
 				RunE: func(cmd *cobra.Command, args []string) error {
 					fmt.Fprintln(cmd.OutOrStdout(), "hello from", a.Name)
 					return nil

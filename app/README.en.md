@@ -272,16 +272,16 @@ Groups isolate middleware, not paths: if two modules register the same method an
 Commands returned by `Commands` are attached to the root command and can have subcommands:
 
 ```go
-Commands: func(a *app.App) []*cobra.Command {
+Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
 	reindex := &cobra.Command{
 		Use:   "reindex",
-		Short: "Rebuild the article search index",
+		Short: mlang.T(lctx, "Rebuild the article search index"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db := a.DB.MustDefault() // when this runs, a has been New'd and Boot'ed
 			return rebuild(cmd.Context(), db)
 		},
 	}
-	parent := &cobra.Command{Use: "article", Short: "Article tools"}
+	parent := &cobra.Command{Use: "article", Short: mlang.T(lctx, "Article tools")}
 	parent.AddCommand(reindex)
 	return []*cobra.Command{parent}
 },
@@ -291,6 +291,7 @@ Commands: func(a *app.App) []*cobra.Command {
 go run ./cmd/shop article reindex
 ```
 
+- Translate the help text (`Short`, `Long`, flag descriptions) with `mlang.T(lctx, ...)`: like the built-in commands, `lctx` is in the [command-line language](#command-line-language), and the translations of modules and of the project's `translations/` apply; `lang extract` extracts this text.
 - When commands are constructed, `a` is not initialized yet; use `a` only inside the command's `Run` or `RunE`.
 - Running a command first does `New` and `Boot` (calling every module's `Boot` and `Routes`, but not starting HTTP), and after the command finishes calls `Shutdown` with `http.shutdown_timeout`. If `Boot` fails, the command is not run and the error is returned.
 - While the command runs, `cmd.Context()` already carries `a.Lang`, so `mlang.T(cmd.Context(), ...)` translates into `lang.default_language`.
@@ -726,7 +727,7 @@ Not translated, the same in every language:
 
 Set `DRUGOX_LANG=en` to keep the output in English in scripts and CI; containers usually have no language set and get English anyway.
 
-This language covers the built-in commands only. `mlang.T(cmd.Context(), ...)` in a module command translates to the configured `lang.default_language`, see [Module commands](#module-commands); HTTP responses negotiate the language per request. The project's `translations/` does not override the built-in commands' text either.
+Module commands' help uses this language too: the `lctx` that `Commands` gets carries it. While a module command runs, `mlang.T(cmd.Context(), ...)` translates to the configured `lang.default_language`, see [Module commands](#module-commands). HTTP responses negotiate the language per request. The project's `translations/` does not override the built-in commands' text.
 
 ### serve
 

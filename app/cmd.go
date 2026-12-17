@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -52,8 +53,8 @@ var cliLangEnv = clilang.DefaultEnv
 // drugox lang set 保存的默认语言、系统语言、英语；设置的值不是支持的语言时跳过。没有 --lang 参数：
 // lang extract 和模块的命令可以有自己的 --lang。
 //
-// 它只管自带命令的文字。模块命令里的 mlang.T(cmd.Context(), ...) 用的是应用的翻译器，
-// 按 lang.default_language 翻译，见 withApp。
+// 它只管自带命令的文字。模块命令的帮助用 helpContext 翻译，语言相同；模块命令执行时 mlang.T(cmd.Context(), ...)
+// 用的是应用的翻译器，按 lang.default_language 翻译，见 withApp。
 func cliContext() context.Context {
 	sel := clilang.Select(nil, cliLangEnv())
 	lctx, err := clilang.NewContext(sel.Lang, appTranslations)
@@ -62,6 +63,30 @@ func cliContext() context.Context {
 		return context.Background()
 	}
 	return lctx
+}
+
+// helpContext 返回模块的 Commands 用来翻译帮助文字的 context：语言同 lctx（命令行的语言），
+// 译文按 newTranslator 的顺序加载 drugox 自带的、各模块的和项目 translations/ 的，模块的帮助因此和自带命令的帮助
+// 用同一种语言。加载出错时返回 lctx，模块的帮助显示英文原文；执行命令时 New 加载同样的文件，会报出这个错误。
+func helpContext(lctx context.Context, modules []Module) context.Context {
+	lang, _ := mlang.LanguageFromContext(lctx)
+	var fsys []fs.FS
+	for _, b := range builtinTranslations {
+		fsys = append(fsys, b.fsys)
+	}
+	for _, m := range modules {
+		if m.Translations != nil {
+			fsys = append(fsys, m.Translations)
+		}
+	}
+	if fi, err := os.Stat(translationsDir); err == nil && fi.IsDir() {
+		fsys = append(fsys, os.DirFS(translationsDir))
+	}
+	hctx, err := clilang.NewContext(cmp.Or(lang, clilang.SourceLanguage), fsys...)
+	if err != nil {
+		return lctx
+	}
+	return hctx
 }
 
 // Command 返回应用的根命令。全局 flag 有 --config 和 --env-file，
@@ -132,11 +157,15 @@ func command(lctx context.Context, opts Options) *cobra.Command {
 		}
 	}
 
+	var hctx context.Context // 有模块加命令时才创建
 	for i, m := range modules {
 		if m.Commands == nil {
 			continue
 		}
-		for _, c := range m.Commands(a) {
+		if hctx == nil {
+			hctx = helpContext(lctx, modules)
+		}
+		for _, c := range m.Commands(hctx, a) {
 			// 没挂的自带命令也算：带 drugox_app_all_commands 编译时它们都会挂上，两种编译的模块命令要一样
 			if slices.ContainsFunc(builtins, func(b *cobra.Command) bool { return b.Name() == c.Name() }) {
 				panic(fmt.Sprintf("app: command %q of module %s has the name of a built-in command", c.Name(), m.Name))

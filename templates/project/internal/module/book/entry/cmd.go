@@ -24,13 +24,14 @@ import (
 //	book list [--page 1] [--size 20]                      打印一页图书
 //
 // 分租户时模块在 module.go 里用 bizdb.Flags 加上 --tenant-id <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
-func Command(svc func() *service.BookService) *cobra.Command {
-	cmd := &cobra.Command{Use: "book", Short: "Register and look up books"}
+// 帮助文字用 lctx 翻译，和应用自带命令的帮助同一种语言；执行时的提示语用 cmd.Context() 翻译，按 lang.default_language。
+func Command(lctx context.Context, svc func() *service.BookService) *cobra.Command {
+	cmd := &cobra.Command{Use: "book", Short: mlang.T(lctx, "Register and look up books")}
 
 	var req service.RegisterBookRequest
 	add := &cobra.Command{
 		Use:   "add",
-		Short: "Register a book and print it as JSON",
+		Short: mlang.T(lctx, "Register a book and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := bizdb.CommandContext(cmd)
@@ -44,13 +45,13 @@ func Command(svc func() *service.BookService) *cobra.Command {
 			return PrintJSON(cmd, reply)
 		},
 	}
-	add.Flags().StringVar(&req.ISBN, "isbn", "", "ISBN-13, spaces and hyphens are ignored")
-	add.Flags().StringVar(&req.Title, "title", "", "title, at most 200 characters")
-	add.Flags().IntVar(&req.Copies, "copies", 1, "number of copies, 1 to 1000")
+	add.Flags().StringVar(&req.ISBN, "isbn", "", mlang.T(lctx, "ISBN-13, spaces and hyphens are ignored"))
+	add.Flags().StringVar(&req.Title, "title", "", mlang.T(lctx, "title, at most 200 characters"))
+	add.Flags().IntVar(&req.Copies, "copies", 1, mlang.T(lctx, "number of copies, 1 to 1000"))
 
 	get := &cobra.Command{
 		Use:   "get <id>",
-		Short: "Print a book as JSON",
+		Short: mlang.T(lctx, "Print a book as JSON"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, err := bizdb.CommandContext(cmd)
@@ -73,7 +74,7 @@ func Command(svc func() *service.BookService) *cobra.Command {
 	var listReq service.ListBookRequest
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "Print a page of books as JSON",
+		Short: mlang.T(lctx, "Print a page of books as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := bizdb.CommandContext(cmd)
@@ -87,8 +88,8 @@ func Command(svc func() *service.BookService) *cobra.Command {
 			return PrintJSON(cmd, reply)
 		},
 	}
-	list.Flags().IntVar(&listReq.Page, "page", 0, "page number, starting at 1 (default 1)")
-	list.Flags().IntVar(&listReq.Size, "size", 0, "books per page, 1 to 100 (default 20)")
+	list.Flags().IntVar(&listReq.Page, "page", 0, mlang.T(lctx, "page number, starting at 1 (default 1)"))
+	list.Flags().IntVar(&listReq.Size, "size", 0, mlang.T(lctx, "books per page, 1 to 100 (default 20)"))
 
 	cmd.AddCommand(add, get, list)
 	return cmd

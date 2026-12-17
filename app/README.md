@@ -272,16 +272,16 @@ Routes: func(r chi.Router, a *app.App) {
 `Commands` 返回的命令挂到根命令下，可以带子命令：
 
 ```go
-Commands: func(a *app.App) []*cobra.Command {
+Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
 	reindex := &cobra.Command{
 		Use:   "reindex",
-		Short: "Rebuild the article search index",
+		Short: mlang.T(lctx, "Rebuild the article search index"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			db := a.DB.MustDefault() // 执行时 a 已经 New 并 Boot
 			return rebuild(cmd.Context(), db)
 		},
 	}
-	parent := &cobra.Command{Use: "article", Short: "Article tools"}
+	parent := &cobra.Command{Use: "article", Short: mlang.T(lctx, "Article tools")}
 	parent.AddCommand(reindex)
 	return []*cobra.Command{parent}
 },
@@ -291,6 +291,7 @@ Commands: func(a *app.App) []*cobra.Command {
 go run ./cmd/shop article reindex
 ```
 
+- 帮助文字（`Short`、`Long`、参数说明）用 `mlang.T(lctx, ...)` 翻译：`lctx` 的语言和自带命令一样是[命令行的语言](#命令行的语言)，模块和项目 `translations/` 里的译文都能用，`lang extract` 会提取这些文字。
 - 构造命令时 `a` 还没有初始化，只能在命令的 `Run`、`RunE` 里使用 `a`。
 - 执行命令时先 `New` 并 `Boot`（调用所有模块的 `Boot` 和 `Routes`，但不启动 HTTP），命令结束后用 `http.shutdown_timeout` 调用 `Shutdown`。`Boot` 失败时不执行命令，返回错误。
 - 执行时 `cmd.Context()` 里已经放好 `a.Lang`，`mlang.T(cmd.Context(), ...)` 按 `lang.default_language` 翻译。
@@ -726,7 +727,7 @@ Error: app: say which consumer groups to run with their group ids or --all
 
 脚本、CI 里要让输出固定是英语时设 `DRUGOX_LANG=en`；容器里一般没有设置语言，本来就是英语。
 
-这个语言只管自带的命令。模块命令里的 `mlang.T(cmd.Context(), ...)` 按配置的 `lang.default_language` 翻译，见[模块命令](#模块命令)；HTTP 响应按请求协商语言。项目的 `translations/` 也不会覆盖自带命令的文字。
+模块命令的帮助也用这个语言，`Commands` 拿到的 `lctx` 带着它；模块命令执行时 `mlang.T(cmd.Context(), ...)` 按配置的 `lang.default_language` 翻译，见[模块命令](#模块命令)。HTTP 响应按请求协商语言。项目的 `translations/` 不会覆盖自带命令的文字。
 
 ### serve
 

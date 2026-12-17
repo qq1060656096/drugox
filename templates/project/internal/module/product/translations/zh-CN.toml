@@ -1,5 +1,17 @@
+["Create a record and print it as JSON"]
+other = "新建一条记录，打印成 JSON"
+
+["Create, get and list records of this module"]
+other = "新建、查看和列出本模块的记录"
+
 ["Invalid ID"]
 other = "ID 不合法"
+
+["Print a page of records as JSON"]
+other = "打印一页记录（JSON）"
+
+["Print a record as JSON"]
+other = "打印一条记录（JSON）"
 
 #drugox:if http
 ["Query parameter {{.Name}} must be an integer"]
@@ -8,3 +20,18 @@ other = "查询参数 {{.Name}} 必须是整数"
 #drugox:end
 ["Record not found"]
 other = "记录不存在"
+
+["description, at most 2000 characters"]
+other = "描述，最多 2000 个字符"
+
+["name, required, at most 100 characters"]
+other = "名称，必填，最多 100 个字符"
+
+["page number, starting at 1 (default 1)"]
+other = "页码，从 1 开始（默认 1）"
+
+["records per page, 1 to 100 (default 20)"]
+other = "每页条数，1 到 100（默认 20）"
+
+["status: active or inactive (default active)"]
+other = "状态：active 或 inactive（默认 active）"

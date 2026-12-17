@@ -50,9 +50,11 @@ type Module struct {
 	Routes func(r chi.Router, a *App)
 	// Shutdown 在应用关闭时按注册顺序的倒序调用，只有 Boot 成功的模块才会被调用。
 	Shutdown func(ctx context.Context) error
-	// Commands 返回模块自己的子命令，挂到根命令下。构造命令时 a 还没有初始化，
-	// 只能在命令的 Run/RunE 里使用 a；执行时 a 已经 New 并 Boot，命令结束后 Shutdown。
-	Commands func(a *App) []*cobra.Command
+	// Commands 返回模块自己的子命令，挂到根命令下。帮助文字（Short、Long、参数说明）用 mlang.T(lctx, ...) 翻译：
+	// lctx 的语言和自带命令的帮助一样是命令行的语言，模块和项目 translations/ 里的译文都能用。
+	// 构造命令时 a 还没有初始化，只能在命令的 Run/RunE 里使用 a；执行时 a 已经 New 并 Boot，命令结束后 Shutdown，
+	// cmd.Context() 里带着 a.Lang，执行时的提示语按 lang.default_language 翻译。
+	Commands func(lctx context.Context, a *App) []*cobra.Command
 	// Jobs 返回模块的任务：跑完就结束的工作，由系统定时任务（crontab、K8s CronJob）调用 job run <模块名>:<任务名>
 	// 执行。任务名不用带模块名，在本模块里不重复即可。和 Commands 一样，构造时 a 还没有
 	// 初始化，只能在任务的 Run 里使用 a；执行时 a 已经 New 并 Boot（不启动 HTTP），任务结束后 Shutdown。

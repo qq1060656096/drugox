@@ -18,7 +18,7 @@ import (
 )
 
 // TestCommandLanguage 检查自带命令的帮助、提示和自己的错误信息按命令行的语言翻译，
-// 表格和模块的命令不跟着变。其他测试都固定用英语（见 helper_test.go 的 init）。
+// 表格和模块命令执行时的文字不跟着变。其他测试都固定用英语（见 helper_test.go 的 init）。
 func TestCommandLanguage(t *testing.T) {
 	useCLILang(t, "zh-CN")
 	missing := filepath.Join(t.TempDir(), "missing.yaml") // 这些命令不读配置，配置文件不存在也能执行
@@ -117,7 +117,7 @@ func TestCommandLanguage(t *testing.T) {
 		// 模块命令里的 mlang.T(cmd.Context(), ...) 用应用的翻译器，按 lang.default_language（这里是 en）翻译，
 		// 不随命令行的语言变
 		cfg, _ := writeConfig(t, baseConfig(t))
-		hello := Module{Name: "hello", Commands: func(*App) []*cobra.Command {
+		hello := Module{Name: "hello", Commands: func(context.Context, *App) []*cobra.Command {
 			return []*cobra.Command{{
 				Use: "greet",
 				RunE: func(cmd *cobra.Command, _ []string) error {
@@ -131,8 +131,31 @@ func TestCommandLanguage(t *testing.T) {
 		assert.Equal(t, "Missing tenant\n", out)
 	})
 
+	t.Run("module command help follows the command-line language", func(t *testing.T) {
+		// 帮助用 Commands 拿到的 ctx 翻译：语言是命令行的（zh-CN），模块和项目 translations/ 的译文都能用
+		dir := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(dir, translationsDir), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, translationsDir, "zh-CN.toml"), []byte(`"name to greet" = "要问候的名字"`+"\n"), 0o644))
+		t.Chdir(dir)
+		hello := Module{
+			Name:         "hello",
+			Translations: fstest.MapFS{"zh-CN.toml": {Data: []byte(`"Print a greeting" = "打印问候"` + "\n")}},
+			Commands: func(ctx context.Context, _ *App) []*cobra.Command {
+				greet := &cobra.Command{Use: "greet", Short: mlang.T(ctx, "Print a greeting"), Run: func(*cobra.Command, []string) {}}
+				greet.Flags().String("name", "", mlang.T(ctx, "name to greet"))
+				return []*cobra.Command{greet}
+			},
+		}
+		out, _, err := execute(t, testContext(t), []Module{hello}, "--help")
+		require.NoError(t, err)
+		assert.Contains(t, out, "  greet       打印问候\n")
+		out, _, err = execute(t, testContext(t), []Module{hello}, "greet", "--help")
+		require.NoError(t, err)
+		assert.Contains(t, out, "--name string   要问候的名字\n")
+	})
+
 	t.Run("a module's completion command is left alone", func(t *testing.T) {
-		own := Module{Name: "shell", Commands: func(*App) []*cobra.Command {
+		own := Module{Name: "shell", Commands: func(context.Context, *App) []*cobra.Command {
 			return []*cobra.Command{{Use: "completion", Short: "Own completion", Run: func(*cobra.Command, []string) {}}}
 		}}
 		out, _, err := execute(t, testContext(t), []Module{own}, "--help")

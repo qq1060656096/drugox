@@ -115,10 +115,10 @@ func Tenants(dbs *mdb.Manager) ([]string, error) {
 }
 
 // Flags 给 t 的模块的命令（通常是模块的根命令）加选择租户的参数，子命令都继承它：
-// 分租户时加 --tenant-id，NoTenant 不加。执行时用 CommandContext 取 ctx。
-func Flags(cmd *cobra.Command, t Tenancy) {
+// 分租户时加 --tenant-id，NoTenant 不加；参数说明用 lctx 翻译（模块的 Commands 拿到的 ctx）。执行时用 CommandContext 取 ctx。
+func Flags(lctx context.Context, cmd *cobra.Command, t Tenancy) {
 	if t != NoTenant {
-		cmd.PersistentFlags().String(tenantFlag, "", "tenant ID, required")
+		cmd.PersistentFlags().String(tenantFlag, "", mlang.T(lctx, "tenant ID, required"))
 	}
 }
 

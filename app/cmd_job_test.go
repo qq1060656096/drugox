@@ -191,7 +191,7 @@ func TestModuleJobsPanics(t *testing.T) {
 		},
 		{
 			name: "module command named job",
-			modules: []Module{{Name: "dup", Commands: func(*App) []*cobra.Command {
+			modules: []Module{{Name: "dup", Commands: func(context.Context, *App) []*cobra.Command {
 				return []*cobra.Command{{Use: "job"}}
 			}}},
 			want: `app: command "job" of module dup has the name of a built-in command`,

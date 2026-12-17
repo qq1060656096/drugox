@@ -424,7 +424,7 @@ func TestServe(t *testing.T) {
 func TestModuleCommands(t *testing.T) {
 	rec := &recorder{}
 	m := recordedModule("hello", rec, nil)
-	m.Commands = func(a *App) []*cobra.Command {
+	m.Commands = func(_ context.Context, a *App) []*cobra.Command {
 		greet := &cobra.Command{
 			Use: "greet",
 			RunE: func(cmd *cobra.Command, _ []string) error {
@@ -472,7 +472,7 @@ func TestModuleCommands(t *testing.T) {
 	})
 
 	t.Run("duplicate command name", func(t *testing.T) {
-		dup := Module{Name: "dup", Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "serve"}} }}
+		dup := Module{Name: "dup", Commands: func(context.Context, *App) []*cobra.Command { return []*cobra.Command{{Use: "serve"}} }}
 		assert.PanicsWithValue(t, `app: command "serve" of module dup has the name of a built-in command`, func() { Command(Options{Modules: []Module{dup}}) })
 	})
 }
@@ -488,7 +488,9 @@ func TestModuleList(t *testing.T) {
 			Name:     "article",
 			Requires: []string{"user"},
 			Boot:     func(context.Context, *App) error { rec.add("boot article"); return nil },
-			Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "article"}, {Use: "reindex"}} },
+			Commands: func(context.Context, *App) []*cobra.Command {
+				return []*cobra.Command{{Use: "article"}, {Use: "reindex"}}
+			},
 		}
 		tag := Module{Name: "tag", Requires: []string{"user", "article"}}
 
@@ -534,7 +536,7 @@ func TestModuleList(t *testing.T) {
 	})
 
 	t.Run("module command name is taken", func(t *testing.T) {
-		dup := Module{Name: "dup", Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "module"}} }}
+		dup := Module{Name: "dup", Commands: func(context.Context, *App) []*cobra.Command { return []*cobra.Command{{Use: "module"}} }}
 		assert.PanicsWithValue(t, `app: command "module" of module dup has the name of a built-in command`, func() { Command(Options{Modules: []Module{dup}}) })
 	})
 }
@@ -572,12 +574,12 @@ func TestBuiltinCommands(t *testing.T) {
 		`choose from completion, config, job, lang, migrate, module, queue, route, serve, version`, func() {
 		Command(Options{BuiltinCommands: []string{"version", "jobs"}})
 	})
-	dup := Module{Name: "agent", Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "config"}} }}
+	dup := Module{Name: "agent", Commands: func(context.Context, *App) []*cobra.Command { return []*cobra.Command{{Use: "config"}} }}
 	assert.PanicsWithValue(t, `app: command "config" of module agent has the name of a built-in command`, func() {
 		Command(Options{Modules: []Module{dup}, BuiltinCommands: []string{}})
 	})
 
-	agent := Module{Name: "agent", Commands: func(*App) []*cobra.Command { return []*cobra.Command{{Use: "ask"}} }}
+	agent := Module{Name: "agent", Commands: func(context.Context, *App) []*cobra.Command { return []*cobra.Command{{Use: "ask"}} }}
 	only := Options{Modules: []Module{agent}, BuiltinCommands: []string{"version"}}
 	if allCommands {
 		withAsk := append([]string{"ask"}, all...)

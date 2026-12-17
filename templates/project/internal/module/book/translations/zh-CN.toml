@@ -7,11 +7,38 @@ other = "ISBN {{.ISBN}} 已经登记过，是图书 {{.ID}}"
 ["ISBN {{.ISBN}} is invalid: use 13 digits with a correct check digit; spaces and hyphens are ignored"]
 other = "ISBN {{.ISBN}} 不合法：要 13 位数字，最后一位校验码要正确；空格和连字符会被忽略"
 
+["ISBN-13, spaces and hyphens are ignored"]
+other = "ISBN-13，空格和连字符会被忽略"
+
 ["Invalid ID"]
 other = "ID 不合法"
+
+["Print a book as JSON"]
+other = "打印一本书（JSON）"
+
+["Print a page of books as JSON"]
+other = "打印一页图书（JSON）"
 
 ["Query parameter {{.Name}} must be an integer"]
 other = "查询参数 {{.Name}} 必须是整数"
 
+["Register a book and print it as JSON"]
+other = "登记一本书，打印成 JSON"
+
+["Register and look up books"]
+other = "登记和查询图书"
+
 ["Some copies of the book are on loan"]
 other = "这本书还有借出未还的册数"
+
+["books per page, 1 to 100 (default 20)"]
+other = "每页本数，1 到 100（默认 20）"
+
+["number of copies, 1 to 1000"]
+other = "册数，1 到 1000"
+
+["page number, starting at 1 (default 1)"]
+other = "页码，从 1 开始（默认 1）"
+
+["title, at most 200 characters"]
+other = "书名，最多 200 个字符"

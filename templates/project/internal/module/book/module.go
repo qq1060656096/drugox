@@ -45,9 +45,9 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
-		Commands: func(*app.App) []*cobra.Command {
-			cmd := entry.Command(func() *service.BookService { return svc })
-			bizdb.Flags(cmd, data.Tenancy) // 分租户时加 --tenant-id
+		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
+			cmd := entry.Command(lctx, func() *service.BookService { return svc })
+			bizdb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 	}

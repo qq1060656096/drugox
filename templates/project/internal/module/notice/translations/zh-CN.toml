@@ -1,8 +1,26 @@
 ["Book not found"]
 other = "图书不存在"
 
+["Inspect book-available notices"]
+other = "查看到书通知"
+
+["Print subscriptions with their send status"]
+other = "打印订阅和它们的发送情况"
+
+["Print the notices sent"]
+other = "打印已发出的通知"
+
+["Print the return events not yet sent to the queue"]
+other = "打印还没发到队列的还书事件"
+
 ["Query parameter {{.Name}} must be an integer"]
 other = "查询参数 {{.Name}} 必须是整数"
 
 ["Reader not found"]
 other = "读者不存在"
+
+["only notices to this reader"]
+other = "只看发给这位读者的通知"
+
+["only subscriptions to this book"]
+other = "只看这本书的订阅"

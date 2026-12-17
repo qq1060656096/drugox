@@ -1,20 +1,47 @@
 ["Book not found"]
 other = "图书不存在"
 
+["Change the lending policy; existing loans keep their due dates"]
+other = "修改借阅规则；已借出的书应还日期不变"
+
 ["Loan not found"]
 other = "借阅记录不存在"
+
+["Manage readers"]
+other = "管理读者"
+
+["Manage readers and the lending policy"]
+other = "管理读者和借阅规则"
 
 ["No copies of the book are available"]
 other = "这本书没有可借的册数"
 
+["Print the lending policy as JSON"]
+other = "打印借阅规则（JSON）"
+
 ["Reader not found"]
 other = "读者不存在"
 
+["Register a reader and print it as JSON"]
+other = "登记一位读者，打印成 JSON"
+
 ["Return failed on purpose (lending.fail_return); nothing was changed"]
 other = "按演练配置 lending.fail_return 还书失败，没有改动任何数据"
+
+["Show or change the lending policy"]
+other = "查看或修改借阅规则"
 
 ["The loan has already been returned"]
 other = "这次借阅已经还过了"
 
 ["The reader has reached the loan limit"]
 other = "读者借阅未还的数量已经到了上限"
+
+["books a reader may have at a time, 1 to 100"]
+other = "每位读者同时最多可借的本数，1 到 100"
+
+["loan period in days, 1 to 365"]
+other = "借期天数，1 到 365"
+
+["reader name, at most 100 characters"]
+other = "读者姓名，最多 100 个字符"

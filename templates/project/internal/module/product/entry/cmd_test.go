@@ -37,7 +37,7 @@ func zhContext(t *testing.T) context.Context {
 func runCommand(t *testing.T, repo biz.ProductRepo, args ...string) (string, error) {
 	t.Helper()
 	svc := service.NewProductService(biz.NewProductUsecase(repo))
-	cmd := Command(func() *service.ProductService { return svc })
+	cmd := Command(t.Context(), func() *service.ProductService { return svc })
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	var out bytes.Buffer
 	cmd.SetOut(&out)

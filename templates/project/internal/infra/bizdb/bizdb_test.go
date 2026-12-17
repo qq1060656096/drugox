@@ -196,7 +196,7 @@ func TestCommandContext(t *testing.T) {
 	run := func(tenancy bizdb.Tenancy, args ...string) (string, error) {
 		var got string
 		root := &cobra.Command{Use: "m"}
-		bizdb.Flags(root, tenancy)
+		bizdb.Flags(t.Context(), root, tenancy)
 		root.AddCommand(&cobra.Command{Use: "x", RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, err := bizdb.CommandContext(cmd)
 			if err != nil {

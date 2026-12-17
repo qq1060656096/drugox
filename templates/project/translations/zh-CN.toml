@@ -12,3 +12,6 @@ other = "缺少租户，用 --tenant-id 指定"
 
 ["Unknown tenant"]
 other = "租户不存在"
+
+["tenant ID, required"]
+other = "租户 ID，必填"
