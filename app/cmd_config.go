@@ -103,13 +103,19 @@ func maskSecrets(key string, v any) any {
 	return v
 }
 
-// maskDSN 把 DSN 里的密码换成 ******，支持两种形式：
+// maskDSN 把 DSN 里的密码换成 ******，支持这些形式：
 //
 //	scheme://user:password@host/...       URL 形式，userinfo 在第一个 / ? # 之前
 //	user:password@tcp(host:port)/dbname   MySQL 形式，同 go-sql-driver：最后一个 / 之前的最后一个 @
+//	host=h password=p dbname=d            键值对形式（PostgreSQL、Oracle），值可以带引号
+//	server=h;password=p;database=d        分号分隔形式（SQL Server），值可以用 {} 括起来
 //
-// 没有密码时原样返回。
+// 键值对里有 password、passwd 或 pwd（不区分大小写，URL 的查询参数也算）时只打码这些值；
+// 否则打码 userinfo 里的密码。没有密码时原样返回。
 func maskDSN(dsn string) string {
+	if out, ok := maskPasswordParams(dsn); ok {
+		return out
+	}
 	start, end := 0, len(dsn)
 	if i := strings.Index(dsn, "://"); i >= 0 {
 		start = i + len("://")
@@ -130,4 +136,70 @@ func maskDSN(dsn string) string {
 	}
 	colon += start
 	return dsn[:colon+1] + masked + dsn[at:]
+}
+
+// passwordKeys 是键值对形式的 DSN 里表示密码的键，比较时不区分大小写。
+var passwordKeys = []string{"password", "passwd", "pwd"}
+
+// maskPasswordParams 把 dsn 里 passwordKeys 中的键的值换成 ******，返回结果和有没有找到这样的键。
+// 键要在开头，或者前面是空白、; & ?；键和 = 之间、= 和值之间可以有空白。
+// 值以 " 或 ' 开头时到相同的引号为止，以 { 开头时到 } 为止，引号和括号保留；否则到空白、; 或 & 为止。
+func maskPasswordParams(dsn string) (string, bool) {
+	lower := strings.ToLower(dsn)
+	var b strings.Builder
+	last, found := 0, false
+	for i := 0; i < len(dsn); i++ {
+		if i > 0 && !strings.ContainsRune(" \t;&?", rune(dsn[i-1])) {
+			continue
+		}
+		key := ""
+		for _, k := range passwordKeys {
+			if strings.HasPrefix(lower[i:], k) {
+				key = k
+				break
+			}
+		}
+		if key == "" {
+			continue
+		}
+		j := skipBlank(dsn, i+len(key))
+		if j >= len(dsn) || dsn[j] != '=' {
+			continue
+		}
+		start := skipBlank(dsn, j+1)
+		end := len(dsn)
+		switch {
+		case start < len(dsn) && (dsn[start] == '"' || dsn[start] == '\''):
+			start++
+			if k := strings.IndexByte(dsn[start:], dsn[start-1]); k >= 0 {
+				end = start + k
+			}
+		case start < len(dsn) && dsn[start] == '{':
+			start++
+			if k := strings.IndexByte(dsn[start:], '}'); k >= 0 {
+				end = start + k
+			}
+		default:
+			if k := strings.IndexAny(dsn[start:], " \t;&"); k >= 0 {
+				end = start + k
+			}
+		}
+		found = true
+		if start < end {
+			b.WriteString(dsn[last:start])
+			b.WriteString(masked)
+			last = end
+		}
+		i = end
+	}
+	b.WriteString(dsn[last:])
+	return b.String(), found
+}
+
+// skipBlank 返回 s 里从 i 开始第一个不是空格或制表符的位置。
+func skipBlank(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
 }

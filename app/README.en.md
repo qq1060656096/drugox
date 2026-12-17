@@ -763,7 +763,7 @@ http:
 Redaction rules:
 
 - Non-empty values whose key contains `password`, `secret`, or `token` (case-insensitive) are replaced with `******`; lists are judged by the key they are under;
-- For string values whose key contains `dsn`, only the password inside is replaced with `******`. Both URL form (`redis://user:secret@host/0`) and MySQL form (`user:secret@tcp(host:3306)/db`) are supported.
+- For string values whose key contains `dsn`, only the password inside is replaced with `******`. Supported forms: URL (`redis://user:secret@host/0`, including a `password` query parameter), MySQL (`user:secret@tcp(host:3306)/db`), key-value (`host=db password=secret`, `password="secret"`) and the SQL Server semicolon form (`server=db;password=secret`). In key-value forms the keys `password`, `passwd` and `pwd` are recognized, case-insensitively.
 
 `config check` does not create components or connect to the database or Redis, so it suits checking config before a release.
 

@@ -763,7 +763,7 @@ http:
 打码规则：
 
 - key 里含 `password`、`secret`、`token`（不区分大小写）的非空值换成 `******`，列表按所在的 key 判断；
-- key 里含 `dsn` 的字符串只把里面的密码换成 `******`，支持 URL 形式（`redis://user:secret@host/0`）和 MySQL 形式（`user:secret@tcp(host:3306)/db`）。
+- key 里含 `dsn` 的字符串只把里面的密码换成 `******`，支持 URL 形式（`redis://user:secret@host/0`，查询参数里的 `password` 也算）、MySQL 形式（`user:secret@tcp(host:3306)/db`）、键值对形式（`host=db password=secret`、`password="secret"`）和 SQL Server 的分号形式（`server=db;password=secret`）。键值对里认 `password`、`passwd`、`pwd`，不区分大小写。
 
 `config check` 不创建组件，不连接数据库和 Redis，适合在发布前检查配置。
 

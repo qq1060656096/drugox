@@ -82,6 +82,15 @@ func TestMaskDSN(t *testing.T) {
 		{"redis://user:secret@127.0.0.1:6379/0", "redis://user:******@127.0.0.1:6379/0"},
 		{"redis://:secret@127.0.0.1:6379", "redis://:******@127.0.0.1:6379"},
 		{"redis://127.0.0.1:6379/0?a=b@c", "redis://127.0.0.1:6379/0?a=b@c"},
+		{"host=db user=app password=s3cret dbname=shop", "host=db user=app password=****** dbname=shop"},
+		{"host=db password = 's3 cret' dbname=shop", "host=db password = '******' dbname=shop"},
+		{`user="app" password="p@ss/w" connectString="db:1521/ORCL"`, `user="app" password="******" connectString="db:1521/ORCL"`},
+		{"server=db;user id=sa;Password=s3cret;database=shop", "server=db;user id=sa;Password=******;database=shop"},
+		{"server=db;pwd={a;b}};database=shop", "server=db;pwd={******}};database=shop"},
+		{"sqlserver://sa@db:1433?database=shop&password=s3cret", "sqlserver://sa@db:1433?database=shop&password=******"},
+		{"postgres://app:s3cret@db/shop?sslmode=disable", "postgres://app:******@db/shop?sslmode=disable"},
+		{"host=db password= dbname=shop", "host=db password= ******"}, // libpq 允许 = 后有空白，值是 dbname=shop
+		{"host=db old_password=x dbname=shop", "host=db old_password=x dbname=shop"},
 		{"", ""},
 	}
 	for _, tt := range tests {
