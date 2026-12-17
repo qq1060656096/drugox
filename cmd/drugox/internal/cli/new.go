@@ -169,12 +169,10 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	if err != nil {
 		return err
 	}
+	// 项目名和 module 路径默认都取自目录，目录名不合法时两个一起报，用户一次改好 --name 和 --mod-path
 	name := cmp.Or(opts.Name, filepath.Base(filepath.Clean(opts.Dir)))
-	if err := checkProjectName(ctx, name); err != nil {
-		return err
-	}
 	modulePath := cmp.Or(opts.ModulePath, filepath.ToSlash(filepath.Clean(opts.Dir)))
-	if err := checkModulePath(ctx, modulePath); err != nil {
+	if err := errors.Join(checkProjectName(ctx, name), checkModulePath(ctx, modulePath)); err != nil {
 		return err
 	}
 	drugoxVersion, err := resolveVersion(ctx, opts.DrugoxVersion, version, opts.Replace)

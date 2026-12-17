@@ -644,6 +644,15 @@ func TestNewErrors(t *testing.T) {
 	}
 }
 
+// TestNewInvalidDirName 检查目录名既不能做项目名、也不能做 module 路径时，两个错误一起报。
+func TestNewInvalidDirName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "中文站点")
+	_, err := run(t, "v0.1.0", "new", dir)
+	require.ErrorContains(t, err, `invalid project name "中文站点"`)
+	require.ErrorContains(t, err, "invalid module path")
+	assert.NoDirExists(t, dir, "nothing is generated")
+}
+
 func TestNewNotEmpty(t *testing.T) {
 	dir := t.TempDir()
 	keep := filepath.Join(dir, "README.md")
