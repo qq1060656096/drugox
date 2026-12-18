@@ -51,3 +51,8 @@
 
 - [AGENTS.md](../AGENTS.md)：代码、注释、文档的约定。
 - [templates](../templates/README.md)：项目骨架、模块样板和图书示例怎么生成，改了以后怎么检查。
+- 提交前在仓库根目录运行 `go test ./...`。
+
+## 求助
+
+先查[常见问题](guides/troubleshooting.md)。没有找到答案，或者发现了 bug，到 [GitHub Issues](https://github.com/qq1060656096/drugox/issues) 提问，写上 `drugox version` 和 `go version` 的输出，以及能复现问题的步骤。

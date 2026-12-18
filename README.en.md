@@ -27,22 +27,7 @@ For what each step does and what to do when one fails, see [Chapter 1 of the tut
 
 ## Documentation
 
-Apart from this README and the tutorial, the documentation is in Chinese. Start from the [documentation index](docs/README.md):
-
-- **[Tutorial](docs/tutorial/README.en.md)**: follow the book examples from your first project to message queues, transactions, multi-tenancy and going live.
-- **Component reference**: the README in each package directory explains how to use the package: `app` is the application kernel, the packages starting with `m` are the components, and [`cmd/drugox`](cmd/drugox/README.md) is the CLI. See [the component reference](docs/README.md#组件参考).
-- **Operations**: [deployment and operations](docs/guides/deploy.md), [upgrading drugox](docs/guides/upgrade.md), [troubleshooting](docs/guides/troubleshooting.md).
-
-## Contributing
-
-- The conventions for code, comments and documentation are in [AGENTS.md](AGENTS.md): which language to use, how files are organized, and where each kind of documentation goes.
-- After changing the project skeleton, the module template or the book examples, run the commands in [templates: checks after changes](templates/README.md#修改后检查).
-- Run `go test ./...` in the repository root before you commit.
-
-## Getting help
-
-- Check [troubleshooting](docs/guides/troubleshooting.md) first: it lists common errors and their fixes by the stage where they appear.
-- If you find no answer, or you found a bug, ask on [GitHub Issues](https://github.com/qq1060656096/drugox/issues). Include the output of `drugox version` and `go version`, and the steps that reproduce the problem.
+Start with the [tutorial](docs/tutorial/README.en.md). Apart from this README and the tutorial, the documentation is in Chinese; its index is the [documentation home page](docs/README.md).
 
 ## License
 
