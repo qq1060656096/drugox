@@ -4,6 +4,8 @@
 
 drugox is a framework and scaffolding tool for modular Go backend services. When you generate a project, you choose the business database, cache, message queue, and whether each tenant gets its own database. The default combination needs no external services. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
 
+Apart from this README and the tutorial, the documentation is in Chinese.
+
 ## Installation
 
 You need Go 1.27 or later and a C compiler (the SQLite driver uses cgo):
@@ -14,15 +16,60 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 
 Then start with [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md): generate the book example project and run it from the command line and over HTTP.
 
-## Documentation
+## Tutorial
 
-Apart from this README and the tutorial, the documentation is in Chinese. All of it starts from the [documentation home page](docs/README.md):
+The [tutorial](docs/tutorial/README.en.md) follows a library from your first project all the way to going live:
 
-- [Tutorial](docs/tutorial/README.en.md): follow the book examples from your first project all the way to going live.
-- [Component reference](docs/README.md#组件参考): how to use each package.
-- [Operations](docs/README.md#运维): deployment, upgrading and troubleshooting.
-- [Design](docs/README.md#原理): how the parts fit together, and what each component deliberately does not do.
-- [Contributing](docs/README.md#参与开发), [getting help](docs/README.md#求助)
+- [Chapter 1 Install and run the library](docs/tutorial/01-run.en.md): install the CLI, generate and run a project.
+- [Chapter 2 Write your own module: reviews](docs/tutorial/02-module.en.md): `module new`, new migrations, calling another module, adding features with an AI coding assistant.
+- [Chapter 3 Bulk import: message queues](docs/tutorial/03-queue.en.md): sending and consuming, idempotency, retries and dead letters, `--with-queue`.
+- [Chapter 4 Lending: transactions, concurrency and caching](docs/tutorial/04-transactions.en.md): transactions, conditional updates against over-lending, deleting the cache after commit.
+- [Chapter 5 Availability notices: the outbox and background jobs](docs/tutorial/05-outbox.en.md): the outbox, the relay job, per-reader deduplication, `--with-job`.
+- [Chapter 6 Running several branches: multi-tenancy](docs/tutorial/06-multitenancy.en.md): resolving tenants, choosing the database by tenant, opening a new branch, `--with-tenant-rows` and `--with-tenant-dbs`.
+- [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.
+- [Book examples](cmd/drugox/README.md#创建项目): five examples, in order from the basics to multi-tenancy; the run steps are in the generated project's `README.en.md`.
+
+## Component reference
+
+The README in each package directory explains how to use the package. For functions and types, see `go doc` or pkg.go.dev.
+
+| Component | What it does |
+| --- | --- |
+| [drugox CLI](cmd/drugox/README.md) | Generates projects, modules and migrations; used only during development |
+| [app](app/README.md) | The application kernel: registers modules, orders startup and shutdown, and has built-in commands (`serve`, `migrate`, `queue`, `job` and more) |
+| [mconfig](mconfig/README.md) | Loads configuration files and environment variables |
+| [mlog](mlog/README.md) | Logs by channel on top of slog; one entry can go to several outputs |
+| [mdb](mdb/README.md) | Manages database connection pools by group and connection; several tenant databases can share a pool |
+| [mmigrate](mmigrate/README.md) | Runs SQL migrations per database group |
+| [mredis](mredis/README.md) | Manages Redis clients by name, standalone or cluster |
+| [mcache](mcache/README.md) | Manages caches by bin, optionally isolated per tenant |
+| [mqueue](mqueue/README.md) | Message queues: sending, consuming, retries and dead letters |
+| [mjob](mjob/README.md) | Jobs that run to completion, scheduled by the system scheduler |
+| [mhttpx](mhttpx/README.md) | A uniform way to write HTTP handlers, with errors as problem details |
+| [mvalid](mvalid/README.md) | Validates by `validate` tags, with translatable messages |
+| [mlang](mlang/README.md) | Translates UI text and negotiates the request language |
+| [mtenant](mtenant/README.md) | Middleware that resolves the tenant ID from requests |
+
+## Operations
+
+- [Deployment and operations](docs/guides/deploy.md): building, configuration, deployment order, health checks, multiple instances, databases for new tenants.
+- [Upgrading drugox](docs/guides/upgrade.md): upgrading a project to a new version of drugox.
+- [Troubleshooting](docs/guides/troubleshooting.md): errors during installation, building, startup, migrations, multi-tenancy and message queues.
+
+## Design
+
+- [Architecture overview](docs/architecture.md): how the parts fit together, how a module is layered, and how the tenant travels from the request to the database.
+- What each component deliberately does not do: [app](app/README.md#不做的事), [mdb](mdb/README.md#不做的事), [mcache](mcache/README.md#不做的事), [mqueue](mqueue/README.md#不做的事), [mjob](mjob/README.md#不做的事), [mhttpx](mhttpx/README.md#不做的事), [mlang](mlang/README.md#不做的事), [mlog](mlog/README.md#不做的事), [mredis](mredis/README.md#不做的事), [mtenant](mtenant/README.md#不做的事).
+
+## Contributing
+
+- [AGENTS.md](AGENTS.md): conventions for code, comments and documentation.
+- [templates](templates/README.md): how the project skeleton, the module template and the book examples are generated, and how to check them after changes.
+- Run `go test ./...` in the repository root before you commit.
+
+## Getting help
+
+Check [troubleshooting](docs/guides/troubleshooting.md) first. If you find no answer, or you found a bug, ask on [GitHub Issues](https://github.com/qq1060656096/drugox/issues). Include the output of `drugox version` and `go version`, and the steps that reproduce the problem.
 
 ## License
 
