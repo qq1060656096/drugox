@@ -4,30 +4,25 @@
 
 drugox is a framework and scaffolding tool for modular Go backend services. When you generate a project, you choose the business database, cache, message queue, and whether each tenant gets its own database. The default combination needs no external services. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
 
-## Quick start: run a book example
+## Installation
 
-You need Go 1.27 or later and a C compiler (the SQLite driver uses cgo).
+You need Go 1.27 or later and a C compiler (the SQLite driver uses cgo):
 
 ```bash
 go install github.com/qq1060656096/drugox/cmd/drugox@latest
-drugox new library --example lite --mod-path example.com/library
-cd library
-make init
-go run ./cmd/app book add --isbn 978-0-13-235088-4 --title "Clean Code"
-go run ./cmd/app serve
 ```
 
-In another terminal:
-
-```bash
-curl -s localhost:8080/books/1    # returns book 1 as JSON
-```
-
-For what each step does and what to do when one fails, see [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md); to write your own module next, see [Chapter 2](docs/tutorial/02-module.en.md).
+Then start with [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md): generate the book example project and run it from the command line and over HTTP.
 
 ## Documentation
 
-Start with the [tutorial](docs/tutorial/README.en.md). Apart from this README and the tutorial, the documentation is in Chinese; its index is the [documentation home page](docs/README.md).
+Apart from this README and the tutorial, the documentation is in Chinese. All of it starts from the [documentation home page](docs/README.md):
+
+- [Tutorial](docs/tutorial/README.en.md): follow the book examples from your first project all the way to going live.
+- [Component reference](docs/README.md#组件参考): how to use each package.
+- [Operations](docs/README.md#运维): deployment, upgrading and troubleshooting.
+- [Design](docs/README.md#原理): how the parts fit together, and what each component deliberately does not do.
+- [Contributing](docs/README.md#参与开发), [getting help](docs/README.md#求助)
 
 ## License
 
