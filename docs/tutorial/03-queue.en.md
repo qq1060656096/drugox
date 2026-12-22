@@ -68,7 +68,7 @@ The library registers books in batches. The HTTP endpoint only sends each book t
 - **Adding a queue to a module that already exists**: add what `--with-queue` adds above. Declare the topic, producer and consumer group in the configuration; get the producer in `Boot` and send after saving; register a handler for the group in `Consumers`; then run `make init`. The easiest way to do this is to hand it to an AI coding assistant, see [Chapter 2: Expand your understanding](02-module.en.md#expand-your-understanding).
 - **Failure handling and dead letters**: `attempts`, `backoff`, `on_exhausted`, and how to show, replay and skip dead letters, see [mqueue: failure handling](../../mqueue/README.md#失败处理), [mqueue: dead letters](../../mqueue/README.md#死信) and [app: queue commands](../../app/README.md#queue-命令) (in Chinese).
 - **The consumer is a separate process**: `serve` does not consume messages. Run consumers separately with `queue consumer run`, and scale them apart from the HTTP service. Within one consumer group, no more processes work at once than there are partitions, see [Deployment: processes](../guides/deploy.md#进程) (in Chinese).
-- **Switching to Kafka**: generate the project with `--queue kafka`; the code does not change, see [mqueue: drivers](../../mqueue/README.md#驱动) (in Chinese).
+- **Switching to Kafka**: generate the project with `--queue kafka`; the code does not change, see [mqueue: drivers](../../mqueue/README.md#驱动) (in Chinese). To consume a topic written by another system, see [chapter 8](08-existing-kafka.en.md).
 - **The tenant travels with the message**: when sending, the tenant ID in ctx is written to the message's `x-tenant-id` header; when handling, it is put back into ctx. See chapter 6.
 
 ## Related concepts

@@ -90,4 +90,4 @@ Package the library from chapters 1 and 2 as an image and run it through the dep
 - [app: lifecycle](../../app/README.md#生命周期) (in Chinese): `New`, `Boot`, `Run` and `Shutdown`.
 - [app: health checks](../../app/README.md#健康检查) (in Chinese)
 
-Previous: [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md)
+Previous: [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) · Next: [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md)

@@ -68,7 +68,7 @@
 - **给已经生成的模块加队列**：要加的东西就是上面 `--with-queue` 做的那几件。先在配置里声明 topic、生产者和消费组；在 `Boot` 里取生产者，保存后发送；在 `Consumers` 里给消费组注册处理函数；最后 `make init`。照着做最省事的办法，是交给 AI 编程助手，见[第 2 章：进一步了解](02-module.md#进一步了解)。
 - **失败处理和死信**：`attempts`、`backoff`、`on_exhausted`，以及死信的查看、重放、跳过，见 [mqueue：失败处理](../../mqueue/README.md#失败处理)、[mqueue：死信](../../mqueue/README.md#死信)、[app：queue 命令](../../app/README.md#queue-命令)。
 - **消费者是单独的进程**：`serve` 不消费消息，消费者用 `queue consumer run` 单独运行，可以和 HTTP 服务分开扩缩容。一个消费组里同时干活的进程数不超过分区数，见[部署和运维：进程](../guides/deploy.md#进程)。
-- **换成 Kafka**：生成项目时用 `--queue kafka`，代码不用改，见 [mqueue：驱动](../../mqueue/README.md#驱动)。
+- **换成 Kafka**：生成项目时用 `--queue kafka`，代码不用改，见 [mqueue：驱动](../../mqueue/README.md#驱动)。消费别的系统写的 topic，见[第 8 章](08-existing-kafka.md)。
 - **租户随消息走**：发消息时，ctx 里的租户 ID 写进消息的 `x-tenant-id` header，处理时再放回 ctx，见第 6 章。
 
 ## 相关概念

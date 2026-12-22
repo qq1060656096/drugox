@@ -254,7 +254,7 @@ Kafka 只把没有成员的消费组的位置保留 `offsets.retention.minutes`�
 
 ## 消费已有的 Kafka
 
-topic 是别的系统建的、消息是别的系统写的，也照常消费：mqueue 不要求消息带自己的 header，`Key`、`Value`、`Headers` 原样交给处理函数。
+topic 是别的系统建的、消息是别的系统写的，也照常消费：mqueue 不要求消息带自己的 header，`Key`、`Value`、`Headers` 原样交给处理函数。从头做一遍见[教程第 8 章](../docs/tutorial/08-existing-kafka.md)。
 
 配置：
 

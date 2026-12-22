@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-This tutorial follows a library: you start by registering the first book and go on to message queues, transactions and multi-tenancy, and finally go live. Each chapter does one thing and ends with a project that runs.
+This tutorial follows a library: you start by registering the first book and go on to message queues, transactions and multi-tenancy, then go live, and finally connect a legacy system. Each chapter does one thing and ends with a project that runs.
 
 ## Who it is for
 
@@ -40,3 +40,4 @@ Apart from the tutorial and the root README, the documentation, including the co
 | [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) | `plus` | Transactional outbox, background jobs, recovering from failures |
 | [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
 | [Chapter 7 Going live](07-ship.en.md) | `lite` | Building the image, running the deployment steps in order |
+| [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) | `legacy` | Consuming messages written by another system, calling an internal API, losing nothing while it is down; skip it if you do not need it |

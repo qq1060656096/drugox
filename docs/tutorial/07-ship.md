@@ -90,4 +90,4 @@
 - [app：生命周期](../../app/README.md#生命周期)：`New`、`Boot`、`Run`、`Shutdown`。
 - [app：健康检查](../../app/README.md#健康检查)
 
-上一章：[第 6 章 多馆运营：多租户](06-multitenancy.md)
+上一章：[第 6 章 多馆运营：多租户](06-multitenancy.md) · 下一章：[第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md)
