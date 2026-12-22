@@ -94,7 +94,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 | `--with-tenant-rows` | 单库多租户：表在共享业务库里，有 `tenant_id` 列，读写都按当前租户过滤 |
 | `--with-tenant-dbs` | 多库多租户：每个租户一个库，表建在每个租户库里{{if not .TenantDBs}}（项目要用 `drugox new --tenant-dbs` 生成，本项目没有租户库）{{end}} |
 
-两个租户参数只能选一个，都不加时数据不分租户。它不改其他模块和已有的迁移，只有 `--with-queue` 会改配置。
+两个租户参数只能选一个，都不加时数据不分租户。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
 生成后的代码属于项目，可以随意修改；以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
 
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
@@ -117,6 +117,18 @@ make consumer                       # 另开终端运行，日志里有 msg="ord
 无法解码和重试次数用完的进死信 `order.audit.dlq`。这些 topic、生产者和消费组加在 `config/config.yaml` 的
 队列连接 `main` 下，原有的配置和注释不变。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；
 两者都要保证时改用发件箱。
+
+### 只消费消息的模块
+
+```bash
+go tool drugox module new receipt --consume mall.order.confirm_due
+```
+
+`--consume` 后面是要消费的 topic，如别的系统写的，或者本项目里别的模块发的。它只生成消费者：没有表、迁移、命令行{{if .Has "serve"}}、HTTP 接口{{end}}和生产者，
+不能和上面的参数一起用。消息的字段和收到消息后要做的事写在 `internal/module/receipt/service/event.go`；消费组是 `receipt.consumer`，处理不了的进死信 `receipt.consumer.dlq`。
+{{- if eq .Queue "kafka"}}
+topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
+{{- end}}
 {{- end}}
 
 ## 租户

@@ -1,16 +1,27 @@
-//drugox:file queue
+//drugox:file queue || consume
 
 package service
 
 import (
 	"context"
+	//drugox:if queue
 	"encoding/json"
+	//drugox:end
+	//drugox:if consume
+	"errors"
+	//drugox:end
+	//drugox:if queue
 	"fmt"
 	"strconv"
+	//drugox:end
 
+	//drugox:if queue
 	"github.com/qq1060656096/drugox/mqueue"
+	//drugox:end
 	"github.com/qq1060656096/drugox/mvalid"
 )
+
+//drugox:if queue
 
 // Option 是 NewProductService 的选项。
 type Option func(*ProductService)
@@ -66,3 +77,28 @@ func (s *ProductService) publishCreated(ctx context.Context, p Product) error {
 func (s *ProductService) HandleProductCreated(ctx context.Context, ev *ProductCreatedEvent) error {
 	return mvalid.Validate(ctx, ev)
 }
+
+//drugox:end
+//drugox:if consume
+
+// ErrRejected 表示这条消息再试也不会成功，如接口明确拒绝了它。用 fmt.Errorf("%w: ...", ErrRejected) 包一层，
+// 消费者就不再重试，直接放进死信。
+var ErrRejected = errors.New("product: message rejected")
+
+// ProductEvent 是 topic shop.product.changed 里一条消息的内容，JSON 格式。照实际的消息改：只声明用得到的字段，
+// 其他字段会忽略。json 标签名也是校验错误里的字段名。
+type ProductEvent struct {
+	// ID 是业务 ID，如订单号，重复收到同一条消息时用它判断。
+	ID string `json:"id" validate:"required"`
+}
+
+// HandleProduct 处理一条消息，返回 nil 就算处理成功。消费者（entry.Consumer）把消息解码后调用它。
+//
+// 现在只检查消息，收到消息后要做的事写在这里，如调用内网接口、写自己的库。再试也不会成功的错误用 ErrRejected 包一层，
+// 直接进死信；其他错误按消费组配置的 attempts、backoff 重试，次数用完后进死信。
+// 同一条消息可能处理不止一次（如处理完还没提交位置时进程退出），重复处理要得到同样的结果。
+func (s *ProductService) HandleProduct(ctx context.Context, ev *ProductEvent) error {
+	return mvalid.Validate(ctx, ev)
+}
+
+//drugox:end

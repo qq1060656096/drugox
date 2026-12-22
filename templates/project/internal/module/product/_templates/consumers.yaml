@@ -1,3 +1,4 @@
+      #drugox:if queue
       - group_id: product.audit             # 处理新建事件；上线后不要改名，改名相当于换一个新的消费组
         topics: [product.created]
         auto_offset_reset: earliest         # 新消费组从还保留着的最早一条开始读
@@ -9,3 +10,17 @@
         on_exhausted: dead_letter           # 次数用完、或处理函数返回 mqueue.Permanent 时进死信
         dead_letter_topic: product.audit.dlq
         dead_letter_group_id: product.audit.dead-letter
+      #drugox:end
+      #drugox:if consume
+      - group_id: product.consumer          # 处理 shop.product.changed；上线后不要改名，改名相当于换一个新的消费组
+        topics: [shop.product.changed]
+        auto_offset_reset: latest           # 只处理建消费组以后的消息；earliest 会把还保留着的历史消息都处理一遍
+        session_timeout: 45s
+        auto_commit_interval: 1s
+        handle_timeout: 30s                 # 一条消息最多处理多久
+        attempts: 10                        # 处理函数返回错误时原地重试，一共处理 10 次，加起来约 8 分半
+        backoff: 1s                         # 两次之间等 1s，每次翻倍
+        on_exhausted: dead_letter           # 次数用完、或处理函数返回 mqueue.Permanent 时进死信
+        dead_letter_topic: product.consumer.dlq
+        dead_letter_group_id: product.consumer.dead-letter
+      #drugox:end

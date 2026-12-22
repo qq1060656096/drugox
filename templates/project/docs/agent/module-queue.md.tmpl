@@ -34,6 +34,28 @@ go tool drugox module new order_ref --no-register --with-queue [租户参数]
 - 一个模块有几个消费组时，`Consumer` 上每个消费组一个方法，`Consumers` 的列表里每个消费组一项。要给某个消费者加限流、去重等，用 `func(mqueue.Handler) mqueue.Handler` 形式的函数包一层再交给 `Handler`。
 - 服务（`make run`）只发送；消费者另开进程运行（`make consumer`）。
 
+## 只处理消息，不发消息
+
+消息是别的系统写的，或者由别的模块发，目标模块只要一个消费者时，换一种参照：
+
+```bash
+go tool drugox module new order_ref --no-register --consume <topic>
+```
+
+它没有表和生产者，也不用加租户参数，要移的更少：
+
+| 参照里 | 放到目标模块 |
+| --- | --- |
+| `config/config.yaml` 队列连接 `main` 下新加的 topic、消费组 | 不删，就地改名：消费组 `order_ref.consumer` 改成 `<目标模块>.<用途>`，死信 topic 和 `dead_letter_group_id` 跟着改；`<topic>` 的名字不改 |
+| `module.go` 的常量 `connection`、`groupConsumer` 和 `Consumers` | `module.go`；目标已有 `Consumers` 时往列表里加一项 |
+| `service/event.go`：`ErrRejected`、`OrderRefEvent`、`HandleOrderRef` | `service/event.go`，事件和方法按消息的含义改名 |
+| `entry/consumer.go`：`Consumer`、`NewConsumer`、方法 `OrderRef`、`consumeError` | `entry/consumer.go`；目标已有 `Consumer` 时只加方法，`consumeError` 里加上 `service.ErrRejected` |
+| `service/event_test.go`、`entry/consumer_test.go` | 对应的测试文件 |
+{{- if eq .Queue "kafka"}}
+
+topic 是别的系统在 Kafka 上建的时候：`config/config.yaml` 里的 `partitions`、`retention` 照 `queue topic list <topic>` 列出的实际值填；**不要执行 `make init`**，它会把名字写错的 topic 也建出来，用 `queue topic create <死信 topic>` 和 `queue consumer create <消费组>` 按名字建。
+{{- end}}
+
 ## 按业务写的部分
 
 - 哪件事发事件（新建、修改、状态变化……），在哪个 service 方法里发，消息里放哪些字段：问清楚用户。

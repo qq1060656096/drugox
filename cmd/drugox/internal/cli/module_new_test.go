@@ -259,6 +259,15 @@ func TestModuleNewErrors(t *testing.T) {
 			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
 		{name: "no tenant databases, not saving the config", opts: moduleNewOptions{TenantDBs: true, NoSaveConfig: true}, target: errMissingConfig,
 			wantErr: "--with-tenant-dbs needs tenant databases, but .drugox.yaml says tenant_dbs: false"},
+		{name: "consume without a queue", opts: moduleNewOptions{Consume: "mall.order.due"}, target: errMissingConfig,
+			wantErr: "--consume needs a message queue, but .drugox.yaml says queue: none"},
+		{name: "consume with a bad topic", opts: moduleNewOptions{Consume: "mall order"}, wantErr: `invalid topic "mall order" in --consume`},
+		{name: "consume with other features", opts: moduleNewOptions{Consume: "mall.order.due", Queue: true, TenantRows: true, Plural: "people"},
+			wantErr: "it cannot be used with --with-queue, --with-tenant-rows, --plural"},
+		{name: "consume without the queue command", opts: moduleNewOptions{Consume: "mall.order.due"}, setup: func(t *testing.T, dir string) {
+			writeText(t, dir, projectFile, "db: sqlite\nqueue: database\n")
+			withCommands(t, dir)
+		}, target: errMissingConfig, wantErr: "--consume needs the queue command in the app"},
 		{name: "job command not attached", opts: moduleNewOptions{Job: true}, setup: func(t *testing.T, dir string) {
 			withCommands(t, dir, "serve", "queue")
 		}, target: errMissingConfig, wantErr: "--with-job needs the job command in the app, but BuiltinCommands in cmd/app/main.go does not list it"},
@@ -528,6 +537,114 @@ func TestModuleNewQueueVariants(t *testing.T) {
 }
 
 // TestModuleNewFeatures 检查 --with-* 的各种组合生成的文件和关键内容；能不能编译、测试通过由 e2e 测试检查。
+// consumeFiles 是 --consume 生成的文件，相对模块目录。
+var consumeFiles = []string{
+	"module.go",
+	"entry/doc.go", "entry/consumer.go", "entry/consumer_test.go",
+	"service/doc.go", "service/receipt.go", "service/event.go", "service/event_test.go",
+}
+
+// TestModuleNewConsume 检查 --consume 只生成消费者：没有表、迁移、接口和生产者；topic、死信 topic 和消费组加进配置，
+// topic 已经在配置里时不重复加。
+func TestModuleNewConsume(t *testing.T) {
+	const topic = "mall.order.confirm_due"
+	opts := moduleNewOptions{Name: "receipt", Consume: topic}
+	t.Run("kafka", func(t *testing.T) {
+		dir := newProject(t, "--queue", "kafka", "--commands", "queue,config")
+		out, err := moduleNew(t, dir, opts, "v0.1.0")
+		require.NoError(t, err)
+		module := filepath.Join(dir, "internal/module/receipt")
+		assert.ElementsMatch(t, consumeFiles, listFiles(t, module))
+		for _, f := range listFiles(t, module) {
+			text := readText(t, module, f)
+			for _, s := range []string{"product", "Product", "shop.", "drugox/templates", "drugox:", "biz.", "bizdb"} {
+				assert.NotContains(t, text, s, f)
+			}
+			assert.NotRegexp(t, `(?m)^\s*// //`, text, "%s: nothing is left commented out", f)
+		}
+		for _, f := range []string{"module.go", "entry/doc.go", "service/doc.go"} {
+			assert.Regexp(t, `^// Package (.*\n//)*.*\npackage `, readText(t, module, f), "%s: the package doc is right above the package clause", f)
+		}
+		assert.Contains(t, readText(t, module, "module.go"), `groupConsumer = "receipt.consumer"`)
+		assert.Empty(t, migrationFiles(t, dir, "business"))
+		assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\treceipt.Module(),\n")
+
+		config := readText(t, dir, "config/config.yaml")
+		assert.Contains(t, config, "    topics:\n      - name: "+topic+" ", "no blank line before the first item")
+		cfg, err := readYAML(filepath.Join(dir, "config/config.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{
+			"topics": {topic, "receipt.consumer.dlq"}, "consumers": {"receipt.consumer"},
+		}, existingQueueNames(cfg, "main"), "no producer")
+		group := lookup(lookup(cfg, "queue").([]any)[0], "consumers").([]any)[0].(map[string]any)
+		assert.Equal(t, []any{topic}, group["topics"])
+		assert.Equal(t, "latest", group["auto_offset_reset"], "the messages already in the topic are not handled")
+		assert.Equal(t, "receipt.consumer.dlq", group["dead_letter_topic"])
+
+		assert.Contains(t, out, "Generated module receipt in internal/module/receipt (8 files)\n")
+		assert.Contains(t, out, "  + topics: "+topic+", receipt.consumer.dlq\n  + consumers: receipt.consumer\n")
+		assert.Contains(t, out, "  go run ./cmd/app queue topic list "+topic+"   # set its partitions and retention in config/config.yaml")
+		assert.Contains(t, out, "  go run ./cmd/app queue topic create receipt.consumer.dlq ")
+		assert.Contains(t, out, "  go run ./cmd/app queue consumer create receipt.consumer ")
+		for _, s := range []string{"migration", "make init   ", "curl", "receipt create"} {
+			assert.NotContains(t, out, s)
+		}
+
+		// 第二个消费者处理同一个 topic：topic 已经在配置里，只加死信 topic 和消费组
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "points", Consume: topic}, "v0.1.0")
+		require.NoError(t, err)
+		cfg, err = readYAML(filepath.Join(dir, "config/config.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{
+			"topics": {topic, "receipt.consumer.dlq", "points.consumer.dlq"}, "consumers": {"receipt.consumer", "points.consumer"},
+		}, existingQueueNames(cfg, "main"))
+	})
+	t.Run("topic of another module", func(t *testing.T) {
+		dir := newProject(t, "--queue", "database")
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
+		require.NoError(t, err)
+		out, err := moduleNew(t, dir, moduleNewOptions{Name: "receipt", Consume: "order.created"}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Contains(t, out, "  + topics: receipt.consumer.dlq\n  + consumers: receipt.consumer\n")
+		assert.Contains(t, out, "  make init      # create the topics and the consumer group\n", "every topic is this app's own")
+		assert.NotContains(t, out, "queue topic list")
+	})
+	t.Run("no save config", func(t *testing.T) {
+		dir := newProject(t, "--queue", "kafka")
+		config := readText(t, dir, "config/config.yaml")
+		o := opts
+		o.NoSaveConfig = true
+		out, err := moduleNew(t, dir, o, "v0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, config, readText(t, dir, "config/config.yaml"))
+		assert.Contains(t, out, "under the queue connection main:\n    topics:\n      - name: "+topic+" ")
+		assert.NotContains(t, out, "    producers:")
+	})
+	t.Run("dry run", func(t *testing.T) {
+		dir := newProject(t, "--queue", "kafka")
+		o := opts
+		o.DryRun = true
+		out, err := moduleNew(t, dir, o, "v0.1.0")
+		require.NoError(t, err)
+		assert.NoDirExists(t, filepath.Join(dir, "internal/module/receipt"))
+		assert.Contains(t, out, "Would generate module receipt in internal/module/receipt (8 files):\n")
+		assert.NotContains(t, out, "Next steps")
+	})
+	t.Run("without data access in the project", func(t *testing.T) {
+		dir := newProject(t, "--queue", "kafka")
+		require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra")))
+		_, err := moduleNew(t, dir, opts, "v0.1.0")
+		require.NoError(t, err, "the module has no data of its own")
+	})
+	t.Run("empty flag", func(t *testing.T) {
+		dir := newProject(t, "--queue", "kafka")
+		t.Chdir(dir)
+		_, err := run(t, "v0.1.0", "module", "new", "receipt", "--consume", "")
+		require.ErrorContains(t, err, `invalid topic "" in --consume`, "an empty topic does not generate a table")
+		assert.NoDirExists(t, filepath.Join(dir, "internal/module/receipt"))
+	})
+}
+
 func TestModuleNewFeatures(t *testing.T) {
 	tests := []struct {
 		name    string

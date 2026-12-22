@@ -14,7 +14,7 @@
 //     book、bookimport、lending、notice、legacy、loanpoints 是图书示例的模块，只在 drugox new --example 时复制。
 //     模块目录里的 _templates/ 不复制，放模块要合并进项目配置的片段（模板）：config.yaml 是模块的配置段，
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组。
-//     drugox new 用它们渲染新项目的配置，module new 把渲染结果插进已有项目的 config/config.yaml。
+//     drugox new 用它们渲染新项目的配置，module new 先处理功能标记再渲染，把结果插进已有项目的 config/config.yaml。
 //   - migrations/<分组>/ 下的迁移按文件名里的模块挑选：骨架只带队列需要的 mqueue（queue 分组，数据库队列时）；
 //     模块的迁移都放在 business 分组（BusinessGroup），只取项目数据库的那份（.sqlite.sql、.mysql.sql、.postgres.sql、
 //     .sqlserver.sql 或 .oracle.sql），复制到模块的租户方式对应的分组（多库多租户是 TenantGroup，其他是 BusinessGroup），
@@ -23,8 +23,8 @@
 // # 功能标记
 //
 // 模块的可选功能（Features）用标记写在样板和示例的源码里，生成时按打开的功能留下或去掉：
-// module new 按 --with-queue、--with-job、--with-tenant-rows、--with-tenant-dbs 打开，http 按项目发布的程序有没有 serve
-// （cmd/app/main.go 的 BuiltinCommands）打开；图书示例只按 tenant_dbs（saas）。
+// module new 打开 crud，再按 --with-queue、--with-job、--with-tenant-rows、--with-tenant-dbs 打开对应的功能，http 按项目
+// 发布的程序有没有 serve（cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume。图书示例只按 tenant_dbs（saas）。
 // 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
 //
 //	//drugox:file queue                    第一行：条件为假时不生成这个文件
@@ -39,8 +39,9 @@
 // 也要放进标记里，否则生成的代码有多余的 import。注释掉的代码只在生成的项目里编译，drugox 命令行的单元测试
 // （TestSourceMarkers）检查标记的写法，端到端测试生成各种组合编译、测试。
 //
-// Go 文件里的标记不要写在文档注释里，也不要紧挨着文档注释：gofmt 会把紧挨着的 //drugox: 行挪到注释末尾。
-// 标记和文档注释之间空一行；注释掉的段里的文档注释写成 // // 开头。
+// Go 文件里的 //drugox: 标记不要写在文档注释里，也不要紧挨着文档注释：gofmt 会把紧挨着的 //drugox: 行挪到注释末尾。
+// 标记和文档注释之间空一行；注释掉的段里的文档注释写成 // // 开头。包文档必须紧挨着 package，要分两种写时，
+// 标记写成 // drugox:if（// 后面有空格），gofmt 把它当成普通的注释文字，不会挪动，见样板的 entry/doc.go。
 //
 // guides/ 是六个示例的启动和操作说明，渲染后插进新项目的 README。
 //
@@ -92,14 +93,20 @@ const (
 	ConfigFile = "config/config.yaml"
 	// QueueConnection 是骨架里消息队列连接的名字，模块的 topic、生产者和消费组都在它下面。
 	QueueConnection = "main"
+	// SampleTopic 是样板里只消费的那部分（FeatureConsume）用的 topic，module new --consume 生成时换成参数给的 topic。
+	SampleTopic = "shop.product.changed"
 )
 
 // 模块的可选功能，名字用在功能标记里，见包文档。
 const (
+	// FeatureCRUD 是模块的表和增删改查：命令行、biz、data、迁移。只有 --consume 生成的模块没有它。
+	FeatureCRUD = "crud"
 	// FeatureHTTP 是模块的 HTTP 接口：项目发布的程序有 serve 时打开，没有时 module new 不生成 HTTP 接口。
 	FeatureHTTP = "http"
 	// FeatureQueue 是 --with-queue：新建记录后发新建事件，模块的消费组处理它。
 	FeatureQueue = "queue"
+	// FeatureConsume 是 --consume：消费一个 topic，其他功能都不打开，模块只有 entry、service 两层。
+	FeatureConsume = "consume"
 	// FeatureJob 是 --with-job：清理停用记录的后台任务。
 	FeatureJob = "job"
 	// FeatureTenantRows 是 --with-tenant-rows：单库多租户，表有 tenant_id 列。
@@ -109,7 +116,7 @@ const (
 )
 
 // Features 是所有可选功能。
-var Features = []string{FeatureHTTP, FeatureQueue, FeatureJob, FeatureTenantRows, FeatureTenantDBs}
+var Features = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob, FeatureTenantRows, FeatureTenantDBs}
 
-// SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能生成的模块。
-var SourceFeatures = []string{FeatureHTTP, FeatureQueue, FeatureJob, FeatureTenantRows}
+// SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能的模块。
+var SourceFeatures = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob, FeatureTenantRows}

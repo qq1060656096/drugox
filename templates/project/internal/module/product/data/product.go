@@ -1,3 +1,5 @@
+//drugox:file crud
+
 package data
 
 import (

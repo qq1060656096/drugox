@@ -24,9 +24,15 @@ var queueNameKeys = map[string]string{"topics": "name", "producers": "name", "co
 // → 渲染好的列表项，和样板的 _templates/<种类>.yaml 一样是 YAML 文本，以换行结尾。没有的种类不在里面。
 type queueConfig map[string]string
 
-// loadQueueConfig 用项目的能力 s 渲染样板 sample 的 _templates/<种类>.yaml，再用 r 把样板名换成新模块的名字，
-// 名字变长变短后行尾注释仍然对齐在原来的列。
-func loadQueueConfig(src fs.FS, sample string, s stack, r *strings.Replacer) (queueConfig, error) {
+// sampleQueue 是渲染样板的 _templates/<种类>.yaml 用的数据：项目的能力，加上 --consume 的 topic 是不是已经在配置里。
+type sampleQueue struct {
+	stack
+	TopicDeclared bool // 已经在配置里，不再加，只加死信 topic 和消费组
+}
+
+// loadQueueConfig 按打开的功能 on 处理样板 sample 的 _templates/<种类>.yaml 里的功能标记，用 data 渲染，再用 r 把
+// 样板名换成新模块的名字，名字变长变短后行尾注释仍然对齐在原来的列。
+func loadQueueConfig(src fs.FS, sample string, data sampleQueue, on featureSet, r *strings.Replacer) (queueConfig, error) {
 	q := queueConfig{}
 	for _, sec := range queueSections {
 		name := path.Join(templates.ModuleRoot, sample, templates.MetaDir, sec+".yaml")
@@ -37,11 +43,14 @@ func loadQueueConfig(src fs.FS, sample string, s stack, r *strings.Replacer) (qu
 		if err != nil {
 			return nil, err
 		}
-		var buf bytes.Buffer
-		if err := render(&buf, name, string(text), s); err != nil {
+		if text, _, err = applyFeatures(name, text, on); err != nil {
 			return nil, err
 		}
-		if items := strings.TrimRight(replaceAligned(r, buf.String()), "\n"); strings.TrimSpace(items) != "" {
+		var buf bytes.Buffer
+		if err := render(&buf, name, string(text), data); err != nil {
+			return nil, err
+		}
+		if items := strings.Trim(replaceAligned(r, buf.String()), "\n"); strings.TrimSpace(items) != "" {
 			q[sec] = items + "\n"
 		}
 	}

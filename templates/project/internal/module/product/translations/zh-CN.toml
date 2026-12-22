@@ -1,3 +1,4 @@
+#drugox:file crud
 ["Create a record and print it as JSON"]
 other = "新建一条记录，打印成 JSON"
 

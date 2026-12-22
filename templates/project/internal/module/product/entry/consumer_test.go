@@ -1,10 +1,12 @@
-//drugox:file queue
+//drugox:file queue || consume
 
 package entry
 
 import (
+	//drugox:if queue
 	"bytes"
 	"encoding/json"
+	//drugox:end
 	"errors"
 	"log/slog"
 	"testing"
@@ -15,11 +17,15 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	//drugox:if crud
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz/biztest"
+	//drugox:end
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/service"
 )
+
+//drugox:if queue
 
 // TestConsumer 检查消费者处理新建事件后写一行日志；无法解码、不合法的事件返回 Permanent，直接进死信。
 func TestConsumer(t *testing.T) {
@@ -41,10 +47,36 @@ func TestConsumer(t *testing.T) {
 	}
 }
 
+//drugox:end
+//drugox:if consume
+
+// TestConsumerUnreadable 检查空消息、无法解码的消息返回 Permanent，直接进死信，不交给 service。
+func TestConsumerUnreadable(t *testing.T) {
+	c := NewConsumer(slog.New(slog.DiscardHandler), func() *service.ProductService {
+		t.Fatal("an unreadable message must not reach the service")
+		return nil
+	})
+	for name, value := range map[string]string{"empty": "", "undecodable": "{"} {
+		err := c.Product(t.Context(), mqueue.TopicMessage{Message: mqueue.Message{Value: []byte(value)}})
+		assert.True(t, mqueue.IsPermanent(err), "%s message goes to the dead letter queue: %v", name, err)
+	}
+}
+
+//drugox:end
+
 // TestConsumeError 检查再试也不会成功的错误包成 Permanent，校验失败时错误里带各字段的提示语；其他错误原样返回，
 // 由队列重试。
 func TestConsumeError(t *testing.T) {
-	for _, err := range []error{&mvalid.Error{}, biz.ErrNotFound, bizdb.ErrUnknownTenant} {
+	for _, err := range []error{
+		&mvalid.Error{},
+		//drugox:if crud
+		biz.ErrNotFound,
+		bizdb.ErrUnknownTenant,
+		//drugox:end
+		//drugox:if consume
+		service.ErrRejected,
+		//drugox:end
+	} {
 		got := consumeError(err)
 		assert.True(t, mqueue.IsPermanent(got), "%v", err)
 		assert.ErrorIs(t, got, err)
@@ -59,6 +91,6 @@ func TestConsumeError(t *testing.T) {
 	assert.ErrorContains(t, got, "ISBN x is invalid; title is required")
 	assert.ErrorIs(t, got, ve)
 
-	down := errors.New("database down")
+	down := errors.New("connection refused")
 	assert.Equal(t, down, consumeError(down))
 }

@@ -1,3 +1,5 @@
+//drugox:file crud
+
 // Package biztest 提供 biz.ProductRepo 的内存实现，给 service、entry 的单元测试用，不要在正式代码里引用。
 package biztest
 

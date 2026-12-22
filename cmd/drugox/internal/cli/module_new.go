@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,12 +56,19 @@ type moduleNewOptions struct {
 	Job          bool   // --with-job：分批清理停用记录的后台任务
 	TenantRows   bool   // --with-tenant-rows：单库多租户，表里有 tenant_id
 	TenantDBs    bool   // --with-tenant-dbs：多库多租户，每个租户一个库
+	Consume      string // --consume：要消费的 topic，不为空时只生成消费者，不能和 Plural、上面四个功能一起用
 	NoHTTP       bool   // 项目发布的程序没有 serve，不生成 HTTP 接口：不是参数，按 cmd/app/main.go 的 BuiltinCommands
 }
 
+// usesQueue 判断模块是否用到消息队列，要在配置里加 topic 和消费组。
+func (o moduleNewOptions) usesQueue() bool { return o.Queue || o.Consume != "" }
+
 // features 返回参数打开的可选功能，见 templates.Features。
 func (o moduleNewOptions) features() featureSet {
-	var on []string
+	if o.Consume != "" {
+		return newFeatureSet(templates.FeatureConsume)
+	}
+	on := []string{templates.FeatureCRUD}
 	for _, f := range []struct {
 		on   bool
 		name string
@@ -122,20 +130,31 @@ line create and read, input validation, translations and tests. Flags add featur
 Only one of the two tenant flags can be used; without either, the data is not split by tenant. Modules with
 tenants take the tenant from the x-tenant-id header, or --tenant-id on the command line.
 
+With --consume <topic> it generates only a consumer instead: no table, HTTP interface, command line or
+producer, and none of the flags above. Use it to handle messages that another module or another system
+writes. The consumer group <name>.consumer decodes and validates each message; what to do with it is yours to
+write in the module's service package. Failures are retried and move to the dead letter topic
+<name>.consumer.dlq when the attempts run out. The topic, unless the configuration already declares it, the
+dead letter topic and the consumer group are added to the queue connection main in config/config.yaml. This
+command does not connect to the queue: for a topic that already exists, set partitions and retention there to
+what go run ./cmd/app queue topic list <topic> shows.
+
 It follows BuiltinCommands in cmd/app/main.go (drugox new --commands): when the app has no serve command it
-generates no HTTP interface, and --with-job and --with-queue need the job and queue commands there.
+generates no HTTP interface; --with-job needs the job command there, --with-queue and --consume the queue
+command.
 
 It adds the module's migration after the existing ones of its group (migrations/business/, or
 migrations/tenant/ with --with-tenant-dbs) and registers the module in cmd/app/main.go. Apart from the
-queue settings of --with-queue, it does not change the configuration; it never changes other modules or
-existing migrations. With --no-save-config it leaves config/config.yaml alone and prints the queue settings
-to add instead, e.g. when the configuration the app runs with is kept elsewhere. With --dry-run nothing is
-changed: it prints the files it would generate and what it would change in cmd/app/main.go and
+queue settings of --with-queue and --consume, it does not change the configuration; it never changes other
+modules or existing migrations. With --no-save-config it leaves config/config.yaml alone and prints the queue
+settings to add instead, e.g. when the configuration the app runs with is kept elsewhere. With --dry-run
+nothing is changed: it prints the files it would generate and what it would change in cmd/app/main.go and
 config/config.yaml.
 
 What it needs comes from the project: the module path in go.mod, db, tenant_dbs and queue in .drugox.yaml,
 and config/config.yaml (the database group, the cache bin: cache.bins.default, or cache.bins.tenant for
-modules with tenants, and the tenant section for modules with tenants; not checked with --no-save-config).
+modules with tenants, and the tenant section for modules with tenants; not checked with --no-save-config,
+and not needed with --consume).
 Files are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run
 removes what it left and starts again.
 
@@ -143,6 +162,7 @@ The name may only use lowercase letters, digits and underscores, e.g. order_item
 		Example: `  go tool drugox module new product
   go tool drugox module new order --with-queue --with-job
   go tool drugox module new invoice --with-tenant-rows
+  go tool drugox module new receipt --consume mall.order.confirm_due
   go tool drugox module new person --plural people
   go tool drugox module new report --no-register
   go tool drugox module new order --with-queue --no-save-config
@@ -153,6 +173,12 @@ The name may only use lowercase letters, digits and underscores, e.g. order_item
 			root, err := os.Getwd()
 			if err != nil {
 				return err
+			}
+			if cmd.Flags().Changed("consume") && opts.Consume == "" {
+				// 写了 --consume 却是空的（如变量没有值）时报错，不能当成没写而生成一张表
+				if err := checkConsume(cmd.Context(), opts); err != nil {
+					return err
+				}
 			}
 			return runModuleNew(cmd.Context(), cmd.OutOrStdout(), root, opts, version, time.Now())
 		},
@@ -166,7 +192,36 @@ The name may only use lowercase letters, digits and underscores, e.g. order_item
 	f.BoolVar(&opts.Job, "with-job", false, mlang.T(ctx, "add the job <name>:purge_inactive, which deletes inactive records in batches"))
 	f.BoolVar(&opts.TenantRows, "with-tenant-rows", false, mlang.T(ctx, "tenants in one database: a tenant_id column, filtered by the current tenant"))
 	f.BoolVar(&opts.TenantDBs, "with-tenant-dbs", false, mlang.T(ctx, "a database per tenant (the project needs drugox new --tenant-dbs)"))
+	f.StringVar(&opts.Consume, "consume", "", mlang.T(ctx, "generate only a consumer of this topic, e.g. one that another system writes (the project needs a queue)"))
 	return cmd
+}
+
+// topicNameRe 是 topic 名能用的字符，和 Kafka 的限制一致。
+var topicNameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,249}$`)
+
+// checkConsume 检查 --consume：topic 名合法，没有一起用给增删改查加功能的参数。
+func checkConsume(ctx context.Context, opts moduleNewOptions) error {
+	if !topicNameRe.MatchString(opts.Consume) || opts.Consume == "." || opts.Consume == ".." {
+		return errors.New(mlang.T(ctx, `invalid topic "{{.Topic}}" in --consume: use letters, digits, '.', '_' and '-', at most 249 characters`,
+			map[string]any{"Topic": opts.Consume}))
+	}
+	var flags []string
+	for _, f := range []struct {
+		on   bool
+		flag string
+	}{
+		{opts.Queue, "--with-queue"}, {opts.Job, "--with-job"}, {opts.TenantRows, "--with-tenant-rows"},
+		{opts.TenantDBs, "--with-tenant-dbs"}, {opts.Plural != "", "--plural"},
+	} {
+		if f.on {
+			flags = append(flags, f.flag)
+		}
+	}
+	if len(flags) > 0 {
+		return errors.New(mlang.T(ctx, "--consume generates only a consumer, without a table; it cannot be used with {{.Flags}}",
+			map[string]any{"Flags": strings.Join(flags, ", ")}))
+	}
+	return nil
 }
 
 // runModuleNew 在项目根目录 root 里生成模块：迁移的序号接在已有迁移后面、日期是 now 的日期，提示写到 out。
@@ -175,6 +230,11 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	to := forms{singular: opts.Name, plural: cmp.Or(opts.Plural, plural(opts.Name))}
 	if err := checkModuleName(ctx, to.singular); err != nil {
 		return err
+	}
+	if opts.Consume != "" {
+		if err := checkConsume(ctx, opts); err != nil {
+			return err
+		}
 	}
 	if opts.TenantRows && opts.TenantDBs {
 		return errors.New(mlang.T(ctx, "--with-tenant-rows and --with-tenant-dbs cannot be used together; choose tenants in one database or a database per tenant"))
@@ -202,9 +262,13 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	if err != nil {
 		return err
 	}
-	if opts.Queue && s.Queue == "none" {
-		return clilang.WrapError(mlang.T(ctx, "--with-queue needs a message queue, but {{.Project}} says queue: none; generate the project with --queue database or --queue kafka",
-			map[string]any{"Project": projectFile}), errMissingConfig)
+	queueFlag := "--with-queue"
+	if opts.Consume != "" {
+		queueFlag = "--consume"
+	}
+	if opts.usesQueue() && s.Queue == "none" {
+		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; generate the project with --queue database or --queue kafka",
+			map[string]any{"Flag": queueFlag, "Project": projectFile}), errMissingConfig)
 	}
 	if opts.TenantDBs && !s.TenantDBs {
 		return clilang.WrapError(mlang.T(ctx, "--with-tenant-dbs needs tenant databases, but {{.Project}} says tenant_dbs: false; generate the project with drugox new --tenant-dbs, or use --with-tenant-rows for tenants in one database",
@@ -215,7 +279,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	for _, need := range []struct {
 		on            bool
 		flag, command string
-	}{{opts.Job, "--with-job", "job"}, {opts.Queue, "--with-queue", "queue"}} {
+	}{{opts.Job, "--with-job", "job"}, {opts.usesQueue(), queueFlag, "queue"}} {
 		if need.on && !has(need.command) {
 			return clilang.WrapError(mlang.T(ctx, `{{.Flag}} needs the {{.Command}} command in the app, but BuiltinCommands in {{.File}} does not list it; add "{{.Command}}" there first`,
 				map[string]any{"Flag": need.flag, "Command": need.command, "File": templates.MainFile}), errMissingConfig)
@@ -232,11 +296,15 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 		return err
 	}
 
-	p, err := planModule(root, mod.path, s, opts, to, now)
+	declared, err := topicDeclared(root, opts)
 	if err != nil {
 		return err
 	}
-	if opts.Queue && !opts.NoSaveConfig {
+	p, err := planModule(root, mod.path, s, opts, to, now, declared)
+	if err != nil {
+		return err
+	}
+	if opts.usesQueue() && !opts.NoSaveConfig {
 		if err := planQueueConfig(ctx, root, p); err != nil {
 			return err
 		}
@@ -263,6 +331,19 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	}
 	printModule(ctx, out, p, opts)
 	return nil
+}
+
+// topicDeclared 判断 --consume 的 topic 是不是已经写在 config/config.yaml 的队列连接 main 下，如同一个项目里
+// 别的模块发送的 topic。--no-save-config 时不看配置文件，返回 false。
+func topicDeclared(root string, opts moduleNewOptions) (bool, error) {
+	if opts.Consume == "" || opts.NoSaveConfig {
+		return false, nil
+	}
+	cfg, err := readYAML(filepath.Join(root, filepath.FromSlash(templates.ConfigFile)))
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", templates.ConfigFile, err)
+	}
+	return slices.Contains(existingQueueNames(cfg, templates.QueueConnection)["topics"], opts.Consume), nil
 }
 
 // planQueueConfig 算出要加进 config/config.yaml 的 topic、生产者和消费组，记在 p 里。和配置里已有的重名时
@@ -350,11 +431,11 @@ func parseGoMod(gomod []byte) goModInfo {
 // checkModuleConfig 检查项目里有模块 opts 需要的代码和配置：internal/infra/bizdb、config/config.yaml 里
 // 迁移所在的数据库分组（驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin，分租户的模块还要有 tenant 段。
 // 只读配置文件本身，不展开 ${VAR}。缺了哪一项就在错误里说明怎么补。--no-save-config 时应用的配置可能不在
-// config/config.yaml，只检查 bizdb。
+// config/config.yaml，只检查 bizdb。--consume 的模块不读写数据，只要求有配置文件。
 func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNewOptions) error {
 	missing := func(msg string) error { return clilang.WrapError(msg, errMissingConfig) }
 	bizdb := "internal/infra/bizdb"
-	if _, err := os.Stat(filepath.Join(root, bizdb)); err != nil {
+	if _, err := os.Stat(filepath.Join(root, bizdb)); err != nil && opts.Consume == "" {
 		return missing(mlang.T(ctx, "{{.Dir}} not found; modules reach the business database through it (generate a project with drugox new to see it)",
 			map[string]any{"Dir": bizdb}))
 	}
@@ -368,6 +449,9 @@ func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNew
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
+	}
+	if opts.Consume != "" {
+		return nil
 	}
 	group := opts.group()
 	conns, _ := lookup(cfg, "database", group).(map[string]any)
@@ -445,11 +529,12 @@ type modulePlan struct {
 	files       map[string][]byte // 模块的文件：相对模块目录的路径 → 内容
 	migrations  []string          // 迁移文件，相对项目根目录
 	migData     [][]byte          // 迁移文件的内容，和 migrations 对应
-	edits       []fileEdit        // 对项目里已有文件的修改：注册时的 main.go，--with-queue 时的配置文件
+	edits       []fileEdit        // 对项目里已有文件的修改：注册时的 main.go，用到队列时的配置文件
 	registered  bool              // edits 里有注册模块
 	registerErr error             // 没法自动注册的原因，要手工注册
-	queue       queueConfig       // --with-queue 时要加进配置的 topic、生产者和消费组，否则为空
+	queue       queueConfig       // 用到队列时要加进配置的 topic、生产者和消费组，否则为空
 	queueErr    error             // 没法自动把 queue 加进配置的原因，要手工加
+	foreign     bool              // --consume 的 topic 可能是别的系统在 Kafka 上建的，不能用 queue topic create --all
 }
 
 // fileEdit 是 module new 对项目里一个已有文件的修改，写进未完成记录，中断后按它恢复。
@@ -459,17 +544,18 @@ type fileEdit struct {
 	After  string `json:"after"`  // 修改后的内容
 }
 
-// editableFiles 是 module new 会修改的已有文件：注册模块改 main.go，--with-queue 改配置文件。
+// editableFiles 是 module new 会修改的已有文件：注册模块改 main.go，--with-queue、--consume 改配置文件。
 var editableFiles = []string{templates.MainFile, templates.ConfigFile}
 
 // planModule 从骨架里的样板模块算出模块 to 的文件和迁移：按 opts 打开的功能处理功能标记，导入路径、
 // 样板名的各个词形都换成新模块的，Go 文件按项目的构建标签挑选；迁移取项目数据库的那份，
-// 序号接在模块所在分组（opts.group）已有的迁移后面。--with-queue 时还渲染样板的 _templates/ 里
-// 要加进配置的 topic、生产者和消费组。
-func planModule(root, modulePath string, s stack, opts moduleNewOptions, to forms, now time.Time) (*modulePlan, error) {
+// 序号接在模块所在分组（opts.group）已有的迁移后面。--with-queue、--consume 时还渲染样板的 _templates/ 里
+// 要加进配置的 topic、生产者和消费组。--consume 时没有迁移，样板里的 topic 换成 opts.Consume。
+// topicDeclared 为 true 时 opts.Consume 已经在配置里，不再加。
+func planModule(root, modulePath string, s stack, opts moduleNewOptions, to forms, now time.Time, topicDeclared bool) (*modulePlan, error) {
 	src := templates.Project()
 	sample := templates.SampleModule
-	pairs := append([]string{templates.ImportPath, modulePath}, forms{singular: sample, plural: plural(sample)}.pairs(to)...)
+	pairs := append([]string{templates.ImportPath, modulePath, templates.SampleTopic, opts.Consume}, forms{singular: sample, plural: plural(sample)}.pairs(to)...)
 	r := strings.NewReplacer(pairs...)
 	m := fileMaker{src: src, r: r, tags: s.tags(), features: opts.features()}
 	p := &modulePlan{
@@ -477,6 +563,7 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 		dir:        path.Join(templates.ModuleRoot, to.singular),
 		importPath: modulePath + "/" + path.Join(templates.ModuleRoot, to.singular),
 		files:      map[string][]byte{},
+		foreign:    opts.Consume != "" && s.Queue == "kafka" && !topicDeclared,
 	}
 	err := fs.WalkDir(src, path.Join(templates.ModuleRoot, sample), func(name string, d fs.DirEntry, err error) error {
 		switch {
@@ -501,6 +588,14 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 	if err != nil {
 		return nil, err
 	}
+	if opts.usesQueue() {
+		if p.queue, err = loadQueueConfig(src, sample, sampleQueue{stack: s, TopicDeclared: topicDeclared}, m.features, r); err != nil {
+			return nil, err
+		}
+	}
+	if opts.Consume != "" {
+		return p, nil
+	}
 	// 骨架里样板的迁移在 business 下，生成到模块所在的分组
 	list, err := moduleMigrations(src, templates.BusinessGroup, sample, s.DB)
 	if err != nil {
@@ -519,11 +614,6 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 		name := migrationName(last+i+1, now, r.Replace(tm.name), to.singular, tm.driver)
 		p.migrations = append(p.migrations, path.Join(templates.MigrationsDir, group, name))
 		p.migData = append(p.migData, data)
-	}
-	if opts.Queue {
-		if p.queue, err = loadQueueConfig(src, sample, s, r); err != nil {
-			return nil, err
-		}
 	}
 	return p, nil
 }
@@ -746,7 +836,7 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		fmt.Fprintln(out, mlang.T(ctx, "Could not register the module in {{.File}} ({{.Err}}); add it manually: {{.Code}}",
 			map[string]any{"File": templates.MainFile, "Err": p.registerErr, "Code": manual}))
 	}
-	if opts.Queue {
+	if opts.usesQueue() {
 		printQueueConfig(ctx, out, p, opts)
 	}
 	if opts.DryRun {
@@ -757,6 +847,10 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		tenantFlag, tenantHeader = " --tenant-id a", " -H 'x-tenant-id: a'"
 	}
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
+	if opts.Consume != "" {
+		printConsumeSteps(ctx, out, p, opts)
+		return
+	}
 	if opts.Queue {
 		fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "apply the new migration, create the topics and the consumer group"))
 	} else {
@@ -782,6 +876,26 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 	}
 	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "then change the fields in biz, data, service and the migration; once the migration is applied, add new ones with go tool drugox migrate new {{.Name}} <name>",
 		map[string]any{"Name": p.name}))
+}
+
+// printConsumeSteps 把 --consume 生成的模块的下一步写到 out。topic 可能是别的系统在 Kafka 上建的时候，
+// 不用 make init：它会把名字写错的 topic 也建出来，要先对照 topic list，再按名字建死信 topic 和消费组。
+func printConsumeSteps(ctx context.Context, out io.Writer, p *modulePlan, opts moduleNewOptions) {
+	group := p.name + ".consumer" // 和样板 product 的消费组名一致
+	vars := map[string]any{"Topic": opts.Consume, "File": templates.ConfigFile, "Dir": p.dir}
+	if p.foreign {
+		fmt.Fprintf(out, "  go run ./cmd/app queue topic list %s   # %s\n", opts.Consume,
+			mlang.T(ctx, "set its partitions and retention in {{.File}} to the actual ones; missing means that the name is wrong", vars))
+		fmt.Fprintf(out, "  go run ./cmd/app queue topic create %s.dlq   # %s\n", group,
+			mlang.T(ctx, "only the dead letter topic; --all, which make init uses, would also create {{.Topic}} if the name is wrong", vars))
+		fmt.Fprintf(out, "  go run ./cmd/app queue consumer create %s   # %s\n", group,
+			mlang.T(ctx, "messages written from now on are handled"))
+	} else {
+		fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "create the topics and the consumer group"))
+	}
+	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
+	fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the messages; until you write the handling, they are only validated and logged"))
+	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "then write the fields of the message and what to do with it in {{.Dir}}/service/event.go", vars))
 }
 
 // printQueueConfig 把加进配置文件的 topic、生产者和消费组写到 out；--no-save-config 或没能自动加时

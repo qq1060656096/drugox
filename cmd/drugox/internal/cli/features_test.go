@@ -143,8 +143,9 @@ func TestApplyFeaturesErrors(t *testing.T) {
 func TestSourceMarkers(t *testing.T) {
 	src := templates.Project()
 	combos := []featureSet{
-		sourceFeatures, newFeatureSet(), newFeatureSet("queue"), newFeatureSet("job"),
-		newFeatureSet("http"), newFeatureSet("tenant_dbs"), newFeatureSet("http", "tenant_dbs", "queue", "job"), newFeatureSet("tenant_rows", "job"),
+		sourceFeatures, newFeatureSet("crud"), newFeatureSet("crud", "queue"), newFeatureSet("crud", "job"), newFeatureSet("crud", "http"),
+		newFeatureSet("crud", "tenant_dbs"), newFeatureSet("crud", "http", "tenant_dbs", "queue", "job"), newFeatureSet("crud", "tenant_rows", "job"),
+		newFeatureSet("consume"),
 	}
 	checked := 0
 	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {

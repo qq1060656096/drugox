@@ -1,5 +1,7 @@
 package service
 
+//drugox:if crud
+
 import (
 	"cmp"
 	"context"
@@ -223,5 +225,17 @@ func (s *ProductService) PurgeInactiveProducts(ctx context.Context, _ *PurgeInac
 	}
 	return &PurgeInactiveProductsReply{Deleted: n}, nil
 }
+
+//drugox:end
+
+//drugox:else
+
+// // ProductService 是本模块的应用层，在模块的 Boot 里创建，交给 entry 包的消费者使用，可以并发使用。
+// type ProductService struct{}
+
+// // NewProductService 创建 ProductService。要用到配置、HTTP 客户端时加成参数和字段。
+// func NewProductService() *ProductService {
+// 	return &ProductService{}
+// }
 
 //drugox:end

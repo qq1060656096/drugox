@@ -1,22 +1,30 @@
-//drugox:file queue
+//drugox:file queue || consume
 
 package service
 
 import (
+	//drugox:if queue
 	"context"
 	"encoding/json"
+	//drugox:end
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	//drugox:if queue
 	"github.com/qq1060656096/drugox/mqueue"
+	//drugox:end
 	"github.com/qq1060656096/drugox/mvalid"
+	//drugox:if crud
 
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz/biztest"
+	//drugox:end
 )
+
+//drugox:if queue
 
 // fakeProducer 记下发送的 topic 和消息，err 不为空时发送失败。
 type fakeProducer struct {
@@ -76,3 +84,23 @@ func TestHandleProductCreatedInvalid(t *testing.T) {
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, "id", ve.Fields[0].Field)
 }
+
+//drugox:end
+//drugox:if consume
+
+// TestHandleProduct 检查合法的消息处理成功，缺字段的返回 *mvalid.Error，由 entry 转成直接进死信。
+func TestHandleProduct(t *testing.T) {
+	//drugox:if crud
+	svc := NewProductService(biz.NewProductUsecase(biztest.NewRepo()))
+	//drugox:else
+	// svc := NewProductService()
+	//drugox:end
+	require.NoError(t, svc.HandleProduct(t.Context(), &ProductEvent{ID: "7"}))
+
+	err := svc.HandleProduct(t.Context(), &ProductEvent{})
+	ve, ok := errors.AsType[*mvalid.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "id", ve.Fields[0].Field)
+}
+
+//drugox:end

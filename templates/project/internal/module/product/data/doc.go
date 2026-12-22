@@ -1,3 +1,5 @@
+//drugox:file crud
+
 // Package data 是本模块的数据层（对应 Kratos 的 data）：data.go 里是本模块各个仓储共用的 Data（业务库和缓存），
 // 其他文件各放一个仓储，实现 biz 里的存取接口，如 product.go 的 productRepo 实现 biz.ProductRepo。
 //

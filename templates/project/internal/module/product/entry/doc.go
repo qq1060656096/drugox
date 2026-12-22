@@ -1,3 +1,4 @@
+// drugox:if crud
 // Package entry 是本模块的入口层：把各种调用方的输入转成 service 的输入，调用 service.ProductService，
 // 再按调用方的方式输出结果和错误。每种调用方一个文件：
 //
@@ -12,4 +13,13 @@
 // 入口只做格式转换：不写校验规则（在 service），不写业务规则（在 biz），只调用 service，不直接调用 biz。
 // 各入口要处理 service 返回的几类错误：*mvalid.Error（输入没通过校验）、biz.ErrNotFound（记录不存在）、
 // bizdb.ErrUnknownTenant（没有租户、租户 ID 不合规或者租户不存在，只在分租户的模块里出现）、其他错误。
+// drugox:else
+// // Package entry 是本模块的入口层：consumer.go 是消息队列的消费者，每个消费组一个方法，把消息解码成 service 的事件，
+// // 调用 service.ProductService，再把错误转成重试或进死信。
+// //
+// // 要加消费者时在 consumer.go 的 Consumer 上加一个方法，在 module.go 的 Consumers 里把它交给消费组，
+// // 同时在 config/config.yaml 的 queue 段声明它用的 topic 和消费组。
+// //
+// // 入口只做格式转换：不写校验规则，也不写收到消息后要做的事，都在 service。
+// drugox:end
 package entry
