@@ -252,6 +252,31 @@ mqueue 没有重试 topic，也没有延迟消息。要“过一阵再试”时�
 
 Kafka 只把没有成员的消费组的位置保留 `offsets.retention.minutes`（默认 7 天）。要把它设得不短于死信 topic 的保留时间，否则游标被清掉，处理过的死信重新显示成待处理。
 
+## 消费已有的 Kafka
+
+topic 是别的系统建的、消息是别的系统写的，也照常消费：mqueue 不要求消息带自己的 header，`Key`、`Value`、`Headers` 原样交给处理函数。
+
+配置：
+
+- **topic**：把已有的 topic 写进 `topics`，`partitions`、`retention` 照实际值填，用 `queue topic list` 对照。写得不一样不影响消费。
+- **消费组**：想自己收一份，用一个新的 `group_id`，不影响原来的消费者；想接替原来的消费者，用它的 `group_id`，从它提交过的位置接着处理。接替时先停掉原来的消费者：drugox 的分配策略是 `cooperative-sticky`，原来的消费者只支持别的策略（如 3.0 之前的 Java 客户端默认的 `range`）时，Kafka 不让它们待在一个消费组里。
+- **从哪里开始**：新的消费组用 `auto_offset_reset: latest` 时只处理以后的消息，`earliest` 时把还保留着的历史消息都处理一遍。
+- **死信 topic**：建在同一个 Kafka 集群上，只有自己用。不能在上面建 topic、写消息时用 `on_exhausted: drop`。
+
+部署：
+
+- 用 `queue topic create <死信 topic>` 只建死信 topic。`--all` 会把声明了却不存在的 topic 都建出来，写错的名字也会变成一个空的 topic。
+- `queue consumer create --all` 定下起始位置，之后写进来的消息都不会漏。
+- 账号的权限见 [kafka 包的文档](kafka/doc.go)的“权限”一节。只给已有的 topic Read，写错配置也不会往里写。
+
+处理函数要多考虑的：
+
+- **内容不归自己管**：解码失败、缺字段时返回 `mqueue.Permanent`，进死信，不挡住后面的消息。空消息（compact 的 topic 里表示删除，`Value` 是 nil）也会收到，用 `len(msg.Value) == 0` 判断。
+- **重复**：至少一次的投递会重复，按消息里的业务 ID 去重；消息里没有时用 `Topic`、`Partition`、`Offset`，重放死信时它们也不变。
+- **事务消息**：生产者用 Kafka 事务时，回滚了的消息也会收到。
+- **header**：同名的 header 只留最后一个。租户只从 `x-tenant-id` 取，别的系统用别的名字时，在处理函数里取出来，用 `mtenant.WithID` 放进 ctx。
+- **大消息**：发送的 1000 KiB 上限不管消费。超过 1 MiB 的消息要进死信时，把死信 topic 的 `max.message.bytes` 调得比原 topic 的稍大（死信多几个 header），否则写不进去，分区会停在这条上，调大后自动接着处理。
+
 ## 命令行
 
 命令在 `app` 里，用了 mqueue 的应用都自带：
