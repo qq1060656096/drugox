@@ -159,7 +159,7 @@
 
 - **用别的模块时，只用它导出给别人用的东西**：这里用了 `book.NewUsecase`，以及 book 的 `biz.BookUsecase` 和 `biz.ErrNotFound`。要在同一个事务里改别的模块的数据，比如借书时扣库存，见第 4 章。
 - **模块要声明什么**：名字、依赖、翻译，以及 `Boot`、`Routes`、`Commands`、`Jobs`、`Consumers`、`Shutdown` 几个回调，见 [app：模块](../../app/README.md#模块)。
-- **生成时加功能**：`--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` 分别在生成时加上消息队列、后台任务和多租户，第 3、5、6 章会讲到。模块名的写法（`order_item`、`--plural`），以及 `--no-register`、`--dry-run`，见 [drugox 命令行：添加模块和迁移](../../cmd/drugox/README.md#添加模块和迁移)。
+- **生成时加功能**：`--with-queue`、`--with-job` 分别在生成时加上消息队列和后台任务，第 3、5 章会讲到。生成的模块不分租户，怎么改成分租户见第 6 章。模块名的写法（`order_item`、`--plural`），以及 `--no-register`、`--dry-run`，见 [drugox 命令行：添加模块和迁移](../../cmd/drugox/README.md#添加模块和迁移)。
 - **名称不唯一**：生成的模块不检查重名，要唯一时的写法见 [drugox 命令行：添加模块和迁移](../../cmd/drugox/README.md#添加模块和迁移)。
 - **迁移的规则**：文件名怎么起、按数据库分文件、只能往前，见 [mmigrate：迁移文件](../../mmigrate/README.md#迁移文件)。
 - **提示语和翻译**：原文用英文写在 `mlang.T` 里，译文放在模块的 `translations/` 目录。项目的 `translations/` 可以覆盖任何一条译文，见 [app：翻译](../../app/README.md#翻译)、[mlang](../../mlang/README.md)。

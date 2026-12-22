@@ -25,7 +25,7 @@ func TestApplyFeatures(t *testing.T) {
 		"// const db = \"dbs\"",
 		"//",
 		"//\t// note",
-		"//drugox:elif tenant_rows",
+		"//drugox:elif http",
 		"const db = \"rows\"",
 		"//drugox:else",
 		"// const db = \"shared\"",
@@ -61,7 +61,7 @@ func TestApplyFeaturesNested(t *testing.T) {
 	src := strings.Join([]string{
 		"//drugox:if job",
 		"a()",
-		"//drugox:if tenant_rows",
+		"//drugox:if http",
 		"b()",
 		"//drugox:else",
 		"// c()",
@@ -81,7 +81,7 @@ func TestApplyFeaturesNested(t *testing.T) {
 	}{
 		{sourceFeatures, "a()\nb()\n"},
 		{newFeatureSet("job"), "a()\nc()\n"},
-		{newFeatureSet("tenant_rows"), ""},
+		{newFeatureSet("http"), ""},
 		{newFeatureSet("tenant_dbs", "job"), "a()\nc()\nd()\ne()\n"},
 		{newFeatureSet("tenant_dbs"), "d()\n"},
 	} {
@@ -101,7 +101,7 @@ func TestApplyFeaturesFile(t *testing.T) {
 	assert.True(t, keep)
 	assert.Equal(t, "package x\n", string(out))
 
-	sql := "CREATE TABLE t (\n    id INT,\n    -- drugox:if tenant_rows\n    tenant_id TEXT,\n    -- drugox:end\n    name TEXT\n);\n"
+	sql := "CREATE TABLE t (\n    id INT,\n    -- drugox:if job\n    purged_at TEXT,\n    -- drugox:end\n    name TEXT\n);\n"
 	out, _, err = applyFeatures("x.sql", []byte(sql), newFeatureSet())
 	require.NoError(t, err)
 	assert.Equal(t, "CREATE TABLE t (\n    id INT,\n    name TEXT\n);\n", string(out))
@@ -144,7 +144,7 @@ func TestSourceMarkers(t *testing.T) {
 	src := templates.Project()
 	combos := []featureSet{
 		sourceFeatures, newFeatureSet("crud"), newFeatureSet("crud", "queue"), newFeatureSet("crud", "job"), newFeatureSet("crud", "http"),
-		newFeatureSet("crud", "tenant_dbs"), newFeatureSet("crud", "http", "tenant_dbs", "queue", "job"), newFeatureSet("crud", "tenant_rows", "job"),
+		newFeatureSet("crud", "tenant_dbs"), newFeatureSet("crud", "http", "tenant_dbs", "queue", "job"),
 		newFeatureSet("consume"),
 	}
 	checked := 0

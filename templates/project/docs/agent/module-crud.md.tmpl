@@ -7,10 +7,10 @@
 这里参照直接用新资源的名字，不加 `_ref`：
 
 ```bash
-go tool drugox module new order_item --no-register [租户参数]
+go tool drugox module new order_item --no-register
 ```
 
-租户参数**必须和目标模块的 `data.Tenancy` 一致**：一个模块的表都在同一种库里，迁移放在同一个分组。{{if and $queue $job}}要加消息、任务时再加 `--with-queue`、`--with-job`，并照 [module-queue.md](module-queue.md)、[module-job.md](module-job.md) 处理。{{else if $queue}}要加消息时再加 `--with-queue`，并照 [module-queue.md](module-queue.md) 处理。{{else if $job}}要加任务时再加 `--with-job`，并照 [module-job.md](module-job.md) 处理。{{end}}
+新资源的租户方式**必须和目标模块的 `data.Tenancy` 一致**：一个模块的表都在同一种库里，迁移放在同一个分组。参照不分租户，目标分租户时照 [module-reference.md](module-reference.md) 第 1 节改。{{if and $queue $job}}要加消息、任务时再加 `--with-queue`、`--with-job`，并照 [module-queue.md](module-queue.md)、[module-job.md](module-job.md) 处理。{{else if $queue}}要加消息时再加 `--with-queue`，并照 [module-queue.md](module-queue.md) 处理。{{else if $job}}要加任务时再加 `--with-job`，并照 [module-job.md](module-job.md) 处理。{{end}}
 
 ## 移过来的部分
 

@@ -3,9 +3,6 @@
 package data
 
 import (
-	//drugox:if (tenant_rows || tenant_dbs) && job
-	"context"
-	//drugox:end
 	"testing"
 	//drugox:if job
 	"time"
@@ -19,9 +16,6 @@ import (
 
 	"github.com/qq1060656096/drugox/mcache"
 
-	//drugox:if tenant_rows || tenant_dbs
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
-	//drugox:end
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 )
@@ -92,50 +86,6 @@ func TestRepoCache(t *testing.T) {
 	require.ErrorIs(t, err, biz.ErrNotFound, "delete removes the cached value")
 }
 
-//drugox:if tenant_rows || tenant_dbs
-
-// TestRepoTenants 检查租户之间互不可见（缓存也按租户隔离）：租户 b 用租户 a 的记录 ID 读不到 a 的记录；
-// ctx 里没有租户时拒绝操作。
-func TestRepoTenants(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
-	a := idbtest.WithTenant(t.Context(), "a")
-	b := idbtest.WithTenant(t.Context(), "b")
-
-	pa, err := repo.Save(a, &biz.Product{Name: "A", Status: biz.StatusActive})
-	require.NoError(t, err)
-	pb, err := repo.Save(b, &biz.Product{Name: "B", Status: biz.StatusActive})
-	require.NoError(t, err)
-	for range 2 { // 第二轮读缓存
-		got, err := repo.FindByID(a, pa.ID)
-		require.NoError(t, err)
-		assert.Equal(t, "A", got.Name)
-		got, err = repo.FindByID(b, pa.ID)
-		if err == nil {
-			assert.Equal(t, "B", got.Name, "each tenant has its own table and the same ID")
-		} else {
-			require.ErrorIs(t, err, biz.ErrNotFound, "the rows of other tenants are invisible")
-		}
-	}
-	_, total, err := repo.List(b, 1, 10)
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, total)
-	if pa.ID != pb.ID {
-		require.ErrorIs(t, repo.Delete(b, pa.ID), biz.ErrNotFound, "a tenant cannot delete the rows of another")
-		_, err = repo.Update(b, &biz.Product{ID: pa.ID, Name: "x"})
-		require.ErrorIs(t, err, biz.ErrNotFound)
-	}
-
-	noTenant := t.Context()
-	_, _, err = repo.List(noTenant, 1, 10)
-	assert.ErrorIs(t, err, idb.ErrUnknownTenant)
-	_, err = repo.Save(noTenant, &biz.Product{Name: "x"})
-	assert.ErrorIs(t, err, idb.ErrUnknownTenant)
-	_, err = repo.FindByID(noTenant, pa.ID)
-	assert.ErrorIs(t, err, idb.ErrUnknownTenant, "the cache of the tenant bin fails first")
-}
-
-//drugox:end
 //drugox:if job
 
 // TestRepoPurgeInactive 检查分批删除停用且最后修改时间早于 before 的记录，并删除它们的缓存。
@@ -186,32 +136,6 @@ func TestRepoPurgeInactive(t *testing.T) {
 	n, err = repo.PurgeInactive(ctx, now().Add(-2*time.Hour).In(east), 2)
 	require.NoError(t, err)
 	assert.Zero(t, n, "a non-UTC before is compared as the same instant")
-}
-
-//drugox:end
-//drugox:if (tenant_rows || tenant_dbs) && job
-
-// TestRepoPurgeInactiveTenants 检查清理处理所有租户的记录，缓存按记录的租户删除。
-func TestRepoPurgeInactiveTenants(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
-	tenants := []context.Context{idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")}
-	var ids []uint64
-	for _, ctx := range tenants {
-		p, err := repo.Save(ctx, &biz.Product{Name: "x", Status: biz.StatusInactive})
-		require.NoError(t, err)
-		_, err = repo.FindByID(ctx, p.ID) // 放进缓存
-		require.NoError(t, err)
-		ids = append(ids, p.ID)
-	}
-
-	n, err := repo.PurgeInactive(t.Context(), now().Add(time.Minute), 10)
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, n)
-	for i, ctx := range tenants {
-		_, err := repo.FindByID(ctx, ids[i])
-		require.ErrorIs(t, err, biz.ErrNotFound, "the cache of each tenant is removed")
-	}
 }
 
 //drugox:end

@@ -63,7 +63,7 @@ func TestNewGenerateFails(t *testing.T) {
 		opts := opts
 		opts.Dir = filepath.Join(t.TempDir(), "demo")
 		var err error
-		withUmask(0o222, func() { err = runNew(t.Context(), io.Discard, io.Discard, opts, false, "v0.1.0", time.Now()) })
+		withUmask(0o222, func() { err = runNew(t.Context(), io.Discard, io.Discard, opts, "v0.1.0", time.Now()) })
 		require.ErrorIs(t, err, fs.ErrPermission)
 		var pe *fs.PathError
 		require.ErrorAs(t, err, &pe)
@@ -73,7 +73,7 @@ func TestNewGenerateFails(t *testing.T) {
 	t.Run("existing directory is kept", func(t *testing.T) {
 		opts := opts
 		opts.Dir = readOnlyDir(t)
-		err := runNew(t.Context(), io.Discard, io.Discard, opts, false, "v0.1.0", time.Now())
+		err := runNew(t.Context(), io.Discard, io.Discard, opts, "v0.1.0", time.Now())
 		require.ErrorIs(t, err, fs.ErrPermission)
 		assert.DirExists(t, opts.Dir, "a directory the command did not create is not removed")
 		assert.Empty(t, listFiles(t, opts.Dir))

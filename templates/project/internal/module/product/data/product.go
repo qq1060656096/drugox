@@ -12,9 +12,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mcache"
-	//drugox:if tenant_rows && job
-	"github.com/qq1060656096/drugox/mtenant"
-	//drugox:end
 
 	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
@@ -31,10 +28,7 @@ const (
 // record 是表 products 的一行，也是一条记录在缓存里的格式（JSON）。不直接用 biz.Product：
 // 表结构、缓存格式和领域对象可以各自变化。
 type record struct {
-	ID uint64 `json:"id"`
-	//drugox:if tenant_rows
-	TenantID string `json:"-"` // 租户 ID，读写时按它过滤，不放进缓存
-	//drugox:end
+	ID          uint64    `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Status      string    `json:"status"`
@@ -83,15 +77,6 @@ func NewProductRepo(data *Data) biz.ProductRepo {
 // rows 返回在 tx 上读写表 products 的查询，本模块的读写都从它开始。
 func rows(tx *gorm.DB) *gorm.DB {
 	q := tx.Model(&record{})
-	//drugox:if tenant_rows
-	// 只读写 ctx 里的租户的行；ctx 里没有租户时查询返回 idb.ErrUnknownTenant，不会碰到别的租户的行
-	id, err := idb.TenantID(tx.Statement.Context)
-	if err != nil {
-		_ = q.AddError(err)
-		return q
-	}
-	q = q.Where("tenant_id = ?", id)
-	//drugox:end
 	return q
 }
 
@@ -101,13 +86,6 @@ func (r *productRepo) Save(ctx context.Context, p *biz.Product) (*biz.Product, e
 	rec.CreatedAt = now()
 	rec.UpdatedAt = rec.CreatedAt // 时间不是零值时 gorm 不会再自动设置
 	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		//drugox:if tenant_rows
-		id, err := idb.TenantID(ctx)
-		if err != nil {
-			return err
-		}
-		rec.TenantID = id
-		//drugox:end
 		if err := tx.Create(&rec).Error; err != nil {
 			return fmt.Errorf("product: create: %w", err)
 		}
@@ -245,12 +223,7 @@ func (r *productRepo) PurgeInactive(ctx context.Context, before time.Time, batch
 			}
 			total += deleted
 			for _, rec := range recs {
-				//drugox:if tenant_rows
-				// 缓存按租户隔离，删缓存时 ctx 要带上这条记录的租户
-				err = r.forget(mtenant.WithID(ctx, rec.TenantID), rec.ID)
-				//drugox:else
-				// err = r.forget(ctx, rec.ID)
-				//drugox:end
+				err = r.forget(ctx, rec.ID)
 				if err != nil {
 					return err
 				}

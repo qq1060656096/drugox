@@ -23,7 +23,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 - [第 3 章 批量导入：消息队列](docs/tutorial/03-queue.md)：发送和消费，幂等，重试和死信，`--with-queue`。
 - [第 4 章 借阅：事务、并发和缓存](docs/tutorial/04-transactions.md)：事务，带条件的更新防超借，提交后删缓存。
 - [第 5 章 可借提醒：发件箱和后台任务](docs/tutorial/05-outbox.md)：发件箱，补发任务，按读者去重，`--with-job`。
-- [第 6 章 多馆运营：多租户](docs/tutorial/06-multitenancy.md)：租户识别，按租户选库，开新馆，`--with-tenant-rows` 和 `--with-tenant-dbs`。
+- [第 6 章 多馆运营：多租户](docs/tutorial/06-multitenancy.md)：租户识别，按租户选库，开新馆，把模块改成分租户。
 - [第 7 章 上线](docs/tutorial/07-ship.md)：构建镜像，检查配置，执行迁移，启动服务，优雅关闭。
 - [第 8 章 接入老系统：消费已有的 Kafka](docs/tutorial/08-existing-kafka.md)：从空项目生成一个只消费消息的模块，调用内网接口，重试、死信和重放。
 - [图书示例](cmd/drugox/README.md#创建项目)：五个示例按顺序从基础入门讲到多租户；运行步骤写在生成项目的 `README.md` 里。

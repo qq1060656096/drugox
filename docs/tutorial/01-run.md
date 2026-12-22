@@ -111,7 +111,7 @@
   ```
 
 - **一个程序，多个子命令**：`go run ./cmd/app --help` 列出全部子命令。`serve`、`migrate`、`queue` 等是 app 自带的，`book` 是图书模块加的。部署时也是同一个程序，按子命令跑成不同的进程，见 [app：命令行](../../app/README.md#命令行)。
-- **换数据库，加缓存和队列**：用 `drugox new` 的 `--db`、`--cache`、`--queue`、`--tenant-dbs`，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。用 MySQL 等数据库时，先 `cp .env.example .env`，再用 `make up` 启动容器，然后 `make init`。
+- **换数据库，加缓存和队列**：用 `drugox new` 的 `--db`、`--cache`、`--queue`，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。用 MySQL 等数据库时，先 `cp .env.example .env`，再用 `make up` 启动容器，然后 `make init`。
 - **版本固定在项目里**：项目的 `go.mod` 用 `tool` 指令记下了 drugox 的版本。在项目里用 `go tool drugox` 运行的是同一个版本的命令行，下一章就这样用。升级见[升级 drugox](../guides/upgrade.md)。
 - **输出的语言**：项目配置里的 `lang.default_language` 是 zh-CN，所以命令行的输出是中文；HTTP 按请求的 `Accept-Language` 选择语言。见 [app：命令行的语言](../../app/README.md#命令行的语言)、[mlang](../../mlang/README.md)。
 - **装不上、编译不过**：见[常见问题：安装和生成](../guides/troubleshooting.md#安装和生成)、[常见问题：编译](../guides/troubleshooting.md#编译)。

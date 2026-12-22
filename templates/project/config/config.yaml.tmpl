@@ -36,7 +36,7 @@ lang:
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
 # 数据库：分组 → 连接，每个连接一个连接池。模块都通过 internal/infra/idb 读写业务库。
-# business 分组是共享业务库：不分租户和单库多租户（--with-tenant-rows）的模块的表在这里，迁移在 migrations/business/。
+# business 分组是共享业务库：不分租户和单库多租户的模块的表在这里，迁移在 migrations/business/。
 database:
   business:
 {{- if eq .DB "sqlite"}}
@@ -59,7 +59,7 @@ database:
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
 {{- end}}
 {{- if .TenantDBs}}
-  # tenant 分组是租户库：多库多租户（--with-tenant-dbs）的模块每个租户一个库，库名是 tenant_<租户 ID>，
+  # tenant 分组是租户库：多库多租户的模块（示例的图书模块）每个租户一个库，库名是 tenant_<租户 ID>，
   # 迁移在 migrations/tenant/，对每个租户库各执行一遍。
   tenant:
 {{- if eq .DB "sqlite"}}
@@ -118,7 +118,7 @@ database:
 {{- end}}
 
 # 租户识别：从请求头 x-tenant-id 取租户 ID 放进 ctx，只作用于模块的路由（/healthz、/readyz 不受影响）。
-# 不强制带租户：不分租户的模块用不到；分租户的模块（--with-tenant-rows、--with-tenant-dbs）在 ctx 里没有租户时返回 400。
+# 不强制带租户：不分租户的模块用不到；分租户的模块（data 包的 Tenancy 不是 NoTenant）在 ctx 里没有租户时返回 400。
 # 请求头是客户端随意填写的，只用来选择租户，不能当作访问授权：鉴权中间件还要确认当前用户属于这个租户，见 AGENTS.md。
 # 网关之后、服务之间用 header；直接面向公网时改用 subdomain 或 path 一种，不要几种混着用。
 tenant:
@@ -138,7 +138,7 @@ redis:
 cache:
   prefix: "${CACHE_PREFIX:-{{.Name}}}"  # key 前缀；多个应用或环境共用一个 Redis 时要不同
   bins:
-    # 不分租户的模块读 default；分租户的模块（--with-tenant-rows、--with-tenant-dbs）读 tenant，见 idb.Tenancy.CacheBin
+    # 不分租户的模块读 default；分租户的模块读 tenant，见 idb.Tenancy.CacheBin
     default:
 {{- if eq .Cache "none"}}
       driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）

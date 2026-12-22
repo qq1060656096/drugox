@@ -47,9 +47,8 @@ drugox new myshop --mod-path example.com/myshop
 | `--db` | `sqlite`：单机文件；`mysql`、`postgres`、`sqlserver`、`oracle` | `sqlite` |
 | `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多个实例共享 | `none` |
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
-| `--tenant-dbs` | 加上租户库：每个租户一个库，给多库多租户的模块用 | 没有租户库 |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），单库多租户的模块（`module new --with-tenant-rows`）也用它，不需要项目参数。不带 `--example` 的项目没有业务模块。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），`module new` 生成的模块的表在里面；项目没有租户的参数，租户库只有示例 `saas` 带。不带 `--example` 的项目没有业务模块。
 
 `--example` 带上一个图书示例，示例缺的能力会自动补上，和示例冲突的参数会报错（比如 `--example queue --queue none`）。查看示例列表：
 
@@ -69,7 +68,7 @@ drugox new library --example plus --mod-path example.com/library
 | `queue` | 异步任务 | 图书管理（`book`）<br>批量导入（`bookimport`） | 异步消费、幂等、重试、死信 | `--queue database` |
 | `standard` | 事务与并发 | 图书管理（`book`）<br>借阅管理（`lending`） | 数据库事务、并发控制、缓存一致性 | `--cache memory` |
 | `plus` | 可靠事件 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 事务发件箱、事件驱动、失败补偿 | `--cache memory --queue database` |
-| `saas` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--tenant-dbs --cache memory --queue database`，其中 `--tenant-dbs` 不能去掉；其他示例不能加 `--tenant-dbs` |
+| `saas` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--cache memory --queue database`，并带上租户库（每个租户一个库） |
 
 示例按表里的顺序从基础入门讲到多租户。示例的操作步骤写在生成项目的 `README.md` 里。带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。示例名只表示学习主题，不是项目档位：开自己的项目时，用上面的参数选能力。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant_dbs` 和 `queue` 检查能用哪些功能。
 
@@ -98,7 +97,7 @@ go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 
 ```bash
 go tool drugox module new order_item
-go tool drugox module new order --with-queue --with-job --with-tenant-rows
+go tool drugox module new order --with-queue --with-job
 ```
 
 `module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有 `OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`，方法如 `CreateOrderItem(ctx, *CreateOrderItemRequest) (*CreateOrderItemReply, error)`。用参数在上面加功能，参数可以组合：
@@ -107,10 +106,8 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 | --- | --- | --- | --- |
 | `--with-queue` | 消息队列 | 新建后把事件发到 topic `<名字>.created`（生产者），消费组 `<名字>.audit` 处理它（消费者），失败时重试，次数用完进死信 `<名字>.audit.dlq` | 消息队列（`--queue database` 或 `kafka`） |
 | `--with-job` | 后台任务 | 注册任务 `<名字>:purge_inactive`，用 `job run` 执行，每批 500 条删除停用超过 30 天的记录，并删掉它们的缓存 | 无 |
-| `--with-tenant-rows` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
-| `--with-tenant-dbs` | 独立库多租户 | 每个租户一个库，按当前租户选库，表建在每个租户库里 | `drugox new --tenant-dbs`，以及 `tenant` 段、`cache.bins.tenant` |
 
-两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant-id`，没有租户时拒绝（HTTP 400）；任务自己处理所有租户，不用 `--tenant-id`。新生成的项目这些配置都有。分租户和不分租户的模块可以在同一个项目里混用。`--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，它按当前租户加上条件；自己加的查询也要从 `rows()` 开始，`idb` 不会替你加条件，见[架构概览：租户从请求走到库](../../docs/architecture.md#租户从请求走到库)。
+生成的模块不分租户：表在共享业务库里，缓存在 `cache.bins.default`。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--example saas` 开始；要把模块改成分租户（表里加 `tenant_id` 列，或者每个租户一个库）时手工改，步骤见[教程第 6 章](../../docs/tutorial/06-multitenancy.md)和生成项目 `internal/infra/idb` 的包文档。
 
 只要一个消费者时用 `--consume`，后面是要消费的 topic，如老系统写在已有 Kafka 里的，或者同一个项目里别的模块发的：
 
@@ -118,13 +115,13 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 go tool drugox module new receipt --consume mall.order.confirm_due
 ```
 
-它从同一个样板里只留下消费者，没有表、迁移、HTTP 接口、命令行和生产者，所以不能和上面四个参数、`--plural` 一起用；项目要有消息队列。生成的消费组 `receipt.consumer` 把消息解码成 `service/event.go` 的 `ReceiptEvent` 并检查，再交给 `HandleReceipt`，收到消息后要做的事写在那里。空的、无法解码的、没通过检查的消息，以及处理时返回 `ErrRejected` 的，直接进死信 `receipt.consumer.dlq`；其他错误原地重试，次数用完后进死信。命令不连接队列：topic 已经存在时，照 `queue topic list <topic>` 列出的填配置里的 `partitions` 和 `retention`。从头做一遍见[教程第 8 章](../../docs/tutorial/08-existing-kafka.md)。
+它从同一个样板里只留下消费者，没有表、迁移、HTTP 接口、命令行和生产者，所以不能和上面两个参数、`--plural` 一起用；项目要有消息队列。生成的消费组 `receipt.consumer` 把消息解码成 `service/event.go` 的 `ReceiptEvent` 并检查，再交给 `HandleReceipt`，收到消息后要做的事写在那里。空的、无法解码的、没通过检查的消息，以及处理时返回 `ErrRejected` 的，直接进死信 `receipt.consumer.dlq`；其他错误原地重试，次数用完后进死信。命令不连接队列：topic 已经存在时，照 `queue topic list <topic>` 列出的填配置里的 `partitions` 和 `retention`。从头做一遍见[教程第 8 章](../../docs/tutorial/08-existing-kafka.md)。
 
 `--with-queue` 的模块，收到事件后要做的事写在 `service/event.go` 里，如 `HandleOrderCreated`。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两件事都要成功时用发件箱，做法见示例 `plus`。`--with-job` 的任务用 `job run` 执行一次，定时执行交给 crontab 或 K8s CronJob，见 [mjob](../../mjob/README.md)。
 
 生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 `lite` 示例里图书的 ISBN。
 
-它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份，文件名如 `000001_<日期>_create_order_items.order_item.mysql.sql`）接在所在分组已有的迁移后面：`--with-tenant-dbs` 在 `migrations/tenant/`，其他在 `migrations/business/`；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组、缓存 bin 和 `tenant` 段；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job` 要求列表里有 `job`，`--with-queue`、`--consume` 要求有 `queue`。
+它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份，文件名如 `000001_<日期>_create_order_items.order_item.mysql.sql`）接在 `migrations/business/` 已有的迁移后面；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组 `business` 和缓存 bin `default`；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job` 要求列表里有 `job`，`--with-queue`、`--consume` 要求有 `queue`。
 
 `--with-queue`、`--consume` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`（`--consume` 没有生产者，topic 已经在配置里时不再加）：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。应用实际用的配置不在 `config/config.yaml` 时（如按环境分了几份、放在配置中心），加 `--no-save-config`：不改也不检查这个文件，改为打印要加的内容；`.drugox.yaml` 照样检查。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
 

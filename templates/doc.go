@@ -1,7 +1,7 @@
 // Package templates 内嵌 drugox new 和 drugox module new 使用的项目骨架、模块样板和图书示例。
 //
 // project/ 是唯一的一份骨架，本身是 drugox module 里能编译、能测试的真代码，导入路径前缀是 ImportPath。
-// 生成项目时按运行能力（数据库、缓存、队列、有没有租户库）从里面挑文件，规则如下，生成器据此工作：
+// 生成项目时按运行能力（数据库、缓存、队列，示例 saas 还有租户库）从里面挑文件，规则如下，生成器据此工作：
 //
 //   - 文本文件里的 ImportPath 换成新项目的 module 路径，占位词 AppPlaceholder、LibPlaceholder 换成项目名和库名。
 //   - 以 .tmpl 结尾的文件用 text/template 渲染后去掉 .tmpl，字段见 drugox 命令行 cli 包的 projectData；
@@ -17,18 +17,19 @@
 //     drugox new 用它们渲染新项目的配置，module new 先处理功能标记再渲染，把结果插进已有项目的 config/config.yaml。
 //   - migrations/<分组>/ 下的迁移按文件名里的模块挑选：骨架只带队列需要的 mqueue（queue 分组，数据库队列时）；
 //     模块的迁移都放在 business 分组（BusinessGroup），只取项目数据库的那份（.sqlite.sql、.mysql.sql、.postgres.sql、
-//     .sqlserver.sql 或 .oracle.sql），复制到模块的租户方式对应的分组（多库多租户是 TenantGroup，其他是 BusinessGroup），
-//     按模块的注册顺序重新编号、日期换成当天。
+//     .sqlserver.sql 或 .oracle.sql），按模块的注册顺序重新编号、日期换成当天；示例 saas 的模块每个租户一个库，
+//     迁移复制到 TenantGroup，其他都在 BusinessGroup。
 //
 // # 功能标记
 //
 // 模块的可选功能（Features）用标记写在样板和示例的源码里，生成时按打开的功能留下或去掉：
-// module new 打开 crud，再按 --with-queue、--with-job、--with-tenant-rows、--with-tenant-dbs 打开对应的功能，http 按项目
-// 发布的程序有没有 serve（cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume。图书示例只按 tenant_dbs（saas）。
+// module new 打开 crud，再按 --with-queue、--with-job 打开对应的功能，http 按项目发布的程序有没有 serve
+// （cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume。图书示例只按 tenant_dbs：示例 saas 打开它，
+// 没有对应的命令行参数。
 // 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
 //
 //	//drugox:file queue                    第一行：条件为假时不生成这个文件
-//	//drugox:if tenant_rows || tenant_dbs  条件为真时留下到下一个标记之间的行
+//	//drugox:if queue || consume           条件为真时留下到下一个标记之间的行
 //	//drugox:elif job
 //	//drugox:else
 //	//drugox:end
@@ -46,8 +47,9 @@
 // guides/ 是五个示例的启动和操作说明，渲染后插进新项目的 README。
 //
 // 模块样板和示例的数据层只通过 internal/infra/idb 读写业务库，按 data 包里的常量 Tenancy 选库：
-// 不分租户和单库多租户是共享业务库，多库多租户是 ctx 里租户的库 tenant_<id>，认不出租户时返回
-// idb.ErrUnknownTenant，不回退到别的租户的数据。
+// 样板和大部分示例不分租户，用共享业务库；示例 saas 的模块是多库多租户，用 ctx 里租户的库 tenant_<id>，
+// 认不出租户时返回 idb.ErrUnknownTenant，不回退到别的租户的数据。生成器没有租户参数：模块要分租户时照 idb 的
+// 包文档手工改。
 //
 // # 修改骨架或示例
 //
@@ -77,7 +79,7 @@ const (
 	MigrationsDir = "migrations"
 	// BusinessGroup 是共享业务库的分组，骨架里模块的迁移都在这里。
 	BusinessGroup = "business"
-	// TenantGroup 是租户库的分组，多库多租户的模块的迁移生成到这里。
+	// TenantGroup 是租户库的分组，示例 saas 的模块的迁移生成到这里。
 	TenantGroup = "tenant"
 	// QueueGroup 是数据库队列的分组，只有 mqueue 的迁移。
 	QueueGroup = "queue"
@@ -109,14 +111,12 @@ const (
 	FeatureConsume = "consume"
 	// FeatureJob 是 --with-job：清理停用记录的后台任务。
 	FeatureJob = "job"
-	// FeatureTenantRows 是 --with-tenant-rows：单库多租户，表有 tenant_id 列。
-	FeatureTenantRows = "tenant_rows"
-	// FeatureTenantDBs 是 --with-tenant-dbs：多库多租户，每个租户一个库。
+	// FeatureTenantDBs 是多库多租户，每个租户一个库：只有图书示例的模块用它，示例 saas 打开，没有命令行参数。
 	FeatureTenantDBs = "tenant_dbs"
 )
 
 // Features 是所有可选功能。
-var Features = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob, FeatureTenantRows, FeatureTenantDBs}
+var Features = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob, FeatureTenantDBs}
 
 // SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能的模块。
-var SourceFeatures = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob, FeatureTenantRows}
+var SourceFeatures = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob}

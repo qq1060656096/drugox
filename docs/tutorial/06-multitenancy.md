@@ -2,19 +2,19 @@
 
 简体中文 | [English](06-multitenancy.en.md)
 
-图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用示例 `saas` 看租户怎么从请求一路走到数据库，开一个新馆，再给自己的模块选一种多租户方式。
+图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用示例 `saas` 看租户怎么从请求一路走到数据库，开一个新馆，再把自己的模块改成分租户。
 
 ## 目标
 
 - 知道请求、命令和消息怎么带上租户。
 - 知道数据、缓存和消息怎么按租户隔离。
 - 开一个新馆。
-- 给自己的模块在共享库多租户和独立库多租户之间做选择。
+- 把生成的模块改成分租户，知道共享库多租户和独立库多租户各要改什么。
 
 ## 前提
 
 - 第 5 章（发件箱）：`saas` 的模块和 `plus` 相同。
-- 示例会补上 `--tenant-dbs --cache memory --queue database`。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
+- 示例会补上 `--cache memory --queue database`，并带上租户库：只有这个示例的项目有租户库，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
 
 ## 步骤
 
@@ -65,24 +65,35 @@
 
    正在运行的 `serve` 和消费者要重启，才会加载新配置。
 
-7. 给自己的模块选一种多租户方式。同一个项目里可以混用：
+7. 给自己的模块分租户。`module new` 生成的模块不分租户，没有分租户的参数：模块在 `data` 包里用常量 `Tenancy` 声明数据在哪，要分租户时手工改。同一个项目里三种可以混用：
 
-   | 参数 | 数据在哪 | 项目要有 |
+   | `data.Tenancy` | 数据在哪 | 要改的 |
    | --- | --- | --- |
-   | 不加 | 共享业务库，所有租户看到同一份 | — |
-   | `--with-tenant-rows` | 共享业务库，表多一列 `tenant_id`，读写都按当前租户过滤 | 任何项目都行 |
-   | `--with-tenant-dbs` | 当前租户自己的库，表里没有 `tenant_id` | `drugox new --tenant-dbs` 生成的项目 |
+   | `idb.NoTenant`（生成的模块） | 共享业务库，所有租户看到同一份 | — |
+   | `idb.TenantRows` | 共享业务库，表多一列 `tenant_id`，读写都按当前租户过滤 | 常量；表加列和索引；读写按租户过滤，新建时填上租户 |
+   | `idb.TenantDBs` | 当前租户自己的库，表里没有 `tenant_id` | 常量；迁移放到 `migrations/tenant/` |
+
+   生成一个发票模块，改成和图书一样每个馆一个库：
 
    ```bash
-   go tool drugox module new order --with-tenant-rows
-   go tool drugox module new invoice --with-tenant-dbs   # 迁移在 migrations/tenant/
-   make init
-   go run ./cmd/app order create --tenant-id a --name Desk
-   go run ./cmd/app order list --tenant-id b             # "total": 0：租户 b 看不到租户 a 的数据
-   go run ./cmd/app order list                           # 错误：缺少租户，用 --tenant-id 指定
+   go tool drugox module new invoice      # 表在共享业务库，迁移在 migrations/business/
    ```
 
-   `--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`。自己加的查询也要从 `rows()` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
+   把 `internal/module/invoice/data/data.go` 里的 `const Tenancy = idb.NoTenant` 改成 `idb.TenantDBs`，再把还没执行的迁移移到租户库的分组，序号接在已有的三个后面：
+
+   ```bash
+   f=$(ls migrations/business/*.invoice.sqlite.sql)
+   mv "$f" "migrations/tenant/000004${f#*000001}"   # 000001_… 改成 000004_…
+   rmdir migrations/business                        # 这个项目里它空了；空的分组目录编译不过
+   make init                                        # 在每个馆的库里建表
+   go run ./cmd/app invoice create --tenant-id a --name Desk
+   go run ./cmd/app invoice list --tenant-id b      # "total": 0：租户 b 看不到租户 a 的数据
+   go run ./cmd/app invoice list                    # 错误：缺少租户，用 --tenant-id 指定
+   ```
+
+   命令行的 `--tenant-id`、缓存的 bin、HTTP 的 400 都跟着 `Tenancy` 变，不用改。每个分组的迁移序号要连续，所以模块一生成就移最省事；已经在共享业务库执行过的迁移不要移。
+
+   改成 `idb.TenantRows` 要动表结构和查询，步骤在生成项目 `internal/infra/idb` 包文档的“把模块改成分租户”一节（`go doc ./internal/infra/idb`）。这种模块的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`；后来加的查询也要从 `rows()` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
 
 ## 进一步了解
 

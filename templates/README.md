@@ -22,16 +22,16 @@
 | --- | --- |
 | `project/` | 唯一的项目骨架，导入路径前缀 `github.com/qq1060656096/drugox/templates/project`。Go 文件是本仓库里能编译、能测试的真代码 |
 | `project/internal/infra/idb/` | 模块访问业务库的入口，按模块 `data` 包的常量 `Tenancy` 选库：不分租户（`NoTenant`）和单库多租户（`TenantRows`）是 `business` 分组的 `default` 连接，多库多租户（`TenantDBs`）是 `tenant` 分组里当前租户的库 |
-| `project/internal/module/product/` | `drugox module new` 的样板，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 等方法收 `*XxxRequest`、返回 `*XxxReply`。`--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` 的代码用功能标记写在里面；`--consume` 也从它生成，只留下消费者（功能 `consume`），增删改查的部分（功能 `crud`）都去掉。`_templates/` 里是 `--with-queue`、`--consume` 要加进项目配置的 topic、生产者和消费组 |
+| `project/internal/module/product/` | `drugox module new` 的样板，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 等方法收 `*XxxRequest`、返回 `*XxxReply`。`--with-queue`、`--with-job` 的代码用功能标记写在里面，样板不分租户；`--consume` 也从它生成，只留下消费者（功能 `consume`），增删改查的部分（功能 `crud`）都去掉。`_templates/` 里是 `--with-queue`、`--consume` 要加进项目配置的 topic、生产者和消费组 |
 | `project/internal/module/book/` 等 | 图书示例的模块：`book`、`bookimport`、`lending`、`notice`，只在 `--example` 时复制 |
-| `project/migrations/business/` | 样板和示例的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时复制到模块所在的分组（多库多租户是 `tenant`，其他是 `business`），按模块注册顺序重新编号 |
+| `project/migrations/business/` | 样板和示例的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时复制到模块所在的分组（示例 `saas` 的模块是 `tenant`，其他是 `business`），按模块注册顺序重新编号 |
 | `guides/` | 示例的操作说明（中英文各一份），渲染后插进项目 README |
 
 ## 生成规则
 
 - 以 `.tmpl` 结尾的文件用 `text/template` 渲染后去掉 `.tmpl`；渲染结果只有空白时不生成。
 - Go 文件开头的 `//go:build` 只用选数据库的标签 `drugox_mysql`、`drugox_postgres`、`drugox_sqlserver`、`drugox_oracle` 时，生成器按项目的数据库求值：为假时不复制，为真时复制并去掉这一行。都不带这些标签时是 SQLite，所以 SQLite 的文件写成 `!drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle`。
-- 模块和迁移里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 时只打开 `consume`；图书示例只按项目有没有租户库。源码是打开 `crud`、`http`、`queue`、`consume`、`job`、`tenant_rows` 时的样子，`tenant_dbs` 和不分租户的那段是注释掉的，生成时选中就去掉一层注释。Go 的标记不要紧挨着文档注释（gofmt 会挪走它），中间空一行；包文档里的标记写成 `// drugox:if`，`//` 后面有空格。
+- 模块和迁移里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 时只打开 `consume`；图书示例只看是不是示例 `saas`（功能 `tenant_dbs`，没有对应的命令行参数）。源码是打开 `crud`、`http`、`queue`、`consume`、`job` 时的样子，示例里 `tenant_dbs` 的那段是注释掉的，生成时选中就去掉一层注释。Go 的标记不要紧挨着文档注释（gofmt 会挪走它），中间空一行；包文档里的标记写成 `// drugox:if`，`//` 后面有空格。
 - 模块目录里的 `_templates/` 不复制，里面是要合并进项目 `config/config.yaml` 的片段：模块的配置段和队列的 topic、生产者、消费组。`drugox new --example` 用它们渲染新项目的配置，`module new` 带 `--with-queue`、`--consume` 时把它们插进已有项目的配置。
 - 占位词 `drugox-project`、`drugox_project` 换成项目名和库名。
 

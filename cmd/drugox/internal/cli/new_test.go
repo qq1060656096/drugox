@@ -117,7 +117,7 @@ func TestNew(t *testing.T) {
 	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Generated project demo: "+dir+" (module example.com/demo, drugox v0.1.0)\n")
-	assert.Contains(t, out, "  capabilities: --db sqlite --cache none --queue none --tenant-dbs=false\n")
+	assert.Contains(t, out, "  capabilities: --db sqlite --cache none --queue none\n")
 	assert.Contains(t, out, "  make init    # apply migrations; safe to repeat\n")
 	assert.Contains(t, out, "  make module name=product   # add your first module\n")
 	assert.NotContains(t, out, "cp .env.example .env", "nothing to configure")
@@ -162,7 +162,7 @@ func TestNew(t *testing.T) {
 	assert.Contains(t, config, "  name: demo")
 	assert.Contains(t, config, "driver: \"null\"")
 	assert.NotContains(t, config, "\nqueue:")
-	assert.Contains(t, config, "\ntenant:\n", "modules with tenants in one database need no project flag")
+	assert.Contains(t, config, "\ntenant:\n", "every project can resolve tenants, for modules split by tenant by hand")
 	assert.Contains(t, config, "  required: false")
 	assert.Contains(t, config, "\n    tenant:\n      driver: \"null\"", "the cache bin of modules with tenants")
 	assert.Contains(t, config, "\n  business:\n    default:\n")
@@ -188,17 +188,16 @@ func TestNewCapabilities(t *testing.T) {
 		out      []string          // 输出要包含的内容
 	}{
 		{
-			name:   "tenant databases",
-			args:   []string{"--tenant-dbs"},
+			name:   "tenant databases come with the saas example",
+			args:   []string{"--example", "saas"},
 			absent: []string{"docker-compose.yml"},
 			contains: map[string]string{
 				"config/config.yaml": "\n  tenant:\n",
 				"README.md":          "tenant_<id>",
 				"README.en.md":       "tenant_<id>",
-				".drugox.yaml":       "tenant_dbs: true",
-				"AGENTS.md":          "--with-tenant-dbs",
+				".drugox.yaml":       "example: saas",
 			},
-			out: []string{"--tenant-dbs=true"},
+			excludes: map[string]string{".drugox.yaml": "tenant_dbs"},
 		},
 		{
 			name:   "mysql redis kafka",
@@ -224,7 +223,7 @@ func TestNewCapabilities(t *testing.T) {
 		},
 		{
 			name:     "mysql tenant databases",
-			args:     []string{"--db", "mysql", "--tenant-dbs"},
+			args:     []string{"--db", "mysql", "--example", "saas"},
 			files:    []string{"docker/mysql/01-tenants.sql"},
 			contains: map[string]string{"config/config.yaml": "db_names: [tenant_a, tenant_b]", "docker/mysql/01-tenants.sql": "tenant_b", ".env.example": "DB_CLUSTER1_DSN"},
 		},
@@ -437,11 +436,14 @@ func TestNewDatabases(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, schema, readText(t, dir, "migrations/queue/"+queue[0]))
 
-			_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item", TenantRows: true}, "v0.1.0")
+			// 生成的模块不分租户，迁移在共享业务库的分组
+			_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item"}, "v0.1.0")
 			require.NoError(t, err)
 			name := "000001_" + today() + "_create_order_items.order_item." + tt.db + ".sql"
 			assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
-			assert.Contains(t, readText(t, dir, "migrations/business/"+name), "idx_order_items_tenant")
+			migration := readText(t, dir, "migrations/business/"+name)
+			assert.Contains(t, migration, "idx_order_items_status")
+			assert.NotContains(t, migration, "tenant")
 		})
 	}
 }
@@ -460,8 +462,9 @@ func TestNewExamples(t *testing.T) {
 
 			s, err := readStack(t.Context(), dir)
 			require.NoError(t, err)
-			want, err := resolveStack(t.Context(), newOptions{}, false, &ex)
+			want, err := resolveStack(t.Context(), newOptions{}, &ex)
 			require.NoError(t, err)
+			want.TenantDBs = false // 有没有租户库由示例决定，不写进 .drugox.yaml
 			assert.Equal(t, want, s)
 
 			main := readText(t, dir, "cmd/app/main.go")
@@ -825,7 +828,7 @@ func TestNewDryRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.NoDirExists(t, dir)
 	assert.Contains(t, out, "Would generate project demo with example lite: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
-		"  capabilities: --db sqlite --cache none --queue kafka --tenant-dbs=false\n")
+		"  capabilities: --db sqlite --cache none --queue kafka\n")
 	assert.Contains(t, out, "Would run go mod tidy in "+dir)
 	assert.NotContains(t, out, "Next steps")
 

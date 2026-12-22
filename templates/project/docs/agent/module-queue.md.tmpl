@@ -7,7 +7,7 @@
 ## 生成参照
 
 ```bash
-go tool drugox module new order_ref --no-register --with-queue [租户参数]
+go tool drugox module new order_ref --no-register --with-queue
 ```
 
 参照演示的是：新建记录后把新建事件发到 topic `order_ref.created`，本模块的消费组 `order_ref.audit` 处理它，失败时重试，次数用完进死信。
@@ -42,7 +42,7 @@ go tool drugox module new order_ref --no-register --with-queue [租户参数]
 go tool drugox module new order_ref --no-register --consume <topic>
 ```
 
-它没有表和生产者，也不用加租户参数，要移的更少：
+它没有表和生产者，要移的更少：
 
 | 参照里 | 放到目标模块 |
 | --- | --- |

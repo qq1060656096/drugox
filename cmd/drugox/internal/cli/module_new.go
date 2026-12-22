@@ -54,9 +54,7 @@ type moduleNewOptions struct {
 	DryRun       bool   // --dry-run：什么都不改，打印会生成的文件和会做的修改
 	Queue        bool   // --with-queue：新建后发事件，模块自己的消费组处理
 	Job          bool   // --with-job：分批清理停用记录的后台任务
-	TenantRows   bool   // --with-tenant-rows：单库多租户，表里有 tenant_id
-	TenantDBs    bool   // --with-tenant-dbs：多库多租户，每个租户一个库
-	Consume      string // --consume：要消费的 topic，不为空时只生成消费者，不能和 Plural、上面四个功能一起用
+	Consume      string // --consume：要消费的 topic，不为空时只生成消费者，不能和 Plural、上面两个功能一起用
 	NoHTTP       bool   // 项目发布的程序没有 serve，不生成 HTTP 接口：不是参数，按 cmd/app/main.go 的 BuiltinCommands
 }
 
@@ -76,30 +74,12 @@ func (o moduleNewOptions) features() featureSet {
 		{!o.NoHTTP, templates.FeatureHTTP},
 		{o.Queue, templates.FeatureQueue},
 		{o.Job, templates.FeatureJob},
-		{o.TenantRows, templates.FeatureTenantRows},
-		{o.TenantDBs, templates.FeatureTenantDBs},
 	} {
 		if f.on {
 			on = append(on, f.name)
 		}
 	}
 	return newFeatureSet(on...)
-}
-
-// group 返回模块的迁移所在的数据库分组：多库多租户在 tenant，其他在 business。
-func (o moduleNewOptions) group() string {
-	if o.TenantDBs {
-		return templates.TenantGroup
-	}
-	return templates.BusinessGroup
-}
-
-// cacheBin 返回模块读写的缓存 bin，和骨架 idb.Tenancy.CacheBin 一致：分租户的在 tenant，其他在 default。
-func (o moduleNewOptions) cacheBin() string {
-	if o.TenantRows || o.TenantDBs {
-		return "tenant"
-	}
-	return "default"
 }
 
 // moduleNewCommand 返回 module new 命令，version 是 drugox 自己的版本。
@@ -121,14 +101,9 @@ line create and read, input validation, translations and tests. Flags add featur
                       config/config.yaml
   --with-job          the job <name>:purge_inactive deletes the records inactive for more than 30 days in
                       batches; run it with go run ./cmd/app job run <name>:purge_inactive
-  --with-tenant-rows  tenants in one database: the table is in the shared business database with a
-                      tenant_id column, and every read and write is filtered by the current tenant
-  --with-tenant-dbs   a database per tenant: the table is created in every tenant database and the
-                      current tenant chooses the database; the project needs tenant databases
-                      (drugox new --tenant-dbs)
 
-Only one of the two tenant flags can be used; without either, the data is not split by tenant. Modules with
-tenants take the tenant from the x-tenant-id header, or --tenant-id on the command line.
+The module's data is not split by tenant: the table is in the shared business database. To split it by
+tenant, change the module by hand, see the package documentation of internal/infra/idb in the project.
 
 With --consume <topic> it generates only a consumer instead: no table, HTTP interface, command line or
 producer, and none of the flags above. Use it to handle messages that another module or another system
@@ -143,25 +118,22 @@ It follows BuiltinCommands in cmd/app/main.go (drugox new --commands): when the 
 generates no HTTP interface; --with-job needs the job command there, --with-queue and --consume the queue
 command.
 
-It adds the module's migration after the existing ones of its group (migrations/business/, or
-migrations/tenant/ with --with-tenant-dbs) and registers the module in cmd/app/main.go. Apart from the
-queue settings of --with-queue and --consume, it does not change the configuration; it never changes other
-modules or existing migrations. With --no-save-config it leaves config/config.yaml alone and prints the queue
-settings to add instead, e.g. when the configuration the app runs with is kept elsewhere. With --dry-run
-nothing is changed: it prints the files it would generate and what it would change in cmd/app/main.go and
-config/config.yaml.
+It adds the module's migration after the existing ones in migrations/business/ and registers the module in
+cmd/app/main.go. Apart from the queue settings of --with-queue and --consume, it does not change the
+configuration; it never changes other modules or existing migrations. With --no-save-config it leaves
+config/config.yaml alone and prints the queue settings to add instead, e.g. when the configuration the app
+runs with is kept elsewhere. With --dry-run nothing is changed: it prints the files it would generate and
+what it would change in cmd/app/main.go and config/config.yaml.
 
-What it needs comes from the project: the module path in go.mod, db, tenant_dbs and queue in .drugox.yaml,
-and config/config.yaml (the database group, the cache bin: cache.bins.default, or cache.bins.tenant for
-modules with tenants, and the tenant section for modules with tenants; not checked with --no-save-config,
-and not needed with --consume).
+What it needs comes from the project: the module path in go.mod, db and queue in .drugox.yaml, and
+config/config.yaml (the database group business and the cache bin cache.bins.default; not checked with
+--no-save-config, and not needed with --consume).
 Files are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run
 removes what it left and starts again.
 
 The name may only use lowercase letters, digits and underscores, e.g. order_item.`),
 		Example: `  go tool drugox module new product
   go tool drugox module new order --with-queue --with-job
-  go tool drugox module new invoice --with-tenant-rows
   go tool drugox module new receipt --consume mall.order.confirm_due
   go tool drugox module new person --plural people
   go tool drugox module new report --no-register
@@ -190,8 +162,6 @@ The name may only use lowercase letters, digits and underscores, e.g. order_item
 	f.BoolVar(&opts.DryRun, "dry-run", false, mlang.T(ctx, "change nothing: print the files that would be generated and the changes to existing files"))
 	f.BoolVar(&opts.Queue, "with-queue", false, mlang.T(ctx, "send a created event after each create and handle it in the module's consumer group (the project needs a queue)"))
 	f.BoolVar(&opts.Job, "with-job", false, mlang.T(ctx, "add the job <name>:purge_inactive, which deletes inactive records in batches"))
-	f.BoolVar(&opts.TenantRows, "with-tenant-rows", false, mlang.T(ctx, "tenants in one database: a tenant_id column, filtered by the current tenant"))
-	f.BoolVar(&opts.TenantDBs, "with-tenant-dbs", false, mlang.T(ctx, "a database per tenant (the project needs drugox new --tenant-dbs)"))
 	f.StringVar(&opts.Consume, "consume", "", mlang.T(ctx, "generate only a consumer of this topic, e.g. one that another system writes (the project needs a queue)"))
 	return cmd
 }
@@ -210,8 +180,7 @@ func checkConsume(ctx context.Context, opts moduleNewOptions) error {
 		on   bool
 		flag string
 	}{
-		{opts.Queue, "--with-queue"}, {opts.Job, "--with-job"}, {opts.TenantRows, "--with-tenant-rows"},
-		{opts.TenantDBs, "--with-tenant-dbs"}, {opts.Plural != "", "--plural"},
+		{opts.Queue, "--with-queue"}, {opts.Job, "--with-job"}, {opts.Plural != "", "--plural"},
 	} {
 		if f.on {
 			flags = append(flags, f.flag)
@@ -235,9 +204,6 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 		if err := checkConsume(ctx, opts); err != nil {
 			return err
 		}
-	}
-	if opts.TenantRows && opts.TenantDBs {
-		return errors.New(mlang.T(ctx, "--with-tenant-rows and --with-tenant-dbs cannot be used together; choose tenants in one database or a database per tenant"))
 	}
 	if !moduleNameRe.MatchString(to.plural) || len(to.plural) > maxModuleName {
 		return errors.New(mlang.T(ctx, `invalid --plural "{{.Name}}": use lowercase letters, digits and single underscores, starting with a letter`,
@@ -269,10 +235,6 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	if opts.usesQueue() && s.Queue == "none" {
 		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; generate the project with --queue database or --queue kafka",
 			map[string]any{"Flag": queueFlag, "Project": projectFile}), errMissingConfig)
-	}
-	if opts.TenantDBs && !s.TenantDBs {
-		return clilang.WrapError(mlang.T(ctx, "--with-tenant-dbs needs tenant databases, but {{.Project}} says tenant_dbs: false; generate the project with drugox new --tenant-dbs, or use --with-tenant-rows for tenants in one database",
-			map[string]any{"Project": projectFile}), errMissingConfig)
 	}
 	commands, filtered := projectCommands(root)
 	has := func(name string) bool { return !filtered || slices.Contains(commands, name) }
@@ -429,7 +391,7 @@ func parseGoMod(gomod []byte) goModInfo {
 }
 
 // checkModuleConfig 检查项目里有模块 opts 需要的代码和配置：internal/infra/idb、config/config.yaml 里
-// 迁移所在的数据库分组（驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin，分租户的模块还要有 tenant 段。
+// 共享业务库的分组（驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin default。
 // 只读配置文件本身，不展开 ${VAR}。缺了哪一项就在错误里说明怎么补。--no-save-config 时应用的配置可能不在
 // config/config.yaml，只检查 idb。--consume 的模块不读写数据，只要求有配置文件。
 func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNewOptions) error {
@@ -453,7 +415,7 @@ func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNew
 	if opts.Consume != "" {
 		return nil
 	}
-	group := opts.group()
+	group := templates.BusinessGroup
 	conns, _ := lookup(cfg, "database", group).(map[string]any)
 	if len(conns) == 0 {
 		return missing(mlang.T(ctx, "{{.File}} has no connections in database.{{.Group}}; the module keeps its data in this database group",
@@ -466,17 +428,8 @@ func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNew
 				map[string]any{"File": file, "Group": group, "Conn": name, "Driver": driver, "Project": projectFile, "DB": s.DB}))
 		}
 	}
-	bin := opts.cacheBin()
-	if lookup(cfg, "cache", "bins", bin) == nil {
-		if bin == "default" {
-			return missing(mlang.T(ctx, `{{.File}} has no cache.bins.default; modules cache details in it (use driver: "null" to turn caching off)`,
-				map[string]any{"File": file}))
-		}
-		return missing(mlang.T(ctx, `{{.File}} has no cache.bins.tenant; modules with tenants cache details in it, with scope: tenant (use driver: "null" to turn caching off)`,
-			map[string]any{"File": file}))
-	}
-	if (opts.TenantRows || opts.TenantDBs) && lookup(cfg, "tenant") == nil {
-		return missing(mlang.T(ctx, "{{.File}} has no tenant section; modules with tenants read the tenant ID from requests with it",
+	if lookup(cfg, "cache", "bins", "default") == nil {
+		return missing(mlang.T(ctx, `{{.File}} has no cache.bins.default; modules cache details in it (use driver: "null" to turn caching off)`,
 			map[string]any{"File": file}))
 	}
 	return nil
@@ -596,12 +549,12 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 	if opts.Consume != "" {
 		return p, nil
 	}
-	// 骨架里样板的迁移在 business 下，生成到模块所在的分组
-	list, err := moduleMigrations(src, templates.BusinessGroup, sample, s.DB)
+	// 样板的迁移和生成的模块的迁移都在共享业务库的分组
+	group := templates.BusinessGroup
+	list, err := moduleMigrations(src, group, sample, s.DB)
 	if err != nil {
 		return nil, err
 	}
-	group := opts.group()
 	last, err := lastMigration(filepath.Join(root, templates.MigrationsDir, group))
 	if err != nil {
 		return nil, err
@@ -842,10 +795,6 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 	if opts.DryRun {
 		return // 什么都没生成，没有下一步
 	}
-	tenantFlag, tenantHeader := "", ""
-	if opts.TenantRows || opts.TenantDBs {
-		tenantFlag, tenantHeader = " --tenant-id a", " -H 'x-tenant-id: a'"
-	}
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
 	if opts.Consume != "" {
 		printConsumeSteps(ctx, out, p, opts)
@@ -857,17 +806,16 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "apply the new migration"))
 	}
 	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
-	fmt.Fprintf(out, "  go run ./cmd/app %s create%s --name test\n", p.name, tenantFlag)
+	fmt.Fprintf(out, "  go run ./cmd/app %s create --name test\n", p.name)
 	if !opts.NoHTTP {
 		// 列表按 page、size 分页，默认值和上限同样板 service 包的 defaultSize 和 ListXxxRequest 的校验
-		fmt.Fprintf(out, "  curl%s 'localhost:8080/%s?page=1&size=20'   # %s\n", tenantHeader, cmp.Or(opts.Plural, plural(p.name)),
+		fmt.Fprintf(out, "  curl 'localhost:8080/%s?page=1&size=20'   # %s\n", cmp.Or(opts.Plural, plural(p.name)),
 			mlang.T(ctx, "with make run in another terminal; the list pages with page (from 1) and size (default 20, at most 100)"))
 	}
 	if opts.Queue {
 		fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the created events"))
 	}
 	if opts.Job {
-		// 任务自己处理所有租户，不带 --tenant-id
 		fmt.Fprintf(out, "  go run ./cmd/app job run %s:purge_inactive   # %s\n", p.name,
 			mlang.T(ctx, "delete the records inactive for more than 30 days"))
 	}

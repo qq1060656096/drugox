@@ -1,6 +1,6 @@
 {{$queue := and (ne .Queue "none") (.Has "queue")}}# 给已有模块加功能：公共步骤
 
-给已有的模块加 HTTP 接口、命令行、后台任务、消息，或者在模块里加一个资源（一张表的增删改查）时，不要凭记忆写，也不要去模块缓存里读 drugox 的样板：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，最后删掉参照。参照由项目 `go.mod` 里固定的那个 drugox 版本生成，写法、命名、数据库和租户方式都和项目一致。
+给已有的模块加 HTTP 接口、命令行、后台任务、消息，或者在模块里加一个资源（一张表的增删改查）时，不要凭记忆写，也不要去模块缓存里读 drugox 的样板：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，最后删掉参照。参照由项目 `go.mod` 里固定的那个 drugox 版本生成，写法、命名、数据库都和项目一致。
 
 每项功能另有一份说明，写了生成参照的参数、要移哪些部分、哪些要按业务写：
 
@@ -17,21 +17,23 @@
 ## 1. 看清目标模块和项目
 
 - 目标模块是 `internal/module/<模块>`。一个模块可能有几个资源（实体），先确定给哪个资源加功能：`biz` 包里的 `Xxx`、`XxxUsecase`，`service` 包里的 `XxxService`。下面用实体 `order` 举例，类型名是 `Order`。
-- 目标模块的租户方式看 `data` 包里的常量 `Tenancy`，生成参照时加对应的参数，参照的代码（查询是否按 `tenant_id` 过滤、选哪个库、测试里的租户）才和目标一致：
+- 目标模块的租户方式看 `data` 包里的常量 `Tenancy`。参照总是不分租户的（`idb.NoTenant`），目标分租户时，移过来的代码要改成目标的方式：
 
-  | `data.Tenancy` | 生成参照时加 |
+  | `data.Tenancy` | 移过来的代码要改的 |
   | --- | --- |
-  | `idb.NoTenant` | 不加 |
-  | `idb.TenantRows` | `--with-tenant-rows` |
-  | `idb.TenantDBs` | `--with-tenant-dbs` |
+  | `idb.NoTenant` | 不用改 |
+  | `idb.TenantRows` | 新表加 `tenant_id` 列和索引；查询从目标 `data` 包里按 `tenant_id` 过滤的 `rows()` 开始，新建时填 `tenant_id`；测试的 ctx 带上租户 |
+  | `idb.TenantDBs` | 迁移放到 `migrations/tenant/`；测试的 ctx 带上租户 |
 
-- 项目的运行能力在 `.drugox.yaml`：`db`（数据库）、`tenant_dbs`（有没有租户库）、`queue`（队列）。
+  具体写法见 `internal/infra/idb` 包文档里“把模块改成分租户”一节，并照目标模块已有的代码写。
+
+- 项目的运行能力在 `.drugox.yaml`：`db`（数据库）、`queue`（队列）。
 - 先看 `git status`，记下已有的改动，最后核对只改了该改的文件。
 
 ## 2. 生成参照
 
 ```bash
-go tool drugox module new order_ref --no-register [功能说明里的参数] [租户参数]
+go tool drugox module new order_ref --no-register [功能说明里的参数]
 ```
 
 - 名字用 `<实体>_ref`，改名时可以机械替换：

@@ -90,7 +90,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 ## 新租户的库
 
-用独立库多租户（`drugox new --tenant-dbs`）的项目，开通一个租户：
+用独立库多租户（配了 `database.tenant` 分组，如 `drugox new --example saas`）的项目，开通一个租户：
 
 1. 建库：MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字是 `tenant_<租户 ID>`。生成的配置里租户分组的注释写了每种数据库的建法。
 2. 把它写进配置里租户分组 `database.tenant` 的 `db_names`；SQLite 每个租户是一个连接，照已有的加一个。

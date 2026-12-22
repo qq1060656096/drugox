@@ -5,7 +5,7 @@
 ## 生成参照
 
 ```bash
-go tool drugox module new order_ref --no-register [租户参数]
+go tool drugox module new order_ref --no-register
 ```
 
 ## 移过来的部分

@@ -33,7 +33,7 @@ func TestExampleCommand(t *testing.T) {
 		assert.Contains(t, out, "Examples (drugox new <dir> --example <name>):\n")
 		assert.Contains(t, out, "  lite      Basics: book management\n            HTTP, CLI, CRUD and input validation\n            modules: book\n")
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
-		assert.Contains(t, out, "modules: book, lending, notice; --tenant-dbs (required); --cache memory; --queue database (a queue is required)")
+		assert.Contains(t, out, "modules: book, lending, notice; --cache memory; --queue database (a queue is required)")
 	}
 	_, err := run(t, "v0.1.0", "example", "list", "extra")
 	require.Error(t, err)
@@ -50,16 +50,14 @@ func TestResolveStack(t *testing.T) {
 		return &e
 	}
 	tests := []struct {
-		name      string
-		opts      newOptions
-		tenantSet bool
-		ex        string
-		want      stack
-		wantErr   string
+		name    string
+		opts    newOptions
+		ex      string
+		want    stack
+		wantErr string
 	}{
 		{name: "defaults", want: stack{DB: "sqlite", Cache: "none", Queue: "none"}},
-		{name: "flags", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka", TenantDBs: true}, tenantSet: true,
-			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", TenantDBs: true}},
+		{name: "flags", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"}, want: stack{DB: "mysql", Cache: "redis", Queue: "kafka"}},
 		{name: "invalid flag", opts: newOptions{Queue: "rabbitmq"}, wantErr: `invalid --queue "rabbitmq"`},
 		{name: "lite", ex: "lite", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Example: "lite"}},
 		{name: "queue", ex: "queue", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Example: "queue"}},
@@ -70,12 +68,8 @@ func TestResolveStack(t *testing.T) {
 		{name: "example without a queue may get one", ex: "standard", opts: newOptions{Queue: "database"},
 			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Example: "standard"}},
 		{name: "saas is per tenant", ex: "saas", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", TenantDBs: true, Example: "saas"}},
-		{name: "saas with --tenant-dbs", ex: "saas", opts: newOptions{TenantDBs: true}, tenantSet: true,
-			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", TenantDBs: true, Example: "saas"}},
-		{name: "saas without tenant databases", ex: "saas", tenantSet: true, wantErr: `example "saas" needs a database per tenant; remove --tenant-dbs=false`},
-		{name: "lite with --tenant-dbs", ex: "lite", opts: newOptions{TenantDBs: true}, tenantSet: true,
-			wantErr: `example "lite" has no tenant databases; remove --tenant-dbs, or use --example saas`},
-		{name: "lite with --tenant-dbs=false", ex: "lite", tenantSet: true, want: stack{DB: "sqlite", Cache: "none", Queue: "none", Example: "lite"}},
+		{name: "saas with flags", ex: "saas", opts: newOptions{DB: "postgres", Queue: "kafka"},
+			want: stack{DB: "postgres", Cache: "memory", Queue: "kafka", TenantDBs: true, Example: "saas"}},
 		{name: "queue without a queue", ex: "queue", opts: newOptions{Queue: "none"}, wantErr: `example "queue" needs a message queue; use --queue database or --queue kafka`},
 	}
 	for _, tt := range tests {
@@ -84,7 +78,7 @@ func TestResolveStack(t *testing.T) {
 			if tt.ex != "" {
 				ex = find(tt.ex)
 			}
-			got, err := resolveStack(t.Context(), tt.opts, tt.tenantSet, ex)
+			got, err := resolveStack(t.Context(), tt.opts, ex)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

@@ -2,19 +2,19 @@
 
 [简体中文](06-multitenancy.md) | English
 
-The library opens branches, and each branch is a tenant: books, readers and lending rules are separate per branch, and branches cannot see each other's data. This chapter uses the `saas` example to follow the tenant from the request all the way to the database, opens a new branch, and then picks a multi-tenancy mode for your own module.
+The library opens branches, and each branch is a tenant: books, readers and lending rules are separate per branch, and branches cannot see each other's data. This chapter uses the `saas` example to follow the tenant from the request all the way to the database, opens a new branch, and then splits your own module by tenant.
 
 ## Goal
 
 - Know how requests, commands and messages carry the tenant.
 - Know how data, cache and messages are kept apart per tenant.
 - Open a new branch.
-- Choose between shared-database and database-per-tenant multi-tenancy for your own module.
+- Split a generated module by tenant, and know what shared-database and database-per-tenant multi-tenancy each take.
 
 ## Prerequisites
 
 - Chapter 5 (the outbox): `saas` has the same modules as `plus`.
-- The example adds `--tenant-dbs --cache memory --queue database`. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
+- The example adds `--cache memory --queue database` and brings the tenant databases: only a project of this example has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
 
 ## Steps
 
@@ -65,24 +65,35 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    A running `serve` and running consumers must be restarted to load the new configuration.
 
-7. Choose a multi-tenancy mode for your own module. Modes can be mixed in one project:
+7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: a module says where its data is with the constant `Tenancy` in its `data` package, and you change it by hand. The three modes can be mixed in one project:
 
-   | Flag | Where the data is | The project needs |
+   | `data.Tenancy` | Where the data is | What to change |
    | --- | --- | --- |
-   | none | the shared business database; all tenants see the same data | — |
-   | `--with-tenant-rows` | the shared business database; the table has an extra `tenant_id` column, and every read and write is filtered by the current tenant | any project |
-   | `--with-tenant-dbs` | the current tenant's own database; the table has no `tenant_id` | a project generated with `drugox new --tenant-dbs` |
+   | `idb.NoTenant` (generated modules) | the shared business database; all tenants see the same data | — |
+   | `idb.TenantRows` | the shared business database; the table has an extra `tenant_id` column, and every read and write is filtered by the current tenant | the constant; a column and an index in the table; filter reads and writes by tenant, fill in the tenant on create |
+   | `idb.TenantDBs` | the current tenant's own database; the table has no `tenant_id` | the constant; move the migration to `migrations/tenant/` |
+
+   Generate an invoice module and give it a database per branch, like the books:
 
    ```bash
-   go tool drugox module new order --with-tenant-rows
-   go tool drugox module new invoice --with-tenant-dbs   # migrations go to migrations/tenant/
-   make init
-   go run ./cmd/app order create --tenant-id a --name Desk
-   go run ./cmd/app order list --tenant-id b             # "total": 0: tenant b cannot see tenant a's data
-   go run ./cmd/app order list                           # error: missing tenant, pass --tenant-id
+   go tool drugox module new invoice      # the table is in the shared business database, the migration in migrations/business/
    ```
 
-   In a `--with-tenant-rows` module, every generated read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add must start from `rows()` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
+   In `internal/module/invoice/data/data.go` change `const Tenancy = idb.NoTenant` to `idb.TenantDBs`, then move the migration, which has not been applied yet, to the group of the tenant databases, numbered after the three that are there:
+
+   ```bash
+   f=$(ls migrations/business/*.invoice.sqlite.sql)
+   mv "$f" "migrations/tenant/000004${f#*000001}"   # 000001_… becomes 000004_…
+   rmdir migrations/business                        # it is empty in this project; an empty group directory does not compile
+   make init                                        # create the table in every branch's database
+   go run ./cmd/app invoice create --tenant-id a --name Desk
+   go run ./cmd/app invoice list --tenant-id b      # "total": 0: tenant b cannot see tenant a's data
+   go run ./cmd/app invoice list                    # error: missing tenant, pass --tenant-id
+   ```
+
+   The `--tenant-id` flag, the cache bin and the HTTP 400 follow `Tenancy` and need no change. The migrations of a group must be numbered without gaps, so it is easiest to move the migration right after generating the module; do not move one that has already been applied to the shared business database.
+
+   Changing to `idb.TenantRows` touches the table and the queries; the steps are in the section “把模块改成分租户” of the package documentation of `internal/infra/idb` in the generated project (`go doc ./internal/infra/idb`). In such a module every read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add later must start from `rows()` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
 
 ## Expand your understanding
 

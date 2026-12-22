@@ -45,7 +45,6 @@ type newOptions struct {
 	DB            string   // --db，为空时按示例或默认值
 	Cache         string   // --cache，为空时按示例或默认值
 	Queue         string   // --queue，为空时按示例或默认值
-	TenantDBs     bool     // --tenant-dbs
 	Example       string   // --example，为空时不带示例
 	Commands      []string // --commands：发布的程序只挂这些自带命令
 	CommandsSet   bool     // 命令行写了 --commands
@@ -62,13 +61,11 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "new " + mlang.T(ctx, "<dir>"),
 		Short: mlang.T(ctx, "Generate a new project with the chosen capabilities"),
-		Long: mlang.T(ctx, `Generate a new Go project in <dir>. Choose what it runs on with --db, --cache, --queue and --tenant-dbs;
-the defaults need no external services (SQLite, no cache, no queue, no tenant databases).
-Every project has a shared business database. --tenant-dbs adds a database per tenant for the modules
-generated with go tool drugox module new <name> --with-tenant-dbs; tenants in one database
-(--with-tenant-rows) need no project flag.
+		Long: mlang.T(ctx, `Generate a new Go project in <dir>. Choose what it runs on with --db, --cache and --queue;
+the defaults need no external services (SQLite, no cache, no queue).
 The project has no business modules; add them with go tool drugox module new <name> in the project.
 With --example it also includes a book example; the example fills in the capabilities it needs.
+The data of a project is not split by tenant; for a database per tenant, start from --example saas.
 
 By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
 the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
@@ -81,9 +78,8 @@ go tool drugox module new uses the same drugox version as the project. It fails 
 exists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the
 files it would generate.`) + "\n\n" + exampleListing(ctx),
 		Example: mlang.T(ctx, `  drugox new myshop
-  drugox new myshop --tenant-dbs -m example.com/myshop
+  drugox new myshop -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka
-  drugox new myshop --db postgres --tenant-dbs
   drugox new lib --example lite
   drugox new report --commands job,version   # the app has only job and version
   drugox new agent --no-commands             # only the modules' commands
@@ -93,14 +89,13 @@ files it would generate.`) + "\n\n" + exampleListing(ctx),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Dir = args[0]
 			opts.CommandsSet = cmd.Flags().Changed("commands")
-			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, cmd.Flags().Changed("tenant-dbs"), version, time.Now())
+			return runNew(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts, version, time.Now())
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"))
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
-	f.BoolVar(&opts.TenantDBs, "tenant-dbs", false, mlang.T(ctx, "add tenant databases, one per tenant, for modules generated with --with-tenant-dbs"))
 	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list); the examples use all the built-in commands, so not with --commands or --no-commands"))
 	f.StringSliceVar(&opts.Commands, "commands", nil, mlang.T(ctx, "built-in commands of the app, comma-separated: serve, lang, config, module, route, job, migrate, queue, version, completion (default all)"))
 	f.BoolVar(&opts.NoCommands, "no-commands", false, mlang.T(ctx, "the app has no built-in commands, only the modules' commands"))
@@ -125,7 +120,7 @@ type projectData struct {
 	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle）
 	Cache         string   // none、memory 或 redis
 	Queue         string   // none、database 或 kafka
-	TenantDBs     bool     // 有租户库：数据库配置的 tenant 分组，每个租户一个库
+	TenantDBs     bool     // 有租户库（只有示例 saas）：数据库配置的 tenant 分组，每个租户一个库
 	Tenants       []string // 配置里预置的租户 ID，只有有租户库时有
 	Example       string   // 示例名，没有示例时为空
 	Commands      []string // 发布的程序挂的自带命令，Filtered 为 false 时为 nil
@@ -150,9 +145,8 @@ func (d projectData) Has(name string) bool {
 }
 
 // runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印下一步。
-// out、errOut 是标准输出和标准错误，tenantSet 表示命令行指定了 --tenant-dbs，version 是 drugox 自己的版本，
-// now 决定迁移文件名里的日期。
-func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantSet bool, version string, now time.Time) error {
+// out、errOut 是标准输出和标准错误，version 是 drugox 自己的版本，now 决定迁移文件名里的日期。
+func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version string, now time.Time) error {
 	var ex *example
 	if opts.Example != "" {
 		e, err := findExample(ctx, opts.Example)
@@ -165,7 +159,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 	if err != nil {
 		return err
 	}
-	s, err := resolveStack(ctx, opts, tenantSet, ex)
+	s, err := resolveStack(ctx, opts, ex)
 	if err != nil {
 		return err
 	}
@@ -231,8 +225,8 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, tenantS
 		fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
 			map[string]any{"Name": name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
 	}
-	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-dbs={{.TenantDBs}}",
-		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "TenantDBs": s.TenantDBs}))
+	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
+		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
 	printCommands(ctx, out, data)
 
 	if opts.NoTidy {
@@ -313,8 +307,8 @@ func previewProject(ctx context.Context, out io.Writer, opts newOptions, data pr
 	} else {
 		fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
 	}
-	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}} --tenant-dbs={{.TenantDBs}}",
-		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue, "TenantDBs": s.TenantDBs}))
+	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
+		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
 	printCommands(ctx, out, data)
 	fmt.Fprintln(out, mlang.FormatPlural(ctx, len(files), "Would create {{.Count}} file:", "Would create {{.Count}} files:", vars))
 	for _, f := range files {
@@ -394,7 +388,7 @@ func exampleFragments(data *projectData, src fs.FS) error {
 }
 
 // generateProject 把骨架 src 写进目录 dir：骨架的文件、示例 ex（可以为 nil）的模块和迁移、go.mod、.drugox.yaml。
-// 骨架的文件按 fileMaker 的规则挑选和渲染；示例的模块只开 tenant_dbs 一个功能（有租户库时），注册进 cmd/app/main.go。
+// 骨架的文件按 fileMaker 的规则挑选和渲染；示例的模块只开 tenant_dbs 一个功能（示例 saas），注册进 cmd/app/main.go。
 func generateProject(dir string, src fs.FS, data projectData, s stack, ex *example, gomod []byte, now time.Time) error {
 	var on []string
 	if s.TenantDBs {
