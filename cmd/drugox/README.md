@@ -70,9 +70,8 @@ drugox new library --example plus --mod-path example.com/library
 | `standard` | 事务与并发 | 图书管理（`book`）<br>借阅管理（`lending`） | 数据库事务、并发控制、缓存一致性 | `--cache memory` |
 | `plus` | 可靠事件 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 事务发件箱、事件驱动、失败补偿 | `--cache memory --queue database` |
 | `saas` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--tenant-dbs --cache memory --queue database`，其中 `--tenant-dbs` 不能去掉；其他示例不能加 `--tenant-dbs` |
-| `legacy` | 接入老系统 | 模拟的老系统（`legacy`）<br>还书加积分（`loanpoints`） | 消费已有的 Kafka、调用内网接口、失败重试、死信重放 | `--queue kafka`，不能换成别的 |
 
-示例按表里的顺序从基础入门、多租户讲到接入老系统。示例的操作步骤写在生成项目的 `README.md` 里。带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。示例名只表示学习主题，不是项目档位：开自己的项目时，用上面的参数选能力。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant_dbs` 和 `queue` 检查能用哪些功能。
+示例按表里的顺序从基础入门讲到多租户。示例的操作步骤写在生成项目的 `README.md` 里。带队列的示例把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。示例名只表示学习主题，不是项目档位：开自己的项目时，用上面的参数选能力。`.drugox.yaml` 的 `example` 只记录用了哪个示例，以后 `module new` 只按 `db`、`tenant_dbs` 和 `queue` 检查能用哪些功能。
 
 ### 只要部分自带命令
 

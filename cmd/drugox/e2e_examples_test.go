@@ -6,15 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/twmb/franz-go/pkg/kfake"
-	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 // book 是一本书。
@@ -397,85 +394,4 @@ func TestE2ESaaS(t *testing.T) {
 	decode[product](t, expect(t, http.StatusCreated, http.MethodPost, s.url+"/products", map[string]any{"name": "Desk"}, h("a")...))
 	expect(t, http.StatusNotFound, http.MethodGet, s.url+"/products/1", nil, h("b")...)
 	expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/products/1", nil)
-}
-
-// TestE2ELegacy 验证接入老系统：别的客户端往已有的 topic 写还书消息，消费者逐条调用老系统的接口。
-// Kafka 是测试进程里的 kfake，老系统的接口是项目自己的 serve。
-func TestE2ELegacy(t *testing.T) {
-	t.Parallel()
-	const topic = "legacy_returns"
-	// 已有的 Kafka：topic 早就在了，分区数和配置里写的不一样
-	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, topic))
-	require.NoError(t, err)
-	t.Cleanup(cluster.Close)
-	old, err := kgo.NewClient(kgo.SeedBrokers(cluster.ListenAddrs()...), kgo.DefaultProduceTopic(topic))
-	require.NoError(t, err)
-	t.Cleanup(old.Close)
-	produce := func(values ...string) {
-		t.Helper()
-		for _, v := range values {
-			require.NoError(t, old.ProduceSync(t.Context(), kgo.StringRecord(v)).FirstErr())
-		}
-	}
-	produce(`{"loan_id":"L-1000","reader":"R-2"}`) // 建消费组之前的消息，不处理
-
-	addr := freeAddr(t)
-	p := newProject(t, "--example", "legacy")
-	p.check()
-	p.write(".env", fmt.Sprintf("KAFKA_BOOTSTRAP_SERVERS=%s\nPOINTS_API_URL=http://%s/legacy/points\n", cluster.ListenAddrs()[0], addr))
-	p.init()
-	p.build()
-	assert.Contains(t, p.app("queue", "topic", "list"), "partitions_mismatch", "the existing topic is left alone")
-
-	s := p.serveAt(addr)
-	c := p.consume()
-	points := func() map[string]int {
-		t.Helper()
-		reply := decode[list[struct {
-			Reader string `json:"reader"`
-			Points int    `json:"points"`
-		}]](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/legacy/readers", nil))
-		m := map[string]int{}
-		for _, r := range reply.Items {
-			m[r.Reader] = r.Points
-		}
-		return m
-	}
-	pending := func() int {
-		t.Helper()
-		return tableSum(t, p.app("queue", "dead-letter", "list"), "loanpoints.award", "PENDING")
-	}
-	settled := func(dead int) {
-		t.Helper()
-		waitFor(t, time.Minute, func() (bool, string) {
-			lag := tableSum(t, p.app("queue", "consumer", "lag"), "loanpoints.award", "LAG")
-			got := pending()
-			return lag == 0 && got == dead, fmt.Sprintf("lag %d, dead letters %d\n%s", lag, got, c.output())
-		})
-	}
-
-	// 重复的消息只加一次分；没登记的读者、不是 JSON 的消息进死信，不挡住后面的
-	produce(`{"loan_id":"L-1001","reader":"R-1","isbn":"9780132350884"}`, `{"loan_id":"L-1001","reader":"R-1","isbn":"9780132350884"}`,
-		`{"loan_id":"L-1002","reader":"R-9"}`, `not json`, `{"loan_id":"L-1003","reader":"R-2"}`)
-	settled(2)
-	assert.Equal(t, map[string]int{"R-1": 10, "R-2": 10}, points())
-	assert.Contains(t, p.app("queue", "dead-letter", "show", "loanpoints.award"), "reader not found: R-9")
-
-	// 登记读者后重放成功，停在内容不对的那条，跳过它
-	expect(t, http.StatusOK, http.MethodPut, s.url+"/legacy/readers/R-9", nil)
-	assert.Contains(t, p.appFails("queue", "dead-letter", "replay", "loanpoints.award", "--all"), "decode message")
-	assert.Equal(t, map[string]int{"R-1": 10, "R-2": 10, "R-9": 10}, points())
-	assert.Equal(t, 1, pending())
-	p.app("queue", "dead-letter", "skip", "loanpoints.award", "--all")
-	assert.Zero(t, pending())
-
-	// 老系统停机：原地重试，恢复后自动接着处理，不进死信。模拟的老系统数据在内存里，重启后积分从 0 开始
-	s.stop()
-	produce(`{"loan_id":"L-1004","reader":"R-1"}`)
-	waitFor(t, time.Minute, func() (bool, string) {
-		return strings.Contains(c.output(), "call points api"), c.output()
-	})
-	s = p.serveAt(addr)
-	settled(0)
-	assert.Equal(t, map[string]int{"R-1": 10, "R-2": 0}, points())
 }

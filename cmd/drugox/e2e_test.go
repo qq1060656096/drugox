@@ -2,7 +2,7 @@
 
 // 端到端测试：用编译出的 drugox 在临时目录生成项目（--replace 到本仓库，第一次运行要下载依赖），
 // 在项目里 build、vet、test，再编译应用，按项目 README 的步骤走一遍业务，检查需求文档每个场景的结果。
-// 只用 SQLite 和数据库队列，要 Kafka 的 TestE2ELegacy、TestE2EExistingKafka 用测试进程里的 kfake，不需要外部服务；
+// 只用 SQLite 和数据库队列，要 Kafka 的 TestE2EExistingKafka 用测试进程里的 kfake，不需要外部服务；
 // MySQL、Redis、Kafka 的组合只编译和跑单元测试（TestE2EMatrix）。
 //
 //	go test -tags e2e -count=1 -timeout 30m ./cmd/drugox/
@@ -226,22 +226,7 @@ type server struct {
 // serve 在随机端口启动 serve，等 /healthz 返回 200。
 func (p *project) serve() *server {
 	p.t.Helper()
-	return p.serveAt(freeAddr(p.t))
-}
-
-// freeAddr 返回本机一个没人监听的地址。
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := l.Addr().String()
-	require.NoError(t, l.Close())
-	return addr
-}
-
-// serveAt 在 addr 启动 serve，等 /healthz 返回 200。
-func (p *project) serveAt(addr string) *server {
-	p.t.Helper()
+	addr := freeAddr(p.t)
 	s := &server{proc: p.start([]string{"HTTP_ADDR=" + addr}, "serve"), url: "http://" + addr}
 	waitFor(p.t, time.Minute, func() (bool, string) {
 		select {
@@ -257,6 +242,15 @@ func (p *project) serveAt(addr string) *server {
 		return resp.StatusCode == http.StatusOK, resp.Status
 	})
 	return s
+}
+
+// freeAddr 返回本机一个没人监听的地址。
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
+	return l.Addr().String()
 }
 
 // consume 在后台运行所有消费组的消费者。

@@ -28,7 +28,7 @@ The [tutorial](docs/tutorial/README.en.md) follows a library from your first pro
 - [Chapter 6 Running several branches: multi-tenancy](docs/tutorial/06-multitenancy.en.md): resolving tenants, choosing the database by tenant, opening a new branch, `--with-tenant-rows` and `--with-tenant-dbs`.
 - [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.
 - [Chapter 8 Connecting a legacy system: consuming an existing Kafka](docs/tutorial/08-existing-kafka.en.md): generating a module that only consumes messages in an empty project, calling an internal API, retries, dead letters and replays.
-- [Book examples](cmd/drugox/README.md#创建项目): six examples, in order from the basics through multi-tenancy to legacy systems; the run steps are in the generated project's `README.en.md`.
+- [Book examples](cmd/drugox/README.md#创建项目): five examples, in order from the basics to multi-tenancy; the run steps are in the generated project's `README.en.md`.
 
 ## Component reference
 

@@ -23,7 +23,7 @@ func TestExamples(t *testing.T) {
 	require.NoError(t, err)
 	_, err = findExample(t.Context(), "nope")
 	require.ErrorIs(t, err, errUnknownExample)
-	assert.ErrorContains(t, err, `unknown example "nope", available: lite, queue, standard, plus, saas, legacy`)
+	assert.ErrorContains(t, err, `unknown example "nope", available: lite, queue, standard, plus, saas`)
 }
 
 func TestExampleCommand(t *testing.T) {
@@ -34,7 +34,6 @@ func TestExampleCommand(t *testing.T) {
 		assert.Contains(t, out, "  lite      Basics: book management\n            HTTP, CLI, CRUD and input validation\n            modules: book\n")
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "modules: book, lending, notice; --tenant-dbs (required); --cache memory; --queue database (a queue is required)")
-		assert.Contains(t, out, "modules: legacy, loanpoints; --queue kafka (required)")
 	}
 	_, err := run(t, "v0.1.0", "example", "list", "extra")
 	require.Error(t, err)
@@ -78,9 +77,6 @@ func TestResolveStack(t *testing.T) {
 			wantErr: `example "lite" has no tenant databases; remove --tenant-dbs, or use --example saas`},
 		{name: "lite with --tenant-dbs=false", ex: "lite", tenantSet: true, want: stack{DB: "sqlite", Cache: "none", Queue: "none", Example: "lite"}},
 		{name: "queue without a queue", ex: "queue", opts: newOptions{Queue: "none"}, wantErr: `example "queue" needs a message queue; use --queue database or --queue kafka`},
-		{name: "legacy", ex: "legacy", want: stack{DB: "sqlite", Cache: "none", Queue: "kafka", Example: "legacy"}},
-		{name: "legacy with a database queue", ex: "legacy", opts: newOptions{Queue: "database"}, wantErr: `example "legacy" consumes an existing Kafka topic; use --queue kafka`},
-		{name: "legacy without a queue", ex: "legacy", opts: newOptions{Queue: "none"}, wantErr: `example "legacy" consumes an existing Kafka topic; use --queue kafka`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

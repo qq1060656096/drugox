@@ -29,13 +29,11 @@ type example struct {
 	TenantDBs bool
 	// NeedsQueue 表示示例要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
-	// NeedsKafka 表示示例消费已有的 Kafka，--queue 只能是 kafka。
-	NeedsKafka bool
 	// Cache、Queue 是没指定 --cache、--queue 时用的值。
 	Cache, Queue string
 }
 
-// examples 是所有示例，按学习顺序排列：从基础入门到多租户，最后是接入老系统。
+// examples 是所有示例，按学习顺序排列：从基础入门到多租户。
 var examples = []example{
 	{
 		Name: "lite", Modules: []string{"book"}, Register: []string{"book.Module()"},
@@ -61,11 +59,6 @@ var examples = []example{
 		Register:  []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
 		TenantDBs: true, NeedsQueue: true, Cache: "memory", Queue: "database",
 	},
-	{
-		Name: "legacy", Modules: []string{"legacy", "loanpoints"},
-		Register:   []string{"legacy.Module()", "loanpoints.Module()"},
-		NeedsQueue: true, NeedsKafka: true, Cache: "none", Queue: "kafka",
-	},
 }
 
 // title 返回示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
@@ -81,8 +74,6 @@ func (e example) title(ctx context.Context) string {
 		return mlang.T(ctx, "Reliable events: book management, lending and availability notices")
 	case "saas":
 		return mlang.T(ctx, "Multi-tenancy: running several libraries")
-	case "legacy":
-		return mlang.T(ctx, "Legacy systems: reward points for returned loans")
 	}
 	return e.Name
 }
@@ -100,8 +91,6 @@ func (e example) covers(ctx context.Context) string {
 		return mlang.T(ctx, "transactional outbox, event-driven processing and failure compensation")
 	case "saas":
 		return mlang.T(ctx, "a database per tenant, tenant resolution and resource isolation")
-	case "legacy":
-		return mlang.T(ctx, "consuming an existing Kafka topic, calling an internal HTTP API, retries and replaying dead letters")
 	}
 	return ""
 }
@@ -134,8 +123,7 @@ func exampleCommand(ctx context.Context) *cobra.Command {
 		Use:   "example",
 		Short: list.Short,
 		Long: mlang.T(ctx, `List the book examples that drugox new --example can include. Each example covers one topic,
-from the basics to multi-tenancy and legacy systems, runs from an empty directory and picks the
-capabilities it needs.
+from the basics to multi-tenancy, runs from an empty directory and picks the capabilities it needs.
 Running drugox example without a subcommand is equivalent to drugox example list.`),
 		Args: clilang.NoArgs(ctx),
 		RunE: list.RunE,
@@ -165,9 +153,7 @@ func (e example) defaults(ctx context.Context) string {
 	if e.Cache != cacheChoices[0] {
 		parts = append(parts, "--cache "+e.Cache)
 	}
-	if e.NeedsKafka {
-		parts = append(parts, mlang.T(ctx, "--queue kafka (required)"))
-	} else if e.NeedsQueue {
+	if e.NeedsQueue {
 		parts = append(parts, mlang.T(ctx, "--queue {{.Queue}} (a queue is required)", map[string]any{"Queue": e.Queue}))
 	}
 	return strings.Join(parts, "; ")
@@ -194,10 +180,6 @@ func resolveStack(ctx context.Context, opts newOptions, tenantSet bool, ex *exam
 				map[string]any{"Name": ex.Name}))
 		case !s.TenantDBs && ex.TenantDBs:
 			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" needs a database per tenant; remove --tenant-dbs=false`,
-				map[string]any{"Name": ex.Name}))
-		}
-		if ex.NeedsKafka && s.Queue != "kafka" {
-			return stack{}, errors.New(mlang.T(ctx, `example "{{.Name}}" consumes an existing Kafka topic; use --queue kafka`,
 				map[string]any{"Name": ex.Name}))
 		}
 		if ex.NeedsQueue && s.Queue == "none" {

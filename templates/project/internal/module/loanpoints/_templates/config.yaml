@@ -1,4 +1,0 @@
-# 还书加分（loanpoints 模块）
-loanpoints:
-  url: "${POINTS_API_URL:-http://127.0.0.1:8080/legacy/points}"  # 老系统的积分接口；默认是 legacy 模块模拟的，真实地址写在 .env 里
-  token: "${POINTS_API_TOKEN:-}"                                 # 不为空时放进请求头 Authorization: Bearer <token>

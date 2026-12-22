@@ -24,7 +24,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 - [第 6 章 多馆运营：多租户](tutorial/06-multitenancy.md)：租户识别，按租户选库，开新馆，`--with-tenant-rows` 和 `--with-tenant-dbs`。
 - [第 7 章 上线](tutorial/07-ship.md)：构建镜像，检查配置，执行迁移，启动服务，优雅关闭。
 - [第 8 章 接入老系统：消费已有的 Kafka](tutorial/08-existing-kafka.md)：从空项目生成一个只消费消息的模块，调用内网接口，重试、死信和重放。
-- [图书示例](../cmd/drugox/README.md#创建项目)：六个示例按顺序从基础入门、多租户讲到接入老系统；运行步骤写在生成项目的 `README.md` 里。
+- [图书示例](../cmd/drugox/README.md#创建项目)：五个示例按顺序从基础入门讲到多租户；运行步骤写在生成项目的 `README.md` 里。
 
 ## 组件参考
 

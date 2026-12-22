@@ -1,10 +1,10 @@
 # templates
 
-`templates` 内嵌 `drugox new` 和 `drugox module new` 用的项目骨架、模块样板和六个图书示例。改生成出来的项目、`product` 样板或示例时改这里。
+`templates` 内嵌 `drugox new` 和 `drugox module new` 用的项目骨架、模块样板和五个图书示例。改生成出来的项目、`product` 样板或示例时改这里。
 
 ## 图书示例
 
-六个示例共用一份项目骨架。[命令行](../cmd/drugox/internal/cli/example.go) 按 `--example` 的名字决定复制哪些模块、注册顺序和补上的能力，生成器再用同一个名字读 `guides/` 下的中英文说明。不带 `--example` 时，示例的模块和它们的迁移、队列资源都不复制。下表的模块链接到模块的入口文件；各示例的学习主题、核心能力和补上的能力见 [drugox 命令行：创建项目](../cmd/drugox/README.md#创建项目)。
+五个示例共用一份项目骨架。[命令行](../cmd/drugox/internal/cli/example.go) 按 `--example` 的名字决定复制哪些模块、注册顺序和补上的能力，生成器再用同一个名字读 `guides/` 下的中英文说明。不带 `--example` 时，示例的模块和它们的迁移、队列资源都不复制。下表的模块链接到模块的入口文件；各示例的学习主题、核心能力和补上的能力见 [drugox 命令行：创建项目](../cmd/drugox/README.md#创建项目)。
 
 | 示例 | 运行步骤 | 模块（按注册顺序） |
 | --- | --- | --- |
@@ -13,7 +13,6 @@
 | `standard` | [guides/standard.md](guides/standard.md) | [`book`](project/internal/module/book/module.go)、[`lending`](project/internal/module/lending/module.go) |
 | `plus` | [guides/plus.md](guides/plus.md) | [`book`](project/internal/module/book/module.go)、[`lending`](project/internal/module/lending/module.go)、[`notice`](project/internal/module/notice/module.go) |
 | `saas` | [guides/saas.md](guides/saas.md) | [`book`](project/internal/module/book/module.go)、[`lending`](project/internal/module/lending/module.go)、[`notice`](project/internal/module/notice/module.go) |
-| `legacy` | [guides/legacy.md](guides/legacy.md) | [`legacy`](project/internal/module/legacy/module.go)、[`loanpoints`](project/internal/module/loanpoints/module.go) |
 
 加示例或给示例改名时，同时改 `example.go` 和 `guides/<示例名>.md`、`guides/<示例名>.en.md`。
 
@@ -24,7 +23,7 @@
 | `project/` | 唯一的项目骨架，导入路径前缀 `github.com/qq1060656096/drugox/templates/project`。Go 文件是本仓库里能编译、能测试的真代码 |
 | `project/internal/infra/bizdb/` | 模块访问业务库的入口，按模块 `data` 包的常量 `Tenancy` 选库：不分租户（`NoTenant`）和单库多租户（`TenantRows`）是 `business` 分组的 `default` 连接，多库多租户（`TenantDBs`）是 `tenant` 分组里当前租户的库 |
 | `project/internal/module/product/` | `drugox module new` 的样板，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 等方法收 `*XxxRequest`、返回 `*XxxReply`。`--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` 的代码用功能标记写在里面；`--consume` 也从它生成，只留下消费者（功能 `consume`），增删改查的部分（功能 `crud`）都去掉。`_templates/` 里是 `--with-queue`、`--consume` 要加进项目配置的 topic、生产者和消费组 |
-| `project/internal/module/book/` 等 | 图书示例的模块：`book`、`bookimport`、`lending`、`notice`、`legacy`、`loanpoints`，只在 `--example` 时复制 |
+| `project/internal/module/book/` 等 | 图书示例的模块：`book`、`bookimport`、`lending`、`notice`，只在 `--example` 时复制 |
 | `project/migrations/business/` | 样板和示例的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时复制到模块所在的分组（多库多租户是 `tenant`，其他是 `business`），按模块注册顺序重新编号 |
 | `guides/` | 示例的操作说明（中英文各一份），渲染后插进项目 README |
 
