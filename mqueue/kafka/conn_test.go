@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"crypto/rand"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
+	"github.com/twmb/franz-go/pkg/kmsg"
 
 	"github.com/qq1060656096/drugox/mqueue"
 )
@@ -266,6 +268,35 @@ func TestOffsets(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, n, "once the members left, the offsets can be set")
 	})
+}
+
+// TestCoordinatorNotReady 模拟新集群上第一次用到消费组：broker 正在建 __consumer_offsets，前几次找协调者都失败。
+func TestCoordinatorNotReady(t *testing.T) {
+	cluster, err := kfake.NewCluster(kfake.NumBrokers(1))
+	require.NoError(t, err)
+	t.Cleanup(cluster.Close)
+	c := openConn(t, cluster.ListenAddrs())
+	createTopic(t, c, "orders", 2)
+
+	var failures atomic.Int32
+	cluster.ControlKey(int16(kmsg.FindCoordinator), func(req kmsg.Request) (kmsg.Response, error, bool) {
+		if failures.Add(1) > 3 {
+			return nil, nil, false
+		}
+		cluster.KeepControl()
+		resp := req.ResponseKind().(*kmsg.FindCoordinatorResponse)
+		resp.ErrorCode = kerr.CoordinatorNotAvailable.Code
+		for _, key := range req.(*kmsg.FindCoordinatorRequest).CoordinatorKeys {
+			co := kmsg.NewFindCoordinatorResponseCoordinator()
+			co.Key, co.ErrorCode = key, kerr.CoordinatorNotAvailable.Code
+			resp.Coordinators = append(resp.Coordinators, co)
+		}
+		return resp, nil, true
+	})
+	n, err := c.InitOffsets(testCtx(t), "g", []string{"orders"}, mqueue.OffsetEarliest)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Greater(t, failures.Load(), int32(3), "the first lookups failed")
 }
 
 func TestConsumeRejected(t *testing.T) {

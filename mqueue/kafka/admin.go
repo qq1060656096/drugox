@@ -22,6 +22,12 @@ import (
 // topicReadyInterval 是 CreateTopic 建完 topic 后检查各分区是否已经有 leader 的间隔。
 const topicReadyInterval = 100 * time.Millisecond
 
+// coordinatorTimeout 是最多等多久消费组的协调者就绪，coordinatorInterval 是两次重试的间隔，见 fetchCommitted。
+const (
+	coordinatorTimeout  = 30 * time.Second
+	coordinatorInterval = 200 * time.Millisecond
+)
+
 // retentionConfig 是 topic 的保留时间在 Kafka 里的配置名，单位毫秒，-1 表示永久保留。
 const retentionConfig = "retention.ms"
 
@@ -223,9 +229,9 @@ func (c *conn) InitOffsets(ctx context.Context, group string, topics []string, r
 	if _, err := c.requireTopics(ctx, topics); err != nil {
 		return 0, err
 	}
-	committed, err := c.kadm.FetchOffsetsForTopics(ctx, group, topics...)
+	committed, err := c.fetchCommitted(ctx, group, topics)
 	if err != nil {
-		return 0, fmt.Errorf("fetch committed offsets: %w", err)
+		return 0, err
 	}
 	type topicPartition struct {
 		topic     string
@@ -276,6 +282,35 @@ func (c *conn) InitOffsets(ctx context.Context, group string, topics []string, r
 	return len(missing), nil
 }
 
+// fetchCommitted 返回消费组 group 在 topics 各分区上提交过的位置。
+//
+// 新集群上第一次用到消费组时，broker 才开始建 __consumer_offsets，这时查位置返回 COORDINATOR_NOT_AVAILABLE；
+// 协调者换了 broker、正在加载时也有类似的错误。franz-go 对这个请求不重试，这里每隔 coordinatorInterval 再查一次，
+// 最多等 coordinatorTimeout，过了返回最后一次的错误。
+func (c *conn) fetchCommitted(ctx context.Context, group string, topics []string) (kadm.OffsetResponses, error) {
+	deadline := time.Now().Add(coordinatorTimeout)
+	for {
+		committed, err := c.kadm.FetchOffsetsForTopics(ctx, group, topics...)
+		if err == nil {
+			return committed, nil
+		}
+		err = fmt.Errorf("fetch committed offsets: %w", err)
+		if !coordinatorNotReady(err) || time.Now().After(deadline) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(coordinatorInterval):
+		}
+	}
+}
+
+// coordinatorNotReady 报告 err 是不是因为消费组的协调者还没就绪，过一会儿再试就好。
+func coordinatorNotReady(err error) bool {
+	return errors.Is(err, kerr.CoordinatorNotAvailable) || errors.Is(err, kerr.CoordinatorLoadInProgress) || errors.Is(err, kerr.NotCoordinator)
+}
+
 // groupRunning 报告消费组 group 现在有没有成员。还不存在的消费组（状态是 Dead）没有成员。
 func (c *conn) groupRunning(ctx context.Context, group string) (bool, error) {
 	described, err := c.kadm.DescribeGroups(ctx, group)
@@ -305,9 +340,9 @@ func (c *conn) Lag(ctx context.Context, group string, topics []string) ([]mqueue
 	if _, err := c.requireTopics(ctx, topics); err != nil {
 		return nil, err
 	}
-	committed, err := c.kadm.FetchOffsetsForTopics(ctx, group, topics...)
+	committed, err := c.fetchCommitted(ctx, group, topics)
 	if err != nil {
-		return nil, fmt.Errorf("fetch committed offsets: %w", err)
+		return nil, err
 	}
 	starts, ends, err := c.bounds(ctx, topics...)
 	if err != nil {

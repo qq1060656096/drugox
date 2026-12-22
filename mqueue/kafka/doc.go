@@ -70,6 +70,8 @@
 // 什么都不做，返回 0：broker 不接受组外对运行中的消费组提交位置，这些分区由运行着的成员按 auto_offset_reset 定。
 // CommitOffset（移动死信游标）同样用管理接口提交，消费组里有成员在运行时 broker 会拒绝，返回错误；死信消费组没有常驻的成员。
 //
+// 新集群上第一次用到消费组时，broker 才开始建 __consumer_offsets，InitOffsets 和 Lag 最多等 30 秒，等到它就绪。
+//
 // 没有成员的消费组提交的位置只保留 broker 的 offsets.retention.minutes（默认 7 天）。死信消费组正是这样：
 // 超过这么久没人处理死信，游标会被清掉，处理过、跳过的死信重新显示成待处理。所以 offsets.retention.minutes 要设得
 // 不短于死信 topic 的保留时间。queue consumer create 定下的起始位置也一样，过了这段时间还没有消费者启动，等于没建。
