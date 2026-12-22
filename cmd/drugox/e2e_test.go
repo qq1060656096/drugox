@@ -2,7 +2,7 @@
 
 // 端到端测试：用编译出的 drugox 在临时目录生成项目（--replace 到本仓库，第一次运行要下载依赖），
 // 在项目里 build、vet、test，再编译应用，按项目 README 的步骤走一遍业务，检查需求文档每个场景的结果。
-// 只用 SQLite 和数据库队列，要 Kafka 的示例（TestE2ELegacy）用测试进程里的 kfake，不需要外部服务；
+// 只用 SQLite 和数据库队列，要 Kafka 的 TestE2ELegacy、TestE2EExistingKafka 用测试进程里的 kfake，不需要外部服务；
 // MySQL、Redis、Kafka 的组合只编译和跑单元测试（TestE2EMatrix）。
 //
 //	go test -tags e2e -count=1 -timeout 30m ./cmd/drugox/
@@ -146,9 +146,10 @@ func (p *project) read(name string) string {
 	return string(data)
 }
 
-// write 把 content 写进项目文件 name。
+// write 把 content 写进项目文件 name，上级目录不存在时创建。
 func (p *project) write(name, content string) {
 	p.t.Helper()
+	require.NoError(p.t, os.MkdirAll(filepath.Dir(filepath.Join(p.dir, filepath.FromSlash(name))), 0o755))
 	require.NoError(p.t, os.WriteFile(filepath.Join(p.dir, filepath.FromSlash(name)), []byte(content), 0o644))
 }
 
