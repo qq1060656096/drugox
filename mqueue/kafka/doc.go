@@ -47,6 +47,8 @@
 // 代价是调用方随后自己重发的那一条 broker 去不了重，这种重复本来就由处理函数去重。
 //
 // 写死信不经过配置里的生产者，用一个单独的客户端：固定 acks=all，不开幂等写入（不要求 IdempotentWrite 权限）。
+// 别的系统写的消息可能超过 mqueue.MaxMessageBytes，进死信时只受死信 topic 的 max.message.bytes（默认约 1 MiB）限制：
+// 超过时写不进去，一直重试，分区停在这条上，日志里的错误指出要调大这个 topic 的 max.message.bytes，调大后自动接着处理。
 //
 // # 消费
 //

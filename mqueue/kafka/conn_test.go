@@ -2,11 +2,14 @@ package kafka
 
 import (
 	"context"
+	"crypto/rand"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kfake"
 
 	"github.com/qq1060656096/drugox/mqueue"
@@ -65,6 +68,30 @@ func TestSendToMissingTopic(t *testing.T) {
 	sts, err = c.Topics(testCtx(t), []string{"missing"})
 	require.NoError(t, err)
 	assert.False(t, sts[0].Exists, "reading does not create the topic either")
+}
+
+// TestLargeDeadLetter 检查别的系统写的、超过 mqueue.MaxMessageBytes 的消息能进死信：只受死信 topic 的 max.message.bytes 限制，
+// 太小时错误指出要调大哪一项，调大以后不用重启就能写进去。
+func TestLargeDeadLetter(t *testing.T) {
+	c := openConn(t, fakeCluster(t))
+	createTopic(t, c, "dlq", 1)
+	value := make([]byte, 2<<20)
+	_, err := rand.Read(value) // 压缩不了的内容：broker 按压缩后的大小检查
+	require.NoError(t, err)
+	dead := func() []mqueue.Record { return []mqueue.Record{{Topic: "dlq", Key: "k", Value: value}} }
+
+	err = c.SendDeadLetter(testCtx(t), dead())
+	require.ErrorIs(t, err, kerr.MessageTooLarge)
+	assert.ErrorContains(t, err, "the message has 2097153 bytes, raise max.message.bytes of topic dlq")
+
+	limit := "4194304"
+	_, err = c.kadm.AlterTopicConfigs(testCtx(t), []kadm.AlterConfig{{Name: "max.message.bytes", Value: &limit}}, "dlq")
+	require.NoError(t, err)
+	require.NoError(t, c.SendDeadLetter(testCtx(t), dead()))
+	got, err := c.Read(testCtx(t), "dlq", 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, value, got[0].Value)
 }
 
 func TestSendReturnsAtDeadline(t *testing.T) {

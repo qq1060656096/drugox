@@ -32,6 +32,10 @@ const maxTopicNameLength = 249
 // 比 mqueue.MaxMessageBytes 大，一条最大的消息加上进死信时的 header 放得下；franz-go 默认的上限（1000012）放不下。
 const maxBatchBytes = 1 << 20
 
+// maxLargeBatchBytes 是写超过 mqueue.MaxMessageBytes 的死信时一个批次的大小上限（100 MiB），和 broker 的
+// socket.request.max.bytes 的默认值一样大。实际能不能写进去由死信 topic 的 max.message.bytes 决定。
+const maxLargeBatchBytes = 100 << 20
+
 // security_protocol 的取值，同 Kafka 的 security.protocol。
 const (
 	protocolPlaintext     = "PLAINTEXT"
@@ -315,8 +319,7 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 		return nil, err
 	}
 	c.kadm = kadm.NewClient(c.adm)
-	// 写死信固定等所有同步副本确认，不要求幂等写入的权限（RR-051）
-	if c.dead, err = newProducer(base, kgo.RequiredAcks(kgo.AllISRAcks()), kgo.DisableIdempotentWrite()); err != nil {
+	if c.dead, err = newDeadLetterProducer(base, maxBatchBytes); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -349,6 +352,12 @@ func newProducer(base []kgo.Opt, opts ...kgo.Opt) (*kgo.Client, error) {
 		kgo.ProducerBatchMaxBytes(maxBatchBytes),
 	)
 	return kgo.NewClient(append(all, opts...)...)
+}
+
+// newDeadLetterProducer 创建一个写死信用的客户端，一个批次最多 maxBytes 字节。固定等所有同步副本确认，
+// 不要求幂等写入的权限（RR-051）。
+func newDeadLetterProducer(base []kgo.Opt, maxBytes int32) (*kgo.Client, error) {
+	return newProducer(base, kgo.RequiredAcks(kgo.AllISRAcks()), kgo.DisableIdempotentWrite(), kgo.ProducerBatchMaxBytes(maxBytes))
 }
 
 // conn 实现 mqueue.Conn。管理（查看和建 topic、消费组的位置）用一个客户端，每个生产者、写死信各用一个，

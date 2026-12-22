@@ -26,8 +26,39 @@ func (c *conn) Send(ctx context.Context, producer string, records []mqueue.Recor
 }
 
 // SendDeadLetter 实现 mqueue.Conn：用写死信的客户端写入，固定等所有同步副本确认。
+//
+// 别的系统写的消息可能超过 mqueue.MaxMessageBytes，常驻的客户端放不下。这样的死信另建一个上限更大的临时客户端来写，
+// 写完关掉：不和别的分区同时写的死信合成一批，免得几条加起来超过死信 topic 的 max.message.bytes。
+// 超过 max.message.bytes 时返回的错误指出要调大哪一项；调大以后再写就能成功，不用重启。
 func (c *conn) SendDeadLetter(ctx context.Context, records []mqueue.Record) error {
-	return c.produce(ctx, c.dead, records)
+	cl := c.dead
+	size := largest(records)
+	if size > mqueue.MaxMessageBytes {
+		large, err := newDeadLetterProducer(c.base, maxLargeBatchBytes)
+		if err != nil {
+			return err
+		}
+		defer large.Close()
+		cl = large
+	}
+	err := c.produce(ctx, cl, records)
+	if errors.Is(err, kerr.MessageTooLarge) {
+		return fmt.Errorf("the message has %d bytes, raise max.message.bytes of topic %s: %w", size, records[0].Topic, err)
+	}
+	return err
+}
+
+// largest 返回 records 里最大的一条的字节数：key、内容和所有 header 的名字、值之和。
+func largest(records []mqueue.Record) int {
+	size := 0
+	for _, r := range records {
+		n := len(r.Key) + len(r.Value)
+		for _, h := range r.Headers {
+			n += len(h.Key) + len(h.Value)
+		}
+		size = max(size, n)
+	}
+	return size
 }
 
 // produce 用客户端 cl 同步写入 records。先确认 topic 在 broker 里存在：不存在时马上返回 ErrTopicNotFound，
