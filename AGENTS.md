@@ -2,7 +2,7 @@
 
 ## 项目骨架和示例
 
-- `templates/project` 下的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点：
+- `templates/project` 下的图书示例模块（book、bookimport、lending、notice、legacy、loanpoints）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点：
   - `entry`、`service`、`biz`、`data` 每个包的包文档只写在 `doc.go`。
   - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
   - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`、`Tenancy`，`service/event.go` 放发消息、处理消息的选项和方法。

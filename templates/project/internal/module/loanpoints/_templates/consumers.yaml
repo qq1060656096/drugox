@@ -1,0 +1,11 @@
+      - group_id: loanpoints.award          # 给还书的读者加分；新的消费组，不影响老系统自己的消费者
+        topics: [legacy_returns]
+        auto_offset_reset: latest           # 只处理建消费组以后的消息；earliest 会把还保留着的历史消息都调一遍接口
+        session_timeout: 45s
+        auto_commit_interval: 1s
+        handle_timeout: 30s                 # 调一次接口最多等多久
+        attempts: 10                        # 接口故障时原地重试，一共处理 10 次，加起来约等 8 分半
+        backoff: 1s                         # 两次之间等 1s，每次翻倍
+        on_exhausted: dead_letter           # 次数用完、或处理函数返回 mqueue.Permanent（接口拒绝、内容不对）时进死信
+        dead_letter_topic: loanpoints.award.dlq
+        dead_letter_group_id: loanpoints.award.dead-letter

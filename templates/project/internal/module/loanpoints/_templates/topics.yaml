@@ -1,0 +1,6 @@
+      - name: legacy_returns                # 老系统写的还书消息，已有的 topic：这里照实际的分区数和保留时间填，不会改它
+        partitions: 3
+        retention: 168h
+      - name: loanpoints.award.dlq          # loanpoints.award 的死信：接口拒绝的、内容不对的和重试次数用完的消息
+        partitions: 1
+        retention: 720h                     # 死信保留 30 天

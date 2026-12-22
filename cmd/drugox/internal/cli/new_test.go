@@ -476,7 +476,9 @@ func TestNewExamples(t *testing.T) {
 			if ex.TenantDBs {
 				tenancy = "\nconst Tenancy = bizdb.TenantDBs\n"
 			}
-			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), tenancy)
+			if slices.Contains(ex.Modules, "book") { // legacy 的模块没有自己的表
+				assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), tenancy)
+			}
 			for _, f := range listFiles(t, dir) {
 				if isText(f) {
 					assert.NotContains(t, readText(t, dir, f), "drugox:", "%s keeps a feature marker", f)
@@ -489,7 +491,7 @@ func TestNewExamples(t *testing.T) {
 				group, other = other, group
 			}
 			assert.Empty(t, migrationFiles(t, dir, other))
-			var modules []string
+			modules := []string{}
 			for i, name := range migrationFiles(t, dir, group) {
 				f, ok := mmigrate.ParseFile(name)
 				require.True(t, ok, name)

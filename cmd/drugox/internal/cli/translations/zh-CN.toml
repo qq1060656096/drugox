@@ -13,6 +13,9 @@ other = "--commands 至少要写一个自带命令；一个都不要时用 --no-
 ["--example cannot be used with --commands or --no-commands: the examples use all the built-in commands"]
 other = "--example 不能和 --commands、--no-commands 一起用：示例要用全部自带命令"
 
+["--queue kafka (required)"]
+other = "--queue kafka（必需）"
+
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
 
@@ -94,11 +97,14 @@ other = "HTTP、CLI、CRUD、参数校验"
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
+["Legacy systems: reward points for returned loans"]
+other = "接入老系统：还书加积分"
+
 ["List the book examples drugox new can include"]
 other = "列出 drugox new 可以带上的图书示例"
 
-["List the book examples that drugox new --example can include. Each example covers one topic,\nfrom the basics to multi-tenancy, runs from an empty directory and picks the capabilities it needs.\nRunning drugox example without a subcommand is equivalent to drugox example list."]
-other = "列出 drugox new --example 可以带上的图书示例。每个示例讲一个学习主题，从基础入门到多租户，\n从空目录就能运行，并选好它需要的能力。不带子命令执行 drugox example\n等同于 drugox example list。"
+["List the book examples that drugox new --example can include. Each example covers one topic,\nfrom the basics to multi-tenancy and legacy systems, runs from an empty directory and picks the\ncapabilities it needs.\nRunning drugox example without a subcommand is equivalent to drugox example list."]
+other = "列出 drugox new --example 可以带上的图书示例。每个示例讲一个学习主题，从基础入门、多租户到接入老系统，\n从空目录就能运行，并选好它需要的能力。不带子命令执行 drugox example\n等同于 drugox example list。"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
@@ -287,6 +293,9 @@ other = "什么都不改：打印会删除什么"
 ["change nothing: print what would be saved"]
 other = "什么都不改：打印会保存什么"
 
+["consuming an existing Kafka topic, calling an internal HTTP API, retries and replaying dead letters"]
+other = "消费已有的 Kafka、调用内网接口、失败重试和死信重放"
+
 ["create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"]
 other = "每个驱动生成一个文件，如 mysql；可以重复传，也可以用逗号分隔（默认生成一个所有数据库通用的文件）"
 
@@ -322,6 +331,9 @@ other = "go.mod 里依赖的 drugox 版本（默认是本命令的版本）"
 
 ["duplicate --driver \"{{.Driver}}\""]
 other = "--driver \"{{.Driver}}\" 重复了"
+
+["example \"{{.Name}}\" consumes an existing Kafka topic; use --queue kafka"]
+other = "示例 \"{{.Name}}\" 消费已有的 Kafka；用 --queue kafka"
 
 ["example \"{{.Name}}\" has no tenant databases; remove --tenant-dbs, or use --example saas for a database per tenant"]
 other = "示例 \"{{.Name}}\" 不用租户库；去掉 --tenant-dbs，或者用 --example saas（每个租户一个库）"

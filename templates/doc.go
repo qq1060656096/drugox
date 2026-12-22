@@ -11,7 +11,7 @@
 //     都不带这些标签时是 SQLite，SQLite 的文件写成 !drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle。
 //     所以在本仓库里要用每个标签再编译、测试一遍。
 //   - internal/module/<模块>/ 下是模块：product 是 drugox module new 的样板（SampleModule），只在 module new 时复制；
-//     book、bookimport、lending、notice 是图书示例的模块，只在 drugox new --example 时复制。
+//     book、bookimport、lending、notice、legacy、loanpoints 是图书示例的模块，只在 drugox new --example 时复制。
 //     模块目录里的 _templates/ 不复制，放模块要合并进项目配置的片段（模板）：config.yaml 是模块的配置段，
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组。
 //     drugox new 用它们渲染新项目的配置，module new 把渲染结果插进已有项目的 config/config.yaml。
@@ -42,7 +42,7 @@
 // Go 文件里的标记不要写在文档注释里，也不要紧挨着文档注释：gofmt 会把紧挨着的 //drugox: 行挪到注释末尾。
 // 标记和文档注释之间空一行；注释掉的段里的文档注释写成 // // 开头。
 //
-// guides/ 是五个示例的启动和操作说明，渲染后插进新项目的 README。
+// guides/ 是六个示例的启动和操作说明，渲染后插进新项目的 README。
 //
 // 模块样板和示例的数据层只通过 internal/infra/bizdb 读写业务库，按 data 包里的常量 Tenancy 选库：
 // 不分租户和单库多租户是共享业务库，多库多租户是 ctx 里租户的库 tenant_<id>，认不出租户时返回
