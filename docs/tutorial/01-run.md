@@ -25,7 +25,7 @@
    drugox version
    ```
 
-   提示找不到 `drugox` 时，把 `$(go env GOPATH)/bin` 加进 `PATH`。要装 0.3.x 分支，把 `@latest` 换成 `@0.3.x`。
+   提示找不到 `drugox` 时，把 `$(go env GOPATH)/bin` 加进 `PATH`。要装 0.4.x 分支，把 `@latest` 换成 `@0.4.x`。
 
 2. 在想存放项目的目录生成项目：
 

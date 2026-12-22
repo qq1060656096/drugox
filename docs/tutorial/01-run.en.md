@@ -25,7 +25,7 @@ In this chapter you install the drugox CLI, generate the library project (exampl
    drugox version
    ```
 
-   If `drugox` is not found, add `$(go env GOPATH)/bin` to your `PATH`. To install the 0.3.x branch, replace `@latest` with `@0.3.x`.
+   If `drugox` is not found, add `$(go env GOPATH)/bin` to your `PATH`. To install the 0.4.x branch, replace `@latest` with `@0.4.x`.
 
 2. Generate the project in the directory where you keep projects:
 
