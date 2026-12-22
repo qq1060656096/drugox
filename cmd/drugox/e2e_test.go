@@ -389,7 +389,7 @@ type list[T any] struct {
 }
 
 // TestE2EMatrix 对需要 MySQL、PostgreSQL、SQL Server、Oracle、Redis、Kafka 的组合只生成、加几个带不同功能的模块、
-// 编译和跑单元测试：没设 BIZDB_TEST_<数据库>_DSN（见骨架的 bizdbtest 包）时连数据库的测试跳过。
+// 编译和跑单元测试：没设 IDB_TEST_<数据库>_DSN（见骨架的 idbtest 包）时连数据库的测试跳过。
 // Oracle 的项目要 cgo，编译要有 C 编译器，不用装 Oracle Instant Client。
 func TestE2EMatrix(t *testing.T) {
 	combos := []struct {

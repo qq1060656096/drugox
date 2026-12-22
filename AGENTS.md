@@ -7,6 +7,7 @@
   - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
   - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`、`Tenancy`，`service/event.go` 放发消息、处理消息的选项和方法。
 - 改样板的文件组织或写法时，示例模块一起改；新加示例模块照样板写。
+- 包名的前缀：drugox 的组件包以 `m` 开头（`app` 除外）；生成的项目里，自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，如 `idb`）；业务模块不带前缀。
 
 ## 语言
 

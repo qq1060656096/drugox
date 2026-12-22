@@ -6,23 +6,23 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 )
 
 //drugox:if tenant_dbs
 
 // // Tenancy 是本模块的数据按租户分开的方式：多库多租户，每个馆（租户）一个库，按 ctx 里的租户切库。
-// const Tenancy = bizdb.TenantDBs
+// const Tenancy = idb.TenantDBs
 
 //drugox:else
 
 // Tenancy 是本模块的数据按租户分开的方式：不分租户，表在共享业务库里。图书示例 saas（drugox new --example saas）
 // 生成的是多库多租户：每个馆（租户）一个库，按 ctx 里的租户切库。图书示例的模块要用同一种方式。
-const Tenancy = bizdb.NoTenant
+const Tenancy = idb.NoTenant
 
 //drugox:end
 
-// DB 是业务库，模块里是 bizdb.New(a.DB, Tenancy)。
+// DB 是业务库，模块里是 idb.New(a.DB, Tenancy)。
 type DB interface {
 	Use(ctx context.Context, fn func(tx *gorm.DB) error) error
 	Transaction(ctx context.Context, fn func(tx *gorm.DB) error) error
@@ -33,7 +33,7 @@ type Data struct {
 	db DB
 }
 
-// NewData 返回在业务库 db 上读写的 Data，模块里 db 是 bizdb.New(a.DB, Tenancy)。
+// NewData 返回在业务库 db 上读写的 Data，模块里 db 是 idb.New(a.DB, Tenancy)。
 func NewData(db DB) *Data {
 	return &Data{db: db}
 }

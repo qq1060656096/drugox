@@ -20,17 +20,17 @@ import (
 	"github.com/qq1060656096/drugox/mcache"
 
 	//drugox:if tenant_rows || tenant_dbs
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	//drugox:end
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 )
 
 // TestRepo 在临时业务库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
 func TestRepo(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	ctx := bizdbtest.Context(t, Tenancy)
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	ctx := idbtest.Context(t, Tenancy)
 
 	first, err := repo.Save(ctx, &biz.Product{Name: "First", Description: "one", Status: biz.StatusActive})
 	require.NoError(t, err)
@@ -68,10 +68,10 @@ func TestRepo(t *testing.T) {
 
 // TestRepoCache 检查详情走缓存，修改和删除之后不再返回旧值。
 func TestRepoCache(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	cache := bizdbtest.Cache(t, Tenancy)
+	_, db := idbtest.Open(t, Tenancy)
+	cache := idbtest.Cache(t, Tenancy)
 	repo := NewProductRepo(NewData(db, cache))
-	ctx := bizdbtest.Context(t, Tenancy)
+	ctx := idbtest.Context(t, Tenancy)
 
 	p, err := repo.Save(ctx, &biz.Product{Name: "Cached", Status: biz.StatusActive})
 	require.NoError(t, err)
@@ -97,10 +97,10 @@ func TestRepoCache(t *testing.T) {
 // TestRepoTenants 检查租户之间互不可见（缓存也按租户隔离）：租户 b 用租户 a 的记录 ID 读不到 a 的记录；
 // ctx 里没有租户时拒绝操作。
 func TestRepoTenants(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	a := bizdbtest.WithTenant(t.Context(), "a")
-	b := bizdbtest.WithTenant(t.Context(), "b")
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	a := idbtest.WithTenant(t.Context(), "a")
+	b := idbtest.WithTenant(t.Context(), "b")
 
 	pa, err := repo.Save(a, &biz.Product{Name: "A", Status: biz.StatusActive})
 	require.NoError(t, err)
@@ -128,11 +128,11 @@ func TestRepoTenants(t *testing.T) {
 
 	noTenant := t.Context()
 	_, _, err = repo.List(noTenant, 1, 10)
-	assert.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+	assert.ErrorIs(t, err, idb.ErrUnknownTenant)
 	_, err = repo.Save(noTenant, &biz.Product{Name: "x"})
-	assert.ErrorIs(t, err, bizdb.ErrUnknownTenant)
+	assert.ErrorIs(t, err, idb.ErrUnknownTenant)
 	_, err = repo.FindByID(noTenant, pa.ID)
-	assert.ErrorIs(t, err, bizdb.ErrUnknownTenant, "the cache of the tenant bin fails first")
+	assert.ErrorIs(t, err, idb.ErrUnknownTenant, "the cache of the tenant bin fails first")
 }
 
 //drugox:end
@@ -140,9 +140,9 @@ func TestRepoTenants(t *testing.T) {
 
 // TestRepoPurgeInactive 检查分批删除停用且最后修改时间早于 before 的记录，并删除它们的缓存。
 func TestRepoPurgeInactive(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	ctx := bizdbtest.Context(t, Tenancy)
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	ctx := idbtest.Context(t, Tenancy)
 
 	old := now().Add(-48 * time.Hour)
 	var ids []uint64
@@ -193,9 +193,9 @@ func TestRepoPurgeInactive(t *testing.T) {
 
 // TestRepoPurgeInactiveTenants 检查清理处理所有租户的记录，缓存按记录的租户删除。
 func TestRepoPurgeInactiveTenants(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	tenants := []context.Context{bizdbtest.WithTenant(t.Context(), "a"), bizdbtest.WithTenant(t.Context(), "b")}
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	tenants := []context.Context{idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")}
 	var ids []uint64
 	for _, ctx := range tenants {
 		p, err := repo.Save(ctx, &biz.Product{Name: "x", Status: biz.StatusInactive})

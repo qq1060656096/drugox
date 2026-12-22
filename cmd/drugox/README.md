@@ -110,7 +110,7 @@ go tool drugox module new order --with-queue --with-job --with-tenant-rows
 | `--with-tenant-rows` | 共享库多租户 | 表在共享业务库里，有 `tenant_id` 列，所有读写都按当前租户过滤 | `tenant` 段、`cache.bins.tenant` |
 | `--with-tenant-dbs` | 独立库多租户 | 每个租户一个库，按当前租户选库，表建在每个租户库里 | `drugox new --tenant-dbs`，以及 `tenant` 段、`cache.bins.tenant` |
 
-两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant-id`，没有租户时拒绝（HTTP 400）；任务自己处理所有租户，不用 `--tenant-id`。新生成的项目这些配置都有。分租户和不分租户的模块可以在同一个项目里混用。`--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，它按当前租户加上条件；自己加的查询也要从 `rows()` 开始，`bizdb` 不会替你加条件，见[架构概览：租户从请求走到库](../../docs/architecture.md#租户从请求走到库)。
+两个租户参数只能选一个，都不加时数据不分租户，缓存在 `cache.bins.default`。分租户的模块从请求头 `x-tenant-id` 取租户，命令行用 `--tenant-id`，没有租户时拒绝（HTTP 400）；任务自己处理所有租户，不用 `--tenant-id`。新生成的项目这些配置都有。分租户和不分租户的模块可以在同一个项目里混用。`--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，它按当前租户加上条件；自己加的查询也要从 `rows()` 开始，`idb` 不会替你加条件，见[架构概览：租户从请求走到库](../../docs/architecture.md#租户从请求走到库)。
 
 只要一个消费者时用 `--consume`，后面是要消费的 topic，如老系统写在已有 Kafka 里的，或者同一个项目里别的模块发的：
 

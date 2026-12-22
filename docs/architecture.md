@@ -18,7 +18,7 @@
 cmd/app/main.go            入口：调用 app.Main，在 Modules 里逐个注册模块
 config/config.yaml         配置：组件的段和模块的段
 internal/module/<模块>/     业务模块，一个模块一个目录
-internal/infra/bizdb/      业务库：模块按自己的租户方式读写业务数据，都经过它
+internal/infra/idb/      业务库：模块按自己的租户方式读写业务数据，都经过它
 migrations/<分组>/          项目级的数据库迁移，每个数据库分组一条序号线
 translations/              项目级翻译，可以覆盖框架和模块的译文
 docs/agent/                给 AI 编程助手看的说明，AGENTS.md 是索引
@@ -72,7 +72,7 @@ entry → service → biz ← data
 | `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的请求，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
 | `service` | `XxxService`：校验请求，转成领域对象调用 usecase，再转成返回类型；方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply` | 不知道是谁在调用，不引用 HTTP 和命令行的包 |
 | `biz` | 领域对象、存取接口 `XxxRepo`、业务规则 `XxxUsecase` | 不依赖 HTTP、数据库和缓存 |
-| `data` | `Data`（业务库和缓存）、`XxxRepo` 的实现；通过 `bizdb` 读写表、读写缓存 | 不写业务规则 |
+| `data` | `Data`（业务库和缓存）、`XxxRepo` 的实现；通过 `idb` 读写表、读写缓存 | 不写业务规则 |
 
 模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
 
@@ -109,9 +109,9 @@ entry → service → biz ← data
 
 当前租户放在 ctx 里，一路往下传：
 
-1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；命令行用 `--tenant-id`；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：生成的项目写在 `bizdb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
+1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；命令行用 `--tenant-id`；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：生成的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
 2. **经过**：entry、service、biz 都不碰租户，只把 ctx 传下去。
-3. **落库**：data 层通过 `bizdb` 读写，`bizdb` 按 `Tenancy` 选库：不分租户的和 `TenantRows` 用共享业务库；`TenantDBs` 用 mdb 切到 `tenant_<租户 ID>` 库。`bizdb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，生成的仓储的读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `bizdb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
+3. **落库**：data 层通过 `idb` 读写，`idb` 按 `Tenancy` 选库：不分租户的和 `TenantRows` 用共享业务库；`TenantDBs` 用 mdb 切到 `tenant_<租户 ID>` 库。`idb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，生成的仓储的读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `idb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
 4. **缓存和日志**：分租户的模块用按租户隔离的缓存 bin，key 里自动带上租户 ID；请求和消息的日志都带着 `x-tenant-id`。
 
 发消息时 ctx 里的租户 ID 随消息带走，所以消费者处理时还在同一个租户下。

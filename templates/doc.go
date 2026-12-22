@@ -45,14 +45,14 @@
 //
 // guides/ 是五个示例的启动和操作说明，渲染后插进新项目的 README。
 //
-// 模块样板和示例的数据层只通过 internal/infra/bizdb 读写业务库，按 data 包里的常量 Tenancy 选库：
+// 模块样板和示例的数据层只通过 internal/infra/idb 读写业务库，按 data 包里的常量 Tenancy 选库：
 // 不分租户和单库多租户是共享业务库，多库多租户是 ctx 里租户的库 tenant_<id>，认不出租户时返回
-// bizdb.ErrUnknownTenant，不回退到别的租户的数据。
+// idb.ErrUnknownTenant，不回退到别的租户的数据。
 //
 // # 修改骨架或示例
 //
 //  1. 改 project/ 里的代码，运行 go test ./templates/...，再分别加 -tags drugox_mysql、drugox_postgres、
-//     drugox_sqlserver、drugox_oracle 跑一遍（连数据库的数据层测试要设置 BIZDB_TEST_<数据库>_DSN，见 bizdbtest 包）。
+//     drugox_sqlserver、drugox_oracle 跑一遍（连数据库的数据层测试要设置 IDB_TEST_<数据库>_DSN，见 idbtest 包）。
 //  2. 改了界面文字时更新模块的 translations/zh-CN.toml：生成的项目里用 make lang（go run ./cmd/app lang extract）提取，
 //     在本仓库里可以先生成一个带这个模块的项目，提取后把译文抄回来。
 //  3. 运行 go test ./cmd/drugox/... 和 go test -tags e2e ./cmd/drugox/...：端到端测试生成各种项目和模块组合，

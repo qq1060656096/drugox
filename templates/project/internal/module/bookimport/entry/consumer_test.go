@@ -11,7 +11,7 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/bookimport/service"
 )
 
@@ -26,7 +26,7 @@ func TestConsumerUndecodable(t *testing.T) {
 // TestConsumeError 检查图书不合法、租户有问题时直接进死信，不合法时错误里带各字段的提示语；其他错误原样返回，
 // 由队列重试。
 func TestConsumeError(t *testing.T) {
-	for _, err := range []error{&mvalid.Error{}, bizdb.ErrUnknownTenant} {
+	for _, err := range []error{&mvalid.Error{}, idb.ErrUnknownTenant} {
 		wrapped := fmt.Errorf("bookimport: import book %q: %w", "x", err)
 		assert.True(t, mqueue.IsPermanent(consumeError(wrapped)), "%v", err)
 	}

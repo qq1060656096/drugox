@@ -1,6 +1,6 @@
 //go:build drugox_oracle
 
-package bizdbtest
+package idbtest
 
 import (
 	"fmt"
@@ -16,7 +16,7 @@ import (
 )
 
 // envDSN 是 Oracle 项目测试用的 DSN 的环境变量：要有建用户、删用户，在别的 schema 里建表、读写的权限，如 system。
-const envDSN = "BIZDB_TEST_ORACLE_DSN"
+const envDSN = "IDB_TEST_ORACLE_DSN"
 
 // seq 让同一个进程里建的 schema 名不重复。
 var seq atomic.Int64
@@ -29,7 +29,7 @@ func connConfig(t testing.TB, name string) mdb.ConnConfig {
 	if dsn == "" {
 		t.Skipf("set %s to run tests against Oracle", envDSN)
 	}
-	schema := fmt.Sprintf("bizdbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
+	schema := fmt.Sprintf("idbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: oracle.Name, DSN: dsn}}})
 	require.NoError(t, err)
 	defer admin.Close()

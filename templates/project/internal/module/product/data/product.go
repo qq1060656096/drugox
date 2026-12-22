@@ -16,7 +16,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 	//drugox:end
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 )
 
@@ -84,8 +84,8 @@ func NewProductRepo(data *Data) biz.ProductRepo {
 func rows(tx *gorm.DB) *gorm.DB {
 	q := tx.Model(&record{})
 	//drugox:if tenant_rows
-	// 只读写 ctx 里的租户的行；ctx 里没有租户时查询返回 bizdb.ErrUnknownTenant，不会碰到别的租户的行
-	id, err := bizdb.TenantID(tx.Statement.Context)
+	// 只读写 ctx 里的租户的行；ctx 里没有租户时查询返回 idb.ErrUnknownTenant，不会碰到别的租户的行
+	id, err := idb.TenantID(tx.Statement.Context)
 	if err != nil {
 		_ = q.AddError(err)
 		return q
@@ -102,7 +102,7 @@ func (r *productRepo) Save(ctx context.Context, p *biz.Product) (*biz.Product, e
 	rec.UpdatedAt = rec.CreatedAt // 时间不是零值时 gorm 不会再自动设置
 	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
 		//drugox:if tenant_rows
-		id, err := bizdb.TenantID(ctx)
+		id, err := idb.TenantID(ctx)
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, er
 		return rec, err
 	})
 	if err != nil {
-		return nil, bizdb.CacheError(err)
+		return nil, idb.CacheError(err)
 	}
 	return rec.toBiz(), nil
 }

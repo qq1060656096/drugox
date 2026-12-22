@@ -11,7 +11,7 @@ import (
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/service"
 )
@@ -147,8 +147,8 @@ func httpError(ctx context.Context, err error) error {
 		return mhttpx.NotFound(mlang.T(ctx, "Book not found"))
 	case errors.Is(err, biz.ErrOnLoan):
 		return mhttpx.Conflict(mlang.T(ctx, "Some copies of the book are on loan"))
-	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return mhttpx.BadRequest(bizdb.TenantMessage(ctx, err))
+	case errors.Is(err, idb.ErrUnknownTenant):
+		return mhttpx.BadRequest(idb.TenantMessage(ctx, err))
 	}
 	return err
 }

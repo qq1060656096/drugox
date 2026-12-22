@@ -21,7 +21,7 @@
 | 路径 | 内容 |
 | --- | --- |
 | `project/` | 唯一的项目骨架，导入路径前缀 `github.com/qq1060656096/drugox/templates/project`。Go 文件是本仓库里能编译、能测试的真代码 |
-| `project/internal/infra/bizdb/` | 模块访问业务库的入口，按模块 `data` 包的常量 `Tenancy` 选库：不分租户（`NoTenant`）和单库多租户（`TenantRows`）是 `business` 分组的 `default` 连接，多库多租户（`TenantDBs`）是 `tenant` 分组里当前租户的库 |
+| `project/internal/infra/idb/` | 模块访问业务库的入口，按模块 `data` 包的常量 `Tenancy` 选库：不分租户（`NoTenant`）和单库多租户（`TenantRows`）是 `business` 分组的 `default` 连接，多库多租户（`TenantDBs`）是 `tenant` 分组里当前租户的库 |
 | `project/internal/module/product/` | `drugox module new` 的样板，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 等方法收 `*XxxRequest`、返回 `*XxxReply`。`--with-queue`、`--with-job`、`--with-tenant-rows`、`--with-tenant-dbs` 的代码用功能标记写在里面；`--consume` 也从它生成，只留下消费者（功能 `consume`），增删改查的部分（功能 `crud`）都去掉。`_templates/` 里是 `--with-queue`、`--consume` 要加进项目配置的 topic、生产者和消费组 |
 | `project/internal/module/book/` 等 | 图书示例的模块：`book`、`bookimport`、`lending`、`notice`，只在 `--example` 时复制 |
 | `project/migrations/business/` | 样板和示例的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时复制到模块所在的分组（多库多租户是 `tenant`，其他是 `business`），按模块注册顺序重新编号 |
@@ -41,10 +41,10 @@
 
 ```bash
 go test ./templates/...
-go test -tags drugox_mysql ./templates/...     # 设置 BIZDB_TEST_MYSQL_DSN 时才跑 MySQL 的数据层测试
-go test -tags drugox_postgres ./templates/...  # 同上，分别是 BIZDB_TEST_POSTGRES_DSN、
-go test -tags drugox_sqlserver ./templates/... # BIZDB_TEST_SQLSERVER_DSN、BIZDB_TEST_ORACLE_DSN，
-go test -tags drugox_oracle ./templates/...    # 见 bizdbtest 包；Oracle 要 cgo
+go test -tags drugox_mysql ./templates/...     # 设置 IDB_TEST_MYSQL_DSN 时才跑 MySQL 的数据层测试
+go test -tags drugox_postgres ./templates/...  # 同上，分别是 IDB_TEST_POSTGRES_DSN、
+go test -tags drugox_sqlserver ./templates/... # IDB_TEST_SQLSERVER_DSN、IDB_TEST_ORACLE_DSN，
+go test -tags drugox_oracle ./templates/...    # 见 idbtest 包；Oracle 要 cgo
 go test ./cmd/drugox/...                        # TestSourceMarkers 检查功能标记的写法
 go test -tags e2e -count=1 -timeout 30m ./cmd/drugox/   # 生成各种项目，编译、测试，并按示例说明运行
 ```

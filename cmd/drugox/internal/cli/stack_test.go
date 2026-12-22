@@ -35,10 +35,10 @@ func TestStackTagsAndServices(t *testing.T) {
 		db, tag, service, env string
 		schemas               bool
 	}{
-		{"mysql", "drugox_mysql", "MySQL", "BIZDB_TEST_MYSQL_DSN", false},
-		{"postgres", "drugox_postgres", "PostgreSQL", "BIZDB_TEST_POSTGRES_DSN", true},
-		{"sqlserver", "drugox_sqlserver", "SQL Server", "BIZDB_TEST_SQLSERVER_DSN", false},
-		{"oracle", "drugox_oracle", "Oracle", "BIZDB_TEST_ORACLE_DSN", true},
+		{"mysql", "drugox_mysql", "MySQL", "IDB_TEST_MYSQL_DSN", false},
+		{"postgres", "drugox_postgres", "PostgreSQL", "IDB_TEST_POSTGRES_DSN", true},
+		{"sqlserver", "drugox_sqlserver", "SQL Server", "IDB_TEST_SQLSERVER_DSN", false},
+		{"oracle", "drugox_oracle", "Oracle", "IDB_TEST_ORACLE_DSN", true},
 	} {
 		s := stack{DB: c.db, Cache: "none", Queue: "none"}
 		on := 0

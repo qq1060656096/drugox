@@ -37,14 +37,14 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    On the command line, pass the tenant with `--tenant-id`. In messages the tenant is in the `x-tenant-id` header: taken from ctx when sending, put back into ctx when handling.
 
-4. Read the code: choosing the database by tenant. Each module declares in its `data` package, with the constant `Tenancy`, how its data is split by tenant; in this example all three modules use `bizdb.TenantDBs`. Reads and writes go through `internal/infra/bizdb`, which uses the tenant ID in ctx to pick the database `tenant_<tenant ID>`. Each of the following returns `bizdb.ErrUnknownTenant`, and HTTP returns 400:
+4. Read the code: choosing the database by tenant. Each module declares in its `data` package, with the constant `Tenancy`, how its data is split by tenant; in this example all three modules use `idb.TenantDBs`. Reads and writes go through `internal/infra/idb`, which uses the tenant ID in ctx to pick the database `tenant_<tenant ID>`. Each of the following returns `idb.ErrUnknownTenant`, and HTTP returns 400:
    - there is no tenant in ctx;
    - the tenant ID is not valid;
    - the tenant has no database.
 
-   The tenant ID rule is in `TenantID` in `bizdb/tenant.go`: only lowercase letters, digits and `_`. The rule belongs to the project, and you can change it.
+   The tenant ID rule is in `TenantID` in `idb/tenant.go`: only lowercase letters, digits and `_`. The rule belongs to the project, and you can change it.
 
-5. Read the code: the cache and jobs are per tenant too. Tenant-aware modules use the cache bin `tenant`, whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese). The job `notice:relay` runs branch by branch with `bizdb.Each`.
+5. Read the code: the cache and jobs are per tenant too. Tenant-aware modules use the cache bin `tenant`, whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese). The job `notice:relay` runs branch by branch with `idb.Each`.
 
 6. Open a new branch `c`. With SQLite each tenant is a connection in the tenant group `database.tenant`; add one like `tenant_b`:
 
@@ -82,7 +82,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
    go run ./cmd/app order list                           # error: missing tenant, pass --tenant-id
    ```
 
-   In a `--with-tenant-rows` module, every generated read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add must start from `rows()` too: `bizdb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
+   In a `--with-tenant-rows` module, every generated read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add must start from `rows()` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
 
 ## Expand your understanding
 

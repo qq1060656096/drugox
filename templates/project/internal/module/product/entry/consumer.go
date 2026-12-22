@@ -14,7 +14,7 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	//drugox:if crud
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	//drugox:end
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/service"
@@ -84,7 +84,7 @@ func consumeError(err error) error {
 	}
 	//drugox:if crud
 	// 记录不存在，租户有问题：和 http.go 的 httpError 对应
-	if errors.Is(err, biz.ErrNotFound) || errors.Is(err, bizdb.ErrUnknownTenant) {
+	if errors.Is(err, biz.ErrNotFound) || errors.Is(err, idb.ErrUnknownTenant) {
 		return mqueue.Permanent(err)
 	}
 	//drugox:end

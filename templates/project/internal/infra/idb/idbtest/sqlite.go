@@ -1,6 +1,6 @@
 //go:build !drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle
 
-package bizdbtest
+package idbtest
 
 import (
 	"path/filepath"

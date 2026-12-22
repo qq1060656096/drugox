@@ -22,7 +22,7 @@ import (
 	"github.com/qq1060656096/drugox/app"
 	"github.com/qq1060656096/drugox/mjob"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/event"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/notice/data"
@@ -56,7 +56,7 @@ func Module() app.Module {
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
 			cmd := entry.Command(lctx, func() *service.NoticeService { return svc })
-			bizdb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
+			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 		Jobs: func(a *app.App) []mjob.Job {
@@ -64,7 +64,7 @@ func Module() app.Module {
 				Name:        "relay",
 				Description: "Send the return events left in the outbox to the queue, for every tenant",
 				Run: func(ctx context.Context) error {
-					return bizdb.New(a.DB, data.Tenancy).Each(ctx, func(ctx context.Context) error {
+					return idb.New(a.DB, data.Tenancy).Each(ctx, func(ctx context.Context) error {
 						sent, err := svc.FlushOutbox(ctx)
 						a.Log.Channel("notice").InfoContext(ctx, "outbox relayed", "sent", sent)
 						return err
@@ -105,6 +105,6 @@ func newNoticeService(a *app.App) (*service.NoticeService, error) {
 		return nil, err
 	}
 	log := a.Log.Channel("notice")
-	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(data.NewData(bizdb.New(a.DB, data.Tenancy))), cfg.Drill(), log)
+	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(data.NewData(idb.New(a.DB, data.Tenancy))), cfg.Drill(), log)
 	return service.NewNoticeService(uc, p, topicAvailable, cfg, log), nil
 }

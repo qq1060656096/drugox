@@ -35,7 +35,7 @@ lang:
   languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
-# 数据库：分组 → 连接，每个连接一个连接池。模块都通过 internal/infra/bizdb 读写业务库。
+# 数据库：分组 → 连接，每个连接一个连接池。模块都通过 internal/infra/idb 读写业务库。
 # business 分组是共享业务库：不分租户和单库多租户（--with-tenant-rows）的模块的表在这里，迁移在 migrations/business/。
 database:
   business:
@@ -138,7 +138,7 @@ redis:
 cache:
   prefix: "${CACHE_PREFIX:-{{.Name}}}"  # key 前缀；多个应用或环境共用一个 Redis 时要不同
   bins:
-    # 不分租户的模块读 default；分租户的模块（--with-tenant-rows、--with-tenant-dbs）读 tenant，见 bizdb.Tenancy.CacheBin
+    # 不分租户的模块读 default；分租户的模块（--with-tenant-rows、--with-tenant-dbs）读 tenant，见 idb.Tenancy.CacheBin
     default:
 {{- if eq .Cache "none"}}
       driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）

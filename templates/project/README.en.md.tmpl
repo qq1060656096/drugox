@@ -108,7 +108,7 @@ after it, then deletes the reference. `AGENTS.md` lists the guides.
 Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewData` and `data.NewOrderRepo`
 → `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderRequest`
 and return a `*CreateOrderReply`. The data layer reaches the business database only
-through `internal/infra/bizdb`, choosing the database and the cache with the constant `Tenancy` in the `data`
+through `internal/infra/idb`, choosing the database and the cache with the constant `Tenancy` in the `data`
 package. To change a table, add a migration with `go tool drugox migrate new <module> <name>`; never edit a
 migration that has been applied.
 {{- if and (ne .Queue "none") (.Has "queue")}}
@@ -150,8 +150,8 @@ command show.
 ## Tenants
 
 - Modules with tenants (`--with-tenant-rows`, `--with-tenant-dbs`) choose the tenant with {{if .Has "serve"}}the `x-tenant-id` header in HTTP requests and `--tenant-id` in commands{{else}}`--tenant-id` in commands{{end}}. Without a tenant, with an invalid tenant ID{{if .TenantDBs}} or a tenant without a database{{end}}, the operation is refused{{if .Has "serve"}} (HTTP 400){{end}}. Modules without tenants ignore it.
-- Tenant IDs may only use lowercase letters, digits and `_`, at most 56 characters: the rule is in `TenantID` of `internal/infra/bizdb`{{if .TenantDBs}}, so that the ID makes a database name `tenant_<id>`{{end}}; when tenant IDs are integers, get them with `mtenant.IDInt64` there instead.
-- In a module with tenants in one database, every generated read and write starts from `rows()` in the `data` package, which filters by `tenant_id`; queries, joins and raw SQL you add must start from it too, because `bizdb` only chooses the database and adds no conditions.
+- Tenant IDs may only use lowercase letters, digits and `_`, at most 56 characters: the rule is in `TenantID` of `internal/infra/idb`{{if .TenantDBs}}, so that the ID makes a database name `tenant_<id>`{{end}}; when tenant IDs are integers, get them with `mtenant.IDInt64` there instead.
+- In a module with tenants in one database, every generated read and write starts from `rows()` in the `data` package, which filters by `tenant_id`; queries, joins and raw SQL you add must start from it too, because `idb` only chooses the database and adds no conditions.
 {{- if .Has "serve"}}
 - The header is set by the client and only selects the tenant; **it is not authorization**: before routes with tenants go live, add an auth middleware that compares it with the signed-in user's tenant, answers 403 when they differ, and otherwise replaces it with the user's tenant using `mtenant.WithID`. See "Tenants your code determines" in the drugox mtenant documentation.
 {{- end}}
@@ -192,7 +192,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | Command | Description |
 | --- | --- |
-| `make test` | unit tests{{if eq .DB "sqlite"}}, on temporary SQLite files{{else}}; data layer tests need `{{.TestDSNEnv}}` (see `internal/infra/bizdb/bizdbtest`) and are skipped without it{{end}} |
+| `make test` | unit tests{{if eq .DB "sqlite"}}, on temporary SQLite files{{else}}; data layer tests need `{{.TestDSNEnv}}` (see `internal/infra/idb/idbtest`) and are skipped without it{{end}} |
 | `make check` | checks before committing: format, vet, lint, tests |
 | `make migrate-status` | migration status |
 {{- if .Has "serve"}}

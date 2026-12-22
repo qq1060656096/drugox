@@ -98,12 +98,12 @@ func (s stack) services() []string {
 	return list
 }
 
-// testDSNEnv 返回项目的数据层测试连数据库用的环境变量名（见骨架的 bizdbtest 包），SQLite 不用时为空。
+// testDSNEnv 返回项目的数据层测试连数据库用的环境变量名（见骨架的 idbtest 包），SQLite 不用时为空。
 func (s stack) testDSNEnv() string {
 	if s.DB == "sqlite" {
 		return ""
 	}
-	return "BIZDB_TEST_" + strings.ToUpper(s.DB) + "_DSN"
+	return "IDB_TEST_" + strings.ToUpper(s.DB) + "_DSN"
 }
 
 // tenantSchemas 表示租户库是 schema 而不是独立的库：PostgreSQL、Oracle 不能在一个连接上换库，mdb 用 schema 代替。

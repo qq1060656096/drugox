@@ -13,7 +13,7 @@ import (
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/service"
 )
@@ -147,14 +147,14 @@ func queryInt(r *http.Request, name string) (int, error) {
 	return n, nil
 }
 
-// httpError 把 service 返回的错误转成 HTTP 错误：记录不存在响应 404，租户有问题响应 400（提示语见 bizdb.TenantMessage）；
+// httpError 把 service 返回的错误转成 HTTP 错误：记录不存在响应 404，租户有问题响应 400（提示语见 idb.TenantMessage）；
 // 其他错误原样返回，由 mhttpx.WriteError 处理（*mvalid.Error 响应 422，其余响应 500）。
 func httpError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, biz.ErrNotFound):
 		return mhttpx.NotFound(mlang.T(ctx, "Record not found"))
-	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return mhttpx.BadRequest(bizdb.TenantMessage(ctx, err))
+	case errors.Is(err, idb.ErrUnknownTenant):
+		return mhttpx.BadRequest(idb.TenantMessage(ctx, err))
 	}
 	return err
 }

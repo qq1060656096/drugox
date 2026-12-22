@@ -11,7 +11,7 @@ import (
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	bookentry "github.com/qq1060656096/drugox/templates/project/internal/module/book/entry"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/service"
@@ -147,8 +147,8 @@ func httpError(ctx context.Context, err error) error {
 		return mhttpx.Conflict(mlang.T(ctx, "The reader has reached the loan limit"))
 	case errors.Is(err, biz.ErrAlreadyReturned):
 		return mhttpx.Conflict(mlang.T(ctx, "The loan has already been returned"))
-	case errors.Is(err, bizdb.ErrUnknownTenant):
-		return mhttpx.BadRequest(bizdb.TenantMessage(ctx, err))
+	case errors.Is(err, idb.ErrUnknownTenant):
+		return mhttpx.BadRequest(idb.TenantMessage(ctx, err))
 	case errors.Is(err, biz.ErrDrill):
 		return &mhttpx.Error{Status: http.StatusInternalServerError, Code: "drill",
 			Detail: mlang.T(ctx, "Return failed on purpose (lending.fail_return); nothing was changed"), Err: err}

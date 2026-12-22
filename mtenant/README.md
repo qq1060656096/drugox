@@ -124,11 +124,11 @@ func authMiddleware(next http.Handler) http.Handler {
 
 | 事情 | 由谁负责 |
 | --- | --- |
-| 租户 ID 对应哪个库 | `mdb` 按租户选库；用 `app` 生成的项目由 `internal/infra/bizdb` 选 |
-| 租户 ID 是什么意思，如只能是数字、只能小写 | 业务：取出后按自己的规则检查；用 `app` 生成的项目在 `internal/infra/bizdb` 的 `TenantID` 里 |
+| 租户 ID 对应哪个库 | `mdb` 按租户选库；用 `app` 生成的项目由 `internal/infra/idb` 选 |
+| 租户 ID 是什么意思，如只能是数字、只能小写 | 业务：取出后按自己的规则检查；用 `app` 生成的项目在 `internal/infra/idb` 的 `TenantID` 里 |
 | 当前用户能不能访问这个租户 | 业务的鉴权中间件，见[业务自己确定的租户](#业务自己确定的租户) |
 | 从登录凭证、自定义域名得到租户 | 业务的中间件，用 `WithID` 放进 ctx |
-| 租户存不存在 | 业务查表；按租户选库时这个租户没有库，`mdb` 返回 `ErrDatabaseNotFound`（生成的项目里是 `bizdb.ErrUnknownTenant`） |
+| 租户存不存在 | 业务查表；按租户选库时这个租户没有库，`mdb` 返回 `ErrDatabaseNotFound`（生成的项目里是 `idb.ErrUnknownTenant`） |
 | 缓存租户信息 | 业务 |
 
 ## 错误处理

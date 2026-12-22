@@ -11,7 +11,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mcache"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/stock"
 )
@@ -148,7 +148,7 @@ func (r *bookRepo) FindByID(ctx context.Context, id uint64) (*biz.Book, error) {
 		return rec, err
 	})
 	if err != nil {
-		return nil, bizdb.CacheError(err)
+		return nil, idb.CacheError(err)
 	}
 	return rec.toBiz(), nil
 }

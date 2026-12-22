@@ -1,6 +1,6 @@
 //go:build drugox_mysql
 
-package bizdbtest
+package idbtest
 
 import (
 	"fmt"
@@ -16,7 +16,7 @@ import (
 )
 
 // envDSN 是 MySQL 项目测试用的 DSN 的环境变量：不带库名，要有建库、删库的权限。
-const envDSN = "BIZDB_TEST_MYSQL_DSN"
+const envDSN = "IDB_TEST_MYSQL_DSN"
 
 // seq 让同一个进程里建的库名不重复。
 var seq atomic.Int64
@@ -28,7 +28,7 @@ func connConfig(t testing.TB, name string) mdb.ConnConfig {
 	if dsn == "" {
 		t.Skipf("set %s to run tests against MySQL", envDSN)
 	}
-	db := fmt.Sprintf("bizdbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
+	db := fmt.Sprintf("idbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: mysql.Name, DSN: dsn}}})
 	require.NoError(t, err)
 	defer admin.Close()

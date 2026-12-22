@@ -1,6 +1,6 @@
 //go:build drugox_postgres
 
-package bizdbtest
+package idbtest
 
 import (
 	"fmt"
@@ -16,7 +16,7 @@ import (
 )
 
 // envDSN 是 PostgreSQL 项目测试用的 DSN 的环境变量：连到一个库，要有在库里建 schema、删 schema 的权限。
-const envDSN = "BIZDB_TEST_POSTGRES_DSN"
+const envDSN = "IDB_TEST_POSTGRES_DSN"
 
 // seq 让同一个进程里建的 schema 名不重复。
 var seq atomic.Int64
@@ -29,7 +29,7 @@ func connConfig(t testing.TB, name string) mdb.ConnConfig {
 	if dsn == "" {
 		t.Skipf("set %s to run tests against PostgreSQL", envDSN)
 	}
-	schema := fmt.Sprintf("bizdbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
+	schema := fmt.Sprintf("idbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: postgres.Name, DSN: dsn}}})
 	require.NoError(t, err)
 	defer admin.Close()

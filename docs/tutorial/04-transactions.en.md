@@ -49,7 +49,7 @@ Every time a reader borrows or returns a book, several tables change together, a
 
 6. Read the code: caching. Book details are cached in the cache bin `default` under the key `book:<ID>`. Lending deletes the cache only after the transaction commits (`r.forget` calls `stock.Forget`). If it deleted inside the transaction, another request could read the old value back into the cache before the commit. A failed cache delete is only logged; it does not turn a committed loan into an error.
 
-7. Use a transaction in your own module. `bizdb.DB` has a `Transaction` method. Add it to the `DB` interface in the module's `data` package:
+7. Use a transaction in your own module. `idb.DB` has a `Transaction` method. Add it to the `DB` interface in the module's `data` package:
 
    ```go
    type DB interface {

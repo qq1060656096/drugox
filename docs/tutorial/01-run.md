@@ -103,7 +103,7 @@
   cmd/app/main.go          入口：调用 app.Main，在 Modules 里注册模块
   config/config.yaml       配置：组件的段和模块的段
   internal/module/book/    图书模块：module.go 负责组装，代码分 entry、service、biz、data 四层
-  internal/infra/bizdb/    业务库：模块读写业务数据都经过它
+  internal/infra/idb/    业务库：模块读写业务数据都经过它
   migrations/business/     业务库的迁移
   translations/            项目级翻译，可以覆盖框架和模块的译文
   docs/agent/              给 AI 编程助手看的说明

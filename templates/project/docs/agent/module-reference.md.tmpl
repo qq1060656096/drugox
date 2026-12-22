@@ -21,9 +21,9 @@
 
   | `data.Tenancy` | 生成参照时加 |
   | --- | --- |
-  | `bizdb.NoTenant` | 不加 |
-  | `bizdb.TenantRows` | `--with-tenant-rows` |
-  | `bizdb.TenantDBs` | `--with-tenant-dbs` |
+  | `idb.NoTenant` | 不加 |
+  | `idb.TenantRows` | `--with-tenant-rows` |
+  | `idb.TenantDBs` | `--with-tenant-dbs` |
 
 - 项目的运行能力在 `.drugox.yaml`：`db`（数据库）、`tenant_dbs`（有没有租户库）、`queue`（队列）。
 - 先看 `git status`，记下已有的改动，最后核对只改了该改的文件。

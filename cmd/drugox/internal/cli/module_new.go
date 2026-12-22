@@ -94,7 +94,7 @@ func (o moduleNewOptions) group() string {
 	return templates.BusinessGroup
 }
 
-// cacheBin 返回模块读写的缓存 bin，和骨架 bizdb.Tenancy.CacheBin 一致：分租户的在 tenant，其他在 default。
+// cacheBin 返回模块读写的缓存 bin，和骨架 idb.Tenancy.CacheBin 一致：分租户的在 tenant，其他在 default。
 func (o moduleNewOptions) cacheBin() string {
 	if o.TenantRows || o.TenantDBs {
 		return "tenant"
@@ -428,16 +428,16 @@ func parseGoMod(gomod []byte) goModInfo {
 	return info
 }
 
-// checkModuleConfig 检查项目里有模块 opts 需要的代码和配置：internal/infra/bizdb、config/config.yaml 里
+// checkModuleConfig 检查项目里有模块 opts 需要的代码和配置：internal/infra/idb、config/config.yaml 里
 // 迁移所在的数据库分组（驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin，分租户的模块还要有 tenant 段。
 // 只读配置文件本身，不展开 ${VAR}。缺了哪一项就在错误里说明怎么补。--no-save-config 时应用的配置可能不在
-// config/config.yaml，只检查 bizdb。--consume 的模块不读写数据，只要求有配置文件。
+// config/config.yaml，只检查 idb。--consume 的模块不读写数据，只要求有配置文件。
 func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNewOptions) error {
 	missing := func(msg string) error { return clilang.WrapError(msg, errMissingConfig) }
-	bizdb := "internal/infra/bizdb"
-	if _, err := os.Stat(filepath.Join(root, bizdb)); err != nil && opts.Consume == "" {
+	idb := "internal/infra/idb"
+	if _, err := os.Stat(filepath.Join(root, idb)); err != nil && opts.Consume == "" {
 		return missing(mlang.T(ctx, "{{.Dir}} not found; modules reach the business database through it (generate a project with drugox new to see it)",
-			map[string]any{"Dir": bizdb}))
+			map[string]any{"Dir": idb}))
 	}
 	if opts.NoSaveConfig {
 		return nil

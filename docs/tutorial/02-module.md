@@ -36,7 +36,7 @@
      entry/          入口：http.go 是 HTTP 接口，cmd.go 是命令行
      service/        ReviewService：校验请求，调用 biz，转成返回给调用方的类型
      biz/            领域对象 Review、存取接口 ReviewRepo、业务规则 ReviewUsecase
-     data/           ReviewRepo 的实现：经 bizdb 读写 reviews 表，读详情时先读缓存
+     data/           ReviewRepo 的实现：经 idb 读写 reviews 表，读详情时先读缓存
      translations/   模块的提示语译文
    ```
 

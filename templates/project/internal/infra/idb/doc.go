@@ -1,4 +1,7 @@
-// Package bizdb 是业务库：模块的业务数据都通过它读写，模块不直接取 a.DB 的连接。
+// Package idb 是模块访问业务库的入口：模块的业务数据都通过它读写，模块不直接取 a.DB 的连接。
+//
+// 包名里的 i 表示 infra：项目自己的基础库都放在 internal/infra/，包名以 i 开头，
+// 和 drugox 以 m 开头的组件包（mdb、mtenant 等）、不带前缀的业务模块区分开。
 //
 // 每个模块在自己的 data 包里用常量 Tenancy 声明数据怎么按租户分开，drugox module new 按参数生成：
 //
@@ -21,7 +24,7 @@
 // 不一致时返回 403，再用 mtenant.WithID 换成用户所属的租户。
 //
 // 要逐个处理所有租户的后台任务（如转发发件箱、清理过期数据）用 DB.Each。
-package bizdb
+package idb
 
 import (
 	"context"
@@ -42,7 +45,7 @@ const (
 // 租户 ID 不合 TenantID 的规则（同时包装 mtenant.ErrInvalidID），或者（TenantDBs）这个租户没有库。
 // 不分租户的模块不会返回它。HTTP 入口把它转成 400、命令行把它转成错误，提示语用 TenantMessage 取；
 // 消息处理函数把它当作重试也不会成功的错误（mqueue.Permanent）。
-var ErrUnknownTenant = errors.New("bizdb: unknown tenant")
+var ErrUnknownTenant = errors.New("idb: unknown tenant")
 
 // Transaction 在 ctx 对应的业务库上开一个事务执行 fn：fn 返回错误或 panic 时回滚，否则提交。
 // 回调里的规矩同 Use。

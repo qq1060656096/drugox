@@ -20,7 +20,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/lending/entry"
@@ -65,14 +65,14 @@ func Module(hooks ...event.HookFactory) app.Module {
 				}
 				opts.Hooks = append(opts.Hooks, h)
 			}
-			d := data.NewData(bizdb.New(a.DB, data.Tenancy), cache)
+			d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
 			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(d, opts)))
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
 			cmd := entry.Command(lctx, func() *service.LendingService { return svc })
-			bizdb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
+			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 	}

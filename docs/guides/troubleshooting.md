@@ -79,7 +79,7 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 三种都是分租户的模块用不了当前租户，不分租户的模块不看租户。提示语按 `lang.default_language` 翻译，生成的项目是 `zh-CN`，看到的是“缺少租户”“租户 ID 不合法”“租户不存在”：
 
 - `Missing tenant`（命令行是 `Missing tenant; pass it with --tenant-id`）：没有指定租户。HTTP 请求带上请求头 `x-tenant-id`，命令行加 `--tenant-id <租户>`。
-- `Invalid tenant ID`：租户 ID 不合规。框架只接受 1~64 个字母、数字或 `_` `.` `@` `+` `-`，第一个是字母或数字；生成的项目在 `internal/infra/bizdb` 的 `TenantID` 里再要求只用小写字母、数字和 `_`（这样才能做库名 `tenant_<id>`），项目可以改这条规则。
+- `Invalid tenant ID`：租户 ID 不合规。框架只接受 1~64 个字母、数字或 `_` `.` `@` `+` `-`，第一个是字母或数字；生成的项目在 `internal/infra/idb` 的 `TenantID` 里再要求只用小写字母、数字和 `_`（这样才能做库名 `tenant_<id>`），项目可以改这条规则。
 - `Unknown tenant`：独立库多租户时，这个租户在配置里没有库，见[部署和运维：新租户的库](deploy.md#新租户的库)。
 
 ## 消息队列

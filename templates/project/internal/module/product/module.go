@@ -8,7 +8,7 @@
 //	service  应用层：ProductService，方法如 CreateProduct 收 *CreateProductRequest、返回 *CreateProductReply；
 //	         校验请求，转成 biz.Product 调用 ProductUsecase；不知道是谁在调用
 //	biz      领域对象 Product、存取接口 ProductRepo、业务规则 ProductUsecase；不依赖 HTTP、数据库和缓存
-//	data     Data（业务库和缓存）和 ProductRepo 的实现 productRepo：通过 internal/infra/bizdb 读写表 products，详情读缓存
+//	data     Data（业务库和缓存）和 ProductRepo 的实现 productRepo：通过 internal/infra/idb 读写表 products，详情读缓存
 //
 // 各层的类型和构造函数照 Kratos 命名：NewData、NewProductRepo、NewProductUsecase、NewProductService。
 // 本包只负责组装：Boot 里按 data → biz → service 创建，app.Module 的其他字段注册各个入口。
@@ -48,7 +48,7 @@ import (
 	//drugox:end
 
 	//drugox:if crud
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/product/data"
 	//drugox:end
@@ -109,7 +109,7 @@ func Module() app.Module {
 			// 	return errors.New("product: database and cache must be configured (see config/config.yaml)")
 			// }
 			//drugox:end
-			// 缓存详情用的 bin 随 Tenancy：分租户时按租户隔离，见 bizdb.Tenancy.CacheBin
+			// 缓存详情用的 bin 随 Tenancy：分租户时按租户隔离，见 idb.Tenancy.CacheBin
 			cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
 			if err != nil {
 				return err
@@ -120,7 +120,7 @@ func Module() app.Module {
 				return err
 			}
 			//drugox:end
-			d := data.NewData(bizdb.New(a.DB, data.Tenancy), cache)
+			d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
 			uc := biz.NewProductUsecase(data.NewProductRepo(d))
 			//drugox:if queue
 			svc = service.NewProductService(uc, service.WithEvents(p, topicCreated))
@@ -143,7 +143,7 @@ func Module() app.Module {
 		// 构造命令时还没有 Boot，svc 是 nil，交给命令的是取 svc 的函数，执行命令时 Boot 已经创建好 svc
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
 			cmd := entry.Command(lctx, func() *service.ProductService { return svc })
-			bizdb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
+			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 		//drugox:end

@@ -100,7 +100,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
 
 模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
-服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层只通过 `internal/infra/bizdb` 访问业务库，用 `data` 包的常量 `Tenancy` 选库和缓存。
+服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层只通过 `internal/infra/idb` 访问业务库，用 `data` 包的常量 `Tenancy` 选库和缓存。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 
@@ -134,8 +134,8 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 ## 租户
 
 - 分租户的模块（`--with-tenant-rows`、`--with-tenant-dbs`）{{if .Has "serve"}}用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant-id`{{else}}在命令行用 `--tenant-id` 指定租户{{end}}。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作{{if .Has "serve"}}（HTTP 400）{{end}}。不分租户的模块不看租户。
-- 租户 ID 只能用小写字母、数字和 `_`，最长 56 个字符：规则在 `internal/infra/bizdb` 的 `TenantID`，{{if .TenantDBs}}要能做库名 `tenant_<id>`；{{end}}租户 ID 是整数时改成用 `mtenant.IDInt64` 取。
-- 单库多租户的模块，生成的读写都从 `data` 包的 `rows()` 开始，按 `tenant_id` 过滤；自己加的查询、Join、原生 SQL 也要从它开始，`bizdb` 只选库，不替查询加条件。
+- 租户 ID 只能用小写字母、数字和 `_`，最长 56 个字符：规则在 `internal/infra/idb` 的 `TenantID`，{{if .TenantDBs}}要能做库名 `tenant_<id>`；{{end}}租户 ID 是整数时改成用 `mtenant.IDInt64` 取。
+- 单库多租户的模块，生成的读写都从 `data` 包的 `rows()` 开始，按 `tenant_id` 过滤；自己加的查询、Join、原生 SQL 也要从它开始，`idb` 只选库，不替查询加条件。
 {{- if .Has "serve"}}
 - 请求头由客户端填写，只用来选择租户，**不是访问授权**：分租户的路由上线前要有鉴权中间件，核对登录用户所属的租户，和请求的租户不一致时返回 403，一致时用 `mtenant.WithID` 换成用户所属的租户。写法见 drugox 的 mtenant 文档“业务自己确定的租户”一节。
 {{- end}}
@@ -176,7 +176,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | 命令 | 说明 |
 | --- | --- |
-| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/bizdb/bizdbtest`），没设置时跳过{{end}} |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idb/idbtest`），没设置时跳过{{end}} |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
 | `make migrate-status` | 查看迁移状态 |
 {{- if .Has "serve"}}

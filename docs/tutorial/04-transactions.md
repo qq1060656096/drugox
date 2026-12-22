@@ -49,7 +49,7 @@
 
 6. 读代码：缓存。图书详情缓存在缓存 bin `default` 里，key 是 `book:<ID>`。lending 在事务提交之后才删缓存（`r.forget` 调用 `stock.Forget`）。要是在事务里删，提交之前别的请求可能又把旧值读回缓存。删缓存失败只记日志，不让已经提交的借书报错。
 
-7. 在自己的模块里用事务。`bizdb.DB` 有 `Transaction` 方法，把它加进模块 `data` 包的 `DB` 接口：
+7. 在自己的模块里用事务。`idb.DB` 有 `Transaction` 方法，把它加进模块 `data` 包的 `DB` 接口：
 
    ```go
    type DB interface {

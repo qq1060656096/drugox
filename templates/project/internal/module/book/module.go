@@ -19,7 +19,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/data"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/entry"
@@ -47,7 +47,7 @@ func Module() app.Module {
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
 			cmd := entry.Command(lctx, func() *service.BookService { return svc })
-			bizdb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
+			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
 	}
@@ -63,6 +63,6 @@ func NewUsecase(a *app.App) (*biz.BookUsecase, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := data.NewData(bizdb.New(a.DB, data.Tenancy), cache)
+	d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
 	return biz.NewBookUsecase(data.NewBookRepo(d)), nil
 }

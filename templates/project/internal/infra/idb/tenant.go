@@ -1,4 +1,4 @@
-package bizdb
+package idb
 
 import (
 	"context"
@@ -96,7 +96,7 @@ func validTenantID(id string) bool {
 func Tenants(dbs *mdb.Manager) ([]string, error) {
 	targets, err := dbs.Targets(TenantGroup)
 	if err != nil {
-		return nil, fmt.Errorf("bizdb: %w", err)
+		return nil, fmt.Errorf("idb: %w", err)
 	}
 	var ids []string
 	for _, t := range targets {

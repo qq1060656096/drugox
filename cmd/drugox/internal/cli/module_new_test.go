@@ -55,8 +55,8 @@ func TestModuleNew(t *testing.T) {
 		assert.NotContains(t, text, "//go:build drugox_", f)
 		assert.NotContains(t, text, "drugox:", f)
 	}
-	assert.Contains(t, readText(t, module, "module.go"), `"example.com/demo/internal/infra/bizdb"`)
-	assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = bizdb.NoTenant\n")
+	assert.Contains(t, readText(t, module, "module.go"), `"example.com/demo/internal/infra/idb"`)
+	assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
 	assert.Contains(t, readText(t, module, "data/product.go"), "\ntype productRepo struct {\n")
 	for _, s := range []string{"mqueue", "mjob", "mtenant", "PurgeInactive", "tenant_id"} {
 		for _, f := range listFiles(t, module) {
@@ -221,10 +221,10 @@ func TestModuleNewErrors(t *testing.T) {
 		{name: "no go.mod", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, "go.mod"))) }, wantErr: "go.mod not found in the current directory"},
 		{name: "no module path", setup: func(t *testing.T, dir string) { writeText(t, dir, "go.mod", "go 1.27\n") }, wantErr: "module path not found in go.mod"},
 		{name: "no project file", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, projectFile))) }, target: errNoProjectFile},
-		{name: "no bizdb", setup: func(t *testing.T, dir string) {
-			require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra/bizdb")))
+		{name: "no idb", setup: func(t *testing.T, dir string) {
+			require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra/idb")))
 		},
-			target: errMissingConfig, wantErr: "internal/infra/bizdb not found"},
+			target: errMissingConfig, wantErr: "internal/infra/idb not found"},
 		{name: "no config", setup: func(t *testing.T, dir string) {
 			require.NoError(t, os.Remove(filepath.Join(dir, "config/config.yaml")))
 		},
@@ -557,7 +557,7 @@ func TestModuleNewConsume(t *testing.T) {
 		assert.ElementsMatch(t, consumeFiles, listFiles(t, module))
 		for _, f := range listFiles(t, module) {
 			text := readText(t, module, f)
-			for _, s := range []string{"product", "Product", "shop.", "drugox/templates", "drugox:", "biz.", "bizdb"} {
+			for _, s := range []string{"product", "Product", "shop.", "drugox/templates", "drugox:", "biz.", "idb"} {
 				assert.NotContains(t, text, s, f)
 			}
 			assert.NotRegexp(t, `(?m)^\s*// //`, text, "%s: nothing is left commented out", f)
@@ -688,7 +688,7 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Equal(t, !tt.noHTTP, strings.Contains(main, "chi"), "chi")
 			assert.Equal(t, opts.Job, strings.Contains(main, "Jobs:"), "jobs")
 			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
-			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = bizdb."+tt.tenancy+"\n")
+			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = idb."+tt.tenancy+"\n")
 			data := readText(t, module, "data/order.go")
 			assert.Equal(t, opts.TenantRows, strings.Contains(data, "tenant_id = ?"), "rows filtered by tenant")
 

@@ -127,13 +127,13 @@ func TestNew(t *testing.T) {
 	for _, f := range []string{
 		"go.mod", ".drugox.yaml", "Makefile", "Dockerfile", "README.md", "README.en.md", "AGENTS.md", "CLAUDE.md",
 		".gitignore", ".air.toml", ".env.example", "config/config.yaml", "cmd/app/main.go", "cmd/app/main_test.go",
-		"internal/infra/bizdb/doc.go", "internal/infra/bizdb/db.go", "internal/infra/bizdb/tenant.go",
-		"internal/infra/bizdb/bizdbtest/sqlite.go", "translations/zh-CN.toml", "migrations/embed.go", "runtime/.gitkeep",
+		"internal/infra/idb/doc.go", "internal/infra/idb/db.go", "internal/infra/idb/tenant.go",
+		"internal/infra/idb/idbtest/sqlite.go", "translations/zh-CN.toml", "migrations/embed.go", "runtime/.gitkeep",
 	} {
 		assert.Contains(t, files, f)
 	}
 	for _, f := range []string{
-		"internal/infra/bizdb/bizdbtest/mysql.go", "docker-compose.yml", "go.mod.tmpl",
+		"internal/infra/idb/idbtest/mysql.go", "docker-compose.yml", "go.mod.tmpl",
 	} {
 		assert.NotContains(t, files, f)
 	}
@@ -174,7 +174,7 @@ func TestNew(t *testing.T) {
 	assert.NotContains(t, readme, "## 示例")
 	assert.Contains(t, readme, "## 租户")
 	assert.Contains(t, readText(t, dir, "README.en.md"), "[简体中文](README.md) | English")
-	assert.Contains(t, readText(t, dir, "internal/infra/bizdb/db.go"), "package bizdb")
+	assert.Contains(t, readText(t, dir, "internal/infra/idb/db.go"), "package idb")
 }
 
 func TestNewCapabilities(t *testing.T) {
@@ -203,8 +203,8 @@ func TestNewCapabilities(t *testing.T) {
 		{
 			name:   "mysql redis kafka",
 			args:   []string{"--db", "mysql", "--cache", "redis", "--queue", "kafka"},
-			files:  []string{"docker-compose.yml", "internal/infra/bizdb/bizdbtest/mysql.go"},
-			absent: []string{"internal/infra/bizdb/bizdbtest/sqlite.go", "docker/mysql/01-tenants.sql"},
+			files:  []string{"docker-compose.yml", "internal/infra/idb/idbtest/mysql.go"},
+			absent: []string{"internal/infra/idb/idbtest/sqlite.go", "docker/mysql/01-tenants.sql"},
 			contains: map[string]string{
 				"config/config.yaml": "driver: kafka",
 				".env.example":       "KAFKA_BOOTSTRAP_SERVERS",
@@ -394,7 +394,7 @@ func TestNewDatabases(t *testing.T) {
 				assert.Equal(t, f == tt.driver, slices.Contains(files, f), f)
 			}
 			for _, f := range helpers {
-				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/bizdb/bizdbtest/"+f), f)
+				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/idb/idbtest/"+f), f)
 			}
 			for _, f := range inits {
 				assert.Equal(t, f == tt.init, slices.Contains(files, f), f)
@@ -472,9 +472,9 @@ func TestNewExamples(t *testing.T) {
 				assert.Contains(t, main, "\t\t\t"+ex.Register[i]+",\n")
 			}
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
-			tenancy := "\nconst Tenancy = bizdb.NoTenant\n"
+			tenancy := "\nconst Tenancy = idb.NoTenant\n"
 			if ex.TenantDBs {
-				tenancy = "\nconst Tenancy = bizdb.TenantDBs\n"
+				tenancy = "\nconst Tenancy = idb.TenantDBs\n"
 			}
 			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), tenancy)
 			for _, f := range listFiles(t, dir) {

@@ -37,14 +37,14 @@
 
    命令行用 `--tenant-id` 指定租户。消息的租户写在 `x-tenant-id` header 里：发送时从 ctx 取，处理时放回 ctx。
 
-4. 读代码：按租户选库。每个模块在 `data` 包用常量 `Tenancy` 声明数据怎么按租户分开，这个示例里三个模块都是 `bizdb.TenantDBs`。读写经过 `internal/infra/bizdb`，它用 ctx 里的租户 ID 选库 `tenant_<租户 ID>`。下面三种情况都返回 `bizdb.ErrUnknownTenant`，HTTP 返回 400：
+4. 读代码：按租户选库。每个模块在 `data` 包用常量 `Tenancy` 声明数据怎么按租户分开，这个示例里三个模块都是 `idb.TenantDBs`。读写经过 `internal/infra/idb`，它用 ctx 里的租户 ID 选库 `tenant_<租户 ID>`。下面三种情况都返回 `idb.ErrUnknownTenant`，HTTP 返回 400：
    - ctx 里没有租户；
    - 租户 ID 不合规；
    - 这个租户没有库。
 
-   租户 ID 的规则写在 `bizdb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
+   租户 ID 的规则写在 `idb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
 
-5. 读代码：缓存和任务也按租户分开。分租户的模块用缓存 bin `tenant`，key 里自动带上租户 ID，所以两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。任务 `notice:relay` 用 `bizdb.Each` 逐个馆执行。
+5. 读代码：缓存和任务也按租户分开。分租户的模块用缓存 bin `tenant`，key 里自动带上租户 ID，所以两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。任务 `notice:relay` 用 `idb.Each` 逐个馆执行。
 
 6. 开一个新馆 `c`。SQLite 每个租户是租户分组 `database.tenant` 里的一个连接，照着 `tenant_b` 加一个：
 
@@ -82,7 +82,7 @@
    go run ./cmd/app order list                           # 错误：缺少租户，用 --tenant-id 指定
    ```
 
-   `--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`。自己加的查询也要从 `rows()` 开始：`bizdb` 不会替你加条件，漏掉了就会读写到别的租户的行。
+   `--with-tenant-rows` 的模块，生成的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`。自己加的查询也要从 `rows()` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
 
 ## 进一步了解
 

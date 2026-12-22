@@ -8,17 +8,17 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb/bizdbtest"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/project/internal/module/book/stock"
 )
 
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	ctx := bizdbtest.Context(t, Tenancy)
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	ctx := idbtest.Context(t, Tenancy)
 
 	first, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
 	require.NoError(t, err)
@@ -47,10 +47,10 @@ func TestRegisterIsUnique(t *testing.T) {
 // TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减；
 // 借出、还回后删除缓存，详情和提交结果一致。
 func TestCopiesOnLoan(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	cache := bizdbtest.Cache(t, Tenancy)
+	_, db := idbtest.Open(t, Tenancy)
+	cache := idbtest.Cache(t, Tenancy)
 	repo := NewBookRepo(NewData(db, cache))
-	ctx := bizdbtest.Context(t, Tenancy)
+	ctx := idbtest.Context(t, Tenancy)
 
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
 	require.NoError(t, err)
@@ -92,9 +92,9 @@ func TestCopiesOnLoan(t *testing.T) {
 
 // TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
 func TestTakeLastCopy(t *testing.T) {
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	ctx := bizdbtest.Context(t, Tenancy)
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	ctx := idbtest.Context(t, Tenancy)
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
 	require.NoError(t, err)
 
@@ -120,12 +120,12 @@ func TestTakeLastCopy(t *testing.T) {
 // TestTenantsKeepTheirBooks 在多库多租户时检查两个租户 ID 相同、书名不同的图书各自返回，缓存预热后也一样；
 // 没带租户时返回 ErrUnknownTenant。
 func TestTenantsKeepTheirBooks(t *testing.T) {
-	if Tenancy != bizdb.TenantDBs {
+	if Tenancy != idb.TenantDBs {
 		t.Skip("the module has no tenant databases")
 	}
-	_, db := bizdbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db, bizdbtest.Cache(t, Tenancy)))
-	a, b := bizdbtest.WithTenant(t.Context(), "a"), bizdbtest.WithTenant(t.Context(), "b")
+	_, db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
 	ba, err := repo.Save(a, &biz.Book{ISBN: "9780132350884", Title: "Book of A", Copies: 1})
 	require.NoError(t, err)
 	bb, err := repo.Save(b, &biz.Book{ISBN: "9780132350884", Title: "Book of B", Copies: 1})
@@ -140,5 +140,5 @@ func TestTenantsKeepTheirBooks(t *testing.T) {
 		assert.Equal(t, "Book of B", got.Title)
 	}
 	_, err = repo.FindByID(t.Context(), ba.ID)
-	assert.ErrorIs(t, err, bizdb.ErrUnknownTenant, "without a tenant the cache of the tenant bin fails first")
+	assert.ErrorIs(t, err, idb.ErrUnknownTenant, "without a tenant the cache of the tenant bin fails first")
 }

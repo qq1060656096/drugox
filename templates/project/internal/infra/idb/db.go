@@ -1,4 +1,4 @@
-package bizdb
+package idb
 
 import (
 	"context"
@@ -84,7 +84,7 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	if d.tenancy != TenantDBs {
 		db, err := d.dbs.Conn(Group, sharedConn)
 		if err != nil {
-			return fmt.Errorf("bizdb: %w", err)
+			return fmt.Errorf("idb: %w", err)
 		}
 		return fn(db.WithContext(ctx))
 	}
@@ -96,7 +96,7 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	if db, err := d.dbs.Conn(TenantGroup, name); err == nil {
 		return fn(db.WithContext(ctx))
 	} else if errors.Is(err, mdb.ErrGroupNotFound) {
-		return fmt.Errorf("bizdb: %w", err)
+		return fmt.Errorf("idb: %w", err)
 	}
 	err = d.dbs.Use(ctx, TenantGroup, name, fn)
 	if errors.Is(err, mdb.ErrDatabaseNotFound) {

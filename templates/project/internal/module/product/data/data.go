@@ -10,32 +10,32 @@ import (
 
 	"github.com/qq1060656096/drugox/mcache"
 
-	"github.com/qq1060656096/drugox/templates/project/internal/infra/bizdb"
+	"github.com/qq1060656096/drugox/templates/project/internal/infra/idb"
 )
 
 //drugox:if tenant_rows
 
 // Tenancy 是本模块的数据按租户分开的方式：单库多租户。表在共享业务库里，有 tenant_id 列，
-// 每次读写都按 ctx 里的租户过滤（见 rows），新建时填上 ctx 里的租户；ctx 里没有租户时返回 bizdb.ErrUnknownTenant。
+// 每次读写都按 ctx 里的租户过滤（见 rows），新建时填上 ctx 里的租户；ctx 里没有租户时返回 idb.ErrUnknownTenant。
 // HTTP 请求用请求头 x-tenant-id、命令行用 --tenant-id 指定租户。
-const Tenancy = bizdb.TenantRows
+const Tenancy = idb.TenantRows
 
 //drugox:elif tenant_dbs
 
 // // Tenancy 是本模块的数据按租户分开的方式：多库多租户。每个租户一个库，按 ctx 里的租户切库；
-// // ctx 里没有租户、或者这个租户没有库时返回 bizdb.ErrUnknownTenant。
+// // ctx 里没有租户、或者这个租户没有库时返回 idb.ErrUnknownTenant。
 // // HTTP 请求用请求头 x-tenant-id、命令行用 --tenant-id 指定租户。
-// const Tenancy = bizdb.TenantDBs
+// const Tenancy = idb.TenantDBs
 
 //drugox:else
 
 // // Tenancy 是本模块的数据按租户分开的方式：不分租户，表在共享业务库里，所有请求看到同一份。
-// const Tenancy = bizdb.NoTenant
+// const Tenancy = idb.NoTenant
 
 //drugox:end
 
-// DB 是业务库，模块里是 bizdb.New(a.DB, Tenancy)：在 ctx 对应的业务库上调用 fn，Each 对每个业务库调用一次 fn。
-// 分租户时 ctx 里没有租户等情况返回包装 bizdb.ErrUnknownTenant 的错误。
+// DB 是业务库，模块里是 idb.New(a.DB, Tenancy)：在 ctx 对应的业务库上调用 fn，Each 对每个业务库调用一次 fn。
+// 分租户时 ctx 里没有租户等情况返回包装 idb.ErrUnknownTenant 的错误。
 type DB interface {
 	Use(ctx context.Context, fn func(tx *gorm.DB) error) error
 	Each(ctx context.Context, fn func(ctx context.Context) error) error
@@ -47,7 +47,7 @@ type Data struct {
 	cache mcache.Cache
 }
 
-// NewData 返回在业务库 db 上读写、用 cache 缓存的 Data。模块里 db 是 bizdb.New(a.DB, Tenancy)，
+// NewData 返回在业务库 db 上读写、用 cache 缓存的 Data。模块里 db 是 idb.New(a.DB, Tenancy)，
 // cache 是 a.Cache.Bin(Tenancy.CacheBin())。
 func NewData(db DB, cache mcache.Cache) *Data {
 	return &Data{db: db, cache: cache}
