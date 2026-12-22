@@ -1,0 +1,48 @@
+# 推送到 main 或 0.x 分支、提拉取请求时检查：格式、go vet、单元测试（带 -race），
+# 再用编译出的 drugox 生成各种项目跑端到端测试（-tags e2e，只用 SQLite 和数据库队列，不需要外部服务）。
+# 要连 MySQL、Redis、Kafka 等外部服务的集成测试（-tags integration）不在这里跑，见各包 README 的“测试”一节。
+name: ci
+
+on:
+  push:
+    branches: [main, "0.*.x"]
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同一个分支或拉取请求又有推送时，取消还没跑完的那次。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # 和生成项目 Makefile 里的 fmt-check 一样。
+      - name: gofmt
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then echo "These files need gofmt:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -race -count=1 ./...
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # 生成的项目要用 cgo 编译 SQLite，ubuntu-latest 自带 gcc 和 make。
+      - name: go test -tags e2e
+        run: go test -tags e2e -count=1 -timeout 30m ./cmd/drugox/

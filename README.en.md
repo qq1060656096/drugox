@@ -66,7 +66,7 @@ The README in each package directory explains how to use the package. For functi
 
 - [AGENTS.md](AGENTS.md): conventions for code, comments and documentation.
 - [templates](templates/README.md): how the project skeleton, the module template and the book examples are generated, and how to check them after changes.
-- Run `go test ./...` in the repository root before you commit.
+- Run `go test ./...` in the repository root before you commit. After you push to GitHub, [CI](.github/workflows/ci.yml) also checks formatting and runs `go vet` and the end-to-end tests.
 
 ## Getting help
 

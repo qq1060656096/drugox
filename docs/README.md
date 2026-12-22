@@ -62,7 +62,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 
 - [AGENTS.md](../AGENTS.md)：代码、注释、文档的约定。
 - [templates](../templates/README.md)：项目骨架、模块样板和图书示例怎么生成，改了以后怎么检查。
-- 提交前在仓库根目录运行 `go test ./...`。
+- 提交前在仓库根目录运行 `go test ./...`。推送到 GitHub 后，[CI](../.github/workflows/ci.yml) 还会检查格式，跑 `go vet` 和端到端测试。
 
 ## 求助
 
