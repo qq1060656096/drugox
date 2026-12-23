@@ -27,7 +27,7 @@ const (
 // CacheError 把按租户隔离的缓存因为租户返回的错误换成包装 ErrUnknownTenant 的错误，其他错误原样返回：
 // ctx 里没有租户时的 mcache.ErrNoTenant，租户 ID 不合法时包装 mtenant.ErrInvalidID 的错误。
 // 先读缓存再查库的查询用它：分租户的模块的缓存 bin 按租户隔离，租户有问题的请求在读缓存这一步就失败，
-// 要和查库时一样返回 ErrUnknownTenant（HTTP 400），而不是内部错误。不分租户的模块的缓存不按租户隔离，不会有这个错误。
+// 要和查库时一样返回 ErrUnknownTenant（HTTP 400），而不是内部错误。不分租户的模块的缓存（cache.bins.default）不按租户隔离，不会有这个错误。
 func CacheError(err error) error {
 	if errors.Is(err, mcache.ErrNoTenant) || errors.Is(err, mtenant.ErrInvalidID) {
 		return fmt.Errorf("%w: %w", ErrUnknownTenant, err)

@@ -11,11 +11,12 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 )
 
-// Tenancy 是模块的数据按租户分开的方式，见包文档。模块在 data 包里用常量 Tenancy 声明。
+// Tenancy 是模块的数据按租户分开的方式，见包文档。经过本包读写的模块在 data 包里用常量 Tenancy 声明。
 type Tenancy int
 
 const (
-	// NoTenant 不分租户：数据在共享业务库里。
+	// NoTenant 不分租户：数据在共享业务库里。go tool drugox module new 生成的模块也不分租户，
+	// 但它们不经过本包（直接用 a.DB.MustDefault()），不声明 Tenancy。
 	NoTenant Tenancy = iota
 	// TenantRows 单库多租户：数据在共享业务库里，按表里的 tenant_id 列区分租户。
 	TenantRows
@@ -56,7 +57,7 @@ func (t Tenancy) CacheBin() string {
 // sharedConn 是共享业务库在 default 分组里的连接名。
 const sharedConn = "default"
 
-// DB 是模块的业务库，模块在 Boot 里用 New(a.DB, data.Tenancy) 创建。
+// DB 是经过本包读写的模块的业务库，模块在 Boot 里用 New(a.DB, data.Tenancy) 创建。
 type DB struct {
 	dbs     *mdb.Manager
 	tenancy Tenancy

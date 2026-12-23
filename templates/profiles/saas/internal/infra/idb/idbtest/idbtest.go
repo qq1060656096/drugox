@@ -1,14 +1,9 @@
-// Package idbtest 给模块的测试准备业务库和缓存：按模块的 idb.Tenancy 建临时库、执行项目 migrations 里
-// 对应分组的迁移，给出带租户的 ctx 和隔离范围相同的缓存。模块的测试只用本包，传入自己 data 包的 Tenancy。
+// Package idbtest 给分租户的模块的测试准备业务库和缓存：按模块的 idb.Tenancy 建临时库、执行项目 migrations 里
+// 对应分组的迁移，给出带租户的 ctx 和隔离范围相同的缓存。经过 idb 读写的模块的测试用本包，传入自己 data 包的 Tenancy；
+// 不经过 idb 的模块（go tool drugox module new 生成的）用 internal/infra/idbtest。
 //
-// SQLite 项目用临时文件，不需要外部服务。其他数据库的项目要设置环境变量，没设置时跳过用到数据库的测试；
-// 每个测试建自己的库（PostgreSQL、Oracle 是 schema），结束后删掉：
-//
-//   - MySQL：IDB_TEST_MYSQL_DSN，不带库名、能建库删库，如 root:secret@tcp(127.0.0.1:3306)/?parseTime=true
-//   - PostgreSQL：IDB_TEST_POSTGRES_DSN，连到一个库、能在里面建删 schema，
-//     如 postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable
-//   - SQL Server：IDB_TEST_SQLSERVER_DSN，不带库名、能建库删库，如 sqlserver://sa:secret@127.0.0.1:1433?encrypt=disable
-//   - Oracle：IDB_TEST_ORACLE_DSN，能建删用户、在别的 schema 里建表读写，如 oracle://system:secret@127.0.0.1:1521/FREEPDB1
+// 临时库用 internal/infra/idbtest 的 Conn 建，每个连接一个：SQLite 项目用临时文件，不需要外部服务；
+// 其他数据库的项目要设置测试用的 DSN，没设置时跳过用到数据库的测试，环境变量见那个包的文档。
 package idbtest
 
 import (
@@ -24,6 +19,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest" // 和本包同名，起个别名
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
@@ -36,12 +32,12 @@ var Tenants = []string{"a", "b"}
 func Config(tb testing.TB, tenancy idb.Tenancy) mdb.Config {
 	tb.Helper()
 	if tenancy != idb.TenantDBs {
-		return mdb.Config{idb.Group: {"default": connConfig(tb, "default")}}
+		return mdb.Config{idb.Group: {"default": plain.Conn(tb, "default")}}
 	}
 	conns := make(map[string]mdb.ConnConfig)
 	for _, id := range Tenants {
 		name := "tenant_" + id
-		conns[name] = connConfig(tb, name)
+		conns[name] = plain.Conn(tb, name)
 	}
 	return mdb.Config{idb.TenantGroup: conns}
 }
