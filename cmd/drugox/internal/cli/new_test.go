@@ -464,19 +464,19 @@ func TestNewProfiles(t *testing.T) {
 			require.NoError(t, err)
 			want, err := resolveStack(t.Context(), newOptions{}, ex)
 			require.NoError(t, err)
-			want.TenantDBs = false // 有没有租户库由 profile 决定，不写进 .drugox.yaml
 			assert.Equal(t, want, s)
 
 			main := readText(t, dir, "cmd/app/main.go")
-			for i, mod := range ex.Modules {
+			for _, mod := range ex.Modules {
 				assert.DirExists(t, filepath.Join(dir, "internal/module", mod))
 				assert.NoDirExists(t, filepath.Join(dir, "internal/module", mod, "_templates"))
 				assert.Contains(t, main, "\t\"example.com/demo/internal/module/"+mod+"\"\n")
-				assert.Contains(t, main, "\t\t\t"+ex.Register[i]+",\n")
+				assert.Contains(t, main, "\t\t\t"+mod+".Module(")
 			}
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
+			tenantDBs := ex.Name == "saas" // 只有 saas 的模块每个租户一个库
 			tenancy := "\nconst Tenancy = idb.NoTenant\n"
-			if ex.TenantDBs {
+			if tenantDBs {
 				tenancy = "\nconst Tenancy = idb.TenantDBs\n"
 			}
 			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), tenancy)
@@ -488,7 +488,7 @@ func TestNewProfiles(t *testing.T) {
 
 			// 模块的迁移按注册顺序从 1 编号，模块标签和数据库都对；有租户库时在 tenant 分组
 			group, other := "business", "tenant"
-			if ex.TenantDBs {
+			if tenantDBs {
 				group, other = other, group
 			}
 			assert.Empty(t, migrationFiles(t, dir, other))

@@ -27,7 +27,7 @@ func TestStackTagsAndServices(t *testing.T) {
 	assert.Empty(t, s.testDSNEnv(), "SQLite tests use temporary files")
 	assert.False(t, s.tenantSchemas())
 
-	s = stack{DB: "mysql", TenantDBs: true, Cache: "redis", Queue: "kafka"}
+	s = stack{DB: "mysql", Cache: "redis", Queue: "kafka"}
 	assert.Equal(t, map[string]bool{"drugox_mysql": true, "drugox_postgres": false, "drugox_sqlserver": false, "drugox_oracle": false}, s.tags())
 	assert.Equal(t, []string{"MySQL", "Redis", "Kafka"}, s.services())
 
@@ -62,10 +62,7 @@ func TestReadStack(t *testing.T) {
 	assert.ErrorContains(t, err, ".drugox.yaml not found in the project root")
 
 	want := stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "saas"}
-	with := want
-	with.TenantDBs = true
-	assert.NotContains(t, string(with.marshal()), "tenant", "tenant databases come from the profile and are not recorded")
-	require.NoError(t, os.WriteFile(filepath.Join(root, projectFile), with.marshal(), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, projectFile), want.marshal(), 0o644))
 	got, err := readStack(t.Context(), root)
 	require.NoError(t, err)
 	assert.Equal(t, want, got, "marshal and readStack round-trip")

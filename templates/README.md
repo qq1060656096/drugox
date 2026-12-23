@@ -1,39 +1,57 @@
 # templates
 
-`templates` 内嵌 `drugox new` 和 `drugox module new` 用的项目骨架、模块样板和图书示例的模块：`drugox new --profile` 的六个 profile 都从这里生成。改生成出来的项目、`product` 样板或示例时改这里。
+`templates` 内嵌 `drugox new` 用的 profile 和 `drugox module new` 用的模块样板。改生成出来的项目、图书示例或 `product` 样板时改这里。
 
 ## profile
 
-六个 profile 共用一份项目骨架。[命令行](../cmd/drugox/internal/cli/profile.go) 按 `--profile` 的名字决定复制哪些模块、注册顺序和补上的能力，生成器再用同一个名字读 `guides/` 下的中英文说明。`hello` 是空项目（不写 `--profile` 时就是它），示例的模块和它们的迁移、队列资源都不复制，也没有说明。下表的模块链接到模块的入口文件；各示例的学习主题、核心能力和补上的能力见 [drugox 命令行：创建项目](../cmd/drugox/README.md#创建项目)。
+`profiles/` 下每个子目录是一个 profile：一份完整的项目，`drugox new --profile <名字>` 把它整个复制成新项目。drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里，打开目录就能看到生成出来是什么。
 
-| profile | 运行步骤 | 模块（按注册顺序） |
-| --- | --- | --- |
-| `hello` | — | 无 |
-| `lite` | [guides/lite.md](guides/lite.md) | [`book`](project/internal/module/book/module.go) |
-| `queue` | [guides/queue.md](guides/queue.md) | [`book`](project/internal/module/book/module.go)、[`bookimport`](project/internal/module/bookimport/module.go) |
-| `standard` | [guides/standard.md](guides/standard.md) | [`book`](project/internal/module/book/module.go)、[`lending`](project/internal/module/lending/module.go) |
-| `standard-queue` | [guides/standard-queue.md](guides/standard-queue.md) | [`book`](project/internal/module/book/module.go)、[`lending`](project/internal/module/lending/module.go)、[`notice`](project/internal/module/notice/module.go) |
-| `saas` | [guides/saas.md](guides/saas.md) | [`book`](project/internal/module/book/module.go)、[`lending`](project/internal/module/lending/module.go)、[`notice`](project/internal/module/notice/module.go) |
+| profile | 目录 | 模块（按注册顺序） | 和别的 profile 不同的地方 |
+| --- | --- | --- | --- |
+| `hello` | [profiles/hello](profiles/hello/README.md.tmpl) | 无 | 空项目，不写 `--profile` 时就是它 |
+| `lite` | [profiles/lite](profiles/lite/README.md.tmpl) | [`book`](profiles/lite/internal/module/book/module.go) | |
+| `queue` | [profiles/queue](profiles/queue/README.md.tmpl) | [`book`](profiles/queue/internal/module/book/module.go)、[`bookimport`](profiles/queue/internal/module/bookimport/module.go) | 配置里有 `book.import` 的 topic、生产者和消费组 |
+| `standard` | [profiles/standard](profiles/standard/README.md.tmpl) | [`book`](profiles/standard/internal/module/book/module.go)、[`lending`](profiles/standard/internal/module/lending/module.go) | 配置里有 `lending` 段 |
+| `standard-queue` | [profiles/standard-queue](profiles/standard-queue/README.md.tmpl) | [`book`](profiles/standard-queue/internal/module/book/module.go)、[`lending`](profiles/standard-queue/internal/module/lending/module.go)、[`notice`](profiles/standard-queue/internal/module/notice/module.go) | 配置里有 `notice` 的 topic、生产者、消费组和 `lending`、`notice` 段 |
+| `saas` | [profiles/saas](profiles/saas/README.md.tmpl) | 同 `standard-queue` | 三个模块每个租户一个库（`Tenancy` 是 `idb.TenantDBs`），迁移在 `migrations/tenant/`，配置里有 `database.tenant`，开发环境有建租户库的脚本 |
 
-加 profile 或给 profile 改名时，同时改 `profile.go` 和 `guides/<名字>.md`、`guides/<名字>.en.md`。
+每个 profile 的运行步骤写在它的 `README.md.tmpl`、`README.en.md.tmpl` 的“示例”一节，生成后就是项目的 README。
+profile 的名字、带哪些模块、要补上的运行能力，命令行还记了一份，在 [profile.go](../cmd/drugox/internal/cli/profile.go)，给 `drugox profile list` 和参数检查用。
 
-## 目录
+### 公共文件一起改
+
+公共的文件每个 profile 各有一份：`internal/infra/idb`、`Makefile.tmpl`、`Dockerfile.tmpl`、`docs/agent/`，以及同一个模块在几个 profile 里的代码（如 `book` 有五份）。改一处时把别处一起改。`TestProfilesInSync` 检查：
+
+- 同一个路径的文件在各个 profile 和 `module/` 里一字不差（导入路径里的目录名除外；迁移文件不看分组和序号）；
+- 模块和迁移以外的文件每个 profile 都有，同一个模块在各个 profile 里文件一样多。
+
+故意要不同的文件写进 [profiles_test.go](profiles_test.go) 的 `different`（路径 → 和别处不同的 profile），只有部分 profile 有的文件写进 `only`。名单里过时的条目测试也会指出来。
+
+### 加一个 profile
+
+1. 复制最接近的目录，把里面的导入路径前缀 `github.com/qq1060656096/drugox/templates/profiles/<旧名字>` 换成新目录的。
+2. 改成要的样子：模块、`cmd/app/main.go` 里的注册、`config/config.yaml.tmpl`、两份 README。
+3. 在 `profile.go` 的 `profiles` 里加上它，写上说明文字并翻译（见仓库 `AGENTS.md` 的“命令行的界面文字”）。
+4. 把和别处不同的文件写进 `different`，把它加进 `profiles_test.go` 的 `allProfiles`。
+
+## 模块样板
+
+`module/` 是 `drugox module new` 的样板，布局和项目一样：
 
 | 路径 | 内容 |
 | --- | --- |
-| `project/` | 唯一的项目骨架，导入路径前缀 `github.com/qq1060656096/drugox/templates/project`。Go 文件是本仓库里能编译、能测试的真代码 |
-| `project/internal/infra/idb/` | 模块访问业务库的入口，按模块 `data` 包的常量 `Tenancy` 选库：不分租户（`NoTenant`）和单库多租户（`TenantRows`）是 `business` 分组的 `default` 连接，多库多租户（`TenantDBs`）是 `tenant` 分组里当前租户的库 |
-| `project/internal/module/product/` | `drugox module new` 的样板，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 等方法收 `*XxxRequest`、返回 `*XxxReply`。`--with-queue`、`--with-job` 的代码用功能标记写在里面，样板不分租户；`--consume` 也从它生成，只留下消费者（功能 `consume`），增删改查的部分（功能 `crud`）都去掉。`_templates/` 里是 `--with-queue`、`--consume` 要加进项目配置的 topic、生产者和消费组 |
-| `project/internal/module/book/` 等 | 图书示例的模块：`book`、`bookimport`、`lending`、`notice`，按 `--profile` 复制 |
-| `project/migrations/business/` | 样板和示例的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时复制到模块所在的分组（profile `saas` 的模块是 `tenant`，其他是 `business`），按模块注册顺序重新编号 |
-| `guides/` | 各个 profile 里图书示例的操作说明（中英文各一份），渲染后插进项目 README |
+| `module/internal/module/product/` | 样板模块，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 收 `*CreateProductRequest`、返回 `*CreateProductReply` |
+| `module/internal/module/product/_templates/` | 不复制，里面是要合并进项目 `config/config.yaml` 的片段：队列的 topic、生产者、消费组。`module new` 带 `--with-queue`、`--consume` 时把它们插进已有项目的配置 |
+| `module/migrations/business/` | 样板的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时接在项目里 `business` 分组的后面 |
+| `module/internal/infra/idb/` | 和 profile 里的是同一份，只为了让样板在本仓库里能编译、能测试，不复制到项目 |
 
 ## 生成规则
 
-- 以 `.tmpl` 结尾的文件用 `text/template` 渲染后去掉 `.tmpl`；渲染结果只有空白时不生成。
+- 每个 profile 和 `module/` 都是本仓库里能编译、能测试的真代码，导入路径前缀是 `github.com/qq1060656096/drugox/templates/profiles/<名字>` 和 `github.com/qq1060656096/drugox/templates/module`，生成时换成项目的 module 路径。
+- 以 `.tmpl` 结尾的文件用 `text/template` 渲染后去掉 `.tmpl`；渲染结果只有空白时不生成。模板里只有项目的名字、运行能力（`--db`、`--cache`、`--queue`）和自带命令（`--commands`）这几种条件，没有 profile 的条件：`TestProfilesHaveNoBusinessConditions` 检查这一点。
 - Go 文件开头的 `//go:build` 只用选数据库的标签 `drugox_mysql`、`drugox_postgres`、`drugox_sqlserver`、`drugox_oracle` 时，生成器按项目的数据库求值：为假时不复制，为真时复制并去掉这一行。都不带这些标签时是 SQLite，所以 SQLite 的文件写成 `!drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle`。
-- 模块和迁移里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 时只打开 `consume`；图书示例只看是不是 profile `saas`（功能 `tenant_dbs`，没有对应的命令行参数）。源码是打开 `crud`、`http`、`queue`、`consume`、`job` 时的样子，示例里 `tenant_dbs` 的那段是注释掉的，生成时选中就去掉一层注释。Go 的标记不要紧挨着文档注释（gofmt 会挪走它），中间空一行；包文档里的标记写成 `// drugox:if`，`//` 后面有空格。
-- 模块目录里的 `_templates/` 不复制，里面是要合并进项目 `config/config.yaml` 的片段：模块的配置段和队列的 topic、生产者、消费组。`drugox new` 用 profile 的模块的片段渲染新项目的配置，`module new` 带 `--with-queue`、`--consume` 时把它们插进已有项目的配置。
+- 迁移每种数据库一份，生成时只取项目数据库的那份，序号照旧，日期换成当天；`migrations/queue/` 是数据库队列的表，只有用数据库队列的项目要。
+- 样板里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 时只打开 `consume`。源码是这些功能都打开时的样子，条件为假的那段（如 `drugox:else` 后面的）是注释掉的，生成时选中就去掉一层注释。profile 里不用功能标记。
 - 占位词 `drugox-project`、`drugox_project` 换成项目名和库名。
 
 完整说明见包文档：`go doc ./templates`。
@@ -41,7 +59,7 @@
 ## 修改后检查
 
 ```bash
-go test ./templates/...
+go test ./templates/...                         # TestProfilesInSync 检查各个 profile 的公共文件一致
 go test -tags drugox_mysql ./templates/...     # 设置 IDB_TEST_MYSQL_DSN 时才跑 MySQL 的数据层测试
 go test -tags drugox_postgres ./templates/...  # 同上，分别是 IDB_TEST_POSTGRES_DSN、
 go test -tags drugox_sqlserver ./templates/... # IDB_TEST_SQLSERVER_DSN、IDB_TEST_ORACLE_DSN，

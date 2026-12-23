@@ -122,8 +122,8 @@ entry → service → biz ← data
 
 | 命令 | 从哪里来 | 做什么 |
 | --- | --- | --- |
-| `drugox new` | 项目骨架 `templates/project` | 按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件，把选择记在 `.drugox.yaml`；按 `--profile` 带上图书示例的模块，默认的 `hello` 没有模块 |
-| `drugox module new` | 模块样板 `templates/project/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移 |
+| `drugox new` | `--profile` 选的那份完整项目 `templates/profiles/<名字>`，默认是空项目 `hello` | 整个复制：按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件和迁移，把选择记在 `.drugox.yaml` |
+| `drugox module new` | 模块样板 `templates/module/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移 |
 | `drugox migrate new` | — | 在模块所在分组的序号线末尾加一个空的迁移文件 |
 
-骨架和样板本身是能编译、能测试的 Go 代码，生成规则见 [templates：生成规则](../templates/README.md#生成规则)。生成只做一次，不会再合并：项目改过的代码，drugox 升级后也不会覆盖，见[升级 drugox](guides/upgrade.md)。
+profile 和样板本身是能编译、能测试的 Go 代码。drugox 只提供这几种 profile 当起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里，公共的文件各有一份。生成规则见 [templates：生成规则](../templates/README.md#生成规则)。生成只做一次，不会再合并：项目改过的代码，drugox 升级后也不会覆盖，见[升级 drugox](guides/upgrade.md)。

@@ -35,9 +35,6 @@ var errNoProjectFile = errors.New("project file not found")
 type stack struct {
 	// DB 是业务库的数据库：sqlite、mysql、postgres、sqlserver 或 oracle，同 mdb 的驱动名。
 	DB string `mapstructure:"db"`
-	// TenantDBs 表示项目有租户库（数据库配置的 tenant 分组，每个租户一个库）：只有 profile saas 的项目有，
-	// 生成项目时由 profile 决定，不写进 .drugox.yaml。
-	TenantDBs bool `mapstructure:"-"`
 	// Cache 是缓存 bin default 的驱动：none（不缓存）、memory 或 redis。
 	Cache string `mapstructure:"cache"`
 	// Queue 是消息队列：none、database（消息存在数据库里）或 kafka。
@@ -58,7 +55,7 @@ func (s stack) validate(ctx context.Context) error {
 	return errors.Join(check("db", s.DB, dbChoices), check("cache", s.Cache, cacheChoices), check("queue", s.Queue, queueChoices))
 }
 
-// dbTags 是骨架里选数据库的构建标签，每种数据库（SQLite 除外）一个，见 templates 包文档。
+// dbTags 是 profile 和模块样板里选数据库的构建标签，每种数据库（SQLite 除外）一个，见 templates 包文档。
 var dbTags = map[string]string{
 	"mysql":     "drugox_mysql",
 	"postgres":  "drugox_postgres",
@@ -75,7 +72,7 @@ var dbNames = map[string]string{
 	"oracle":    "Oracle",
 }
 
-// tags 返回骨架里 Go 文件的构建标签在这个项目里的取值，见 templates 包文档。
+// tags 返回 profile 和模块样板里 Go 文件的构建标签在这个项目里的取值，见 templates 包文档。
 func (s stack) tags() map[string]bool {
 	tags := make(map[string]bool, len(dbTags))
 	for db, tag := range dbTags {
@@ -99,7 +96,7 @@ func (s stack) services() []string {
 	return list
 }
 
-// testDSNEnv 返回项目的数据层测试连数据库用的环境变量名（见骨架的 idbtest 包），SQLite 不用时为空。
+// testDSNEnv 返回项目的数据层测试连数据库用的环境变量名（见项目的 idbtest 包），SQLite 不用时为空。
 func (s stack) testDSNEnv() string {
 	if s.DB == "sqlite" {
 		return ""

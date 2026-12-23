@@ -1,0 +1,196 @@
+# {{.Name}}
+
+简体中文 | [English](README.en.md)
+
+用 [drugox](https://github.com/qq1060656096/drugox) 的 profile `hello` 生成的 Go 后端项目。运行能力：
+
+| 能力 | 本项目 | 说明 |
+| --- | --- | --- |
+| 业务库 | {{.DBName}} | 共享业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
+| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`：`default` 给不分租户的模块，`tenant` 按租户隔离 |
+| 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时见 drugox 的 mqueue 文档{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
+{{- if .Filtered}}
+| 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
+{{- end}}
+
+## 准备
+
+- Go 1.27 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{else if eq .DB "oracle"}}，以及 C 编译器（Oracle 驱动 godror 要 cgo）{{end}}。
+{{- if eq .DB "oracle"}}
+- [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)：运行应用和连数据库的测试时要用，安装方法见 [godror 的说明](https://godror.github.io/godror/doc/installation.html)。macOS 上也可以在 DSN 里用 `libDir` 参数指定它的目录。
+{{- end}}
+{{- if .Compose}}
+- Docker 和它的 compose 插件：`make up` 启动 {{.Services}}，应用在本机运行。只装了独立的 `docker-compose`（v2 以上）时用 `make up COMPOSE=docker-compose`。
+{{- else}}
+- 不需要 Docker 或其他服务。
+{{- end}}
+
+## 初始化和运行
+
+```bash
+{{- if or .Compose (ne .DB "sqlite")}}
+cp .env.example .env
+{{- end}}
+{{- if .Compose}}
+make up          # 启动 {{.Services}}，等到就绪
+{{- end}}
+make init        # 执行迁移{{if ne .Queue "none"}}，建 topic 和消费组{{end}}
+{{- if .Has "serve"}}
+make run         # 启动 HTTP 服务，监听 :8080，改了代码自动重启
+{{- else}}
+go run ./cmd/app --help   # 列出应用的命令
+{{- end}}
+```
+
+`make init` 可以重复执行：只执行没执行过的迁移{{if ne .Queue "none"}}、只建不存在的 topic 和消费组{{end}}，不会清空业务数据{{if ne .Queue "none"}}或重置消费进度{{end}}。以后加了模块或迁移再执行一次。
+{{- if .Has "serve"}}
+
+在另一个终端检查服务：
+
+```bash
+curl -s localhost:8080/healthz
+# {"status":"ok","checks":{}}
+```
+{{- end}}
+
+## 新增模块
+
+```bash
+make module name=product      # 即 go tool drugox module new product
+make init                     # 建 products 表
+go run ./cmd/app product create --name Pen
+# {
+#   "id": 1,
+#   "name": "Pen",
+#   "description": "",
+#   "status": "active",
+#   ...
+# }
+{{- if .Has "serve"}}
+curl -s localhost:8080/products/1   # make run 运行时
+{{- end}}
+```
+
+`module new` 用项目 `go.mod` 里的 drugox 版本（`go.mod` 的 `tool` 指令），生成 `internal/module/<名字>`：
+{{if .Has "serve"}}HTTP 增删改查和分页、命令行新建和查询{{else}}增删改查和分页的服务、命令行新建和查询{{end}}、输入校验、多语言提示和测试。它还会：
+
+- 在迁移目录加建表迁移，序号接在这个分组已有的迁移后面；
+- 在 `cmd/app/main.go` 注册模块，并打印改了哪两行。
+
+生成的模块不检查重名，同样的 `create` 执行两次得到两条 ID 不同的记录；要唯一时在迁移里加唯一索引，并在 `biz` 里保存前先查。
+
+用参数加上功能，参数可以组合，如 `make module name=order with="queue job"`：
+
+| 参数 | 加上的功能 |
+| --- | --- |
+| `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
+| `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob{{if not (.Has "job")}}（发布的程序要有 `job` 命令，本项目没有）{{end}} |
+
+生成的模块不分租户：表在共享业务库里，要分租户时手工改，见下面的“租户”一节。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
+生成后的代码属于项目，可以随意修改；以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
+
+`module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
+
+模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
+服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层只通过 `internal/infra/idb` 访问业务库，用 `data` 包的常量 `Tenancy` 选库和缓存。
+改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
+{{- if and (ne .Queue "none") (.Has "queue")}}
+
+### 带消息队列的模块
+
+```bash
+make module name=order with=queue   # 即 go tool drugox module new order --with-queue
+make init                           # 建 orders 表、topic 和消费组
+go run ./cmd/app order create --name Pen   # 保存后发一条新建事件
+make consumer                       # 另开终端运行，日志里有 msg="order created"
+```
+
+新建后把记录发到 topic `order.created`（key 是记录 ID），消费组 `order.audit` 处理它，
+无法解码和重试次数用完的进死信 `order.audit.dlq`。这些 topic、生产者和消费组加在 `config/config.yaml` 的
+队列连接 `main` 下，原有的配置和注释不变。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；
+两者都要保证时改用发件箱。
+
+### 只消费消息的模块
+
+```bash
+go tool drugox module new receipt --consume mall.order.confirm_due
+```
+
+`--consume` 后面是要消费的 topic，如别的系统写的，或者本项目里别的模块发的。它只生成消费者：没有表、迁移、命令行{{if .Has "serve"}}、HTTP 接口{{end}}和生产者，
+不能和上面的参数一起用。消息的字段和收到消息后要做的事写在 `internal/module/receipt/service/event.go`；消费组是 `receipt.consumer`，处理不了的进死信 `receipt.consumer.dlq`。
+{{- if eq .Queue "kafka"}}
+topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
+{{- end}}
+{{- end}}
+
+## 租户
+
+- `module new` 生成的模块不分租户，模块在 `data` 包里用常量 `Tenancy` 声明（`idb.NoTenant`）。要把模块改成单库多租户（表里加 `tenant_id` 列）或多库多租户（每个租户一个库）时手工改，步骤在 `internal/infra/idb` 包文档的“把模块改成分租户”一节（`go doc ./internal/infra/idb`）。
+- 分租户的模块{{if .Has "serve"}}用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant-id`{{else}}在命令行用 `--tenant-id` 指定租户{{end}}。没有租户、租户 ID 不合法时拒绝操作{{if .Has "serve"}}（HTTP 400）{{end}}。不分租户的模块不看租户。
+- 租户 ID 只能用小写字母、数字和 `_`，最长 56 个字符：规则在 `internal/infra/idb` 的 `TenantID`，租户 ID 是整数时改成用 `mtenant.IDInt64` 取。
+- 单库多租户的模块，读写都从 `data` 包的 `rows()` 开始，按 `tenant_id` 过滤；后来加的查询、Join、原生 SQL 也要从它开始，`idb` 只选库，不替查询加条件。
+{{- if .Has "serve"}}
+- 请求头由客户端填写，只用来选择租户，**不是访问授权**：分租户的路由上线前要有鉴权中间件，核对登录用户所属的租户，和请求的租户不一致时返回 403，一致时用 `mtenant.WithID` 换成用户所属的租户。写法见 drugox 的 mtenant 文档“业务自己确定的租户”一节。
+{{- end}}
+- 分租户的模块的缓存在 `cache.bins.tenant`，key 自动带上租户 ID{{if ne .Queue "none"}}；队列消息自动带上 `x-tenant-id`，消费和重放时放回 ctx{{end}}。
+{{- if ne .Queue "none"}}
+
+## 消息队列
+
+- 生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，每个消费组都要有模块在代码里注册处理函数。
+- `make consumer` 运行所有消费组（另开终端）；`go run{{.Tags}} ./cmd/app queue consumer lag` 查看积压，`queue dead-letter list` 查看死信。
+- 数据错误的死信用 `queue dead-letter skip` 跳过，修好临时故障后用 `queue dead-letter replay` 重放。
+{{- end}}
+{{- if .Filtered}}
+
+## 自带命令
+
+发布的程序（`make build`、`make docker-build`）只有{{if .Commands}} {{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}} 这些自带命令{{else}}模块自己的命令，没有自带命令{{end}}，见 `cmd/app/main.go` 里的 `BuiltinCommands`；模块的命令都在。
+`make init`、`make lang` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有；临时要用别的自带命令时也加上这个标签：
+
+```bash
+go run -tags drugox_app_all_commands ./cmd/app config check
+```
+
+- 改 `BuiltinCommands` 就能改发布的程序有哪些自带命令，之后 `go tool drugox module new` 也按它生成：没有 `serve` 时不生成 HTTP 接口，没有 `job`、`queue` 时不能加 `--with-job`、`--with-queue`。已经生成的 Makefile、Dockerfile、配置和模块不会跟着改，比如后来加上 `serve`，要自己补上 `make run` 和模块的 HTTP 接口。
+- 模块的命令不能用任何自带命令的名字，没挂的也不行：带标签编译时它们都会挂上。
+{{- end}}
+
+## 提示语的语言
+
+- 校验错误、业务错误这类提示语按 `config/config.yaml` 的 `lang.default_language` 翻译，生成的项目是 `zh-CN`{{if .Has "serve"}}；HTTP 请求可以用 `?lang=`、cookie `lang`、请求头 `X-Language` 或 `Accept-Language` 指定语言{{end}}。模块命令执行时的提示语也按 `lang.default_language`。
+- 命令的帮助（包括模块命令的）和自带命令的提示按命令行的语言：环境变量 `DRUGOX_LANG` › `go tool drugox lang set` 保存的默认语言 › 系统语言 › 英语。
+- 要全部用英文：把 `lang.default_language` 改成 `en`，并设 `DRUGOX_LANG=en`。按提示语断言的测试和脚本也要固定这两项{{if .Has "serve"}}，或者只断言 HTTP 状态码{{end}}。
+
+## 常用命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idb/idbtest`），没设置时跳过{{end}} |
+| `make check` | 提交前检查：格式、vet、lint、测试 |
+| `make migrate-status` | 查看迁移状态 |
+{{- if .Has "serve"}}
+| `go run{{.Tags}} ./cmd/app route list` | 列出所有路由 |
+{{- end}}
+| `make lang` | 从源码提取界面文字，更新翻译文件 |
+| `make build` / `make docker-build` | 编译可执行文件 / 构建镜像 |
+{{- if .Filtered}}
+| `make build-ops` | 编译带全部自带命令的 `bin/{{.Name}}-ops`，部署时执行迁移等 |
+{{- end}}
+{{- if .Has "completion"}}
+
+`go run ./cmd/app` 没法用 shell 补全（shell 补全的是 `go` 命令）。要按 Tab 补全应用的子命令时，先 `make build`，再加载编译出的可执行文件的补全脚本，如 zsh 的 `source <(./bin/{{.Name}} completion zsh)`，之后用 `./bin/{{.Name}}` 执行命令。
+{{- end}}
+
+## 部署
+
+先对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}{{if .Filtered}}（发布的程序只有部分自带命令，用 `make build-ops` 编译的 `bin/{{.Name}}-ops` 执行）{{end}}{{if .Has "serve"}}，再启动 `serve`{{if and (ne .Queue "none") (.Has "queue")}}和 `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}，再启动 `queue consumer run --all`{{end}}。
+{{- if not (.Has "serve")}}
+镜像没有默认命令，运行时写上子命令，如 `docker run {{.Name}} <命令>`。
+{{- end}}
+{{- if eq .DB "sqlite"}}
+SQLite 项目只能在一台机器上运行：把同一个持久卷挂到 `/app/runtime`，备份整个目录（包括 WAL 文件），不要放在网络文件系统上。
+{{- end}}
+{{- if eq .Cache "memory"}}
+进程内缓存只在一个进程里修改数据时才一致；多实例部署前把 `cache.bins` 里的 bin 改成 Redis。
+{{- end}}

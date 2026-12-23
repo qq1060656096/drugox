@@ -9,6 +9,7 @@ import (
 	"go/build/constraint"
 	"go/format"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -36,16 +37,16 @@ func isText(name string) bool {
 	return textNames[base] || textExts[path.Ext(base)]
 }
 
-// fileMaker 把骨架里的一个文件变成项目里的文件：按功能标记挑选内容，Go 文件按构建标签挑选，模板渲染，文本文件做替换。
+// fileMaker 把 profile 或模块样板里的一个文件变成项目里的文件：按功能标记挑选内容，Go 文件按构建标签挑选，模板渲染，文本文件做替换。
 type fileMaker struct {
-	src      fs.FS             // 骨架，见 templates.Project
+	src      fs.FS             // 一个 profile 或模块样板，见 templates.Profile、templates.Module
 	r        *strings.Replacer // 文本文件的替换：导入路径、占位词、模块名的词形
 	tags     map[string]bool   // 构建标签的取值，见 stack.tags
 	features featureSet        // 打开的可选功能，按它处理功能标记（见 applyFeatures）；nil 时不处理
 	data     any               // 模板数据，只有生成项目时有
 }
 
-// make 读出骨架里的文件 name，返回它在项目里的路径（相对路径，/ 分隔，已按 r 替换）和内容。
+// make 读出 src 里的文件 name，返回它在项目里的路径（相对路径，/ 分隔，已按 r 替换）和内容。
 // skip 为 true 表示这个文件在项目里不要：drugox:file 或构建约束为假，或者模板渲染结果只有空白。
 func (m fileMaker) make(name string) (target string, data []byte, skip bool, err error) {
 	data, err = m.read(name)
@@ -81,7 +82,7 @@ func (m fileMaker) make(name string) (target string, data []byte, skip bool, err
 	return target, data, false, nil
 }
 
-// read 读出骨架里的文件 name，按 m.features 处理功能标记；drugox:file 的条件为假时返回 nil。
+// read 读出 src 里的文件 name，按 m.features 处理功能标记；drugox:file 的条件为假时返回 nil。
 func (m fileMaker) read(name string) ([]byte, error) {
 	data, err := fs.ReadFile(m.src, name)
 	if err != nil || m.features == nil {
@@ -94,7 +95,7 @@ func (m fileMaker) read(name string) ([]byte, error) {
 	return data, nil
 }
 
-// migration 返回骨架里的迁移文件 name 在项目里的内容：处理功能标记，做文本替换。
+// migration 返回 src 里的迁移文件 name 在项目里的内容：处理功能标记，做文本替换。
 func (m fileMaker) migration(name string) ([]byte, error) {
 	data, err := m.read(name)
 	if err != nil {
@@ -145,16 +146,18 @@ func applyBuildConstraint(data []byte, tags map[string]bool) (out []byte, keep b
 	return data, true, nil
 }
 
-// templateMigration 是骨架里一个模块的一个迁移：同一个序号里给项目数据库用的那个文件。
+// templateMigration 是 profile 或模块样板里的一个迁移：同一个序号里给项目数据库用的那个文件。
 type templateMigration struct {
-	name   string // 文件名里的迁移名，如 create_products
-	driver string // 文件名里的驱动：项目的数据库，没有专用文件时是 mmigrate.Generic
-	file   string // 文件在骨架里的路径
+	version int    // 文件名里的序号
+	name    string // 文件名里的迁移名，如 create_products
+	module  string // 文件名里的模块
+	driver  string // 文件名里的驱动：项目的数据库，没有专用文件时是 mmigrate.Generic
+	file    string // 文件在 src 里的路径
 }
 
-// moduleMigrations 返回骨架 src 里 migrations/<group>/ 下模块 module 给数据库 driver 用的迁移，按序号排列：
-// 每个序号有 driver 的专用文件就取它，否则取通用文件（_），都没有就跳过。
-func moduleMigrations(src fs.FS, group, module, driver string) ([]templateMigration, error) {
+// groupMigrations 返回 src 里 migrations/<group>/ 下给数据库 driver 用的迁移，按序号排列：
+// 每个序号有 driver 的专用文件就取它，否则取通用文件（_），都没有就跳过。目录不存在时返回 nil。
+func groupMigrations(src fs.FS, group, driver string) ([]templateMigration, error) {
 	dir := path.Join(templates.MigrationsDir, group)
 	entries, err := fs.ReadDir(src, dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -166,26 +169,26 @@ func moduleMigrations(src fs.FS, group, module, driver string) ([]templateMigrat
 	byVersion := map[int]templateMigration{}
 	for _, e := range entries {
 		f, ok := mmigrate.ParseFile(e.Name())
-		if !ok || e.IsDir() || f.Module != module || (f.Driver != driver && f.Driver != mmigrate.Generic) {
+		if !ok || e.IsDir() || (f.Driver != driver && f.Driver != mmigrate.Generic) {
 			continue
 		}
 		if cur, ok := byVersion[f.Version]; ok && cur.driver == driver {
 			continue // 专用文件优先于通用文件
 		}
-		byVersion[f.Version] = templateMigration{name: f.Name, driver: f.Driver, file: path.Join(dir, e.Name())}
+		byVersion[f.Version] = templateMigration{version: f.Version, name: f.Name, module: f.Module, driver: f.Driver, file: path.Join(dir, e.Name())}
 	}
-	versions := slices.Sorted(func(yield func(int) bool) {
-		for v := range byVersion {
-			if !yield(v) {
-				return
-			}
-		}
-	})
+	versions := slices.Sorted(maps.Keys(byVersion))
 	list := make([]templateMigration, len(versions))
 	for i, v := range versions {
 		list[i] = byVersion[v]
 	}
 	return list, nil
+}
+
+// moduleMigrations 返回 groupMigrations 里模块 module 的迁移。
+func moduleMigrations(src fs.FS, group, module, driver string) ([]templateMigration, error) {
+	list, err := groupMigrations(src, group, driver)
+	return slices.DeleteFunc(list, func(tm templateMigration) bool { return tm.module != module }), err
 }
 
 // migrationName 返回迁移文件名：序号 version、日期是 now 的 UTC 日期。

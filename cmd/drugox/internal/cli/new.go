@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -26,9 +25,6 @@ import (
 
 // develVersion 是开发构建加 --replace 时写进 go.mod 的占位版本：replace 指向本地目录，版本号不起作用。
 const develVersion = "v0.0.0-00010101000000-000000000000"
-
-// tenants 是有租户库的项目在配置里预置的租户 ID，库名是 tenant_<id>。
-var tenants = []string{"a", "b"}
 
 var (
 	// errNotEmpty 表示 drugox new 的目标目录已存在且不为空。
@@ -110,7 +106,7 @@ files it would generate.`) + "\n\n" + profileListing(ctx),
 	return cmd
 }
 
-// projectData 是骨架里 .tmpl 文件的模板数据。
+// projectData 是 profile 里 .tmpl 文件的模板数据：项目的名字和运行能力。profile 之间的不同直接写在各自的文件里，不靠模板数据。
 type projectData struct {
 	Name          string   // 项目名：应用名、可执行文件名、镜像名
 	Lib           string   // 库名：项目名里的连字符换成下划线
@@ -119,26 +115,14 @@ type projectData struct {
 	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle
 	DBName        string   // 数据库给人看的名字，如 PostgreSQL
 	TestDSNEnv    string   // 数据层测试连数据库用的环境变量名，SQLite 时为空
-	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle）
+	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle），只有 profile saas 用到
 	Cache         string   // none、memory 或 redis
 	Queue         string   // none、database 或 kafka
-	TenantDBs     bool     // 有租户库（只有 profile saas）：数据库配置的 tenant 分组，每个租户一个库
-	Tenants       []string // 配置里预置的租户 ID，只有有租户库时有
-	Profile       string   // profile 的名字
 	Commands      []string // 发布的程序挂的自带命令，Filtered 为 false 时为 nil
 	Filtered      bool     // 用了 --commands 或 --no-commands：发布的程序只挂 Commands 里的自带命令
 	Tags          string   // 开发、运维时 go run、go build 要加的参数：Filtered 时是 " -tags drugox_app_all_commands"，否则为空
-	Modules       []string // profile 的模块，注册顺序；空项目 hello 没有
 	Compose       bool     // 有要用 docker compose 启动的服务
 	Services      string   // 要启动的服务，如 "MySQL, Redis"
-
-	// 以下由 profile 的模块的 _templates 片段渲染后拼成，见 templates 包文档；没有时为空。
-	QueueTopics    string // queue 段 main 连接的 topics 列表项
-	QueueProducers string // producers 列表项
-	QueueConsumers string // consumers 列表项
-	Sections       string // 模块的配置段
-	Guide          string // profile 的中文说明，插进 README.md；hello 没有
-	GuideEn        string // profile 的英文说明，插进 README.en.md
 }
 
 // Has 报告发布的程序有没有自带命令 name：没有只挂部分自带命令时都有。模板里这样用：{{if .Has "serve"}}。
@@ -178,19 +162,13 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	data := projectData{
 		Name: name, Lib: strings.ReplaceAll(name, "-", "_"), ModulePath: modulePath, DrugoxVersion: drugoxVersion,
 		DB: s.DB, DBName: dbNames[s.DB], TestDSNEnv: s.testDSNEnv(), TenantSchemas: s.tenantSchemas(),
-		Cache: s.Cache, Queue: s.Queue, TenantDBs: s.TenantDBs, Profile: pf.Name, Modules: pf.Modules,
+		Cache: s.Cache, Queue: s.Queue,
 		Compose: len(s.services()) > 0, Services: strings.Join(s.services(), ", "),
-	}
-	if s.TenantDBs {
-		data.Tenants = tenants
 	}
 	if commands != nil {
 		data.Commands, data.Filtered, data.Tags = commands, true, " -tags "+allCommandsTag
 	}
-	src := templates.Project()
-	if err := profileFragments(&data, src); err != nil {
-		return err
-	}
+	src := templates.Profile(pf.Name)
 	tmpl, err := fs.ReadFile(src, templates.GoMod)
 	if err != nil {
 		return err
@@ -204,7 +182,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 		return err
 	}
 	if opts.DryRun {
-		return previewProject(ctx, out, opts, data, s, pf, gomod, now)
+		return previewProject(ctx, out, opts, src, data, s, pf, gomod, now)
 	}
 
 	if err := generateProject(opts.Dir, src, data, s, pf, gomod, now); err != nil {
@@ -271,13 +249,13 @@ func shellQuote(s string) string {
 
 // previewProject 实现 drugox new --dry-run：在临时目录里生成项目，把会生成的文件写到 out，再删掉临时目录。
 // 参数同 runNew 里调用 generateProject 时的参数。
-func previewProject(ctx context.Context, out io.Writer, opts newOptions, data projectData, s stack, pf profile, gomod []byte, now time.Time) error {
+func previewProject(ctx context.Context, out io.Writer, opts newOptions, src fs.FS, data projectData, s stack, pf profile, gomod []byte, now time.Time) error {
 	tmp, err := os.MkdirTemp("", "drugox-new-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := generateProject(tmp, templates.Project(), data, s, pf, gomod, now); err != nil {
+	if err := generateProject(tmp, src, data, s, pf, gomod, now); err != nil {
 		return err
 	}
 	var files []string
@@ -313,92 +291,28 @@ func printCommands(ctx context.Context, out io.Writer, data projectData) {
 	}
 }
 
-// profileFragments 渲染 profile 的模块的 _templates 片段，填进 data 的 QueueTopics 等字段和 README 的说明。
-// 没有模块的 profile（hello）什么都不做。
-func profileFragments(data *projectData, src fs.FS) error {
-	if len(data.Modules) == 0 {
-		return nil
-	}
-	pieces := map[string]*[]string{}
-	fields := []struct {
-		file string
-		dst  *string
-		sep  string
-	}{
-		{"topics.yaml", &data.QueueTopics, "\n"},
-		{"producers.yaml", &data.QueueProducers, "\n"},
-		{"consumers.yaml", &data.QueueConsumers, "\n"},
-		{"config.yaml", &data.Sections, "\n\n"},
-	}
-	for _, f := range fields {
-		pieces[f.file] = new([]string)
-	}
-	for _, m := range data.Modules {
-		for _, f := range fields {
-			name := path.Join(templates.ModuleRoot, m, templates.MetaDir, f.file)
-			text, err := fs.ReadFile(src, name)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			var buf bytes.Buffer
-			if err := render(&buf, name, string(text), *data); err != nil {
-				return err
-			}
-			if s := strings.TrimRight(buf.String(), "\n"); strings.TrimSpace(s) != "" {
-				*pieces[f.file] = append(*pieces[f.file], s)
-			}
-		}
-	}
-	for _, f := range fields {
-		*f.dst = strings.Join(*pieces[f.file], f.sep)
-	}
-	for _, g := range []struct {
-		file string
-		dst  *string
-	}{{data.Profile + ".md", &data.Guide}, {data.Profile + ".en.md", &data.GuideEn}} {
-		text, err := fs.ReadFile(templates.Guides(), g.file)
-		if err != nil {
-			return err
-		}
-		var buf bytes.Buffer
-		if err := render(&buf, g.file, string(text), *data); err != nil {
-			return err
-		}
-		*g.dst = strings.TrimRight(buf.String(), "\n")
-	}
-	return nil
-}
-
-// generateProject 把骨架 src 写进目录 dir：骨架的文件、profile pf 的模块和迁移、go.mod、.drugox.yaml。
-// 骨架的文件按 fileMaker 的规则挑选和渲染；profile 的模块只开 tenant_dbs 一个功能（saas），注册进 cmd/app/main.go。
+// generateProject 把 profile pf 的目录 src 写进目录 dir：整个目录按 fileMaker 的规则挑选和渲染，
+// 迁移只留项目数据库的那份，再写上 go.mod 和 .drugox.yaml。
 func generateProject(dir string, src fs.FS, data projectData, s stack, pf profile, gomod []byte, now time.Time) error {
-	var on []string
-	if s.TenantDBs {
-		on = append(on, templates.FeatureTenantDBs)
-	}
 	m := fileMaker{
-		src:      src,
-		r:        strings.NewReplacer(templates.ImportPath, data.ModulePath, templates.AppPlaceholder, data.Name, templates.LibPlaceholder, data.Lib),
-		tags:     s.tags(),
-		features: newFeatureSet(on...),
-		data:     data,
+		src:  src,
+		r:    strings.NewReplacer(templates.ProfileImportPath(pf.Name), data.ModulePath, templates.AppPlaceholder, data.Name, templates.LibPlaceholder, data.Lib),
+		tags: s.tags(),
+		data: data,
 	}
-	write := func(name string) error {
+	// 迁移另外挑，go.mod 已经渲染好
+	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && path.Dir(name) == templates.MigrationsDir:
+			return fs.SkipDir
+		case d.IsDir() || name == templates.GoMod:
+			return nil
+		}
 		target, content, skip, err := m.make(name)
 		if err != nil || skip {
 			return err
-		}
-		if target == templates.MainFile && len(pf.Modules) > 0 {
-			regs := make([]registration, len(pf.Modules))
-			for i, mod := range pf.Modules {
-				regs[i] = registration{Import: data.ModulePath + "/" + templates.ModuleRoot + "/" + mod, Expr: pf.Register[i]}
-			}
-			if content, err = register(content, regs); err != nil {
-				return err
-			}
 		}
 		if target == templates.MainFile && data.Filtered {
 			if content, err = setBuiltinCommands(content, data.Commands); err != nil {
@@ -410,73 +324,32 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, pf profil
 			return err
 		}
 		return writeFile(filepath.Join(dir, filepath.FromSlash(target)), content, filePerm(info.Mode()))
-	}
-
-	// 骨架：模块和迁移文件另外挑，go.mod 已经渲染好
-	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() && (name == templates.ModuleRoot || path.Dir(name) == templates.MigrationsDir):
-			return fs.SkipDir
-		case d.IsDir() || name == templates.GoMod:
-			return nil
-		}
-		return write(name)
 	})
 	if err != nil {
 		return err
 	}
-	for _, mod := range pf.Modules {
-		err := fs.WalkDir(src, path.Join(templates.ModuleRoot, mod), func(name string, d fs.DirEntry, err error) error {
-			switch {
-			case err != nil:
-				return err
-			case d.IsDir() && d.Name() == templates.MetaDir:
-				return fs.SkipDir
-			case d.IsDir():
-				return nil
-			}
-			return write(name)
-		})
+
+	// 迁移：每个分组照 profile 里的序号，只留项目数据库的文件，日期换成当天；queue 分组只有数据库队列的项目要
+	groups, err := fs.ReadDir(src, templates.MigrationsDir)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if !g.IsDir() || g.Name() == templates.QueueGroup && s.Queue != "database" {
+			continue
+		}
+		list, err := groupMigrations(src, g.Name(), s.DB)
 		if err != nil {
 			return err
 		}
-	}
-
-	// 迁移：队列的表在 queue 分组，profile 的模块的表按注册顺序在 business 分组（有租户库时在 tenant 分组），各自从 1 开始编号。
-	// 骨架里模块的迁移都在 business 下
-	moduleGroup := templates.BusinessGroup
-	if s.TenantDBs {
-		moduleGroup = templates.TenantGroup
-	}
-	groups := []struct {
-		src, group string
-		modules    []string
-	}{{templates.BusinessGroup, moduleGroup, data.Modules}}
-	if s.Queue == "database" {
-		groups = append(groups, struct {
-			src, group string
-			modules    []string
-		}{templates.QueueGroup, templates.QueueGroup, []string{templates.QueueModule}})
-	}
-	for _, g := range groups {
-		version := 0
-		for _, mod := range g.modules {
-			list, err := moduleMigrations(src, g.src, mod, s.DB)
+		for _, tm := range list {
+			content, err := m.migration(tm.file)
 			if err != nil {
 				return err
 			}
-			for _, tm := range list {
-				version++
-				content, err := m.migration(tm.file)
-				if err != nil {
-					return err
-				}
-				target := filepath.Join(dir, templates.MigrationsDir, g.group, migrationName(version, now, tm.name, mod, tm.driver))
-				if err := writeFile(target, content, 0o644); err != nil {
-					return err
-				}
+			target := filepath.Join(dir, templates.MigrationsDir, g.Name(), migrationName(tm.version, now, tm.name, tm.module, tm.driver))
+			if err := writeFile(target, content, 0o644); err != nil {
+				return err
 			}
 		}
 	}

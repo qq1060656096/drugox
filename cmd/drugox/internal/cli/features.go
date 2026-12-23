@@ -32,7 +32,7 @@ func newFeatureSet(on ...string) featureSet {
 	return fs
 }
 
-// sourceFeatures 是骨架源码里的功能，见 templates.SourceFeatures：源码里这些功能的代码是打开的，其他功能的代码是注释掉的。
+// sourceFeatures 是模块样板源码里的功能，见 templates.SourceFeatures：源码里这些功能的代码是打开的，其他功能的代码是注释掉的。
 var sourceFeatures = newFeatureSet(templates.SourceFeatures...)
 
 // directive 是一行功能标记：kind 是 file、if、elif、else、end，expr 是条件。

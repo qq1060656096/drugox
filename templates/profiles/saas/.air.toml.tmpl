@@ -1,0 +1,23 @@
+{{- if .Has "serve" -}}
+# air 热重载配置：make run 和 Dockerfile 的 dev 阶段使用。
+# 全部配置项见 https://github.com/air-verse/air/blob/master/air_example.toml
+root = "."
+tmp_dir = "tmp"
+
+[build]
+# 编译命令和启动命令：相当于 go build 之后执行 ./tmp/app serve
+cmd = "go build -o ./tmp/app ./cmd/app"
+entrypoint = ["./tmp/app", "serve"]
+# 这些扩展名的文件变化时重新编译、重启
+include_ext = ["go", "yaml", "toml"]
+# 不监听的目录和文件
+exclude_dir = ["tmp", "bin", "runtime", "vendor", "testdata"]
+exclude_regex = ["_test\\.go"]
+# 重启时先发 SIGINT 让应用优雅关闭，最多等 5 秒
+send_interrupt = true
+kill_delay = "5s"
+
+[misc]
+# 退出时删除 tmp 目录
+clean_on_exit = true
+{{- end}}

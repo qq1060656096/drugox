@@ -1,3 +1,0 @@
-# 借阅（lending 模块）
-lending:
-  fail_return: false            # 演练：为 true 时还书在提交前失败（HTTP 500），库存、借阅记录和可借提醒一起回滚

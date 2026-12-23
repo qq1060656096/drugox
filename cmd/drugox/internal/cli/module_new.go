@@ -28,7 +28,7 @@ import (
 	"github.com/qq1060656096/drugox/templates"
 )
 
-// module new 在项目里的工作目录，相对项目根目录；骨架的 .gitignore 忽略整个 .drugox/。
+// module new 在项目里的工作目录，相对项目根目录；项目的 .gitignore 忽略整个 .drugox/。
 const (
 	// pendingDir 放未完成记录：每次 module new 在改动项目之前写一个，全部完成后删除。
 	pendingDir = ".drugox/pending"
@@ -500,15 +500,15 @@ type fileEdit struct {
 // editableFiles 是 module new 会修改的已有文件：注册模块改 main.go，--with-queue、--consume 改配置文件。
 var editableFiles = []string{templates.MainFile, templates.ConfigFile}
 
-// planModule 从骨架里的样板模块算出模块 to 的文件和迁移：按 opts 打开的功能处理功能标记，导入路径、
+// planModule 从 templates 包的样板模块算出模块 to 的文件和迁移：按 opts 打开的功能处理功能标记，导入路径、
 // 样板名的各个词形都换成新模块的，Go 文件按项目的构建标签挑选；迁移取项目数据库的那份，
 // 序号接在模块所在分组（opts.group）已有的迁移后面。--with-queue、--consume 时还渲染样板的 _templates/ 里
 // 要加进配置的 topic、生产者和消费组。--consume 时没有迁移，样板里的 topic 换成 opts.Consume。
 // topicDeclared 为 true 时 opts.Consume 已经在配置里，不再加。
 func planModule(root, modulePath string, s stack, opts moduleNewOptions, to forms, now time.Time, topicDeclared bool) (*modulePlan, error) {
-	src := templates.Project()
+	src := templates.Module()
 	sample := templates.SampleModule
-	pairs := append([]string{templates.ImportPath, modulePath, templates.SampleTopic, opts.Consume}, forms{singular: sample, plural: plural(sample)}.pairs(to)...)
+	pairs := append([]string{templates.ModuleImportPath, modulePath, templates.SampleTopic, opts.Consume}, forms{singular: sample, plural: plural(sample)}.pairs(to)...)
 	r := strings.NewReplacer(pairs...)
 	m := fileMaker{src: src, r: r, tags: s.tags(), features: opts.features()}
 	p := &modulePlan{

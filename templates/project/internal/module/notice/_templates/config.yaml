@@ -1,5 +1,0 @@
-# 可借提醒（notice 模块）
-notice:
-  publish_after_commit: true    # 还书提交后立刻发送；为 false 时只写发件箱，由 job run notice:relay 发送
-  fail_reader_ids: []           # 演练：给这些读者发提醒时模拟失败，如 [2]
-  fail_attempts: 0              # 演练：消息第 1 到第 n 次处理时失败、之后成功；0 表示一直失败

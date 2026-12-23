@@ -21,7 +21,7 @@ func TestApplyFeatures(t *testing.T) {
 		"const job = 1",
 		"//drugox:end",
 		"",
-		"//drugox:if tenant_dbs",
+		"//drugox:if !crud",
 		"// const db = \"dbs\"",
 		"//",
 		"//\t// note",
@@ -44,8 +44,8 @@ func TestApplyFeatures(t *testing.T) {
 		want string
 	}{
 		{"source", sourceFeatures, "package x\n\nconst job = 1\n\nconst db = \"rows\"\n\nfunc f() {\n}\n"},
-		{"none", newFeatureSet(), "package x\n\nconst db = \"shared\"\n\nfunc f() {\n\tg()\n}\n"},
-		{"tenant dbs", newFeatureSet("tenant_dbs", "queue"), "package x\n\nconst db = \"dbs\"\n\n\t// note\n\nfunc f() {\n}\n"},
+		{"crud only", newFeatureSet("crud"), "package x\n\nconst db = \"shared\"\n\nfunc f() {\n\tg()\n}\n"},
+		{"a branch that is off in the source", newFeatureSet("queue"), "package x\n\nconst db = \"dbs\"\n\n\t// note\n\nfunc f() {\n}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, keep, err := applyFeatures("x.go", []byte(src), tc.on)
@@ -67,7 +67,7 @@ func TestApplyFeaturesNested(t *testing.T) {
 		"// c()",
 		"//drugox:end",
 		"//drugox:end",
-		"//drugox:if tenant_dbs",
+		"//drugox:if !crud",
 		"// d()",
 		"//drugox:if job",
 		"// e()",
@@ -80,10 +80,10 @@ func TestApplyFeaturesNested(t *testing.T) {
 		want string
 	}{
 		{sourceFeatures, "a()\nb()\n"},
-		{newFeatureSet("job"), "a()\nc()\n"},
-		{newFeatureSet("http"), ""},
-		{newFeatureSet("tenant_dbs", "job"), "a()\nc()\nd()\ne()\n"},
-		{newFeatureSet("tenant_dbs"), "d()\n"},
+		{newFeatureSet("crud", "job"), "a()\nc()\n"},
+		{newFeatureSet("crud", "http"), ""},
+		{newFeatureSet("job"), "a()\nc()\nd()\ne()\n"},
+		{newFeatureSet(), "d()\n"},
 	} {
 		out, _, err := applyFeatures("x.go", []byte(src), tc.on)
 		require.NoError(t, err)
@@ -106,8 +106,8 @@ func TestApplyFeaturesFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "CREATE TABLE t (\n    id INT,\n    name TEXT\n);\n", string(out))
 
-	toml := "# drugox:if tenant_dbs\n# [a]\n# other = \"b\"\n# drugox:end\n"
-	out, _, err = applyFeatures("x.toml", []byte(toml), newFeatureSet("tenant_dbs"))
+	toml := "# drugox:if !crud\n# [a]\n# other = \"b\"\n# drugox:end\n"
+	out, _, err = applyFeatures("x.toml", []byte(toml), newFeatureSet())
 	require.NoError(t, err)
 	assert.Equal(t, "[a]\nother = \"b\"\n", string(out))
 
@@ -130,7 +130,7 @@ func TestApplyFeaturesErrors(t *testing.T) {
 		"stray elif":        "//drugox:elif job\n",
 		"else with cond":    "//drugox:if queue\n//drugox:else job\n//drugox:end\n",
 		"late file":         "package x\n//drugox:file queue\n",
-		"not commented":     "//drugox:if tenant_dbs\nconst x = 1\n//drugox:end\n",
+		"not commented":     "//drugox:if !crud\nconst x = 1\n//drugox:end\n",
 	} {
 		_, _, err := applyFeatures("x.go", []byte(src), newFeatureSet())
 		require.Error(t, err, name)
@@ -138,14 +138,13 @@ func TestApplyFeaturesErrors(t *testing.T) {
 	}
 }
 
-// TestSourceMarkers 检查骨架里所有模块和迁移的功能标记都能处理：打开任意功能组合都不报错，
+// TestSourceMarkers 检查模块样板和它的迁移里的功能标记都能处理：打开任意功能组合都不报错，
 // 打开 SourceFeatures 时除了去掉标记和注释掉的段，源码原样留下。
 func TestSourceMarkers(t *testing.T) {
-	src := templates.Project()
+	src := templates.Module()
 	combos := []featureSet{
 		sourceFeatures, newFeatureSet("crud"), newFeatureSet("crud", "queue"), newFeatureSet("crud", "job"), newFeatureSet("crud", "http"),
-		newFeatureSet("crud", "tenant_dbs"), newFeatureSet("crud", "http", "tenant_dbs", "queue", "job"),
-		newFeatureSet("consume"),
+		newFeatureSet("crud", "http", "queue", "job"), newFeatureSet("consume"),
 	}
 	checked := 0
 	err := fs.WalkDir(src, ".", func(name string, d fs.DirEntry, err error) error {

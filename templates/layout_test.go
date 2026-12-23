@@ -2,6 +2,7 @@ package templates
 
 import (
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -30,31 +31,41 @@ var layerShared = map[string][]string{
 	"service": {"event.go"},
 }
 
-// TestModuleLayout 检查样板和示例的每个模块的 entry、service、biz、data 包用同样的文件组织，
-// 见仓库 AGENTS.md 的“项目骨架和示例”：
+// TestModuleLayout 检查模块样板和每个 profile 的每个模块的 entry、service、biz、data 包用同样的文件组织，
+// 见仓库 AGENTS.md 的“profile 和模块样板”：
 //   - 包文档只写在 doc.go；
 //   - entry 每种调用方一个文件；
 //   - biz、data、service 按用例、仓储、服务的名字分文件，如 OrderItemService 在 service/order_item.go。
 func TestModuleLayout(t *testing.T) {
-	project := Project()
-	modules, err := fs.ReadDir(project, "internal/module")
-	require.NoError(t, err)
-	require.NotEmpty(t, modules)
-	for _, m := range modules {
-		if !m.IsDir() {
+	sources := map[string]fs.FS{ModuleDir: Module()}
+	for _, name := range Profiles() {
+		sources[ProfilesDir+"/"+name] = Profile(name)
+	}
+	for _, src := range slices.Sorted(maps.Keys(sources)) {
+		project := sources[src]
+		modules, err := fs.ReadDir(project, ModuleRoot)
+		if src == ProfilesDir+"/hello" {
+			require.ErrorIs(t, err, fs.ErrNotExist, "the hello profile has no modules")
 			continue
 		}
-		t.Run(m.Name(), func(t *testing.T) {
-			for _, layer := range []string{"entry", "service", "biz", "data"} {
-				dir := path.Join("internal/module", m.Name(), layer)
-				files, err := fs.ReadDir(project, dir)
-				if layer != "entry" && err != nil {
-					continue // 不是每个模块都有 biz、data（如只发消息的模块）
-				}
-				require.NoError(t, err, "every module has an entry package")
-				checkLayer(t, project, dir, layer, files)
+		require.NoError(t, err)
+		require.NotEmpty(t, modules)
+		for _, m := range modules {
+			if !m.IsDir() {
+				continue
 			}
-		})
+			t.Run(src+"/"+m.Name(), func(t *testing.T) {
+				for _, layer := range []string{"entry", "service", "biz", "data"} {
+					dir := path.Join(ModuleRoot, m.Name(), layer)
+					files, err := fs.ReadDir(project, dir)
+					if layer != "entry" && err != nil {
+						continue // 不是每个模块都有 biz、data（如只发消息的模块）
+					}
+					require.NoError(t, err, "every module has an entry package")
+					checkLayer(t, project, dir, layer, files)
+				}
+			})
+		}
 	}
 }
 

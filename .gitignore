@@ -20,7 +20,7 @@ coverage.html
 /go.work
 /go.work.sum
 
-# 本地环境配置，保留示例文件（包括 templates/project 里生成 .env.example 的模板）
+# 本地环境配置，保留示例文件（包括 templates/profiles 里生成 .env.example 的模板）
 .env
 .env.*
 !.env.example

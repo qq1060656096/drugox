@@ -1,6 +1,0 @@
-      - name: book.import                   # 导入请求：每本书一条，key 是规范化的 ISBN
-        partitions: 3                       # 同一个 key 的消息在同一个分区里按顺序处理
-        retention: 168h                     # 保留 7 天
-      - name: book.importer.dlq             # book.importer 的死信：无效的书和重试次数用完的消息
-        partitions: 1
-        retention: 720h                     # 死信保留 30 天

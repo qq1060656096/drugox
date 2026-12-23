@@ -1,0 +1,5 @@
+{{- if eq .DB "sqlserver" -}}
+-- 开发环境的库：业务库。
+-- docker compose 的 sqlserver 容器每次做健康检查时执行，已经有的库跳过。
+IF DB_ID(N'{{.Lib}}') IS NULL CREATE DATABASE [{{.Lib}}];
+{{end -}}

@@ -1,0 +1,17 @@
+["Invalid tenant ID"]
+other = "租户 ID 不合法"
+
+["Invalid tenant ID; use lowercase letters, digits and _"]
+other = "租户 ID 不合法，只能用小写字母、数字和 _"
+
+["Missing tenant"]
+other = "缺少租户"
+
+["Missing tenant; pass it with --tenant-id"]
+other = "缺少租户，用 --tenant-id 指定"
+
+["Unknown tenant"]
+other = "租户不存在"
+
+["tenant ID, required"]
+other = "租户 ID，必填"

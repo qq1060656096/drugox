@@ -21,16 +21,12 @@ const defaultProfile = "hello"
 
 // profile 是 drugox new --profile 能选的一种项目：一个可以直接运行的起点。hello 是空项目，
 // 其他的带图书示例的模块，每个讲一个学习主题。drugox 只提供这几种起点，业务怎么做由项目自己决定。
-// 模块在骨架的 internal/module/ 下，生成时整个复制，不做改名。
+// 每个 profile 是 templates 包 profiles/<Name>/ 下的一份完整项目，生成时整个复制；这里只记命令行要用的几项。
 type profile struct {
-	// Name 是 --profile 用的名字。
+	// Name 是 --profile 用的名字，也是 templates 包里的目录名。
 	Name string
-	// Modules 是要复制的模块，也是迁移编号和在 main.go 注册的顺序：被依赖的在前。hello 没有模块。
+	// Modules 是项目带的模块（internal/module/ 下的目录），按注册顺序，给 profile list 显示。hello 没有模块。
 	Modules []string
-	// Register 是 main.go 里 Modules 的元素，和 Modules 一一对应。
-	Register []string
-	// TenantDBs 表示项目有租户库，模块每个租户一个库。只有 saas 的项目有租户库。
-	TenantDBs bool
 	// NeedsQueue 表示模块要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
 	// Cache、Queue 是没指定 --cache、--queue 时用的值。
@@ -40,30 +36,11 @@ type profile struct {
 // profiles 是所有 profile：先是空项目，再按学习顺序从基础入门到多租户。
 var profiles = []profile{
 	{Name: defaultProfile, Cache: "none", Queue: "none"},
-	{
-		Name: "lite", Modules: []string{"book"}, Register: []string{"book.Module()"},
-		Cache: "none", Queue: "none",
-	},
-	{
-		Name: "queue", Modules: []string{"book", "bookimport"},
-		Register:   []string{"book.Module()", "bookimport.Module()"},
-		NeedsQueue: true, Cache: "none", Queue: "database",
-	},
-	{
-		Name: "standard", Modules: []string{"book", "lending"},
-		Register: []string{"book.Module()", "lending.Module()"},
-		Cache:    "memory", Queue: "none",
-	},
-	{
-		Name: "standard-queue", Modules: []string{"book", "lending", "notice"},
-		Register:   []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
-		NeedsQueue: true, Cache: "memory", Queue: "database",
-	},
-	{
-		Name: "saas", Modules: []string{"book", "lending", "notice"},
-		Register:  []string{"book.Module()", "lending.Module(notice.ReturnHook)", "notice.Module()"},
-		TenantDBs: true, NeedsQueue: true, Cache: "memory", Queue: "database",
-	},
+	{Name: "lite", Modules: []string{"book"}, Cache: "none", Queue: "none"},
+	{Name: "queue", Modules: []string{"book", "bookimport"}, NeedsQueue: true, Cache: "none", Queue: "database"},
+	{Name: "standard", Modules: []string{"book", "lending"}, Cache: "memory", Queue: "none"},
+	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Cache: "memory", Queue: "database"},
+	{Name: "saas", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Cache: "memory", Queue: "database"},
 }
 
 // title 返回 profile 是什么项目：空项目，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
@@ -173,9 +150,9 @@ func (p profile) defaults(ctx context.Context) string {
 }
 
 // resolveStack 决定新项目的运行能力：命令行指定的优先，没指定的按 profile p 补齐，
-// 再没有的用默认值（sqlite、none、none）。有没有租户库只看 profile。和 profile 的要求冲突时返回错误。
+// 再没有的用默认值（sqlite、none、none）。和 profile 的要求冲突时返回错误。
 func resolveStack(ctx context.Context, opts newOptions, p profile) (stack, error) {
-	s := stack{DB: opts.DB, Cache: opts.Cache, Queue: opts.Queue, Profile: p.Name, TenantDBs: p.TenantDBs}
+	s := stack{DB: opts.DB, Cache: opts.Cache, Queue: opts.Queue, Profile: p.Name}
 	if s.Cache == "" {
 		s.Cache = p.Cache
 	}

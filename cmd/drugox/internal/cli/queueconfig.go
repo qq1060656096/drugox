@@ -14,7 +14,7 @@ import (
 	"github.com/qq1060656096/drugox/templates"
 )
 
-// queueSections 是模块在 queue 段的一个连接下要加的三种配置，按骨架配置文件里的顺序。
+// queueSections 是模块在 queue 段的一个连接下要加的三种配置，按项目配置文件里的顺序。
 var queueSections = []string{"topics", "producers", "consumers"}
 
 // queueNameKeys 是每种配置里一项的名字：topic 和生产者是 name，消费组是 group_id。
@@ -91,7 +91,7 @@ func (q queueConfig) names(sec string) ([]string, error) {
 	return names, nil
 }
 
-// snippet 返回手工加配置时要写在连接下面的内容：各个种类的键和列表项，缩进和骨架的配置文件一样。
+// snippet 返回手工加配置时要写在连接下面的内容：各个种类的键和列表项，缩进和项目的配置文件一样。
 func (q queueConfig) snippet() string {
 	var b strings.Builder
 	for _, sec := range queueSections {

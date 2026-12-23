@@ -20,7 +20,7 @@ import (
 	"github.com/qq1060656096/drugox/templates"
 )
 
-// 项目里迁移的位置，相对项目根目录，和骨架的约定一致（见 templates 包文档）。
+// 项目里迁移的位置，相对项目根目录，和 profile 的约定一致（见 templates 包文档）。
 const (
 	// migrationsDir 是项目的迁移目录：每个子目录是 database 配置里的一个分组，见 mmigrate 包。
 	migrationsDir = "migrations"

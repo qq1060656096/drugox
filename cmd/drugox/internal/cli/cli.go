@@ -3,7 +3,7 @@
 // 命令只负责解析参数和打印提示，生成逻辑写成可单独测试的函数：
 // generate.go 按构建标签挑文件、渲染模板、挑迁移，register.go 在 main.go 里注册模块，
 // rename.go 名字的词形和替换规则，stack.go 项目的运行能力和 .drugox.yaml，profile.go 能选的 profile。
-// 骨架、模块样板和示例在 templates 包里。
+// 各个 profile 和模块样板在 templates 包里。
 //
 // 命令行显示的文字（帮助、输出和自己的错误信息）都写成 mlang.T 里的英文原文，
 // 用 translations/<语言>.toml 翻译。语言在构建命令之前由 clilang.Select 决定；

@@ -1,8 +1,11 @@
 # drugox 开发约定
 
-## 项目骨架和示例
+## profile 和模块样板
 
-- `templates/project` 下的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点：
+- `templates/profiles/<名字>/` 每个目录是一个 profile：一份完整的项目，`drugox new --profile <名字>` 整个复制。drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里，不写成模板条件（模板里只有数据库、缓存、队列和自带命令的条件），也不加生成器参数。
+- 公共的文件每个 profile 各有一份（`internal/infra/idb`、`Makefile.tmpl`、同一个模块的代码等），改一处时所有 profile 一起改，`templates/module/` 里有的也一起改。`templates` 包的 `TestProfilesInSync` 检查同一个路径的文件在各处一字不差；故意要不同的文件写进 `templates/profiles_test.go` 的 `different`，只有部分 profile 有的文件写进 `only`。
+- `templates/module/` 是 `drugox module new` 的样板，样板模块是 `internal/module/product`。
+- profile 里的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点：
   - `entry`、`service`、`biz`、`data` 每个包的包文档只写在 `doc.go`。
   - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
   - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`、`Tenancy`，`service/event.go` 放发消息、处理消息的选项和方法。
@@ -15,7 +18,7 @@
 
 ### 用中文
 
-- 代码注释：Go 注释（包括 `doc.go` 包文档和测试文件里的注释），以及配置和构建文件里的注释（`*.yaml`、`*.toml`、`Makefile`、`Dockerfile`、`.env.example`、`.gitignore` 等）。`templates/` 下的项目骨架、模块样板和示例也一样。
+- 代码注释：Go 注释（包括 `doc.go` 包文档和测试文件里的注释），以及配置和构建文件里的注释（`*.yaml`、`*.toml`、`Makefile`、`Dockerfile`、`.env.example`、`.gitignore` 等）。`templates/` 下的 profile 和模块样板也一样。
 - 导出的标识符都要有以名字开头的注释，如 `// Config 是……`。
 
 ### 用英文
@@ -48,7 +51,7 @@
 | 运维和原理 | `docs/guides/`（部署、升级、排错）、`docs/architecture.md` | 怎么上线和维护；各部分怎么配合 |
 | API 参考 | doc 注释和 `example_test.go` | 在 pkg.go.dev 上看，不另写 |
 
-- 示例的运行步骤只写在 `templates/guides/<profile>.md` 里，它会渲染进生成项目的 README。教程链接过去，不抄一遍。生成的项目照旧有中英文两份 README，`templates/guides/` 也是中英文各一份。
+- 示例的运行步骤只写在 profile 的 `templates/profiles/<名字>/README.md.tmpl` 的“示例”一节里，生成后就是项目的 README。教程让读者照着它做，不抄一遍。生成的项目有中英文两份 README，所以 `README.en.md.tmpl` 的“Example”一节同步改。
 - 文档用中文。只有根目录的 `README.md` 和 `docs/tutorial/` 下的文档另有英文版 `<名字>.en.md`，两份内容一一对应，改其中一份时同步改另一份：
   - 标题下的第一行放切换链接：中文版写 `简体中文 | [English](<名字>.en.md)`，英文版写 `[简体中文](<名字>.md) | English`。
   - 英文版里，链接的文档有英文版时，链接到英文版。

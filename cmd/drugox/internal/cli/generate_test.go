@@ -56,7 +56,7 @@ func (faultEntry) Info() (fs.FileInfo, error) { return nil, errFault }
 
 func TestFileMaker(t *testing.T) {
 	src := fstest.MapFS{
-		"cmd/app/main.go":            {Data: []byte("package main\n\nimport \"github.com/qq1060656096/drugox/templates/project/internal/x\"\n\nvar _ = x.Name // drugox-project\n")},
+		"cmd/app/main.go":            {Data: []byte("package main\n\nimport \"github.com/qq1060656096/drugox/templates/profiles/hello/internal/x\"\n\nvar _ = x.Name // drugox-project\n")},
 		"sqlite.go":                  {Data: []byte("//go:build !drugox_mysql\n\n// Package b 用 SQLite。\npackage b\n")},
 		"mysql.go":                   {Data: []byte("//go:build drugox_mysql\n\npackage b\n")},
 		"queue.go":                   {Data: []byte("//drugox:file queue\n\npackage b\n")},
@@ -65,17 +65,17 @@ func TestFileMaker(t *testing.T) {
 		"other.go":                   {Data: []byte("//go:build linux\n\npackage b\n")},
 		"broken.go":                  {Data: []byte("package b\nfunc {\n")},
 		"README.md.tmpl":             {Data: []byte("# {{.Name}}\n")},
-		"translations/zh.toml.tmpl":  {Data: []byte("{{if .TenantDBs}}x = 1{{end}}\n")},
+		"translations/zh.toml.tmpl":  {Data: []byte("{{if .Compose}}x = 1{{end}}\n")},
 		"bad.tmpl":                   {Data: []byte("{{.Missing}}")},
 		"config/drugox_project.yaml": {Data: []byte("name: drugox-project\n")},
 		"logo.png":                   {Data: []byte("drugox-project")},
 	}
 	m := fileMaker{
 		src:      src,
-		r:        strings.NewReplacer("github.com/qq1060656096/drugox/templates/project", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
+		r:        strings.NewReplacer("github.com/qq1060656096/drugox/templates/profiles/hello", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
 		tags:     map[string]bool{"drugox_mysql": false},
 		features: newFeatureSet(),
-		data:     map[string]any{"Name": "demo", "TenantDBs": false},
+		data:     map[string]any{"Name": "demo", "Compose": false},
 	}
 	tests := []struct {
 		name       string

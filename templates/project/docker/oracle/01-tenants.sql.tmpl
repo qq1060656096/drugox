@@ -1,9 +1,0 @@
-{{- if and .TenantDBs (eq .DB "oracle") -}}
--- 开发环境的租户库（schema，即不能登录的用户），和 config/config.yaml 里 database.tenant.cluster_1 的 db_names 对应。
--- docker compose 的 oracle 容器第一次启动（数据卷为空）时执行一次，之后不再执行。
--- 新增租户：CREATE USER tenant_<租户 ID> NO AUTHENTICATION QUOTA UNLIMITED ON USERS，写进 db_names，再 make init 建表。
-ALTER SESSION SET CONTAINER = FREEPDB1;
-{{- range .Tenants}}
-CREATE USER tenant_{{.}} NO AUTHENTICATION QUOTA UNLIMITED ON USERS;
-{{- end}}
-{{end -}}

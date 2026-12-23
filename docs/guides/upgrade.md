@@ -61,7 +61,7 @@ go run ./cmd/app version          # drugox 一行是新版本
 
 编译不过、配置校验不过时，按错误改项目的代码和配置；改名的地方在提交记录里能找到。
 
-**4. 对照新版本生成的文件（按需）。** 生成的文件不会自动更新。想用新版本骨架里的改进（`Makefile` 的新目标、`Dockerfile` 的改动、新的配置写法）时，用新版本的命令行、同样的参数生成一个参照项目，再对比。骨架在命令行里，所以要运行新版本的 `drugox`，不能只改 `--drugox-version`：
+**4. 对照新版本生成的文件（按需）。** 生成的文件不会自动更新。想用新版本的 profile 里的改进（`Makefile` 的新目标、`Dockerfile` 的改动、新的配置写法）时，用新版本的命令行、同样的参数生成一个参照项目，再对比。profile 内嵌在命令行里，所以要运行新版本的 `drugox`，不能只改 `--drugox-version`：
 
 ```bash
 go run github.com/qq1060656096/drugox/cmd/drugox@v0.3.1 new /tmp/ref --mod-path <本项目的模块路径> --name <本项目的名字> [和本项目相同的 --db、--cache、--queue、--commands]

@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"io/fs"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/qq1060656096/drugox/templates"
 )
 
 func TestProfiles(t *testing.T) {
@@ -12,13 +15,27 @@ func TestProfiles(t *testing.T) {
 	for _, p := range profiles {
 		assert.False(t, seen[p.Name], "duplicate profile %s", p.Name)
 		seen[p.Name] = true
-		assert.Len(t, p.Register, len(p.Modules), p.Name)
+		// 列表里的模块就是 profile 目录里的模块
+		var dirs []string
+		entries, err := fs.ReadDir(templates.Profile(p.Name), templates.ModuleRoot)
+		if len(p.Modules) > 0 {
+			require.NoError(t, err, p.Name)
+		}
+		for _, e := range entries {
+			dirs = append(dirs, e.Name())
+		}
+		assert.ElementsMatch(t, p.Modules, dirs, "%s: Modules lists the directories in %s", p.Name, templates.ModuleRoot)
 		assert.Contains(t, cacheChoices, p.Cache, p.Name)
 		assert.Contains(t, queueChoices, p.Queue, p.Name)
 		assert.Equal(t, p.NeedsQueue, p.Queue != "none", "%s: a queue is chosen exactly when it is needed", p.Name)
 		assert.NotEqual(t, p.Name, p.title(t.Context()), p.Name)
 		assert.NotEmpty(t, p.covers(t.Context()), p.Name)
 	}
+	var names []string
+	for _, p := range profiles {
+		names = append(names, p.Name)
+	}
+	assert.ElementsMatch(t, templates.Profiles(), names, "every directory in templates/profiles is a profile, and the other way round")
 	assert.Equal(t, defaultProfile, profiles[0].Name, "the default profile is listed first")
 	assert.Empty(t, profiles[0].Modules, "the default profile is an empty project")
 	_, err := findProfile(t.Context(), "standard")
@@ -69,9 +86,9 @@ func TestResolveStack(t *testing.T) {
 			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "standard-queue"}},
 		{name: "a profile without a queue may get one", profile: "standard", opts: newOptions{Queue: "database"},
 			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Profile: "standard"}},
-		{name: "saas is per tenant", profile: "saas", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", TenantDBs: true, Profile: "saas"}},
+		{name: "saas is per tenant", profile: "saas", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Profile: "saas"}},
 		{name: "saas with flags", profile: "saas", opts: newOptions{DB: "postgres", Queue: "kafka"},
-			want: stack{DB: "postgres", Cache: "memory", Queue: "kafka", TenantDBs: true, Profile: "saas"}},
+			want: stack{DB: "postgres", Cache: "memory", Queue: "kafka", Profile: "saas"}},
 		{name: "queue without a queue", profile: "queue", opts: newOptions{Queue: "none"}, wantErr: `profile "queue" needs a message queue; use --queue database or --queue kafka`},
 	}
 	for _, tt := range tests {

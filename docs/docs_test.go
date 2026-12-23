@@ -170,7 +170,7 @@ func resolve(from, target string) (file, anchor string, ok bool) {
 	return file, anchor, true
 }
 
-// exists 报告仓库里有没有 name（文件或目录）；骨架里的文件可以是生成前的 name.tmpl。
+// exists 报告仓库里有没有 name（文件或目录）；profile 里的文件可以是生成前的 name.tmpl。
 func exists(name string) bool {
 	for _, p := range []string{name, name + ".tmpl"} {
 		if _, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(p))); err == nil {

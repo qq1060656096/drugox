@@ -1,0 +1,145 @@
+# 应用配置（提交到仓库）。
+# 字符串值里可以引用环境变量：${VAR} 取变量 VAR，没设置时启动报错；${VAR:-默认值} 在变量没设置或为空时用默认值。
+# 变量取自进程环境变量和 .env 文件，进程环境变量优先。密码等敏感值不要写在这里，写成 ${VAR} 后放进 .env。
+# 顶层段只能是 drugox 的核心段（app、http、log、lang 等）和已注册的模块名，拼错会启动失败。
+# 各段的全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/app
+
+# 应用
+app:
+  name: {{.Name}}
+  env: "${APP_ENV:-dev}"        # 运行环境：dev / test / prod
+
+{{- if .Has "serve"}}
+
+# HTTP 服务；读写超时、优雅关闭等待时间等没写的项都用默认值
+http:
+  addr: "${HTTP_ADDR:-:8080}"   # 监听地址
+{{- end}}
+
+# 日志
+log:
+  level: info                   # 全局级别：debug / info / warn / error
+  outputs:                      # 输出列表，每个输出都写所有日志；加 channels: [order] 时只写这些通道的
+    - driver: console           # 输出到控制台
+      format: text              # 格式：text / json
+      stream: stdout            # 输出流：stdout / stderr
+    # 可选：取消下面三行的注释，同时写入文件。多进程运行时，每个进程要用不同的路径。
+    # - driver: file            # 按大小自动切分
+    #   format: json
+    #   path: runtime/logs/app.log  # 目录不存在时自动创建
+
+# 多语言
+lang:
+  source_language: en           # 代码里原文的语言
+  default_language: zh-CN       # 协商不出语言时使用的语言
+  languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
+  # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
+
+# 数据库：分组 → 连接，每个连接一个连接池。模块都通过 internal/infra/idb 读写业务库。
+# business 分组是共享业务库：不分租户和单库多租户的模块的表在这里，迁移在 migrations/business/。
+database:
+  business:
+{{- if eq .DB "sqlite"}}
+    default:
+      driver: sqlite
+      # WAL 让读不挡写；busy_timeout 让几个进程（serve、命令行、消费者）写同一个文件时排队等待
+      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000"
+      max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
+{{- else}}
+    default:
+      driver: {{.DB}}
+{{- if eq .DB "oracle"}}
+      dsn: "${DB_DSN}"          # 登录用户的 schema 就是业务库，值在 .env 里
+{{- else}}
+      dsn: "${DB_DSN}"          # 带库名，值在 .env 里
+{{- end}}
+      max_idle_conns: 10        # 最大空闲连接数
+      max_open_conns: 50        # 最大打开连接数
+      conn_max_lifetime: 3600   # 连接最大生命周期（秒）
+      conn_max_idle_time: 600   # 连接最大空闲时间（秒）
+{{- end}}
+{{- if eq .Queue "database"}}
+  # 数据库队列的消息和消费进度，和业务库分开，业务模块不读写这里；迁移在 migrations/queue/。
+  queue:
+    default:
+{{- if eq .DB "sqlite"}}
+      driver: sqlite
+      # WAL、busy_timeout 和 synchronous=FULL（断电不丢已发送的消息）都是队列要求的，打开连接时检查
+      dsn: "runtime/queue.db?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL"
+      max_open_conns: 1
+{{- else}}
+      driver: {{.DB}}
+      dsn: "${DB_QUEUE_DSN}"    # {{if eq .DB "oracle"}}登录用户的 schema 就是队列库{{else}}带库名{{end}}，值在 .env 里
+      max_idle_conns: 10
+      max_open_conns: 20
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+{{- end}}
+{{- end}}
+
+# 租户识别：从请求头 x-tenant-id 取租户 ID 放进 ctx，只作用于模块的路由（/healthz、/readyz 不受影响）。
+# 不强制带租户：不分租户的模块用不到；分租户的模块（data 包的 Tenancy 不是 NoTenant）在 ctx 里没有租户时返回 400。
+# 请求头是客户端随意填写的，只用来选择租户，不能当作访问授权：鉴权中间件还要确认当前用户属于这个租户，见 AGENTS.md。
+# 网关之后、服务之间用 header；直接面向公网时改用 subdomain 或 path 一种，不要几种混着用。
+tenant:
+  resolvers: [header]           # 按顺序尝试：header / subdomain / query / path
+  required: false               # 识别不出租户时也放行，由分租户的模块拒绝
+  header: x-tenant-id
+{{- if eq .Cache "redis"}}
+
+# Redis：客户端名 → 客户端配置
+redis:
+  default:
+    addrs: ["${REDIS_ADDR}"]    # 一个地址是单机，多个地址是集群
+    password: "${REDIS_PASSWORD:-}"
+{{- end}}
+
+# 缓存：模块的详情查询读缓存，修改、删除后删掉对应的 key。
+cache:
+  prefix: "${CACHE_PREFIX:-{{.Name}}}"  # key 前缀；多个应用或环境共用一个 Redis 时要不同
+  bins:
+    # 不分租户的模块读 default；分租户的模块读 tenant，见 idb.Tenancy.CacheBin
+    default:
+{{- if eq .Cache "none"}}
+      driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）
+{{- else if eq .Cache "memory"}}
+      # 进程内缓存，每个进程一份。只在 serve 里修改被缓存的数据时才一致；多实例部署或多个进程修改数据时改成 redis
+      driver: memory
+      max_entries: 10000        # 最多保存的条数，0 表示不限
+{{- else}}
+      driver: redis             # 共享缓存，所有实例可见
+      connection: default       # 用哪个 redis 客户端
+{{- end}}
+      ttl: 10m                  # 默认过期时间
+    tenant:
+{{- if eq .Cache "none"}}
+      driver: "null"
+{{- else if eq .Cache "memory"}}
+      driver: memory
+      max_entries: 10000
+{{- else}}
+      driver: redis
+      connection: default
+{{- end}}
+      ttl: 10m
+      scope: tenant             # key 里自动带上 ctx 里的租户 ID，租户之间互不可见；ctx 里没有租户时读写报错
+{{- if ne .Queue "none"}}
+
+# 消息队列，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue
+# 一个连接一项，每一项都必填，没写或拼错都启动失败。代码里总是先取连接：a.Queue.MustConnection("main")。
+# 新增普通模块不用改这里；要发消息、加消费者时再加 topic、生产者和消费组。
+queue:
+  - name: main                              # 连接名：按用途起名，代码、命令行（--connection）、日志里用它
+    connection:
+{{- if eq .Queue "database"}}
+      driver: database                      # 消息存在数据库里（上面 database 段的 queue 分组）
+      database_group: queue
+      database_connection: default
+      poll_interval: 200ms                  # 多久看一次有没有新消息，别的进程发送的消息最多晚这么久被读到
+{{- else}}
+      driver: kafka
+      bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"  # broker 地址，多个用逗号分隔，值在 .env 里
+      client_id: {{.Name}}                 # 发给 broker 的客户端 ID
+      security_protocol: PLAINTEXT          # 生产环境用 SASL_SSL 时改这里，再加 sasl_mechanism、sasl_username、sasl_password
+{{- end}}
+{{- end}}
