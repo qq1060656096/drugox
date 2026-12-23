@@ -25,8 +25,9 @@ func except(names ...string) []string {
 // 同一个路径的文件必须一字不差，见 TestProfilesInSync。改公共文件时所有 profile 一起改；
 // 要让某个 profile 的文件和别处不同，在这里写上它。
 //
-// 键以 / 结尾时是目录条目，如 "internal/module/"：列出的 profile 里这个目录整个不对照，
-// 目录下的文件内容可以不同，也可以比别处多或者少。一个文件同时有几条管着时只看最具体的一条，见 listed。
+// 键以 / 结尾时是目录条目：列出的 profile 里这个目录整个不对照，目录下的文件内容可以不同，也可以比别处多或者少。
+// 一个文件同时有几条管着时只看最具体的一条，见 listed。现在名单里没有目录条目：整个目录放宽会让目录下本该一样的
+// 文件也不再对照，所以 saas 的模块是按文件列的。
 var different = map[string][]string{
 	// 项目说明：第一行的 profile 名、“示例”一节，saas 还有租户库和“租户”一节
 	"README.md.tmpl":    allProfiles,
@@ -50,9 +51,39 @@ var different = map[string][]string{
 	"docker/sqlserver/01-databases.sql.tmpl": {"saas"},
 	// 模块以外的界面文字：saas 有 idb 的租户提示语，别处还没有，是空文件
 	"translations/zh-CN.toml": {"saas"},
-	// 图书示例的模块在 saas 里每个租户一个库（Tenancy 是 idb.TenantDBs）
-	// TODO(ch12)：暂时整目录放宽，第 12 章收紧成文件名单
-	"internal/module/": {"saas"},
+	// 图书示例的模块在 saas 里每个租户一个库（data 包的 Tenancy 是 idb.TenantDBs），下面是因此不同的文件；
+	// 没列出的（biz 的业务规则、service 的大部分、book/stock、lending/event、翻译等）和别的 profile 一字不差。
+	// 数据层通过 idb 读写：Data 收 idb 的库，仓储的读写放进 Use、Transaction 的回调，测试用 idb/idbtest 按租户建库
+	"internal/module/book/data/book.go":            {"saas"},
+	"internal/module/book/data/book_test.go":       {"saas"},
+	"internal/module/book/data/data.go":            {"saas"},
+	"internal/module/book/data/doc.go":             {"saas"},
+	"internal/module/lending/data/data.go":         {"saas"},
+	"internal/module/lending/data/doc.go":          {"saas"},
+	"internal/module/lending/data/lending.go":      {"saas"},
+	"internal/module/lending/data/lending_test.go": {"saas"},
+	"internal/module/notice/data/data.go":          {"saas"},
+	"internal/module/notice/data/doc.go":           {"saas"},
+	"internal/module/notice/data/notice.go":        {"saas"},
+	// 组装：库和缓存的 bin 随 Tenancy，命令加 --tenant-id，notice 的任务 relay 逐个租户库转发发件箱
+	"internal/module/book/module.go":    {"saas"},
+	"internal/module/lending/module.go": {"saas"},
+	"internal/module/notice/module.go":  {"saas"},
+	// 入口：命令从 --tenant-id 取租户，各入口把 idb.ErrUnknownTenant 转成自己的错误（HTTP 400、命令行的提示、消息直接进死信）
+	"internal/module/book/entry/cmd.go":             {"saas"},
+	"internal/module/book/entry/http.go":            {"saas"},
+	"internal/module/lending/entry/cmd.go":          {"saas"},
+	"internal/module/lending/entry/http.go":         {"saas"},
+	"internal/module/notice/entry/cmd.go":           {"saas"},
+	"internal/module/notice/entry/consumer.go":      {"saas"},
+	"internal/module/notice/entry/consumer_test.go": {"saas"},
+	"internal/module/notice/entry/http.go":          {"saas"},
+	// 可借消息的 key 带租户 ID（service.Key 收 ctx），测试用 idb/idbtest，多一个两个馆互不影响的测试
+	"internal/module/notice/service/notice.go":      {"saas"},
+	"internal/module/notice/service/notice_test.go": {"saas"},
+	// 只有注释不同：包文档里 service 会返回的错误多一个 idb.ErrUnknownTenant；借阅规则“每个馆（租户）一份”
+	"internal/module/book/service/doc.go":    {"saas"},
+	"internal/module/lending/biz/lending.go": {"saas"},
 }
 
 // only 是只有部分 profile 才有的文件：路径 → 有它的 profile。模块和迁移以外的文件，没列在这里的每个 profile 都要有。
@@ -153,7 +184,8 @@ func readSource(t *testing.T, name string, fsys fs.FS, importPath string, sample
 }
 
 // TestProfilesInSync 检查各个 profile 和模块样板里同一个路径的文件一字不差（导入路径里的目录名除外），
-// 只有 different 里列出的可以不同；模块和迁移以外的文件每个 profile 都有，同一个模块在各个 profile 里文件一样多，
+// 只有 different 里列出的可以不同；模块和迁移以外的文件每个 profile 都有，同一个模块在各个 profile 里文件一样多
+// （saas 的三个模块和别处的文件一样多，only 里没有模块的条目），
 // 只有 only 里列出的和 different 的目录条目里列出的 profile 可以例外。名单里过时的条目也算失败。
 // 每个 profile 是一份完整的项目，公共的文件各有一份：改一处时要把别处一起改，漏改的由这个测试指出来。
 func TestProfilesInSync(t *testing.T) {

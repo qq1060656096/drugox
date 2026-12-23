@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -45,6 +46,37 @@ type subscription struct {
 	ReaderID uint64 `json:"reader_id"`
 	Status   string `json:"status"`
 	Attempts int    `json:"attempts"`
+}
+
+// TestE2EHello 验证最小的项目 hello：只有 HTTP、配置、日志和多语言，GET /hello 按请求的语言问候。
+// 它没有数据库：不能和 --db 一起用，项目里也不能 module new。
+func TestE2EHello(t *testing.T) {
+	t.Parallel()
+	p := newProject(t, "--profile", "hello")
+	assert.Contains(t, p.read(".drugox.yaml"), "db: none")
+	assert.NotRegexp(t, `(?m)^tool\b`, p.read("go.mod"), "the project does not pin drugox as a go tool")
+	assert.Empty(t, p.files("migrations"), "no migrations")
+	p.check()
+	p.build()
+
+	s := p.serve()
+	body := expect(t, http.StatusOK, http.MethodGet, s.url+"/hello?name=World&lang=en", nil)
+	assert.JSONEq(t, `{"message":"Hi, World!"}`, body)
+	body = expect(t, http.StatusOK, http.MethodGet, s.url+"/hello?name=World&lang=zh-CN", nil)
+	assert.JSONEq(t, `{"message":"你好，World！"}`, body)
+
+	// 不能选数据库：报错，什么都不生成
+	dir := filepath.Join(t.TempDir(), "demo")
+	stdout, stderr, err := runIn("", drugoxBin, "new", dir, "-m", demoModule, "--replace", repoRoot, "--profile", "hello", "--db", "mysql")
+	require.Error(t, err, "drugox new --profile hello --db mysql should fail:\n%s%s", stdout, stderr)
+	assert.Contains(t, stderr, `profile "hello" has no database, cache or message queue, so it cannot be used with --db`)
+	assert.NoDirExists(t, dir)
+
+	// 项目的 go.mod 里没有 drugox 的 tool 指令，直接用编译出的 drugox：module new 生成的模块要数据库，拒绝
+	stdout, stderr, err = runIn(p.dir, drugoxBin, "module", "new", "product")
+	require.Error(t, err, "module new in a hello project should fail:\n%s%s", stdout, stderr)
+	assert.Contains(t, stderr, "this project has no database (.drugox.yaml says db: none)")
+	assert.Equal(t, []string{"hello"}, p.files("internal/module"), "nothing is generated")
 }
 
 // TestE2ELite 验证图书管理：命令行登记，HTTP 查询、修改和删除。
@@ -299,7 +331,7 @@ func TestE2EStandardQueue(t *testing.T) {
 }
 
 // TestE2ESaaS 验证多图书馆运营：两馆 ID 相同，存储、配置、缓存、去重、异步处理和死信重放都按馆隔离；
-// 再在同一个项目里加 product，照教程第 6 章手工改成每个馆一个库，它也按馆分库。
+// 再在同一个项目里加 product，照项目 idb 包文档的步骤手工改成每个馆一个库（tenantDBsByHand），它也按馆分库。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "--profile", "saas")

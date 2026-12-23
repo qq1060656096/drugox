@@ -2,6 +2,7 @@
 
 // 端到端测试：用编译出的 drugox 在临时目录生成项目（--replace 到本仓库，第一次运行要下载依赖），
 // 在项目里 build、vet、test，再编译应用，按项目 README 的步骤走一遍业务，检查需求文档每个场景的结果。
+// 不写 --profile 的项目是空项目 empty；只有 saas 的项目分租户（有 internal/infra/idb、--tenant-id、x-tenant-id）。
 // 只用 SQLite 和数据库队列，要 Kafka 的 TestE2EExistingKafka 用测试进程里的 kfake，不需要外部服务；
 // MySQL、Redis、Kafka 的组合只编译和跑单元测试（TestE2EMatrix）。
 //
@@ -58,6 +59,9 @@ func TestMain(m *testing.M) {
 	}())
 }
 
+// demoModule 是 newProject 生成的项目的 module 路径。
+const demoModule = "example.com/demo"
+
 // project 是一个生成的项目。
 type project struct {
 	t   *testing.T
@@ -65,11 +69,11 @@ type project struct {
 	bin string // 编译出的应用，build 之后才有
 }
 
-// newProject 用 drugox new 在临时目录生成 module 为 example.com/demo 的项目，args 是其他参数。
+// newProject 用 drugox new 在临时目录生成 module 为 demoModule 的项目，args 是其他参数；不带 --profile 时是空项目 empty。
 func newProject(t *testing.T, args ...string) *project {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "demo")
-	run(t, "", drugoxBin, append([]string{"new", dir, "-m", "example.com/demo", "--replace", repoRoot}, args...)...)
+	run(t, "", drugoxBin, append([]string{"new", dir, "-m", demoModule, "--replace", repoRoot}, args...)...)
 	return &project{t: t, dir: dir}
 }
 
@@ -81,7 +85,7 @@ func (p *project) check() {
 	run(p.t, p.dir, "go", "test", "-count=1", "./...")
 }
 
-// moduleNew 用项目固定的 go tool drugox 生成模块 name，args 是其他参数。
+// moduleNew 用项目固定的 go tool drugox 生成模块 name，args 是其他参数。hello 的项目没有 go tool drugox，不能用。
 func (p *project) moduleNew(name string, args ...string) string {
 	p.t.Helper()
 	return run(p.t, p.dir, "go", append([]string{"tool", "drugox", "module", "new", name}, args...)...)
@@ -390,6 +394,7 @@ type list[T any] struct {
 
 // TestE2EMatrix 对需要 MySQL、PostgreSQL、SQL Server、Oracle、Redis、Kafka 的组合只生成、加几个带不同功能的模块、
 // 编译和跑单元测试：没设 IDB_TEST_<数据库>_DSN（见项目的 idbtest 包）时连数据库的测试跳过。
+// 不写 --profile 的组合是空项目 empty；hello 没有数据库、不能选能力，在 TestE2EHello 里。
 // Oracle 的项目要 cgo，编译要有 C 编译器，不用装 Oracle Instant Client。
 func TestE2EMatrix(t *testing.T) {
 	combos := []struct {
