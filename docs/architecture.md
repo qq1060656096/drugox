@@ -71,10 +71,10 @@ entry → service → biz ← data
 
 | 层 | 放什么 | 不做什么 |
 | --- | --- | --- |
-| `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的请求，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
-| `service` | `XxxService`：校验请求，转成领域对象调用 usecase，再转成返回类型；方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply` | 不知道是谁在调用，不引用 HTTP 和命令行的包 |
-| `biz` | 领域对象、存取接口 `XxxRepo`、业务规则 `XxxUsecase` | 不依赖 HTTP 和数据库 |
-| `data` | `Data`（业务库）、`XxxRepo` 的实现；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。profile `saas` 里分租户的模块改成经过 `idb` 读写 | 不写业务规则 |
+| `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的 Input，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
+| `service` | `XxxService`：把 Input 转成 biz 的 Params 调用 usecase，再把返回的业务对象转成 Output；方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`，只要一个 ID 的方法直接收 id | 不校验，不填默认值；不知道是谁在调用，不引用 HTTP 和命令行的包 |
+| `biz` | 业务对象（如 `Order`）和造它的工厂 `NewOrder`、各方法的参数（如 `CreateOrderParams`）、存取接口 `XxxRepo`、业务规则 `XxxUsecase`；校验、整理、默认值都在这里，usecase 的方法收 Params、返回业务对象 | 不依赖 HTTP 和数据库；业务对象不带标签 |
+| `data` | `Data`（业务库）、`XxxRepo` 的实现：方法收发业务对象，表的一行是私有的 `record`；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。profile `saas` 里分租户的模块改成经过 `idb` 读写 | 不写业务规则，只留要对着库里的数据才能判断的（如查重），放在事务里；`record` 不出现在别的层 |
 
 模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
 

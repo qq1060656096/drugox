@@ -17,7 +17,7 @@ go tool drugox module new order_ref --no-register --with-job
 | 层 | 参照里 | 放到目标模块 |
 | --- | --- | --- |
 | 模块 | `module.go` 的 `Jobs`（和 `mjob` 的导入） | `module.go` 的 `app.Module`；已经有 `Jobs` 时在返回的列表里加一项 |
-| service | `PurgeInactiveOrderRefsRequest`、`PurgeInactiveOrderRefsReply`、`PurgeInactiveOrderRefs` | `service` 包里实体的文件，改成任务的动词（如 `CloseExpiredOrders`） |
+| service | `PurgeInactiveOrderRefsOutput`、`PurgeInactiveOrderRefs`（没有参数，只收 `ctx`，不建 Input） | `service` 包里实体的文件，改成任务的动词（如 `CloseExpiredOrders`、`CloseExpiredOrdersOutput`） |
 | biz | `InactiveRetention`、`PurgeBatch` 这类规则常量，`OrderRefRepo.PurgeInactive`，`OrderRefUsecase.PurgeInactiveOrderRefs` | `biz` 包里实体的文件：规则（期限、每批条数）在 biz，存取接口加一个方法 |
 | data | `orderRefRepo.PurgeInactive` | `data` 包里实体的仓储 |
 | biztest | `Repo.PurgeInactive` | `biz/biztest` 的内存实现也实现这个方法，否则编译不过 |

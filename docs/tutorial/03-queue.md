@@ -32,13 +32,13 @@
    - 再另开一个终端运行 `make consumer`，结果是同一本书的两种写法只登记了一本，无效的那本进了死信；
    - 最后用 `queue dead-letter show`、`skip`、`replay` 处理死信。
 
-3. 读代码：发送。`internal/module/bookimport/service/book_import.go` 的 `ImportBooks` 把每本书编成一条 `mqueue.Message`，key 是规范化的 ISBN，一次同步发出去（`producer.Send`）。返回时消息已经存进队列，所以接口返回的是 `accepted`，不是登记了几本。key 相同的消息进同一个分区，按顺序处理。生产者是在 `module.go` 的 `Boot` 里按名字取到的：`a.Queue.MustConnection("main").Producer("bookimport")`。
+3. 读代码：发送。`internal/module/bookimport/service/book_import.go` 的 `ImportBooks` 把每本书编成一条 `mqueue.Message`，key 是规范化的 ISBN，一次同步发出去（`producer.Send`）。返回时消息已经存进队列，所以接口返回的是 `accepted`，不是登记了几本。key 相同的消息进同一个分区，按顺序处理。`bookimport` 没有自己的 `biz`，所以一批几本（1~100 本）就在 `ImportBooks` 里检查；图书本身不在这里检查，留给消费时 book 模块的 `biz`。生产者是在 `module.go` 的 `Boot` 里按名字取到的：`a.Queue.MustConnection("main").Producer("bookimport")`。
 
 4. 读代码：消费。`module.go` 的 `Consumers` 返回 `[]app.Consumer`，把消费组 `book.importer` 交给 `entry.Consumer` 的 `BookImport` 方法。`entry/consumer.go` 把消息解码后调用 service 的 `HandleBookImport`，再按返回的错误决定怎么处理：
    - 消息解不开、图书不合法：包成 `mqueue.Permanent`，不重试，直接进死信；
    - 其他错误（比如写库失败）原样返回，按消费组配置的 `attempts`、`backoff` 原地重试，次数用完后进死信。
 
-5. 读代码：幂等。同一条消息可能投递不止一次，比如处理完、还没提交消费位置时进程就退出了。`HandleBookImport` 调用 book 模块的 `RegisterBookIfAbsent`：ISBN 已经登记过时什么都不做。所以重复投递、重放死信都不会重复登记，也不会改写已经登记的书。
+5. 读代码：幂等。同一条消息可能投递不止一次，比如处理完、还没提交消费位置时进程就退出了。`HandleBookImport` 把图书拼成 book 模块的 `biz.RegisterBookParams`，调用它的 `RegisterBookIfAbsent`：先校验图书，ISBN 已经登记过时什么都不做。所以重复投递、重放死信都不会重复登记，也不会改写已经登记的书。
 
 6. 读配置。`config/config.yaml` 的 `queue` 段，连接 `main` 下面声明了：
    - topic `book.import`（3 个分区）和死信 topic `book.importer.dlq`；

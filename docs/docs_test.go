@@ -54,7 +54,8 @@ var (
 	schemeRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 )
 
-// loadDocs 读出仓库里所有 .md 文件，跳过以 . 开头的目录（.git、.claude、.drugox 等）。
+// loadDocs 读出仓库里所有 .md 文件，跳过以 . 开头的目录（.git、.claude、.drugox 等）和根目录下的 build：
+// build 是 .gitignore 里忽略的构建产物，里面的文档不是仓库的，有坏链接也不归这里查。
 func loadDocs(t *testing.T) map[string]*doc {
 	t.Helper()
 	docs := map[string]*doc{}
@@ -64,6 +65,9 @@ func loadDocs(t *testing.T) map[string]*doc {
 		}
 		if d.IsDir() {
 			if p != repoRoot && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			if p == filepath.Join(repoRoot, "build") {
 				return filepath.SkipDir
 			}
 			return nil

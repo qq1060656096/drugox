@@ -34,8 +34,8 @@ In this chapter you add a review module `review` to the library: generate it wit
    internal/module/review/
      module.go       wiring: Boot creates data → biz → service, then the HTTP routes and commands are attached
      entry/          entry points: http.go is the HTTP API, cmd.go is the command line
-     service/        ReviewService: validates requests, calls biz, converts the result for the caller
-     biz/            the domain object Review, the storage interface ReviewRepo, the business rules ReviewUsecase
+     service/        ReviewService: turns the input (Input) into biz parameters, calls biz, turns the result into the output (Output)
+     biz/            the business object Review and NewReview that builds it, the parameters (Params), the storage interface ReviewRepo, the business rules ReviewUsecase; validation and defaults are here
      data/           the ReviewRepo implementation: reads and writes the reviews table in the default database with gorm
      translations/   translations of the module's messages
    ```
@@ -67,13 +67,14 @@ In this chapter you add a review module `review` to the library: generate it wit
    `000002` has already been applied. A migration that has been applied must not change, so changing a table always means a new migration. A `book_id` of 0 means the review is not linked to a book.
 
 5. Add the field to each layer:
-   - `Review` in `biz/review.go` and `Review` in `service/review.go`: add `BookID uint64` after `Description`; the one in service gets the tag `json:"book_id"`. The two structs must keep their fields in the same order, because `toReview` converts one type to the other directly.
-   - `data/review.go`: add `` BookID uint64 `json:"book_id"` `` to `record`; add a `BookID` line to both `toBiz` and `toRecord`; add `"book_id": p.BookID` to the map that `Update` writes.
-   - `service/review.go`: add `` BookID uint64 `json:"book_id"` `` to `CreateReviewRequest` and `UpdateReviewRequest`; pass `BookID: in.BookID` when `CreateReview` and `UpdateReview` build the `biz.Review`.
+   - `Review` in `biz/review.go` and `ReviewOutput` in `service/review.go`: add `BookID uint64` after `Description`; the one in service gets the tag `json:"book_id"`. The two structs must keep their fields in the same order, because `toReviewOutput` converts one type to the other directly.
+   - `biz/review.go`: add `` BookID uint64 `json:"book_id"` `` to `CreateReviewParams` and `UpdateReviewParams`; pass `BookID: p.BookID` when `NewReview` and `UpdateReview` build the `Review`. Validation rules also go on these two structs, in `validate` tags; `book_id` needs none.
+   - `data/review.go`: add `BookID uint64` to `record`; add a `BookID` line to both `toBiz` and `toRecord`; add `"book_id": p.BookID` to the map that `Update` writes.
+   - `service/review.go`: add `` BookID uint64 `json:"book_id"` `` to `CreateReviewInput` and `UpdateReviewInput`; pass `BookID: in.BookID` when `CreateReview` and `UpdateReview` build the `biz.CreateReviewParams` and `biz.UpdateReviewParams`.
    - `entry/cmd.go`: add a flag to `create`:
 
      ```go
-     f.Uint64Var(&req.BookID, "book-id", 0, mlang.T(lctx, "ID of the book reviewed, 0 for none"))
+     f.Uint64Var(&in.BookID, "book-id", 0, mlang.T(lctx, "ID of the book reviewed, 0 for none"))
      ```
 
 6. Check in the service that the book exists. A service only calls usecases, across modules too, so it uses the book module's `BookUsecase`. Add this to `service/review.go`, where `bookbiz` is `example.com/library/internal/module/book/biz`:
@@ -95,7 +96,7 @@ In this chapter you add a review module `review` to the library: generate it wit
    }
    ```
 
-   The comments are in Chinese because the project's conventions ask for Chinese comments. `CreateReview` and `UpdateReview` call it after validating and before saving:
+   The comments are in Chinese because the project's conventions ask for Chinese comments. `CreateReview` and `UpdateReview` call it before calling the usecase:
 
    ```go
    	if err := s.checkBook(ctx, in.BookID); err != nil {

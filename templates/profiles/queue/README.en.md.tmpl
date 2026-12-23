@@ -60,6 +60,8 @@ message per book to topic `book.import` and stores nothing. Consumer group `book
 by ISBN; another spelling of the same ISBN does not overwrite the registered book, and invalid books go to the dead letter
 topic `book.importer.dlq`. The code is in `internal/module/book` (catalog) and `internal/module/bookimport` (import); the
 topics, producer and consumer group are in the `queue` section of `config/config.yaml`.
+`bookimport` has no `biz` of its own: its `service` checks the size of a batch (1 to 100 books), and the `biz` of `book`
+checks each book.
 
 The outputs below are in English. The generated config sets `lang.default_language: zh-CN`, so the command line gets
 Chinese; set it to `en` for English.
@@ -138,8 +140,8 @@ resource to an existing module, have an AI coding assistant (Claude Code, Codex 
 after it, then deletes the reference. `AGENTS.md` lists the guides.
 
 Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewData` and `data.NewOrderRepo`
-→ `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderRequest`
-and return a `*CreateOrderReply`. The data layer uses the business database
+→ `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderInput`
+and return an `*OrderOutput`; validation and defaults live in `biz`, on parameter types such as `CreateOrderParams`. The data layer uses the business database
 (`a.DB.MustDefault()`) that the module's `Boot` passes to `data.NewData`.
 To change a table, add a migration with `go tool drugox migrate new <module> <name>`; never edit a
 migration that has been applied.

@@ -11,6 +11,15 @@
   - `entry`、`service`、`biz`、`data` 每个包的包文档只写在 `doc.go`。
   - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
   - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`（`saas` 的模块还有 `Tenancy` 和接口 `DB`），`service/event.go` 放发消息、处理消息的选项和方法。
+- 示例模块和模块样板三层的类型也按同一个约定写，照下表；校验、整理、默认值都在 `biz`，`service` 只把 Input 拼成 Params 调用 usecase、把结果转成 Output、发消息（消息的类型和对消息的校验留在 `service`）：
+
+  | 层 | 方法收 | 方法返回 | 类型怎么叫 |
+  | --- | --- | --- | --- |
+  | `service` | Input | Output | `<方法名>Input`、`<资源>Output`；只要一个 ID 的方法直接收 id，不建 Input |
+  | `biz` | Params | 业务对象 | `<方法名>Params`（带 `validate` 和 `json` 标签）、`<资源>`（如 `Book`，不加后缀、不带标签），新的业务对象用工厂 `New<资源>` 造 |
+  | `data` | 业务对象 | 业务对象 | 表的一行是私有的 `record`，只在 `data` 里用 |
+
+  `bookimport` 没有自己的 `biz`，批次大小的校验留在它的 `service` 里。
 - 改样板的文件组织或写法时，示例模块一起改；新加示例模块照样板写。
 - 包名的前缀：drugox 的组件包以 `m` 开头（`app` 除外）；生成的项目里，自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，如 `idbtest`，`saas` 还有 `idb`）；业务模块不带前缀。
 

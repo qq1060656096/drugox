@@ -106,7 +106,7 @@ go tool drugox module new order_item
 go tool drugox module new order --with-queue --with-job
 ```
 
-`module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有 `OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`，方法如 `CreateOrderItem(ctx, *CreateOrderItemRequest) (*CreateOrderItemReply, error)`。用参数在上面加功能，参数可以组合：
+`module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有业务对象 `OrderItem`、`OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`。各层的类型：`service` 的方法收 Input、返回 Output，如 `CreateOrderItem(ctx, *CreateOrderItemInput) (*OrderItemOutput, error)`；usecase 的同名方法收 Params、返回业务对象，如 `CreateOrderItem(ctx, CreateOrderItemParams) (*OrderItem, error)`，校验和默认值在 `biz`；仓储收发业务对象。用参数在上面加功能，参数可以组合：
 
 | 参数 | 中文名称 | 加上的功能 | 项目要有 |
 | --- | --- | --- | --- |

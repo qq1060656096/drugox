@@ -34,8 +34,8 @@
    internal/module/review/
      module.go       组装：Boot 里按 data → biz → service 创建，再接上 HTTP 路由和命令
      entry/          入口：http.go 是 HTTP 接口，cmd.go 是命令行
-     service/        ReviewService：校验请求，调用 biz，转成返回给调用方的类型
-     biz/            领域对象 Review、存取接口 ReviewRepo、业务规则 ReviewUsecase
+     service/        ReviewService：把输入（Input）转成 biz 的参数，调用 biz，把结果转成输出（Output）
+     biz/            业务对象 Review 和造它的 NewReview、参数（Params）、存取接口 ReviewRepo、业务规则 ReviewUsecase；校验和默认值在这里
      data/           ReviewRepo 的实现：用 gorm 读写默认库里的 reviews 表
      translations/   模块的提示语译文
    ```
@@ -67,13 +67,14 @@
    `000002` 已经执行过了。执行过的迁移不能再改，所以改表结构要新建迁移。`book_id` 是 0 表示不关联图书。
 
 5. 在各层加上这个字段：
-   - `biz/review.go` 的 `Review`、`service/review.go` 的 `Review`：在 `Description` 后面加 `BookID uint64`，service 里的那个加上标签 `json:"book_id"`。两个结构体的字段顺序要一样，因为 `toReview` 直接做类型转换。
-   - `data/review.go`：`record` 加 `` BookID uint64 `json:"book_id"` ``；`toBiz`、`toRecord` 各加一行 `BookID`；`Update` 里要更新的 map 加 `"book_id": p.BookID`。
-   - `service/review.go`：`CreateReviewRequest`、`UpdateReviewRequest` 加 `` BookID uint64 `json:"book_id"` ``；`CreateReview`、`UpdateReview` 构造 `biz.Review` 时带上 `BookID: in.BookID`。
+   - `biz/review.go` 的 `Review`、`service/review.go` 的 `ReviewOutput`：在 `Description` 后面加 `BookID uint64`，service 里的那个加上标签 `json:"book_id"`。两个结构体的字段顺序要一样，因为 `toReviewOutput` 直接做类型转换。
+   - `biz/review.go`：`CreateReviewParams`、`UpdateReviewParams` 加 `` BookID uint64 `json:"book_id"` ``；`NewReview` 和 `UpdateReview` 构造 `Review` 时带上 `BookID: p.BookID`。校验规则也写在这两个结构体的 `validate` 标签上，`book_id` 不需要。
+   - `data/review.go`：`record` 加 `BookID uint64`；`toBiz`、`toRecord` 各加一行 `BookID`；`Update` 里要更新的 map 加 `"book_id": p.BookID`。
+   - `service/review.go`：`CreateReviewInput`、`UpdateReviewInput` 加 `` BookID uint64 `json:"book_id"` ``；`CreateReview`、`UpdateReview` 构造 `biz.CreateReviewParams`、`biz.UpdateReviewParams` 时带上 `BookID: in.BookID`。
    - `entry/cmd.go` 的 `create` 加一个参数：
 
      ```go
-     f.Uint64Var(&req.BookID, "book-id", 0, mlang.T(lctx, "ID of the book reviewed, 0 for none"))
+     f.Uint64Var(&in.BookID, "book-id", 0, mlang.T(lctx, "ID of the book reviewed, 0 for none"))
      ```
 
 6. 在 service 里检查图书是否存在。service 只调用 usecase，跨模块时也一样，这里用 book 模块的 `BookUsecase`。在 `service/review.go` 里加下面的代码，`bookbiz` 是 `example.com/library/internal/module/book/biz`：
@@ -95,7 +96,7 @@
    }
    ```
 
-   `CreateReview`、`UpdateReview` 在校验之后、保存之前调用它：
+   `CreateReview`、`UpdateReview` 在调用 usecase 之前调用它：
 
    ```go
    	if err := s.checkBook(ctx, in.BookID); err != nil {

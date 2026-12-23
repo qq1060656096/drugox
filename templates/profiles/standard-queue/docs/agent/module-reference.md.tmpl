@@ -47,7 +47,7 @@ go tool drugox module new order_ref --no-register [功能说明里的参数]
 - 只移这项功能需要的部分（各功能说明里列了），在目标模块已有的文件里加，不要用参照的文件整份覆盖：目标模块的代码可能已经改过。
 - 参照里的字段（`name`、`description`、`status`）和业务规则（如"停用 30 天后清理"）只是样板，换成目标实体的真实字段和用户要的规则；不清楚的地方问用户，不要自己编。
 - 对应的测试一起移，改成测目标实体。
-- 保持 `AGENTS.md` 里的分层（`entry → service → biz ← data`）和 Kratos 命名；`service` 只调用 usecase。
+- 保持 `AGENTS.md` 里的分层（`entry → service → biz ← data`）、各层的类型和 Kratos 命名：`service` 收 Input、返回 Output，只调用 usecase；`biz` 收 Params、返回业务对象，校验和默认值写在这里；`data` 收发业务对象。
 - 给 `biz` 的存取接口 `XxxRepo` 加了方法时，`data` 的仓储和 `biz/biztest` 的内存实现都要实现它，否则编译不过。
 
 ## 4. 清理参照

@@ -168,8 +168,8 @@ resource to an existing module, have an AI coding assistant (Claude Code, Codex 
 after it, then deletes the reference. `AGENTS.md` lists the guides.
 
 Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewData` and `data.NewOrderRepo`
-→ `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderRequest`
-and return a `*CreateOrderReply`. The data layer of a generated module uses the shared business database
+→ `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderInput`
+and return an `*OrderOutput`; validation and defaults live in `biz`, on parameter types such as `CreateOrderParams`. The data layer of a generated module uses the shared business database
 (`a.DB.MustDefault()`) that the module's `Boot` passes to `data.NewData`; the
 book modules are split by tenant, so their data layer goes through `internal/infra/idb`, which chooses the database
 by tenant, see "Tenants" below. To change a table, add a migration with `go tool drugox migrate new <module> <name>`; never edit a

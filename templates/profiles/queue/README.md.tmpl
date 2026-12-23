@@ -58,6 +58,7 @@ curl -s localhost:8080/healthz
 本项目演示图书批量导入（异步任务）：HTTP 一次提交一批图书，服务只把每本书作为一条消息发到 topic `book.import`，不入库；
 消费组 `book.importer` 逐条校验并按 ISBN 登记，同一 ISBN 的另一种写法不改写已登记的书，无效的书进死信 `book.importer.dlq`。
 代码在 `internal/module/book`（馆藏）和 `internal/module/bookimport`（导入），topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段。
+`bookimport` 没有自己的 `biz`：一批几本（1~100 本）在它的 `service` 里检查，图书本身由 `book` 的 `biz` 检查。
 
 先只运行 `make run`，**不要**运行 `make consumer`（相当于暂停消费），提交三本书：
 
@@ -125,7 +126,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
 
 模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
-服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层用模块的 `Boot` 传给 `data.NewData` 的业务库（`a.DB.MustDefault()`）。
+服务的方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`；校验和默认值在 `biz`，规则写在 `CreateOrderParams` 这样的参数上。数据层用模块的 `Boot` 传给 `data.NewData` 的业务库（`a.DB.MustDefault()`）。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 

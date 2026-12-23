@@ -41,18 +41,19 @@ HTTP 请求   ─ entry/http.go ─────┐
 | 层 | 放什么 | 可以引用 | 不能做 |
 | --- | --- | --- | --- |
 | `entry` | 各种调用方的格式转换 | `service`；`biz` 只用来认错误，如 `errors.Is(err, biz.ErrNotFound)` | 写校验和业务规则；调用 usecase、仓储 |
-| `service` | `XxxService`，各入口共用的请求和返回类型 | `biz` | 引用 `net/http`、`mhttpx`、`chi`、`cobra`（`service/imports_test.go` 会查）；引用 `data` |
-| `biz` | 业务对象 `Xxx`、存取接口 `XxxRepo`、业务规则 `XxxUsecase`、错误 `ErrXxx` | 不引用另外三层 | 引用 `gorm`、`mcache` 和 HTTP 的包；给业务对象加 `json`、`gorm` 标签 |
-| `data` | `Data`（库）、表的行 `record`、仓储 `xxxRepo` | `biz` | 引用 `service`、`entry`；让 `record`、`*gorm.DB` 出现在别的层 |
+| `service` | `XxxService`：方法收 Input、返回 Output，类型叫 `<方法名>Input`、`<资源>Output`，各入口共用 | `biz` | 校验输入、填默认值（都在 `biz`）；引用 `net/http`、`mhttpx`、`chi`、`cobra`（`service/imports_test.go` 会查）；引用 `data` |
+| `biz` | 业务规则 `XxxUsecase`：方法收 Params、返回业务对象，类型叫 `<方法名>Params`、`<资源>`（如 `Xxx`，不加后缀）；工厂 `NewXxx`、存取接口 `XxxRepo`、错误 `ErrXxx` | 不引用另外三层 | 引用 `gorm`、`mcache` 和 HTTP 的包；给业务对象加 `json`、`validate`、`gorm` 标签 |
+| `data` | `Data`（库）、仓储 `xxxRepo`：方法收业务对象、返回业务对象；表的行是私有的 `record` | `biz` | 引用 `service`、`entry`；让 `record`、`*gorm.DB` 出现在别的层 |
 
 只有 `module.go` 同时引用这四层：`Boot` 里按 `data → biz → service` 创建，再把 `service` 交给各个入口。要逆着箭头引用才写得出来时，是设计有问题：改设计，不要加这个 import。
 
 ### 各层要做的事
 
-- **entry**：把调用方的输入转成 `service` 的请求，调用 `service`，再按调用方的方式输出。`service` 返回的错误有三类，每个入口都要处理：`*mvalid.Error`（没通过校验）、`biz.ErrNotFound` 这样的业务错误、其他错误。HTTP 在 `httpError` 里转成状态码，命令行在 `cmdError` 里转成一行文字，消费者在 `consumeError` 里决定重试还是进死信。
-- **service**：用 `mvalid.Validate` 校验请求，转成业务对象调用 usecase，再把结果转成返回类型。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`。
-- **biz**：业务规则写在 usecase 里。usecase 只依赖自己定义的接口 `XxxRepo`，不知道数据存在哪。
-- **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo(d *Data) biz.XxxRepo`。`record` 和业务对象之间用 `toBiz`、`toRecord` 转换。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
+- **entry**：把调用方的输入转成 `service` 的 Input（方法只要一个 ID 时直接传 id），调用 `service`，再按调用方的方式输出。`service` 返回的错误有三类，每个入口都要处理：`*mvalid.Error`（没通过校验）、`biz.ErrNotFound` 这样的业务错误、其他错误。HTTP 在 `httpError` 里转成状态码，命令行在 `cmdError` 里转成一行文字，消费者在 `consumeError` 里决定重试还是进死信。
+- **service**：只转换和发消息：把 Input 拼成 `biz` 的 Params 调用 usecase，把返回的业务对象用 `toXxxOutput` 转成 Output，该发消息的发消息；不调用 `mvalid.Validate`，不去空白，不填默认值。Input 只带 `json` 标签；方法只要一个 ID 时直接收 `id uint64`，不建 Input；删除只返回 `error`。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`，消息的类型和对消息的校验也在那里。
+- **biz**：校验、整理（如去空白）、默认值和业务规则都写在这里。usecase 的方法和 `service` 里调用它的方法同名，收 `<方法名>Params`（传值）：校验规则写在 Params 的 `validate` 标签上，用 `mvalid.Validate` 校验；`json` 标签名是校验错误里的字段名，和对应的 Input 一样。分页的列表返回 `XxxPage{Items, Total, Page, Size}`，默认的页码和每页条数在这里填。usecase 只依赖自己定义的接口 `XxxRepo`，不知道数据存在哪。
+- **业务对象**：不带标签，新的用工厂 `biz.NewXxx(ctx, p)` 造：它整理、填默认值、校验 Params，返回的对象还没有 ID 和时间，由仓储的 `Save` 填上。测试里要一条已有的记录时也用它造，再交给仓储的 `Save`，不手写 `&biz.Xxx{...}`。
+- **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo(d *Data) biz.XxxRepo`；方法收发业务对象。`record` 只在 `data` 里面，和业务对象之间用 `toBiz`、`toRecord` 转换：只换形状，业务上的值（如默认状态）由 `biz` 算好。要对着库里的数据才能判断的规则（如查重）留在这里的事务里。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
 - **读写库**：表在业务库里（`config/config.yaml` 的 `database.default.default`）；`Boot` 把 `a.DB.MustDefault()` 交给 `data.NewData`，仓储只从 `Data` 取，不自己建连接。每次读写从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，不在里面调用别的服务。
 - **缓存**：模块默认不用缓存，直接读库。确实要缓存时只在 `data` 里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读、自己在修改和删除后删掉对应的 key，别的层和别的模块不知道有缓存。
 
@@ -80,7 +81,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 ## 新增模块
 
 1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
-2. 按 `biz → data → service → entry` 的顺序改生成的代码：先在 `biz` 定业务对象、存取接口和规则，再在 `data` 实现接口，在 `service` 加请求和返回类型，最后改各个入口。
+2. 按 `biz → data → service → entry` 的顺序改生成的代码：先在 `biz` 定业务对象、Params、存取接口和规则，再在 `data` 实现接口，在 `service` 加 Input 和 Output，最后改各个入口。
 3. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，一般是 `migrations/default/`），已经执行过的迁移不要改。
 4. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。
 5. 执行 `make check`。
@@ -107,7 +108,8 @@ HTTP 请求   ─ entry/http.go ─────┐
 ## 命名
 
 - 类型照 Kratos：`XxxService`/`NewXxxService`、`XxxUsecase`/`NewXxxUsecase`、接口 `XxxRepo`（在 `biz`）和它的实现 `xxxRepo`/`NewXxxRepo`（在 `data`）、`Data`/`NewData`。
-- 方法：`service` 是动词加实体名，收请求、返回回复，如 `CreateXxx(ctx, *CreateXxxRequest) (*CreateXxxReply, error)`；仓储是 `Save`、`Update`、`FindByID`、`List`、`Delete`。
+- 方法：`service` 是动词加实体名，如 `CreateXxx(ctx, *CreateXxxInput) (*XxxOutput, error)`、`GetXxx(ctx, id uint64) (*XxxOutput, error)`；usecase 的方法同名，如 `CreateXxx(ctx, CreateXxxParams) (*Xxx, error)`；仓储是 `Save`、`Update`、`FindByID`、`List`、`Delete`。
+- 各层的类型：`service` 的输入是 `<方法名>Input`；输出一个资源一个 `<资源>Output`，列表是 `List<资源>Output`，返回的不是单个资源时是 `<方法名>Output`。`biz` 的参数是 `<方法名>Params`，业务对象是 `<资源>`。表的行是 `data` 里的 `record`。
 - 文件：每个包的包文档只写在 `doc.go`。`entry` 每种调用方一个文件，模块里有几个资源时按资源分，如 `order_item_http.go`。`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`；`data/data.go` 只放各仓储共用的 `Data`。
 - 错误：业务错误在 `biz` 里定义成 `ErrXxx`；错误信息用英文、小写开头、不带句号，以模块名开头，如 `product: not found`。
 - 注释用中文，导出标识符的注释以名字开头。
