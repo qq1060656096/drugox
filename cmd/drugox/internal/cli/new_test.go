@@ -197,7 +197,7 @@ func TestNewCapabilities(t *testing.T) {
 			args: []string{"--profile", "saas"},
 			files: []string{
 				"internal/infra/idb/doc.go", "internal/infra/idb/db.go", "internal/infra/idb/tenant.go",
-				"internal/infra/idb/idbtest/sqlite.go", "internal/infra/idbtest/sqlite.go",
+				"internal/infra/idb/idbtest/idbtest.go", "internal/infra/idbtest/sqlite.go",
 			},
 			absent: []string{"docker-compose.yml"},
 			contains: map[string]string{
@@ -404,7 +404,6 @@ func TestNewDatabases(t *testing.T) {
 				assert.Equal(t, f == tt.driver, slices.Contains(files, f), f)
 			}
 			for _, f := range helpers {
-				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/idb/idbtest/"+f), "idb/idbtest/"+f)
 				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/idbtest/"+f), "idbtest/"+f)
 			}
 			for _, f := range inits {
@@ -498,7 +497,7 @@ func TestNewProfiles(t *testing.T) {
 			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), bookData)
 			files := listFiles(t, dir)
 			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/db.go"), "idb")
-			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/idbtest/sqlite.go"), "idb/idbtest")
+			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/idbtest/idbtest.go"), "idb/idbtest")
 			assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
 			for _, f := range files {
 				if !isText(f) {
