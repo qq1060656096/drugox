@@ -12,7 +12,6 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/service"
 )
@@ -23,7 +22,7 @@ import (
 //	book get <id>                                         打印一本书
 //	book list [--page 1] [--size 20]                      打印一页图书
 //
-// 分租户时模块在 module.go 里用 idb.Flags 加上 --tenant-id <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
+// svc 在执行命令时调用，那时应用已经 Boot。
 // 帮助文字用 lctx 翻译，和应用自带命令的帮助同一种语言；执行时的提示语用 cmd.Context() 翻译，按 lang.default_language。
 func Command(lctx context.Context, svc func() *service.BookService) *cobra.Command {
 	cmd := &cobra.Command{Use: "book", Short: mlang.T(lctx, "Register and look up books")}
@@ -34,10 +33,7 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 		Short: mlang.T(lctx, "Register a book and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
+			ctx := cmd.Context()
 			reply, err := svc().RegisterBook(ctx, &req)
 			if err != nil {
 				return CommandError(ctx, err)
@@ -54,10 +50,7 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 		Short: mlang.T(lctx, "Print a book as JSON"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
+			ctx := cmd.Context()
 			// 位数取 63：ID 在库里是有符号的 64 位整数，再大的数驱动传不进去
 			id, err := strconv.ParseUint(args[0], 10, 63)
 			if err != nil || id == 0 {
@@ -77,10 +70,7 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 		Short: mlang.T(lctx, "Print a page of books as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
+			ctx := cmd.Context()
 			reply, err := svc().ListBook(ctx, &listReq)
 			if err != nil {
 				return CommandError(ctx, err)
@@ -108,11 +98,8 @@ func CommandError(ctx context.Context, err error) error {
 	if dup, ok := errors.AsType[*biz.DuplicateError](err); ok {
 		return errors.New(mlang.T(ctx, "ISBN {{.ISBN}} is already registered as book {{.ID}}", map[string]any{"ISBN": dup.ISBN, "ID": dup.ID}))
 	}
-	switch {
-	case errors.Is(err, biz.ErrNotFound):
+	if errors.Is(err, biz.ErrNotFound) {
 		return errors.New(mlang.T(ctx, "Book not found"))
-	case errors.Is(err, idb.ErrUnknownTenant):
-		return errors.New(idb.TenantMessage(ctx, err))
 	}
 	return err
 }

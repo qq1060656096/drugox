@@ -1,35 +1,22 @@
 package data
 
 import (
-	"context"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mcache"
-
-	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/infra/idb"
 )
 
-// Tenancy 是本模块的数据按租户分开的方式：不分租户，表在共享业务库里。profile saas（drugox new --profile saas）
-// 生成的是多库多租户：每个馆（租户）一个库，按 ctx 里的租户切库。图书示例的模块要用同一种方式。
-const Tenancy = idb.NoTenant
-
-// DB 是业务库，模块里是 idb.New(a.DB, Tenancy)。
-type DB interface {
-	Use(ctx context.Context, fn func(tx *gorm.DB) error) error
-	Transaction(ctx context.Context, fn func(tx *gorm.DB) error) error
-}
-
-// Data 是本模块仓储共用的数据源：业务库和缓存。模块里用 NewData 创建，交给 NewBookRepo。
+// Data 是本模块仓储共用的数据源：数据库和缓存。模块里用 NewData 创建，交给 NewBookRepo。
 type Data struct {
-	db    DB
+	db    *gorm.DB
 	cache mcache.Cache
 }
 
-// NewData 返回在业务库 db 上读写、用 cache 缓存的 Data。模块里 db 是 idb.New(a.DB, Tenancy)，
-// cache 是 a.Cache.Bin(Tenancy.CacheBin())。
-func NewData(db DB, cache mcache.Cache) *Data {
+// NewData 返回在 db 上读写、用 cache 缓存的 Data。模块里 db 是应用的默认库 a.DB.MustDefault()，
+// cache 是 a.Cache.Bin("default")。db 没有绑定 ctx，仓储每次读写用 db.WithContext(ctx)。
+func NewData(db *gorm.DB, cache mcache.Cache) *Data {
 	return &Data{db: db, cache: cache}
 }
 

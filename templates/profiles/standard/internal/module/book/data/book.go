@@ -11,7 +11,6 @@ import (
 
 	"github.com/qq1060656096/drugox/mcache"
 
-	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/stock"
 )
@@ -48,7 +47,7 @@ type bookRepo struct {
 	data *Data
 }
 
-// NewBookRepo 返回在 data 的业务库上存取、用 data 的缓存缓存详情的 biz.BookRepo。
+// NewBookRepo 返回在 data 的数据库上存取、用 data 的缓存缓存详情的 biz.BookRepo。
 func NewBookRepo(data *Data) biz.BookRepo { return &bookRepo{data: data} }
 
 // Save 登记新书：在事务里先按 ISBN 查，已有时返回 *biz.DuplicateError；插入失败时再查一次，
@@ -56,7 +55,7 @@ func NewBookRepo(data *Data) biz.BookRepo { return &bookRepo{data: data} }
 func (r *bookRepo) Save(ctx context.Context, b *biz.Book) (*biz.Book, error) {
 	t := now()
 	rec := record{ISBN: b.ISBN, Title: b.Title, Copies: b.Copies, Available: b.Copies, CreatedAt: t, UpdatedAt: t}
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if dup := duplicate(tx, b.ISBN); dup != nil {
 			return dup
 		}
@@ -66,9 +65,7 @@ func (r *bookRepo) Save(ctx context.Context, b *biz.Book) (*biz.Book, error) {
 		if dup := (*biz.DuplicateError)(nil); errors.As(err, &dup) {
 			return nil, dup
 		}
-		var dup error
-		_ = r.data.db.Use(ctx, func(tx *gorm.DB) error { dup = duplicate(tx, b.ISBN); return nil })
-		if dup != nil {
+		if dup := duplicate(r.data.db.WithContext(ctx), b.ISBN); dup != nil {
 			return nil, dup
 		}
 		return nil, fmt.Errorf("book: create: %w", err)
@@ -76,10 +73,10 @@ func (r *bookRepo) Save(ctx context.Context, b *biz.Book) (*biz.Book, error) {
 	return rec.toBiz(), nil
 }
 
-// duplicate 返回 ISBN 已存在时的 *biz.DuplicateError，不存在或查询失败时返回 nil。
-func duplicate(tx *gorm.DB, isbn string) error {
+// duplicate 在 db 上查 ISBN，已存在时返回 *biz.DuplicateError，不存在或查询失败时返回 nil。db 是带着 ctx 的库或事务。
+func duplicate(db *gorm.DB, isbn string) error {
 	var ids []uint64
-	if tx.Model(&record{}).Where("isbn = ?", isbn).Limit(1).Pluck("id", &ids).Error == nil && len(ids) > 0 {
+	if db.Model(&record{}).Where("isbn = ?", isbn).Limit(1).Pluck("id", &ids).Error == nil && len(ids) > 0 {
 		return &biz.DuplicateError{ID: ids[0], ISBN: isbn}
 	}
 	return nil
@@ -89,23 +86,18 @@ func duplicate(tx *gorm.DB, isbn string) error {
 func (r *bookRepo) SaveIfAbsent(ctx context.Context, b *biz.Book) (bool, error) {
 	t := now()
 	rec := record{ISBN: b.ISBN, Title: b.Title, Copies: b.Copies, Available: b.Copies, CreatedAt: t, UpdatedAt: t}
-	var created bool
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "isbn"}}, DoNothing: true}).Create(&rec)
-		created = res.RowsAffected > 0
-		return res.Error
-	})
-	if err != nil {
-		return false, fmt.Errorf("book: create if absent: %w", err)
+	res := r.data.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "isbn"}}, DoNothing: true}).Create(&rec)
+	if res.Error != nil {
+		return false, fmt.Errorf("book: create if absent: %w", res.Error)
 	}
-	return created, nil
+	return res.RowsAffected > 0, nil
 }
 
 // Update 修改书名和册数，可借册数增减同样的数；新册数少于借出的册数时不改，返回 biz.ErrOnLoan。
 // 读回整行返回，删除缓存。
 func (r *bookRepo) Update(ctx context.Context, b *biz.Book) (*biz.Book, error) {
 	var rec record
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
 		if b.Copies == 0 {
 			err = tx.Exec("UPDATE books SET title = ?, updated_at = ? WHERE id = ?", b.Title, now(), b.ID).Error
@@ -139,31 +131,23 @@ func (r *bookRepo) FindByID(ctx context.Context, id uint64) (*biz.Book, error) {
 	rec, err := mcache.Remember(ctx, r.data.cache, stock.CacheKey(id), cacheTTL, func(ctx context.Context) (record, error) {
 		ctx, cancel := context.WithTimeout(ctx, findTimeout)
 		defer cancel()
-		var rec record
-		err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-			var err error
-			rec, err = find(tx, id)
-			return err
-		})
-		return rec, err
+		return find(r.data.db.WithContext(ctx), id)
 	})
 	if err != nil {
-		return nil, idb.CacheError(err)
+		return nil, err
 	}
 	return rec.toBiz(), nil
 }
 
 // List 按 ID 倒序返回第 page 页的 size 本书和总数，不走缓存。
 func (r *bookRepo) List(ctx context.Context, page, size int) ([]*biz.Book, int64, error) {
+	db := r.data.db.WithContext(ctx)
 	var total int64
+	if err := db.Model(&record{}).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("book: count: %w", err)
+	}
 	var recs []record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		if err := tx.Model(&record{}).Count(&total).Error; err != nil {
-			return err
-		}
-		return tx.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error
-	})
-	if err != nil {
+	if err := db.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error; err != nil {
 		return nil, 0, fmt.Errorf("book: list: %w", err)
 	}
 	items := make([]*biz.Book, len(recs))
@@ -175,7 +159,7 @@ func (r *bookRepo) List(ctx context.Context, page, size int) ([]*biz.Book, int64
 
 // Delete 删除图书 id，有册数借出未还时不删，返回 biz.ErrOnLoan；删除后删除缓存。
 func (r *bookRepo) Delete(ctx context.Context, id uint64) error {
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Where("available = copies").Delete(&record{}, id)
 		if res.Error != nil {
 			return fmt.Errorf("book: delete %d: %w", id, res.Error)
@@ -194,10 +178,10 @@ func (r *bookRepo) Delete(ctx context.Context, id uint64) error {
 	return stock.Forget(ctx, r.data.cache, id)
 }
 
-// find 在 tx 上读图书 id，不读缓存；不存在时返回 biz.ErrNotFound。
-func find(tx *gorm.DB, id uint64) (record, error) {
+// find 在 db 上读图书 id，不读缓存；不存在时返回 biz.ErrNotFound。db 是带着 ctx 的库或事务。
+func find(db *gorm.DB, id uint64) (record, error) {
 	var rec record
-	err := tx.First(&rec, id).Error
+	err := db.First(&rec, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return record{}, biz.ErrNotFound
 	}

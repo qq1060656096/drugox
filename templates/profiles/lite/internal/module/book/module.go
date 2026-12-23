@@ -5,7 +5,7 @@
 // 在 NewUsecase 和 Boot 里按 data → biz → service 组装。
 // 入口：命令行 book add/get/list 登记和查询，HTTP /books 查询、修改和删除（见 entry 包）。
 // 借阅模块通过 stock 包在自己的事务里借出、还回一册，并在提交后删除详情缓存。
-// 表结构见项目迁移目录里模块是 book 的迁移（分组随 data.Tenancy）。
+// 表在应用的默认库里（config/config.yaml 的 database.default.default），表结构见项目迁移目录里模块是 book 的迁移。
 package book
 
 import (
@@ -19,7 +19,6 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/data"
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/entry"
@@ -46,23 +45,23 @@ func Module() app.Module {
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			cmd := entry.Command(lctx, func() *service.BookService { return svc })
-			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
-			return []*cobra.Command{cmd}
+			return []*cobra.Command{entry.Command(lctx, func() *service.BookService { return svc })}
 		},
 	}
 }
 
-// NewUsecase 用应用的业务库和缓存创建馆藏的业务规则 BookUsecase（库和缓存的 bin 随 data.Tenancy）。
+// NewUsecase 用应用的默认库和缓存创建馆藏的业务规则 BookUsecase。
 // 其他模块用它调用馆藏，如导入模块在消费者里登记图书。
 func NewUsecase(a *app.App) (*biz.BookUsecase, error) {
 	if a.DB == nil || a.Cache == nil {
 		return nil, errors.New("book: database and cache must be configured (see config/config.yaml)")
 	}
-	cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
+	// 缓存详情用的 bin，即 config/config.yaml 的 cache.bins.default
+	cache, err := a.Cache.Bin("default")
 	if err != nil {
 		return nil, err
 	}
-	d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
+	// 表在应用的默认库里，即 config/config.yaml 的 database.default.default
+	d := data.NewData(a.DB.MustDefault(), cache)
 	return biz.NewBookUsecase(data.NewBookRepo(d)), nil
 }

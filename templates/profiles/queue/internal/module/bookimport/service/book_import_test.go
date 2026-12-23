@@ -8,12 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/infra/idbtest"
 	bookbiz "github.com/qq1060656096/drugox/templates/profiles/queue/internal/module/book/biz"
 	bookdata "github.com/qq1060656096/drugox/templates/profiles/queue/internal/module/book/data"
 )
@@ -33,18 +33,18 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 }
 
 // newBooks 在 db 上组装 book 模块的 BookUsecase，和 book.NewUsecase 一样。
-func newBooks(t *testing.T, db *idb.DB) *bookbiz.BookUsecase {
-	return bookbiz.NewBookUsecase(bookdata.NewBookRepo(bookdata.NewData(db, idbtest.Cache(t, bookdata.Tenancy))))
+func newBooks(t *testing.T, db *gorm.DB) *bookbiz.BookUsecase {
+	return bookbiz.NewBookUsecase(bookdata.NewBookRepo(bookdata.NewData(db, idbtest.Cache(t))))
 }
 
 // TestImportScenario 用同一 ISBN 的两种写法和一个无效 ISBN 验证批量导入。
 // 提交时三条都发出去，不入库；处理后入库 1 本、书名不被第二条改写，无效的那条返回 Permanent（进死信）。
 func TestImportScenario(t *testing.T) {
-	_, db := idbtest.Open(t, bookdata.Tenancy)
+	_, db := idbtest.Open(t)
 	books := newBooks(t, db)
 	p := &fakeProducer{}
 	s := NewBookImportService(books, p, "book.import")
-	ctx := idbtest.Context(t, bookdata.Tenancy)
+	ctx := t.Context()
 
 	reply, err := s.ImportBooks(ctx, &ImportBooksRequest{Books: []Item{
 		{ISBN: "978-0-13-235088-4", Title: "Clean Code"},
@@ -84,10 +84,10 @@ func TestImportScenario(t *testing.T) {
 
 // TestImportFailures 检查批次大小的校验和发送失败。
 func TestImportFailures(t *testing.T) {
-	_, db := idbtest.Open(t, bookdata.Tenancy)
+	_, db := idbtest.Open(t)
 	p := &fakeProducer{err: errors.New("queue down")}
 	s := NewBookImportService(newBooks(t, db), p, "book.import")
-	ctx := idbtest.Context(t, bookdata.Tenancy)
+	ctx := t.Context()
 
 	_, err := s.ImportBooks(ctx, &ImportBooksRequest{})
 	require.Error(t, err)
