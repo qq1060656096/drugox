@@ -4,7 +4,6 @@
 // 分层和命名照 Kratos：data.NewData、data.NewBookRepo、biz.NewBookUsecase、service.NewBookService，
 // 在 NewUsecase 和 Boot 里按 data → biz → service 组装。
 // 入口：命令行 book add/get/list 登记和查询，HTTP /books 查询、修改和删除（见 entry 包）。
-// 借阅模块通过 stock 包在自己的事务里借出、还回一册。
 // 表在应用的默认库里（config/config.yaml 的 database.default.default），表结构见项目迁移目录里模块是 book 的迁移。
 package book
 

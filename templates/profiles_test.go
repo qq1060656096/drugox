@@ -55,7 +55,7 @@ var different = map[string][]string{
 	// 没列出的（biz 的业务规则、service 的大部分、book/stock、lending/event、翻译等）和别的 profile 一字不差。
 	// 数据层通过 idb 读写：Data 收 idb 的库，仓储的读写放进 Use、Transaction 的回调，测试用 idb/idbtest 按租户建库
 	"internal/module/book/data/book.go":            {"saas"},
-	"internal/module/book/data/book_test.go":       {"saas"},
+	"internal/module/book/data/book_test.go":       {"lite", "queue", "saas"}, // lite、queue 见下面 book/stock 的说明
 	"internal/module/book/data/data.go":            {"saas"},
 	"internal/module/book/data/doc.go":             {"saas"},
 	"internal/module/lending/data/data.go":         {"saas"},
@@ -66,7 +66,7 @@ var different = map[string][]string{
 	"internal/module/notice/data/doc.go":           {"saas"},
 	"internal/module/notice/data/notice.go":        {"saas"},
 	// 组装：库随 Tenancy，命令加 --tenant-id，notice 的任务 relay 逐个租户库转发发件箱
-	"internal/module/book/module.go":    {"saas"},
+	"internal/module/book/module.go":    {"lite", "queue", "saas"}, // lite、queue 的包文档不提 stock
 	"internal/module/lending/module.go": {"saas"},
 	"internal/module/notice/module.go":  {"saas"},
 	// 入口：命令从 --tenant-id 取租户，各入口把 idb.ErrUnknownTenant 转成自己的错误（HTTP 400、命令行的提示、消息直接进死信）
@@ -97,6 +97,9 @@ var only = map[string][]string{
 	"docker/postgres/01-tenants.sql.tmpl": {"saas"},
 	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库
 	"internal/infra/idb/": {"saas"},
+	// book 模块给借阅模块用的库存操作：没有借阅模块的 lite、queue 不带。它们的 book 因此有两处不同（见 different）：
+	// 包文档不提 stock，数据层的测试直接改可借册数来模拟借出、还回
+	"internal/module/book/stock/": {"standard", "standard-queue", "saas"},
 	// hello 没有数据库、缓存、队列，下面这些它都没有：选数据库驱动的文件、开发环境的服务（docker/ 里
 	// saas 的建租户库脚本另有上面更具体的条目）、module new 用的说明、测试连库的包、迁移目录。
 	// 后两个模块样板里也有一份（样板的名字是 ModuleDir）
@@ -185,7 +188,7 @@ func readSource(t *testing.T, name string, fsys fs.FS, importPath string, sample
 
 // TestProfilesInSync 检查各个 profile 和模块样板里同一个路径的文件一字不差（导入路径里的目录名除外），
 // 只有 different 里列出的可以不同；模块和迁移以外的文件每个 profile 都有，同一个模块在各个 profile 里文件一样多
-// （saas 的三个模块和别处的文件一样多，only 里没有模块的条目），
+// （saas 的三个模块和别处的文件一样多；only 里模块的条目只有 book/stock，没有借阅模块的 profile 不带它），
 // 只有 only 里列出的和 different 的目录条目里列出的 profile 可以例外。名单里过时的条目也算失败。
 // 每个 profile 是一份完整的项目，公共的文件各有一份：改一处时要把别处一起改，漏改的由这个测试指出来。
 func TestProfilesInSync(t *testing.T) {

@@ -1,7 +1,6 @@
 package data
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/module/book/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/module/book/stock"
 )
 
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
@@ -43,8 +41,14 @@ func TestRegisterIsUnique(t *testing.T) {
 	assert.EqualValues(t, 2, total)
 }
 
-// TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减；
-// 借出、还回后详情和提交结果一致。
+// lend 直接把图书 id 的可借册数加上 delta：负数当作借出，正数当作还回。本项目没有借阅模块，测试用它模拟。
+func lend(t *testing.T, db *gorm.DB, id uint64, delta int) {
+	t.Helper()
+	err := db.WithContext(t.Context()).Model(&record{}).Where("id = ?", id).Update("available", gorm.Expr("available + ?", delta)).Error
+	require.NoError(t, err)
+}
+
+// TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减。
 func TestCopiesOnLoan(t *testing.T) {
 	_, db := idbtest.Open(t)
 	repo := NewBookRepo(NewData(db))
@@ -53,11 +57,7 @@ func TestCopiesOnLoan(t *testing.T) {
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
 	require.NoError(t, err)
 
-	require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
-	got, err := repo.FindByID(ctx, b.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 1, got.Available, "the detail shows the copy taken by another module")
-
+	lend(t, db, b.ID, -1)
 	require.ErrorIs(t, repo.Delete(ctx, b.ID), biz.ErrOnLoan)
 	titleOnly, err := repo.Update(ctx, &biz.Book{ID: b.ID, Title: "Clean Code, 2nd"})
 	require.NoError(t, err, "copies 0 keeps the copies")
@@ -68,48 +68,12 @@ func TestCopiesOnLoan(t *testing.T) {
 	grow, err := repo.Update(ctx, &biz.Book{ID: b.ID, Title: "Clean Code", Copies: 3})
 	require.NoError(t, err)
 	assert.Equal(t, 2, grow.Available)
-	for range 2 {
-		require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
-	}
+	lend(t, db, b.ID, -2)
 	_, err = repo.Update(ctx, &biz.Book{ID: b.ID, Title: "x", Copies: 2})
 	require.ErrorIs(t, err, biz.ErrOnLoan, "three copies are out")
-	for range 2 {
-		require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { _, err := stock.Restore(tx, b.ID); return err }))
-	}
 
-	var available int
-	require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) { available, err = stock.Restore(tx, b.ID); return err }))
-	assert.Equal(t, 3, available)
+	lend(t, db, b.ID, 3)
 	require.NoError(t, repo.Delete(ctx, b.ID))
 	_, err = repo.FindByID(ctx, b.ID)
 	require.ErrorIs(t, err, biz.ErrNotFound)
-}
-
-// TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
-func TestTakeLastCopy(t *testing.T) {
-	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db))
-	ctx := t.Context()
-	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
-	require.NoError(t, err)
-
-	errs := make(chan error, 2)
-	for range 2 {
-		go func() {
-			errs <- db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) })
-		}()
-	}
-	var ok, unavailable int
-	for range 2 {
-		switch err := <-errs; {
-		case err == nil:
-			ok++
-		case errors.Is(err, stock.ErrUnavailable):
-			unavailable++
-		default:
-			t.Fatalf("unexpected error: %v", err)
-		}
-	}
-	assert.Equal(t, [2]int{1, 1}, [2]int{ok, unavailable})
-	require.ErrorIs(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, 999) }), stock.ErrNotFound)
 }
