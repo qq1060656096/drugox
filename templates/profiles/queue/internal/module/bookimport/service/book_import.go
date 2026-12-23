@@ -18,13 +18,14 @@ type Item struct {
 	Copies int    `json:"copies,omitempty"`
 }
 
-// ImportBooksRequest 是 ImportBooks 的请求：一批图书，1~100 本。
-type ImportBooksRequest struct {
+// ImportBooksInput 是 ImportBooks 的输入：一批图书，1~100 本。本模块没有 biz 层，批次大小在 ImportBooks 里校验，
+// 所以它带 validate 标签；图书本身由 book 模块的 biz 校验。
+type ImportBooksInput struct {
 	Books []Item `json:"books" validate:"min=1,max=100"`
 }
 
-// ImportBooksReply 是 ImportBooks 的返回：发到队列的消息数，不是入库的数量。
-type ImportBooksReply struct {
+// ImportBooksOutput 是 ImportBooks 的输出：发到队列的消息数，不是入库的数量。
+type ImportBooksOutput struct {
 	Accepted int `json:"accepted"`
 }
 
@@ -45,14 +46,14 @@ func NewBookImportService(books *bookbiz.BookUsecase, p Producer, topic string) 
 	return &BookImportService{books: books, producer: p, topic: topic}
 }
 
-// ImportBooks 把请求里的图书每本一条消息同步发到队列，key 是规范化的 ISBN：同一本书的消息在同一个分区里按顺序处理。
+// ImportBooks 把输入里的图书每本一条消息同步发到队列，key 是规范化的 ISBN：同一本书的消息在同一个分区里按顺序处理。
 // 只校验批次大小（1~100 本）。返回时消息已经持久化在队列里。
-func (s *BookImportService) ImportBooks(ctx context.Context, req *ImportBooksRequest) (*ImportBooksReply, error) {
-	if err := mvalid.Validate(ctx, req); err != nil {
+func (s *BookImportService) ImportBooks(ctx context.Context, in *ImportBooksInput) (*ImportBooksOutput, error) {
+	if err := mvalid.Validate(ctx, in); err != nil {
 		return nil, err
 	}
-	msgs := make([]mqueue.Message, len(req.Books))
-	for i, it := range req.Books {
+	msgs := make([]mqueue.Message, len(in.Books))
+	for i, it := range in.Books {
 		value, err := json.Marshal(it)
 		if err != nil {
 			return nil, err
@@ -62,14 +63,15 @@ func (s *BookImportService) ImportBooks(ctx context.Context, req *ImportBooksReq
 	if _, err := s.producer.Send(ctx, s.topic, msgs...); err != nil {
 		return nil, fmt.Errorf("bookimport: send: %w", err)
 	}
-	return &ImportBooksReply{Accepted: len(msgs)}, nil
+	return &ImportBooksOutput{Accepted: len(msgs)}, nil
 }
 
-// HandleBookImport 处理一条导入消息里的图书 it：校验后按 ISBN 登记（bookbiz.BookUsecase.RegisterBookIfAbsent），
+// HandleBookImport 处理一条导入消息里的图书 it：拼成 bookbiz.RegisterBookParams 交给
+// bookbiz.BookUsecase.RegisterBookIfAbsent，由它校验后按 ISBN 登记，
 // 已登记的什么都不做（重复投递也一样）。消费者（entry.Consumer）把消息解码后调用它。
 // 图书不合法时返回 *mvalid.Error，由 entry 转成直接进死信；
 // 数据库故障原样返回，由队列按配置重试。
 func (s *BookImportService) HandleBookImport(ctx context.Context, it *Item) error {
-	_, err := s.books.RegisterBookIfAbsent(ctx, &bookbiz.Book{ISBN: it.ISBN, Title: it.Title, Copies: it.Copies})
+	_, err := s.books.RegisterBookIfAbsent(ctx, bookbiz.RegisterBookParams{ISBN: it.ISBN, Title: it.Title, Copies: it.Copies})
 	return err
 }

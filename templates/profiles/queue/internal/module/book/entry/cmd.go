@@ -27,23 +27,23 @@ import (
 func Command(lctx context.Context, svc func() *service.BookService) *cobra.Command {
 	cmd := &cobra.Command{Use: "book", Short: mlang.T(lctx, "Register and look up books")}
 
-	var req service.RegisterBookRequest
+	var in service.RegisterBookInput
 	add := &cobra.Command{
 		Use:   "add",
 		Short: mlang.T(lctx, "Register a book and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			reply, err := svc().RegisterBook(ctx, &req)
+			out, err := svc().RegisterBook(ctx, &in)
 			if err != nil {
 				return CommandError(ctx, err)
 			}
-			return PrintJSON(cmd, reply)
+			return PrintJSON(cmd, out)
 		},
 	}
-	add.Flags().StringVar(&req.ISBN, "isbn", "", mlang.T(lctx, "ISBN-13, spaces and hyphens are ignored"))
-	add.Flags().StringVar(&req.Title, "title", "", mlang.T(lctx, "title, at most 200 characters"))
-	add.Flags().IntVar(&req.Copies, "copies", 1, mlang.T(lctx, "number of copies, 1 to 1000"))
+	add.Flags().StringVar(&in.ISBN, "isbn", "", mlang.T(lctx, "ISBN-13, spaces and hyphens are ignored"))
+	add.Flags().StringVar(&in.Title, "title", "", mlang.T(lctx, "title, at most 200 characters"))
+	add.Flags().IntVar(&in.Copies, "copies", 1, mlang.T(lctx, "number of copies, 1 to 1000"))
 
 	get := &cobra.Command{
 		Use:   "get <id>",
@@ -56,30 +56,30 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 			if err != nil || id == 0 {
 				return errors.New(mlang.T(ctx, "Invalid ID"))
 			}
-			reply, err := svc().GetBook(ctx, &service.GetBookRequest{ID: id})
+			out, err := svc().GetBook(ctx, id)
 			if err != nil {
 				return CommandError(ctx, err)
 			}
-			return PrintJSON(cmd, reply)
+			return PrintJSON(cmd, out)
 		},
 	}
 
-	var listReq service.ListBookRequest
+	var listIn service.ListBookInput
 	list := &cobra.Command{
 		Use:   "list",
 		Short: mlang.T(lctx, "Print a page of books as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			reply, err := svc().ListBook(ctx, &listReq)
+			out, err := svc().ListBook(ctx, &listIn)
 			if err != nil {
 				return CommandError(ctx, err)
 			}
-			return PrintJSON(cmd, reply)
+			return PrintJSON(cmd, out)
 		},
 	}
-	list.Flags().IntVar(&listReq.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; 0 or unset means 1"))
-	list.Flags().IntVar(&listReq.Size, "size", 0, mlang.T(lctx, "books per page, 1 to 100; 0 or unset means 20"))
+	list.Flags().IntVar(&listIn.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; 0 or unset means 1"))
+	list.Flags().IntVar(&listIn.Size, "size", 0, mlang.T(lctx, "books per page, 1 to 100; 0 or unset means 20"))
 
 	cmd.AddCommand(add, get, list)
 	return cmd

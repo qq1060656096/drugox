@@ -14,29 +14,37 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/book/stock"
 )
 
+// newBook 用工厂 biz.NewBook 造一本要保存的新书：新书全部可借。
+func newBook(t *testing.T, isbn, title string, copies int) *biz.Book {
+	t.Helper()
+	b, err := biz.NewBook(t.Context(), biz.RegisterBookParams{ISBN: isbn, Title: title, Copies: copies})
+	require.NoError(t, err)
+	return b
+}
+
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
 	repo := NewBookRepo(NewData(db))
 	ctx := idbtest.Context(t, Tenancy)
 
-	first, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
+	first, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
 	assert.Equal(t, 2, first.Available)
 
-	_, err = repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Another Title", Copies: 1})
+	_, err = repo.Save(ctx, newBook(t, "9780132350884", "Another Title", 1))
 	dup, ok := err.(*biz.DuplicateError)
 	require.True(t, ok, "want *biz.DuplicateError, got %v", err)
 	assert.Equal(t, first.ID, dup.ID)
 
-	created, err := repo.SaveIfAbsent(ctx, &biz.Book{ISBN: "9780132350884", Title: "Imported", Copies: 1})
+	created, err := repo.SaveIfAbsent(ctx, newBook(t, "9780132350884", "Imported", 1))
 	require.NoError(t, err)
 	assert.False(t, created)
 	got, err := repo.FindByID(ctx, first.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Clean Code", got.Title, "the first registration is kept")
 
-	created, err = repo.SaveIfAbsent(ctx, &biz.Book{ISBN: "9780134190440", Title: "Imported", Copies: 1})
+	created, err = repo.SaveIfAbsent(ctx, newBook(t, "9780134190440", "Imported", 1))
 	require.NoError(t, err)
 	assert.True(t, created)
 	_, total, err := repo.List(ctx, 1, 10)
@@ -51,7 +59,7 @@ func TestCopiesOnLoan(t *testing.T) {
 	repo := NewBookRepo(NewData(db))
 	ctx := idbtest.Context(t, Tenancy)
 
-	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
+	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
 
 	require.NoError(t, db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
@@ -91,7 +99,7 @@ func TestTakeLastCopy(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
 	repo := NewBookRepo(NewData(db))
 	ctx := idbtest.Context(t, Tenancy)
-	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
+	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 1))
 	require.NoError(t, err)
 
 	errs := make(chan error, 2)
@@ -122,9 +130,9 @@ func TestTenantsKeepTheirBooks(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
 	repo := NewBookRepo(NewData(db))
 	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
-	ba, err := repo.Save(a, &biz.Book{ISBN: "9780132350884", Title: "Book of A", Copies: 1})
+	ba, err := repo.Save(a, newBook(t, "9780132350884", "Book of A", 1))
 	require.NoError(t, err)
-	bb, err := repo.Save(b, &biz.Book{ISBN: "9780132350884", Title: "Book of B", Copies: 1})
+	bb, err := repo.Save(b, newBook(t, "9780132350884", "Book of B", 1))
 	require.NoError(t, err, "the same ISBN in another tenant is another book")
 	require.Equal(t, ba.ID, bb.ID)
 	got, err := repo.FindByID(a, ba.ID)

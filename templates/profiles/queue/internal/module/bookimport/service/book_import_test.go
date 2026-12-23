@@ -46,18 +46,18 @@ func TestImportScenario(t *testing.T) {
 	s := NewBookImportService(books, p, "book.import")
 	ctx := t.Context()
 
-	reply, err := s.ImportBooks(ctx, &ImportBooksRequest{Books: []Item{
+	out, err := s.ImportBooks(ctx, &ImportBooksInput{Books: []Item{
 		{ISBN: "978-0-13-235088-4", Title: "Clean Code"},
 		{ISBN: "9780132350884", Title: "Clean Code, another title"},
 		{ISBN: "invalid", Title: "Bad"},
 	}})
 	require.NoError(t, err)
-	assert.Equal(t, 3, reply.Accepted)
+	assert.Equal(t, 3, out.Accepted)
 	require.Len(t, p.sent, 3)
 	assert.Equal(t, p.sent[0].Key, p.sent[1].Key, "both spellings use the same key")
-	_, total, err := books.ListBook(ctx, 1, 20)
+	page, err := books.ListBook(ctx, bookbiz.ListBookParams{Page: 1, Size: 20})
 	require.NoError(t, err)
-	assert.Zero(t, total, "submitting does not store books")
+	assert.Zero(t, page.Total, "submitting does not store books")
 
 	var errs []error
 	for _, m := range p.sent {
@@ -75,11 +75,12 @@ func TestImportScenario(t *testing.T) {
 		require.True(t, ok, "an invalid ISBN fails validation: %v", err)
 		assert.Equal(t, "isbn", ve.Fields[0].Field)
 	}
-	items, total, err := books.ListBook(ctx, 1, 20)
+	page, err = books.ListBook(ctx, bookbiz.ListBookParams{Page: 1, Size: 20})
 	require.NoError(t, err)
-	require.EqualValues(t, 1, total)
-	assert.Equal(t, "Clean Code", items[0].Title)
-	assert.Equal(t, "9780132350884", items[0].ISBN)
+	require.EqualValues(t, 1, page.Total)
+	assert.Equal(t, "Clean Code", page.Items[0].Title)
+	assert.Equal(t, "9780132350884", page.Items[0].ISBN)
+	assert.Equal(t, [2]int{1, 1}, [2]int{page.Items[0].Copies, page.Items[0].Available}, "an imported book is available")
 }
 
 // TestImportFailures 检查批次大小的校验和发送失败。
@@ -89,8 +90,8 @@ func TestImportFailures(t *testing.T) {
 	s := NewBookImportService(newBooks(db), p, "book.import")
 	ctx := t.Context()
 
-	_, err := s.ImportBooks(ctx, &ImportBooksRequest{})
+	_, err := s.ImportBooks(ctx, &ImportBooksInput{})
 	require.Error(t, err)
-	_, err = s.ImportBooks(ctx, &ImportBooksRequest{Books: []Item{{ISBN: "9780132350884", Title: "x"}}})
+	_, err = s.ImportBooks(ctx, &ImportBooksInput{Books: []Item{{ISBN: "9780132350884", Title: "x"}}})
 	require.ErrorIs(t, err, p.err)
 }

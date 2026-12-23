@@ -32,6 +32,9 @@ func (rec record) toBiz() *biz.Book {
 	return &b
 }
 
+// toRecord 把 biz.Book 转成 record。两者字段相同，可以直接转换。
+func toRecord(b *biz.Book) record { return record(*b) }
+
 // bookRepo 是 biz.BookRepo 的实现：读写表 books。
 type bookRepo struct {
 	data *Data
@@ -40,11 +43,13 @@ type bookRepo struct {
 // NewBookRepo 返回在 data 的数据库上存取的 biz.BookRepo。
 func NewBookRepo(data *Data) biz.BookRepo { return &bookRepo{data: data} }
 
-// Save 登记新书：在事务里先按 ISBN 查，已有时返回 *biz.DuplicateError；插入失败时再查一次，
+// Save 保存新书 b，册数和可借册数照 b 的存（biz.NewBook 算好的），这里只填时间：
+// 在事务里先按 ISBN 查，已有时返回 *biz.DuplicateError；插入失败时再查一次，
 // 别的请求刚登记了同一个 ISBN（唯一索引冲突）也返回 *biz.DuplicateError。
 func (r *bookRepo) Save(ctx context.Context, b *biz.Book) (*biz.Book, error) {
-	t := now()
-	rec := record{ISBN: b.ISBN, Title: b.Title, Copies: b.Copies, Available: b.Copies, CreatedAt: t, UpdatedAt: t}
+	rec := toRecord(b)
+	rec.CreatedAt = now()
+	rec.UpdatedAt = rec.CreatedAt
 	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if dup := duplicate(tx, b.ISBN); dup != nil {
 			return dup
@@ -72,10 +77,12 @@ func duplicate(db *gorm.DB, isbn string) error {
 	return nil
 }
 
-// SaveIfAbsent 用唯一索引原子去重：ISBN 已存在时什么都不做，不会覆盖已有书的书名和册数。
+// SaveIfAbsent 保存新书 b，和 Save 一样只填时间；用唯一索引原子去重：ISBN 已存在时什么都不做，
+// 不会覆盖已有书的书名和册数。
 func (r *bookRepo) SaveIfAbsent(ctx context.Context, b *biz.Book) (bool, error) {
-	t := now()
-	rec := record{ISBN: b.ISBN, Title: b.Title, Copies: b.Copies, Available: b.Copies, CreatedAt: t, UpdatedAt: t}
+	rec := toRecord(b)
+	rec.CreatedAt = now()
+	rec.UpdatedAt = rec.CreatedAt
 	res := r.data.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "isbn"}}, DoNothing: true}).Create(&rec)
 	if res.Error != nil {
 		return false, fmt.Errorf("book: create if absent: %w", res.Error)

@@ -1,18 +1,14 @@
 package service
 
 import (
-	"cmp"
 	"context"
-	"strings"
 	"time"
-
-	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/biz"
 )
 
-// RegisterBookRequest 是 RegisterBook 的请求，由 biz.BookUsecase.RegisterBook 规范化和校验。
-type RegisterBookRequest struct {
+// RegisterBookInput 是 RegisterBook 的输入，由 biz.NewBook 整理和校验。
+type RegisterBookInput struct {
 	// ISBN 是 ISBN-13，可以带空格和连字符，保存时去掉。
 	ISBN string `json:"isbn"`
 	// Title 是书名，去掉首尾空白后必填，最长 200 个字符。
@@ -21,39 +17,26 @@ type RegisterBookRequest struct {
 	Copies int `json:"copies"`
 }
 
-// UpdateBookRequest 是 UpdateBook 的请求：修改一本书的书名和册数，ISBN 不能改。
-type UpdateBookRequest struct {
+// UpdateBookInput 是 UpdateBook 的输入：修改一本书的书名和册数，ISBN 不能改。由 biz.BookUsecase.UpdateBook 校验。
+type UpdateBookInput struct {
 	// ID 是要修改的图书 ID。HTTP 接口取自路径，不读请求体里的。
 	ID uint64 `json:"-"`
-	// Title 是书名，必填，最长 200 个字符。
-	Title string `json:"title" validate:"required,max=200"`
+	// Title 是书名，去掉首尾空白后必填，最长 200 个字符。
+	Title string `json:"title"`
 	// Copies 是册数，1~1000，为 0 时不改。
-	Copies int `json:"copies" validate:"omitempty,min=1,max=1000"`
+	Copies int `json:"copies"`
 }
 
-// DeleteBookRequest 是 DeleteBook 的请求。
-type DeleteBookRequest struct {
-	// ID 是要删除的图书 ID。
-	ID uint64 `json:"id"`
-}
-
-// GetBookRequest 是 GetBook 的请求。
-type GetBookRequest struct {
-	// ID 是要读取的图书 ID。
-	ID uint64 `json:"id"`
-}
-
-// ListBookRequest 是 ListBook 的请求：分页条件。
-type ListBookRequest struct {
-	// Page 是页码，1~1000000，为 0 时是 1。有上限是为了算偏移量 (Page-1)*Size 时不溢出，
-	// 页码太大时溢出成负数，数据库会忽略偏移量，又返回第一页。
-	Page int `json:"page" validate:"omitempty,min=1,max=1000000"`
+// ListBookInput 是 ListBook 的输入：分页条件。由 biz.BookUsecase.ListBook 校验、填默认值。
+type ListBookInput struct {
+	// Page 是页码，1~1000000，为 0 时是 1。
+	Page int `json:"page"`
 	// Size 是每页条数，1~100，为 0 时是 20。
-	Size int `json:"size" validate:"omitempty,min=1,max=100"`
+	Size int `json:"size"`
 }
 
-// Book 是返回给调用方的一本书，RegisterBookReply、UpdateBookReply、GetBookReply 里都是它。
-type Book struct {
+// BookOutput 是返回给调用方的一本书，RegisterBook、UpdateBook、GetBook 都返回它。
+type BookOutput struct {
 	ID        uint64    `json:"id"`
 	ISBN      string    `json:"isbn"`
 	Title     string    `json:"title"`
@@ -63,34 +46,16 @@ type Book struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// RegisterBookReply 是 RegisterBook 的返回：登记后的图书。
-type RegisterBookReply struct {
-	Book
+// ListBookOutput 是 ListBook 的输出：一页图书。
+type ListBookOutput struct {
+	Items []BookOutput `json:"items"`
+	Total int64        `json:"total"`
+	Page  int          `json:"page"`
+	Size  int          `json:"size"`
 }
 
-// UpdateBookReply 是 UpdateBook 的返回：修改后的图书。
-type UpdateBookReply struct {
-	Book
-}
-
-// DeleteBookReply 是 DeleteBook 的返回，没有内容。
-type DeleteBookReply struct{}
-
-// GetBookReply 是 GetBook 的返回：一本书。
-type GetBookReply struct {
-	Book
-}
-
-// ListBookReply 是 ListBook 的返回：一页图书。
-type ListBookReply struct {
-	Items []Book `json:"items"`
-	Total int64  `json:"total"`
-	Page  int    `json:"page"`
-	Size  int    `json:"size"`
-}
-
-// toBook 把 biz.Book 转成 Book。两者字段相同，可以直接转换。
-func toBook(b *biz.Book) Book { return Book(*b) }
+// toBookOutput 把 biz.Book 转成 BookOutput。两者字段相同，可以直接转换。
+func toBookOutput(b *biz.Book) BookOutput { return BookOutput(*b) }
 
 // BookService 是馆藏的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口使用。
 type BookService struct {
@@ -102,59 +67,50 @@ func NewBookService(uc *biz.BookUsecase) *BookService {
 	return &BookService{uc: uc}
 }
 
-// RegisterBook 登记一本书：ISBN 规范化后校验，已登记时返回 *biz.DuplicateError，不覆盖原书。
-func (s *BookService) RegisterBook(ctx context.Context, req *RegisterBookRequest) (*RegisterBookReply, error) {
-	b, err := s.uc.RegisterBook(ctx, &biz.Book{ISBN: req.ISBN, Title: req.Title, Copies: req.Copies})
+// RegisterBook 登记一本书，返回登记后的图书；ISBN 已登记时返回 *biz.DuplicateError，不覆盖原书。
+func (s *BookService) RegisterBook(ctx context.Context, in *RegisterBookInput) (*BookOutput, error) {
+	b, err := s.uc.RegisterBook(ctx, biz.RegisterBookParams{ISBN: in.ISBN, Title: in.Title, Copies: in.Copies})
 	if err != nil {
 		return nil, err
 	}
-	return &RegisterBookReply{Book: toBook(b)}, nil
+	out := toBookOutput(b)
+	return &out, nil
 }
 
 // UpdateBook 修改书名和册数，返回修改后的图书。
-func (s *BookService) UpdateBook(ctx context.Context, req *UpdateBookRequest) (*UpdateBookReply, error) {
-	in := *req // 不修改调用方的请求
-	in.Title = strings.TrimSpace(in.Title)
-	if err := mvalid.Validate(ctx, in); err != nil {
-		return nil, err
-	}
-	b, err := s.uc.UpdateBook(ctx, &biz.Book{ID: in.ID, Title: in.Title, Copies: in.Copies})
+func (s *BookService) UpdateBook(ctx context.Context, in *UpdateBookInput) (*BookOutput, error) {
+	b, err := s.uc.UpdateBook(ctx, biz.UpdateBookParams{ID: in.ID, Title: in.Title, Copies: in.Copies})
 	if err != nil {
 		return nil, err
 	}
-	return &UpdateBookReply{Book: toBook(b)}, nil
+	out := toBookOutput(b)
+	return &out, nil
 }
 
-// DeleteBook 删除一本书。
-func (s *BookService) DeleteBook(ctx context.Context, req *DeleteBookRequest) (*DeleteBookReply, error) {
-	if err := s.uc.DeleteBook(ctx, req.ID); err != nil {
-		return nil, err
-	}
-	return &DeleteBookReply{}, nil
+// DeleteBook 删除图书 id。
+func (s *BookService) DeleteBook(ctx context.Context, id uint64) error {
+	return s.uc.DeleteBook(ctx, id)
 }
 
-// GetBook 返回一本书。
-func (s *BookService) GetBook(ctx context.Context, req *GetBookRequest) (*GetBookReply, error) {
-	b, err := s.uc.GetBook(ctx, req.ID)
+// GetBook 返回图书 id。
+func (s *BookService) GetBook(ctx context.Context, id uint64) (*BookOutput, error) {
+	b, err := s.uc.GetBook(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return &GetBookReply{Book: toBook(b)}, nil
+	out := toBookOutput(b)
+	return &out, nil
 }
 
-// ListBook 按 ID 倒序分页列出图书。
-func (s *BookService) ListBook(ctx context.Context, req *ListBookRequest) (*ListBookReply, error) {
-	if err := mvalid.Validate(ctx, req); err != nil {
-		return nil, err
-	}
-	page, size := cmp.Or(req.Page, 1), cmp.Or(req.Size, 20)
-	items, total, err := s.uc.ListBook(ctx, page, size)
+// ListBook 按 ID 倒序分页列出图书，输出里的页码和每页条数是填了默认值之后的。
+func (s *BookService) ListBook(ctx context.Context, in *ListBookInput) (*ListBookOutput, error) {
+	page, err := s.uc.ListBook(ctx, biz.ListBookParams{Page: in.Page, Size: in.Size})
 	if err != nil {
 		return nil, err
 	}
-	reply := &ListBookReply{Items: make([]Book, len(items)), Total: total, Page: page, Size: size}
-	for i, b := range items {
-		reply.Items[i] = toBook(b)
+	out := &ListBookOutput{Items: make([]BookOutput, len(page.Items)), Total: page.Total, Page: page.Page, Size: page.Size}
+	for i, b := range page.Items {
+		out.Items[i] = toBookOutput(b)
 	}
-	return reply, nil
+	return out, nil
 }

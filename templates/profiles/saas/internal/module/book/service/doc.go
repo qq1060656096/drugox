@@ -1,8 +1,9 @@
-// Package service 是馆藏的应用层（对应 Kratos 的 service）：各入口共用的请求和返回类型，调用 biz.BookUsecase。
-// 命名照 Kratos 用 proto 生成的服务：方法是动词加实体名，如 RegisterBook，收 *RegisterBookRequest、
-// 返回 *RegisterBookReply；嵌入的 Book 在 JSON 里平铺。
+// Package service 是馆藏的应用层（对应 Kratos 的 service）：各入口共用的输入和输出类型，调用 biz.BookUsecase。
+// 方法是动词加实体名，如 RegisterBook，收 *RegisterBookInput、返回 *BookOutput；只需要一个 ID 的方法直接收 id，
+// 删除只返回 error。
 //
-// 修改和分页的请求在这里校验；登记的规范化和校验在 biz.BookUsecase 里，导入模块也用它。
-// 返回的错误：*mvalid.Error（请求不合法）、*biz.DuplicateError（ISBN 已登记）、biz.ErrNotFound、
+// 这一层只做转换：把输入拼成 biz 的参数（如 biz.RegisterBookParams），把业务对象 biz.Book 转成 BookOutput。
+// 校验、整理和默认值都在 biz 里，导入模块也用它。
+// 返回的错误：*mvalid.Error（输入不合法）、*biz.DuplicateError（ISBN 已登记）、biz.ErrNotFound、
 // biz.ErrOnLoan、idb.ErrUnknownTenant（分租户时认不出租户），其他错误原样返回。
 package service

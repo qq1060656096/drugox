@@ -31,9 +31,9 @@ func (h *HTTP) submit(w http.ResponseWriter, r *http.Request) error {
 	if err := mhttpx.ReadJSON(r, &items); err != nil {
 		return err
 	}
-	reply, err := h.svc.ImportBooks(r.Context(), &service.ImportBooksRequest{Books: items})
+	out, err := h.svc.ImportBooks(r.Context(), &service.ImportBooksInput{Books: items})
 	if err != nil {
 		return err
 	}
-	return mhttpx.WriteJSON(w, http.StatusAccepted, reply)
+	return mhttpx.WriteJSON(w, http.StatusAccepted, out)
 }

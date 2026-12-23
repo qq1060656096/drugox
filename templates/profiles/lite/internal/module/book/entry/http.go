@@ -15,7 +15,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/lite/internal/module/book/service"
 )
 
-// HTTP 是馆藏的 HTTP 接口，请求体、响应体是 service 的请求和返回类型：
+// HTTP 是馆藏的 HTTP 接口，请求体、响应体是 service 的输入和输出类型：
 //
 //	GET    /books          分页列出：?page=1&size=20
 //	POST   /books          登记，响应 201；ISBN 已登记时响应 409，不覆盖原书
@@ -40,33 +40,33 @@ func (h *HTTP) Routes(r chi.Router) {
 
 // list 处理 GET /books。
 func (h *HTTP) list(w http.ResponseWriter, r *http.Request) error {
-	var req service.ListBookRequest
+	var in service.ListBookInput
 	var err error
-	if req.Page, err = QueryInt(r, "page"); err != nil {
+	if in.Page, err = QueryInt(r, "page"); err != nil {
 		return err
 	}
-	if req.Size, err = QueryInt(r, "size"); err != nil {
+	if in.Size, err = QueryInt(r, "size"); err != nil {
 		return err
 	}
-	reply, err := h.svc.ListBook(r.Context(), &req)
+	out, err := h.svc.ListBook(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // register 处理 POST /books。
 func (h *HTTP) register(w http.ResponseWriter, r *http.Request) error {
-	var req service.RegisterBookRequest
-	if err := mhttpx.ReadJSON(r, &req); err != nil {
+	var in service.RegisterBookInput
+	if err := mhttpx.ReadJSON(r, &in); err != nil {
 		return err
 	}
-	reply, err := h.svc.RegisterBook(r.Context(), &req)
+	out, err := h.svc.RegisterBook(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	w.Header().Set("Location", "/books/"+strconv.FormatUint(reply.ID, 10))
-	return mhttpx.WriteJSON(w, http.StatusCreated, reply)
+	w.Header().Set("Location", "/books/"+strconv.FormatUint(out.ID, 10))
+	return mhttpx.WriteJSON(w, http.StatusCreated, out)
 }
 
 // get 处理 GET /books/{id}。
@@ -75,11 +75,11 @@ func (h *HTTP) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reply, err := h.svc.GetBook(r.Context(), &service.GetBookRequest{ID: id})
+	out, err := h.svc.GetBook(r.Context(), id)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // update 处理 PUT /books/{id}。
@@ -88,16 +88,16 @@ func (h *HTTP) update(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var req service.UpdateBookRequest
-	if err := mhttpx.ReadJSON(r, &req); err != nil {
+	var in service.UpdateBookInput
+	if err := mhttpx.ReadJSON(r, &in); err != nil {
 		return err
 	}
-	req.ID = id
-	reply, err := h.svc.UpdateBook(r.Context(), &req)
+	in.ID = id
+	out, err := h.svc.UpdateBook(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // delete 处理 DELETE /books/{id}。
@@ -106,7 +106,7 @@ func (h *HTTP) delete(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err := h.svc.DeleteBook(r.Context(), &service.DeleteBookRequest{ID: id}); err != nil {
+	if err := h.svc.DeleteBook(r.Context(), id); err != nil {
 		return httpError(r.Context(), err)
 	}
 	w.WriteHeader(http.StatusNoContent)
