@@ -108,7 +108,30 @@ func TestModuleNew(t *testing.T) {
 	assert.Contains(t, readText(t, orderItem, "entry/http.go"), `"/order_items/{id}"`)
 	assert.Contains(t, readText(t, orderItem, "biz/order_item.go"), "type OrderItem struct")
 	assert.Contains(t, readText(t, orderItem, "data/order_item.go"), "\ntype orderItemRepo struct {\n", "unexported names are lowerCamel")
-	assert.Contains(t, readText(t, orderItem, "service/order_item.go"), "func (s *OrderItemService) ListOrderItem(ctx context.Context, req *ListOrderItemRequest) (*ListOrderItemReply, error)")
+	assert.Contains(t, readText(t, orderItem, "service/order_item.go"), "func (s *OrderItemService) ListOrderItem(ctx context.Context, in *ListOrderItemInput) (*ListOrderItemOutput, error)")
+	// 三层的类型、工厂和转换函数都跟着换成新模块的名字：service 的 Input、Output，biz 的 Params 和业务对象
+	for f, names := range map[string][]string{
+		"service/order_item.go": {
+			"\ntype CreateOrderItemInput struct {\n",
+			"\ntype OrderItemOutput struct {\n",
+			"\nfunc toOrderItemOutput(p *biz.OrderItem) OrderItemOutput {",
+			"func (s *OrderItemService) GetOrderItem(ctx context.Context, id uint64) (*OrderItemOutput, error)",
+		},
+		"biz/order_item.go": {
+			"\ntype CreateOrderItemParams struct {\n",
+			"\ntype OrderItemPage struct {\n",
+			"\nfunc NewOrderItem(ctx context.Context, p CreateOrderItemParams) (*OrderItem, error) {\n",
+			"func (uc *OrderItemUsecase) ListOrderItem(ctx context.Context, p ListOrderItemParams) (*OrderItemPage, error)",
+		},
+		"data/order_item_test.go": {
+			"\nfunc newOrderItem(t *testing.T, p biz.CreateOrderItemParams) *biz.OrderItem {\n",
+		},
+	} {
+		text := readText(t, orderItem, f)
+		for _, name := range names {
+			assert.Contains(t, text, name, f)
+		}
+	}
 	assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\tproduct.Module(),\n\t\t\torder_item.Module(),\n")
 }
 

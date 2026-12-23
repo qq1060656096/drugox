@@ -313,11 +313,11 @@ func (m *moduleEditor) step3Module() {
 	if m.job {
 		m.through(file, "func Module() app.Module {", "Run: func(ctx context.Context) error {", "return nil", `				Run: func(ctx context.Context) error {
 					return idb.New(a.DB, data.Tenancy).Each(ctx, func(ctx context.Context) error {
-						reply, err := svc.PurgeInactiveProducts(ctx, &service.PurgeInactiveProductsRequest{})
+						out, err := svc.PurgeInactiveProducts(ctx)
 						if err != nil {
 							return err
 						}
-						a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", reply.Deleted)
+						a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", out.Deleted)
 						return nil
 					})
 `)
@@ -467,7 +467,8 @@ func (m *moduleEditor) rowsStep3Queries() {
 }
 
 // rowsStep4Test 是“改成 TenantRows”的第 4 步：在 data/product_test.go 里加一个测试，用 idbtest.WithTenant 换租户，
-// 检查一个租户读不到、改不了、删不了另一个租户的行。测试的代码文档里没有，是这里照文档的要求写的。
+// 检查一个租户读不到、改不了、删不了另一个租户的行。测试的代码文档里没有，是这里照文档的要求写的：
+// 新记录用样板测试里的 newProduct（工厂 biz.NewProduct）造，和样板自己的测试一样。
 func (m *moduleEditor) rowsStep4Test() {
 	m.p.t.Helper()
 	const file = "data/product_test.go"
@@ -478,7 +479,7 @@ func TestTenantsKeepTheirRows(t *testing.T) {
 	repo := NewProductRepo(NewData(db))
 	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
 
-	mine, err := repo.Save(a, &biz.Product{Name: "Desk", Status: biz.StatusActive})
+	mine, err := repo.Save(a, newProduct(t, biz.CreateProductParams{Name: "Desk"}))
 	require.NoError(t, err)
 	_, err = repo.FindByID(b, mine.ID)
 	require.ErrorIs(t, err, biz.ErrNotFound)
@@ -492,7 +493,7 @@ func TestTenantsKeepTheirRows(t *testing.T) {
 	got, err := repo.FindByID(a, mine.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Desk", got.Name, "the row of tenant a is untouched")
-	_, err = repo.Save(t.Context(), &biz.Product{Name: "Nobody", Status: biz.StatusActive})
+	_, err = repo.Save(t.Context(), newProduct(t, biz.CreateProductParams{Name: "Nobody"}))
 	require.Error(t, err, "no tenant in ctx")
 }
 `))

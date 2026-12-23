@@ -190,11 +190,11 @@
 //
 //	Run: func(ctx context.Context) error {
 //		return idb.New(a.DB, data.Tenancy).Each(ctx, func(ctx context.Context) error {
-//			reply, err := svc.PurgeInactiveProducts(ctx, &service.PurgeInactiveProductsRequest{})
+//			out, err := svc.PurgeInactiveProducts(ctx)
 //			if err != nil {
 //				return err
 //			}
-//			a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", reply.Deleted)
+//			a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", out.Deleted)
 //			return nil
 //		})
 //	},
