@@ -1205,6 +1205,6 @@ func TestArticle(t *testing.T) {
 ```
 
 - 数据库驱动由 `main` 包空导入（drugox 生成的项目在 `cmd/app/driver.go`），测试编译不到 `main` 包。配置里用了 app 没有自带的驱动（如 SQLite）时，测试文件也要空导入，如 `_ "github.com/qq1060656096/drugox/mdb/sqlite"`，否则 `New` 报 `unknown driver "sqlite"`，见[驱动](#驱动)。
-- drugox 生成的项目里业务库在 `business` 分组：测试里用 `a.DB.MustConn("business", "default")` 取；`MustDefault` 取的是 `default` 分组，这样的项目里没有。
+- drugox 生成的项目里业务库是默认库（`database.default.default`）：测试里用 `a.DB.MustDefault()` 取。`drugox new --profile saas` 的项目里每个租户另有自己的库，在 `tenant` 分组，经项目的 `internal/infra/idb` 取。
 - 项目的 `translations/` 按当前目录查找；测试在包目录下运行，需要时用 `t.Chdir` 切到项目根目录。
 - `New` 不改 `slog` 的默认 logger，并行的测试各自用自己的 `a.Log`。
