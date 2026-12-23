@@ -70,7 +70,7 @@ type lendingRepo struct {
 	opts Options
 }
 
-// NewLendingRepo 返回在 data 的业务库上存取借阅的 biz.LendingRepo，借还后删除 data 的缓存里的图书详情。
+// NewLendingRepo 返回在 data 的数据库上存取借阅的 biz.LendingRepo，借还后删除 data 的缓存里的图书详情。
 func NewLendingRepo(data *Data, opts Options) biz.LendingRepo {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
@@ -81,7 +81,7 @@ func NewLendingRepo(data *Data, opts Options) biz.LendingRepo {
 // SaveReader 登记读者。
 func (r *lendingRepo) SaveReader(ctx context.Context, rd *biz.Reader) (*biz.Reader, error) {
 	rec := readerRecord{Name: rd.Name, CreatedAt: now()}
-	if err := r.data.db.Use(ctx, func(tx *gorm.DB) error { return tx.Create(&rec).Error }); err != nil {
+	if err := r.data.db.WithContext(ctx).Create(&rec).Error; err != nil {
 		return nil, fmt.Errorf("lending: create reader: %w", err)
 	}
 	return rec.toBiz(), nil
@@ -90,7 +90,7 @@ func (r *lendingRepo) SaveReader(ctx context.Context, rd *biz.Reader) (*biz.Read
 // FindReaderByID 返回读者 id。
 func (r *lendingRepo) FindReaderByID(ctx context.Context, id uint64) (*biz.Reader, error) {
 	var rec readerRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error { return tx.First(&rec, id).Error })
+	err := r.data.db.WithContext(ctx).First(&rec, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrReaderNotFound
 	}
@@ -104,7 +104,7 @@ func (r *lendingRepo) FindReaderByID(ctx context.Context, id uint64) (*biz.Reade
 // 任何一步失败整个事务回滚。提交后删除图书的详情缓存。
 func (r *lendingRepo) Borrow(ctx context.Context, readerID, bookID uint64) (*biz.Loan, error) {
 	var loan loanRecord
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		p, err := policy(tx)
 		if err != nil {
 			return err
@@ -149,7 +149,7 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, err
 		loan loanRecord
 		ev   event.Return
 	)
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.First(&loan, loanID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 			return biz.ErrLoanNotFound
 		} else if err != nil {
@@ -194,15 +194,12 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, err
 
 // ListLoans 返回读者的借阅记录。
 func (r *lendingRepo) ListLoans(ctx context.Context, readerID uint64, activeOnly bool) ([]*biz.Loan, error) {
+	q := r.data.db.WithContext(ctx).Where("reader_id = ?", readerID)
+	if activeOnly {
+		q = q.Where("returned_at IS NULL")
+	}
 	var recs []loanRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		q := tx.Where("reader_id = ?", readerID)
-		if activeOnly {
-			q = q.Where("returned_at IS NULL")
-		}
-		return q.Order("id DESC").Find(&recs).Error
-	})
-	if err != nil {
+	if err := q.Order("id DESC").Find(&recs).Error; err != nil {
 		return nil, fmt.Errorf("lending: list loans: %w", err)
 	}
 	loans := make([]*biz.Loan, len(recs))
@@ -214,8 +211,7 @@ func (r *lendingRepo) ListLoans(ctx context.Context, readerID uint64, activeOnly
 
 // FindPolicy 返回借阅规则。
 func (r *lendingRepo) FindPolicy(ctx context.Context) (*biz.Policy, error) {
-	var p biz.Policy
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) (err error) { p, err = policy(tx); return err })
+	p, err := policy(r.data.db.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -225,19 +221,18 @@ func (r *lendingRepo) FindPolicy(ctx context.Context) (*biz.Policy, error) {
 // SavePolicy 修改借阅规则（表里只有一行，ID 为 1）。
 func (r *lendingRepo) SavePolicy(ctx context.Context, p *biz.Policy) (*biz.Policy, error) {
 	rec := policyRecord{ID: 1, MaxLoans: p.MaxLoans, LoanDays: p.LoanDays, UpdatedAt: now()}
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(&rec).Error
-	})
+	err := r.data.db.WithContext(ctx).
+		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(&rec).Error
 	if err != nil {
 		return nil, fmt.Errorf("lending: set policy: %w", err)
 	}
 	return &biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil
 }
 
-// policy 在 tx 上读借阅规则；迁移里已经插入了默认规则，读不到说明迁移没执行。
-func policy(tx *gorm.DB) (biz.Policy, error) {
+// policy 在 db 上读借阅规则，db 是已经带上 ctx 的库或事务；迁移里已经插入了默认规则，读不到说明迁移没执行。
+func policy(db *gorm.DB) (biz.Policy, error) {
 	var rec policyRecord
-	if err := tx.First(&rec, 1).Error; err != nil {
+	if err := db.First(&rec, 1).Error; err != nil {
 		return biz.Policy{}, fmt.Errorf("lending: read policy (run make init): %w", err)
 	}
 	return biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil

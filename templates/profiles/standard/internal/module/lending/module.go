@@ -7,6 +7,8 @@
 // 分层和命名照 Kratos：Boot 里按 data.NewData、data.NewLendingRepo、biz.NewLendingUsecase、service.NewLendingService 组装。
 // 配置段 lending（config/config.yaml）：fail_return 为 true 时还书在提交前失败，用来演练回滚。
 // 依赖 book 模块；还书钩子（如 notice.ReturnHook）通过 Module 的参数接上。
+// 表在应用的默认库里（config/config.yaml 的 database.default.default），和 book 的表同一个库：
+// 借出、还回一册和写借阅记录在同一个事务里。表结构见项目迁移目录里模块是 lending 的迁移。
 package lending
 
 import (
@@ -20,7 +22,6 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/entry"
@@ -53,7 +54,8 @@ func Module(hooks ...event.HookFactory) app.Module {
 			if err := a.Config.Decode("lending", &cfg); err != nil {
 				return err
 			}
-			cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
+			// 图书详情所在的 bin，和 book 模块用的是同一个，即 config/config.yaml 的 cache.bins.default
+			cache, err := a.Cache.Bin("default")
 			if err != nil {
 				return err
 			}
@@ -65,15 +67,14 @@ func Module(hooks ...event.HookFactory) app.Module {
 				}
 				opts.Hooks = append(opts.Hooks, h)
 			}
-			d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
+			// 表在应用的默认库里，即 config/config.yaml 的 database.default.default
+			d := data.NewData(a.DB.MustDefault(), cache)
 			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(d, opts)))
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			cmd := entry.Command(lctx, func() *service.LendingService { return svc })
-			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
-			return []*cobra.Command{cmd}
+			return []*cobra.Command{entry.Command(lctx, func() *service.LendingService { return svc })}
 		},
 	}
 }

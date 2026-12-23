@@ -41,7 +41,7 @@ type Loan struct {
 	ReturnedAt *time.Time // 还书时间，没还时为 nil
 }
 
-// Policy 是本馆的借阅规则，存在业务库里：多租户项目里每个馆（租户）一份。
+// Policy 是本馆的借阅规则，存在数据库里，全馆一份。
 type Policy struct {
 	MaxLoans  int // 每位读者最多同时借几本
 	LoanDays  int // 借期（天）

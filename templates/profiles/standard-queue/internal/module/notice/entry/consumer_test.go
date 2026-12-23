@@ -10,7 +10,6 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/service"
 )
@@ -26,7 +25,7 @@ func TestConsumerUndecodable(t *testing.T) {
 // TestConsumeError 检查再试也不会成功的错误直接进死信，校验失败时错误里带各字段的提示语；其他错误原样返回，
 // 由队列重试。
 func TestConsumeError(t *testing.T) {
-	for _, err := range []error{&mvalid.Error{}, biz.ErrReaderNotFound, biz.ErrBookNotFound, idb.ErrUnknownTenant} {
+	for _, err := range []error{&mvalid.Error{}, biz.ErrReaderNotFound, biz.ErrBookNotFound} {
 		assert.True(t, mqueue.IsPermanent(consumeError(err)), "%v", err)
 	}
 

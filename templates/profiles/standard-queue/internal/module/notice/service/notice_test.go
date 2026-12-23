@@ -8,12 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idbtest"
 	bookbiz "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/biz"
 	bookdata "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/data"
 	lendingbiz "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/biz"
@@ -38,14 +38,14 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 }
 
 // newNoticeService 在 db 上按 data → biz → service 组装 NoticeService，和模块的 newNoticeService 一样。
-func newNoticeService(db *idb.DB, p Producer, cfg Config) (*NoticeService, biz.NoticeRepo) {
+func newNoticeService(db *gorm.DB, p Producer, cfg Config) (*NoticeService, biz.NoticeRepo) {
 	repo := data.NewNoticeRepo(data.NewData(db))
 	return NewNoticeService(biz.NewNoticeUsecase(repo, cfg.Drill(), nil), p, "notice.available", cfg, nil), repo
 }
 
 // library 是一个测试的馆：一本只有一册的书、三位读者，第三位读者借走了这本书，前两位订阅了它。
 type library struct {
-	db       *idb.DB
+	db       *gorm.DB
 	producer *fakeProducer
 	svc      *NoticeService
 	repo     biz.NoticeRepo
@@ -56,8 +56,8 @@ type library struct {
 }
 
 // newLibrary 为可借提醒准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
-func newLibrary(t *testing.T, ctx context.Context, db *idb.DB, cfg Config, failReturn bool) *library {
-	cache := idbtest.Cache(t, bookdata.Tenancy)
+func newLibrary(t *testing.T, ctx context.Context, db *gorm.DB, cfg Config, failReturn bool) *library {
+	cache := idbtest.Cache(t)
 	l := &library{db: db, producer: &fakeProducer{}}
 	l.svc, l.repo = newNoticeService(db, l.producer, cfg)
 	opts := lendingdata.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
@@ -126,14 +126,14 @@ func (l *library) notified(t *testing.T, ctx context.Context) [3]int {
 
 // TestNotifySubscribers 验证还书使可借册数从 0 变成 1 时，两位订阅者各收到一条通知，没订阅的第三人没有；重复投递不重复通知。
 func TestNotifySubscribers(t *testing.T) {
-	_, db := idbtest.Open(t, bookdata.Tenancy)
-	ctx := idbtest.Context(t, bookdata.Tenancy)
+	_, db := idbtest.Open(t)
+	ctx := t.Context()
 	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
 
 	_, err := l.lending.ReturnBook(ctx, l.loan)
 	require.NoError(t, err)
 	require.Len(t, l.producer.sent, 1, "the event is sent right after the commit")
-	assert.Contains(t, l.producer.sent[0].Key, "book:")
+	assert.Equal(t, Key(l.book), l.producer.sent[0].Key, "the key is the book")
 	assert.Empty(t, l.outbox(t, ctx))
 
 	for range 3 {
@@ -157,8 +157,8 @@ func TestNotifySubscribers(t *testing.T) {
 // TestPartialFailure 检查部分读者发送失败时消息返回错误（队列重试），重试只补发失败的读者；
 // 次数用完进死信后，改好配置重放（处理次数接着数）同样只补发失败的读者。
 func TestPartialFailure(t *testing.T) {
-	_, db := idbtest.Open(t, bookdata.Tenancy)
-	ctx := idbtest.Context(t, bookdata.Tenancy)
+	_, db := idbtest.Open(t)
+	ctx := t.Context()
 	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
 	failing := l.readers[1]
 	l.setDrill(biz.Drill{ReaderIDs: []uint64{failing}, Attempts: 2})
@@ -174,7 +174,7 @@ func TestPartialFailure(t *testing.T) {
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 
 	// 一直失败：重试次数用完后进死信；关掉演练开关后重放（处理次数是死信上记的加 1）
-	_, db2 := idbtest.Open(t, bookdata.Tenancy)
+	_, db2 := idbtest.Open(t)
 	l2 := newLibrary(t, ctx, db2, Config{PublishAfterCommit: true, FailReaderIDs: []uint64{failing}}, false)
 	_, err = l2.lending.ReturnBook(ctx, l2.loan)
 	require.NoError(t, err)
@@ -190,16 +190,16 @@ func TestPartialFailure(t *testing.T) {
 
 // TestOutbox 检查还书回滚时发件箱也回滚；不在提交后发送时事件留在发件箱，FlushOutbox 补发；队列故障时留在发件箱、记下原因。
 func TestOutbox(t *testing.T) {
-	ctx := idbtest.Context(t, bookdata.Tenancy)
+	ctx := t.Context()
 
-	_, db := idbtest.Open(t, bookdata.Tenancy)
+	_, db := idbtest.Open(t)
 	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, true)
 	_, err := l.lending.ReturnBook(ctx, l.loan)
 	require.ErrorIs(t, err, lendingbiz.ErrDrill)
 	assert.Empty(t, l.outbox(t, ctx), "the outbox rolls back with the return")
 	assert.Empty(t, l.producer.sent)
 
-	_, db = idbtest.Open(t, bookdata.Tenancy)
+	_, db = idbtest.Open(t)
 	l = newLibrary(t, ctx, db, Config{}, false)
 	l.producer.fail = true
 	_, err = l.lending.ReturnBook(ctx, l.loan)
@@ -227,37 +227,10 @@ func TestOutbox(t *testing.T) {
 
 // TestInvalidEvent 检查不合法的事件返回 *mvalid.Error，由 entry 转成直接进死信。
 func TestInvalidEvent(t *testing.T) {
-	_, db := idbtest.Open(t, bookdata.Tenancy)
+	_, db := idbtest.Open(t)
 	svc, _ := newNoticeService(db, &fakeProducer{}, Config{})
-	err := svc.HandleBookAvailable(idbtest.Context(t, bookdata.Tenancy), &BookAvailableEvent{}, 1)
+	err := svc.HandleBookAvailable(t.Context(), &BookAvailableEvent{}, 1)
 	ve, ok := errors.AsType[*mvalid.Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Len(t, ve.Fields, 2)
-}
-
-// TestTenants 验证两个馆的图书、读者和借阅记录 ID 相同时，两次通知都完成，key 带租户，
-// 一个馆的去重不影响另一个馆；认不出的租户返回 idb.ErrUnknownTenant。
-func TestTenants(t *testing.T) {
-	if bookdata.Tenancy != idb.TenantDBs {
-		t.Skip("the module has no tenant databases")
-	}
-	_, db := idbtest.Open(t, bookdata.Tenancy)
-	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
-	la := newLibrary(t, a, db, Config{PublishAfterCommit: true}, false)
-	lb := newLibrary(t, b, db, Config{PublishAfterCommit: true}, false)
-	require.Equal(t, [2]uint64{la.loan, la.book}, [2]uint64{lb.loan, lb.book}, "the same local IDs")
-
-	_, err := la.lending.ReturnBook(a, la.loan)
-	require.NoError(t, err)
-	_, err = lb.lending.ReturnBook(b, lb.loan)
-	require.NoError(t, err)
-	assert.Equal(t, "a:book:1", la.producer.sent[0].Key)
-	assert.Equal(t, "b:book:1", lb.producer.sent[0].Key)
-	require.NoError(t, la.deliver(a, 0, 1))
-	require.NoError(t, lb.deliver(b, 0, 1))
-	assert.Equal(t, [3]int{1, 1, 0}, la.notified(t, a))
-	assert.Equal(t, [3]int{1, 1, 0}, lb.notified(t, b))
-
-	err = la.deliver(idbtest.WithTenant(t.Context(), "zzz"), 0, 1)
-	assert.ErrorIs(t, err, idb.ErrUnknownTenant)
 }

@@ -11,7 +11,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mqueue"
-	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/event"
@@ -191,7 +190,7 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 		if err != nil {
 			return i, err
 		}
-		if _, err := s.producer.Send(ctx, s.topic, mqueue.Message{Key: Key(ctx, e.BookID), Value: value}); err != nil {
+		if _, err := s.producer.Send(ctx, s.topic, mqueue.Message{Key: Key(e.BookID), Value: value}); err != nil {
 			if merr := s.uc.MarkOutboxFailed(ctx, e.ID, err); merr != nil {
 				s.log.ErrorContext(ctx, "record outbox failure failed", "event_id", e.EventID, "error", merr)
 			}
@@ -204,15 +203,8 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 	return len(entries), nil
 }
 
-// Key 返回图书 bookID 的可借消息的 key：同一本书的事件在同一个分区里按顺序处理。
-// 多租户项目里带上租户 ID（<租户>:book:<id>），不同馆 ID 相同的书不会挤在一起排队。
-func Key(ctx context.Context, bookID uint64) string {
-	key := "book:" + strconv.FormatUint(bookID, 10)
-	if id, err := mtenant.ID(ctx); err == nil {
-		key = id + ":" + key
-	}
-	return key
-}
+// Key 返回图书 bookID 的可借消息的 key（book:<id>）：同一本书的事件在同一个分区里按顺序处理。
+func Key(bookID uint64) string { return "book:" + strconv.FormatUint(bookID, 10) }
 
 // BookAvailableEvent 是可借事件：FlushOutbox 把发件箱里的事件以 JSON 发到队列，本模块的消费组处理它。
 // json 标签名也是校验错误里的字段名。
@@ -225,8 +217,8 @@ type BookAvailableEvent struct {
 
 // HandleBookAvailable 处理一条可借事件（biz.NoticeUsecase.NotifySubscribers）：给在等这本书的每位读者发提醒。
 // attempt 是这条消息第几次处理（mqueue.TopicMessage 的 Attempt），演练开关按它模拟失败。消费者（entry.Consumer）
-// 把消息解码后调用它。事件不合法时返回 *mvalid.Error，租户有问题时返回 idb.ErrUnknownTenant，由 entry 转成
-// 直接进死信；有读者发送失败时返回错误，由队列重试或进死信，重试和重放死信时只补发失败的读者。
+// 把消息解码后调用它。事件不合法时返回 *mvalid.Error，由 entry 转成直接进死信；有读者发送失败时返回错误，
+// 由队列重试或进死信，重试和重放死信时只补发失败的读者。
 func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailableEvent, attempt int) error {
 	if err := mvalid.Validate(ctx, ev); err != nil {
 		return err
