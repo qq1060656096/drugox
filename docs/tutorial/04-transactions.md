@@ -2,7 +2,7 @@
 
 简体中文 | [English](04-transactions.en.md)
 
-读者借书、还书，每次都要同时改好几张表，还可能两个人同时借最后一册。这一章用示例 `standard` 看事务怎么写、怎么防止超借、事务提交后怎么处理缓存，再在自己的模块里开事务。
+读者借书、还书，每次都要同时改好几张表，还可能两个人同时借最后一册。这一章用profile `standard` 看事务怎么写、怎么防止超借、事务提交后怎么处理缓存，再在自己的模块里开事务。
 
 ## 目标
 
@@ -13,19 +13,19 @@
 ## 前提
 
 - 第 1 章装好的 drugox。
-- 不需要消息队列。示例会补上 `--cache memory`：缓存放在进程内存里。
+- 不需要消息队列。这个 profile 会补上 `--cache memory`：缓存放在进程内存里。
 
 ## 步骤
 
 1. 生成项目并初始化：
 
    ```bash
-   drugox new library-standard --example standard --mod-path example.com/library
+   drugox new library-standard --profile standard --mod-path example.com/library
    cd library-standard
    make init
    ```
 
-2. 照生成项目 `README.md` 里“示例：standard”一节的步骤跑一遍：
+2. 照生成项目 `README.md` 里“示例”一节的步骤跑一遍：
    - 准备一本只有一册的书和两位读者，让两人同时借，一个返回 201，一个返回 409；
    - 还书，重复还书返回 409；
    - 把 `lending.fail_return` 改成 `true` 演练还书失败：库存、借阅记录和读者的借阅数一起回滚。

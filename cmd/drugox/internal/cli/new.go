@@ -42,10 +42,10 @@ type newOptions struct {
 	Dir           string   // 新项目的目录
 	ModulePath    string   // module 路径，为空时等于 Dir
 	Name          string   // 项目名，为空时是 Dir 的最后一段
-	DB            string   // --db，为空时按示例或默认值
-	Cache         string   // --cache，为空时按示例或默认值
-	Queue         string   // --queue，为空时按示例或默认值
-	Example       string   // --example，为空时不带示例
+	DB            string   // --db，为空时是默认值
+	Cache         string   // --cache，为空时按 profile 或默认值
+	Queue         string   // --queue，为空时按 profile 或默认值
+	Profile       string   // --profile，为空时是 defaultProfile
 	Commands      []string // --commands：发布的程序只挂这些自带命令
 	CommandsSet   bool     // 命令行写了 --commands
 	NoCommands    bool     // --no-commands：发布的程序不挂自带命令
@@ -60,12 +60,14 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 	var opts newOptions
 	cmd := &cobra.Command{
 		Use:   "new " + mlang.T(ctx, "<dir>"),
-		Short: mlang.T(ctx, "Generate a new project with the chosen capabilities"),
-		Long: mlang.T(ctx, `Generate a new Go project in <dir>. Choose what it runs on with --db, --cache and --queue;
-the defaults need no external services (SQLite, no cache, no queue).
-The project has no business modules; add them with go tool drugox module new <name> in the project.
-With --example it also includes a book example; the example fills in the capabilities it needs.
-The data of a project is not split by tenant; for a database per tenant, start from --example saas.
+		Short: mlang.T(ctx, "Generate a new project from a profile, with the chosen capabilities"),
+		Long: mlang.T(ctx, `Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.
+The default profile, hello, has no business modules; add them with go tool drugox module new <name> in the project.
+The other profiles are the book examples, listed below. drugox only provides these starting points:
+how the business works is up to the project.
+Choose what the project runs on with --db, --cache and --queue; the defaults need no external services
+(SQLite, no cache, no queue), and a profile fills in the capabilities it needs.
+The data of a project is not split by tenant; for a database per tenant, start from --profile saas.
 
 By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
 the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
@@ -76,11 +78,11 @@ project has no HTTP server: no make run, no http config, and module new generate
 The project depends on the released drugox module and pins this command as a go tool, so
 go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
 exists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the
-files it would generate.`) + "\n\n" + exampleListing(ctx),
+files it would generate.`) + "\n\n" + profileListing(ctx),
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myshop -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka
-  drugox new lib --example lite
+  drugox new lib --profile lite
   drugox new report --commands job,version   # the app has only job and version
   drugox new agent --no-commands             # only the modules' commands
   drugox new ./demo --replace ~/src/drugox   # use a local drugox
@@ -96,7 +98,7 @@ files it would generate.`) + "\n\n" + exampleListing(ctx),
 	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"))
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
-	f.StringVar(&opts.Example, "example", "", mlang.T(ctx, "include a book example (see drugox example list); the examples use all the built-in commands, so not with --commands or --no-commands"))
+	f.StringVar(&opts.Profile, "profile", "", mlang.T(ctx, "the project to start from (see drugox profile list; default hello); the profiles with modules use all the built-in commands, so only hello goes with --commands or --no-commands"))
 	f.StringSliceVar(&opts.Commands, "commands", nil, mlang.T(ctx, "built-in commands of the app, comma-separated: serve, lang, config, module, route, job, migrate, queue, version, completion (default all)"))
 	f.BoolVar(&opts.NoCommands, "no-commands", false, mlang.T(ctx, "the app has no built-in commands, only the modules' commands"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
@@ -120,23 +122,23 @@ type projectData struct {
 	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle）
 	Cache         string   // none、memory 或 redis
 	Queue         string   // none、database 或 kafka
-	TenantDBs     bool     // 有租户库（只有示例 saas）：数据库配置的 tenant 分组，每个租户一个库
+	TenantDBs     bool     // 有租户库（只有 profile saas）：数据库配置的 tenant 分组，每个租户一个库
 	Tenants       []string // 配置里预置的租户 ID，只有有租户库时有
-	Example       string   // 示例名，没有示例时为空
+	Profile       string   // profile 的名字
 	Commands      []string // 发布的程序挂的自带命令，Filtered 为 false 时为 nil
 	Filtered      bool     // 用了 --commands 或 --no-commands：发布的程序只挂 Commands 里的自带命令
 	Tags          string   // 开发、运维时 go run、go build 要加的参数：Filtered 时是 " -tags drugox_app_all_commands"，否则为空
-	Modules       []string // 示例的模块，注册顺序
+	Modules       []string // profile 的模块，注册顺序；空项目 hello 没有
 	Compose       bool     // 有要用 docker compose 启动的服务
 	Services      string   // 要启动的服务，如 "MySQL, Redis"
 
-	// 以下由示例模块的 _templates 片段渲染后拼成，见 templates 包文档；没有时为空。
+	// 以下由 profile 的模块的 _templates 片段渲染后拼成，见 templates 包文档；没有时为空。
 	QueueTopics    string // queue 段 main 连接的 topics 列表项
 	QueueProducers string // producers 列表项
 	QueueConsumers string // consumers 列表项
 	Sections       string // 模块的配置段
-	Guide          string // 示例的中文说明，插进 README.md
-	GuideEn        string // 示例的英文说明，插进 README.en.md
+	Guide          string // profile 的中文说明，插进 README.md；hello 没有
+	GuideEn        string // profile 的英文说明，插进 README.en.md
 }
 
 // Has 报告发布的程序有没有自带命令 name：没有只挂部分自带命令时都有。模板里这样用：{{if .Has "serve"}}。
@@ -147,19 +149,15 @@ func (d projectData) Has(name string) bool {
 // runNew 执行 drugox new：检查参数，生成项目，执行 go mod tidy，打印下一步。
 // out、errOut 是标准输出和标准错误，version 是 drugox 自己的版本，now 决定迁移文件名里的日期。
 func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version string, now time.Time) error {
-	var ex *example
-	if opts.Example != "" {
-		e, err := findExample(ctx, opts.Example)
-		if err != nil {
-			return err
-		}
-		ex = &e
-	}
-	commands, err := resolveCommands(ctx, opts.Commands, opts.CommandsSet, opts.NoCommands, opts.Example)
+	pf, err := findProfile(ctx, opts.Profile)
 	if err != nil {
 		return err
 	}
-	s, err := resolveStack(ctx, opts, ex)
+	commands, err := resolveCommands(ctx, opts.Commands, opts.CommandsSet, opts.NoCommands, pf)
+	if err != nil {
+		return err
+	}
+	s, err := resolveStack(ctx, opts, pf)
 	if err != nil {
 		return err
 	}
@@ -180,7 +178,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	data := projectData{
 		Name: name, Lib: strings.ReplaceAll(name, "-", "_"), ModulePath: modulePath, DrugoxVersion: drugoxVersion,
 		DB: s.DB, DBName: dbNames[s.DB], TestDSNEnv: s.testDSNEnv(), TenantSchemas: s.tenantSchemas(),
-		Cache: s.Cache, Queue: s.Queue, TenantDBs: s.TenantDBs,
+		Cache: s.Cache, Queue: s.Queue, TenantDBs: s.TenantDBs, Profile: pf.Name, Modules: pf.Modules,
 		Compose: len(s.services()) > 0, Services: strings.Join(s.services(), ", "),
 	}
 	if s.TenantDBs {
@@ -189,11 +187,8 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	if commands != nil {
 		data.Commands, data.Filtered, data.Tags = commands, true, " -tags "+allCommandsTag
 	}
-	if ex != nil {
-		data.Example, data.Modules = ex.Name, ex.Modules
-	}
 	src := templates.Project()
-	if err := exampleFragments(&data, src); err != nil {
+	if err := profileFragments(&data, src); err != nil {
 		return err
 	}
 	tmpl, err := fs.ReadFile(src, templates.GoMod)
@@ -209,22 +204,17 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 		return err
 	}
 	if opts.DryRun {
-		return previewProject(ctx, out, opts, data, s, ex, gomod, now)
+		return previewProject(ctx, out, opts, data, s, pf, gomod, now)
 	}
 
-	if err := generateProject(opts.Dir, src, data, s, ex, gomod, now); err != nil {
+	if err := generateProject(opts.Dir, src, data, s, pf, gomod, now); err != nil {
 		if !exists {
 			_ = os.RemoveAll(opts.Dir) // 目录是本命令建的，删掉生成了一半的项目
 		}
 		return err
 	}
-	if ex != nil {
-		fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
-			map[string]any{"Name": name, "Example": ex.Name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
-	} else {
-		fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
-			map[string]any{"Name": name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
-	}
+	fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
+		map[string]any{"Name": name, "Profile": pf.Name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
 	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
 		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
 	printCommands(ctx, out, data)
@@ -254,7 +244,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	} else {
 		fmt.Fprintf(out, "  go run ./cmd/app --help   # %s\n", mlang.T(ctx, "list the commands of the app"))
 	}
-	if ex == nil {
+	if len(pf.Modules) == 0 {
 		fmt.Fprintf(out, "  make module name=product   # %s\n", mlang.T(ctx, "add your first module"))
 	}
 	// 英文原文指向 README.en.md，中文译文指向 README.md
@@ -281,13 +271,13 @@ func shellQuote(s string) string {
 
 // previewProject 实现 drugox new --dry-run：在临时目录里生成项目，把会生成的文件写到 out，再删掉临时目录。
 // 参数同 runNew 里调用 generateProject 时的参数。
-func previewProject(ctx context.Context, out io.Writer, opts newOptions, data projectData, s stack, ex *example, gomod []byte, now time.Time) error {
+func previewProject(ctx context.Context, out io.Writer, opts newOptions, data projectData, s stack, pf profile, gomod []byte, now time.Time) error {
 	tmp, err := os.MkdirTemp("", "drugox-new-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := generateProject(tmp, templates.Project(), data, s, ex, gomod, now); err != nil {
+	if err := generateProject(tmp, templates.Project(), data, s, pf, gomod, now); err != nil {
 		return err
 	}
 	var files []string
@@ -300,13 +290,8 @@ func previewProject(ctx context.Context, out io.Writer, opts newOptions, data pr
 	if err != nil {
 		return err
 	}
-	vars := map[string]any{"Name": data.Name, "Dir": opts.Dir, "Module": data.ModulePath, "Version": data.DrugoxVersion, "Count": len(files)}
-	if ex != nil {
-		vars["Example"] = ex.Name
-		fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
-	} else {
-		fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
-	}
+	vars := map[string]any{"Name": data.Name, "Profile": pf.Name, "Dir": opts.Dir, "Module": data.ModulePath, "Version": data.DrugoxVersion, "Count": len(files)}
+	fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
 	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
 		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
 	printCommands(ctx, out, data)
@@ -328,10 +313,10 @@ func printCommands(ctx context.Context, out io.Writer, data projectData) {
 	}
 }
 
-// exampleFragments 渲染示例模块的 _templates 片段，填进 data 的 QueueTopics 等字段和 README 的说明。
-// 没有示例时什么都不做。
-func exampleFragments(data *projectData, src fs.FS) error {
-	if data.Example == "" {
+// profileFragments 渲染 profile 的模块的 _templates 片段，填进 data 的 QueueTopics 等字段和 README 的说明。
+// 没有模块的 profile（hello）什么都不做。
+func profileFragments(data *projectData, src fs.FS) error {
+	if len(data.Modules) == 0 {
 		return nil
 	}
 	pieces := map[string]*[]string{}
@@ -373,7 +358,7 @@ func exampleFragments(data *projectData, src fs.FS) error {
 	for _, g := range []struct {
 		file string
 		dst  *string
-	}{{data.Example + ".md", &data.Guide}, {data.Example + ".en.md", &data.GuideEn}} {
+	}{{data.Profile + ".md", &data.Guide}, {data.Profile + ".en.md", &data.GuideEn}} {
 		text, err := fs.ReadFile(templates.Guides(), g.file)
 		if err != nil {
 			return err
@@ -387,9 +372,9 @@ func exampleFragments(data *projectData, src fs.FS) error {
 	return nil
 }
 
-// generateProject 把骨架 src 写进目录 dir：骨架的文件、示例 ex（可以为 nil）的模块和迁移、go.mod、.drugox.yaml。
-// 骨架的文件按 fileMaker 的规则挑选和渲染；示例的模块只开 tenant_dbs 一个功能（示例 saas），注册进 cmd/app/main.go。
-func generateProject(dir string, src fs.FS, data projectData, s stack, ex *example, gomod []byte, now time.Time) error {
+// generateProject 把骨架 src 写进目录 dir：骨架的文件、profile pf 的模块和迁移、go.mod、.drugox.yaml。
+// 骨架的文件按 fileMaker 的规则挑选和渲染；profile 的模块只开 tenant_dbs 一个功能（saas），注册进 cmd/app/main.go。
+func generateProject(dir string, src fs.FS, data projectData, s stack, pf profile, gomod []byte, now time.Time) error {
 	var on []string
 	if s.TenantDBs {
 		on = append(on, templates.FeatureTenantDBs)
@@ -406,10 +391,10 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, ex *examp
 		if err != nil || skip {
 			return err
 		}
-		if target == templates.MainFile && ex != nil {
-			regs := make([]registration, len(ex.Modules))
-			for i, mod := range ex.Modules {
-				regs[i] = registration{Import: data.ModulePath + "/" + templates.ModuleRoot + "/" + mod, Expr: ex.Register[i]}
+		if target == templates.MainFile && len(pf.Modules) > 0 {
+			regs := make([]registration, len(pf.Modules))
+			for i, mod := range pf.Modules {
+				regs[i] = registration{Import: data.ModulePath + "/" + templates.ModuleRoot + "/" + mod, Expr: pf.Register[i]}
 			}
 			if content, err = register(content, regs); err != nil {
 				return err
@@ -442,35 +427,33 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, ex *examp
 	if err != nil {
 		return err
 	}
-	if ex != nil {
-		for _, mod := range ex.Modules {
-			err := fs.WalkDir(src, path.Join(templates.ModuleRoot, mod), func(name string, d fs.DirEntry, err error) error {
-				switch {
-				case err != nil:
-					return err
-				case d.IsDir() && d.Name() == templates.MetaDir:
-					return fs.SkipDir
-				case d.IsDir():
-					return nil
-				}
-				return write(name)
-			})
-			if err != nil {
+	for _, mod := range pf.Modules {
+		err := fs.WalkDir(src, path.Join(templates.ModuleRoot, mod), func(name string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
 				return err
+			case d.IsDir() && d.Name() == templates.MetaDir:
+				return fs.SkipDir
+			case d.IsDir():
+				return nil
 			}
+			return write(name)
+		})
+		if err != nil {
+			return err
 		}
 	}
 
-	// 迁移：队列的表在 queue 分组，示例模块的表按注册顺序在 business 分组（有租户库时在 tenant 分组），各自从 1 开始编号。
+	// 迁移：队列的表在 queue 分组，profile 的模块的表按注册顺序在 business 分组（有租户库时在 tenant 分组），各自从 1 开始编号。
 	// 骨架里模块的迁移都在 business 下
-	exampleGroup := templates.BusinessGroup
+	moduleGroup := templates.BusinessGroup
 	if s.TenantDBs {
-		exampleGroup = templates.TenantGroup
+		moduleGroup = templates.TenantGroup
 	}
 	groups := []struct {
 		src, group string
 		modules    []string
-	}{{templates.BusinessGroup, exampleGroup, data.Modules}}
+	}{{templates.BusinessGroup, moduleGroup, data.Modules}}
 	if s.Queue == "database" {
 		groups = append(groups, struct {
 			src, group string

@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.en.md)
 
-用 [drugox](https://github.com/qq1060656096/drugox) 生成的 Go 后端项目{{if .Example}}，带图书示例 `{{.Example}}`{{end}}。运行能力：
+用 [drugox](https://github.com/qq1060656096/drugox) 的 profile `{{.Profile}}` 生成的 Go 后端项目。运行能力：
 
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
@@ -52,9 +52,9 @@ curl -s localhost:8080/healthz
 # {"status":"ok","checks":{}}
 ```
 {{- end}}
-{{- if .Example}}
+{{- if .Guide}}
 
-## 示例：{{.Example}}
+## 示例
 
 {{.Guide}}
 {{- end}}
@@ -131,7 +131,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 ## 租户
 
-- `module new` 生成的模块不分租户，模块在 `data` 包里用常量 `Tenancy` 声明（`idb.NoTenant`）。{{if .TenantDBs}}示例的图书模块每个租户一个库（`idb.TenantDBs`）。{{end}}要把模块改成单库多租户（表里加 `tenant_id` 列）或多库多租户（每个租户一个库）时手工改，步骤在 `internal/infra/idb` 包文档的“把模块改成分租户”一节（`go doc ./internal/infra/idb`）。
+- `module new` 生成的模块不分租户，模块在 `data` 包里用常量 `Tenancy` 声明（`idb.NoTenant`）。{{if .TenantDBs}}本项目的图书模块每个租户一个库（`idb.TenantDBs`）。{{end}}要把模块改成单库多租户（表里加 `tenant_id` 列）或多库多租户（每个租户一个库）时手工改，步骤在 `internal/infra/idb` 包文档的“把模块改成分租户”一节（`go doc ./internal/infra/idb`）。
 - 分租户的模块{{if .Has "serve"}}用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant-id`{{else}}在命令行用 `--tenant-id` 指定租户{{end}}。没有租户、租户 ID 不合法{{if .TenantDBs}}或者没有这个租户的库{{end}}时拒绝操作{{if .Has "serve"}}（HTTP 400）{{end}}。不分租户的模块不看租户。
 - 租户 ID 只能用小写字母、数字和 `_`，最长 56 个字符：规则在 `internal/infra/idb` 的 `TenantID`，{{if .TenantDBs}}要能做库名 `tenant_<id>`；{{end}}租户 ID 是整数时改成用 `mtenant.IDInt64` 取。
 - 单库多租户的模块，读写都从 `data` 包的 `rows()` 开始，按 `tenant_id` 过滤；后来加的查询、Join、原生 SQL 也要从它开始，`idb` 只选库，不替查询加条件。

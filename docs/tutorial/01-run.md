@@ -2,7 +2,7 @@
 
 简体中文 | [English](01-run.en.md)
 
-这一章装好 drugox 命令行，生成图书馆项目（示例 `lite`），用命令行登记一本书，再通过 HTTP 查到它。
+这一章装好 drugox 命令行，生成图书馆项目（profile `lite`），用命令行登记一本书，再通过 HTTP 查到它。
 
 ## 目标
 
@@ -14,7 +14,7 @@
 
 - Go 1.27 或更高版本，用 `go version` 查看。
 - C 编译器：SQLite 驱动用 cgo。macOS 运行 `xcode-select --install`，Debian、Ubuntu 装 `gcc`。
-- 不需要数据库、Redis 或 Docker：示例 `lite` 用 SQLite，数据存在项目的 `runtime/app.db` 里。
+- 不需要数据库、Redis 或 Docker：profile `lite` 用 SQLite，数据存在项目的 `runtime/app.db` 里。
 
 ## 步骤
 
@@ -30,7 +30,7 @@
 2. 在想存放项目的目录生成项目：
 
    ```bash
-   drugox new library --example lite --mod-path example.com/library
+   drugox new library --profile lite --mod-path example.com/library
    ```
 
    drugox 创建 `library/`，把自己的版本写进项目的 `go.mod`，再运行 `go mod tidy`（第一次会下载依赖）。最后打印的“下一步”就是接下来的几步。
@@ -93,7 +93,7 @@
 
 7. 回到第一个终端按 Ctrl+C。服务不再接新请求，等正在处理的请求结束后退出。
 
-生成项目的 `README.md` 里，“示例：lite”一节还演示了修改、删除和分页查询图书。
+生成项目的 `README.md` 里，“示例”一节还演示了修改、删除和分页查询图书。
 
 ## 进一步了解
 

@@ -1,7 +1,7 @@
 // Package templates 内嵌 drugox new 和 drugox module new 使用的项目骨架、模块样板和图书示例。
 //
 // project/ 是唯一的一份骨架，本身是 drugox module 里能编译、能测试的真代码，导入路径前缀是 ImportPath。
-// 生成项目时按运行能力（数据库、缓存、队列，示例 saas 还有租户库）从里面挑文件，规则如下，生成器据此工作：
+// 生成项目时按 profile 和运行能力（数据库、缓存、队列，profile saas 还有租户库）从里面挑文件，规则如下，生成器据此工作：
 //
 //   - 文本文件里的 ImportPath 换成新项目的 module 路径，占位词 AppPlaceholder、LibPlaceholder 换成项目名和库名。
 //   - 以 .tmpl 结尾的文件用 text/template 渲染后去掉 .tmpl，字段见 drugox 命令行 cli 包的 projectData；
@@ -11,20 +11,20 @@
 //     都不带这些标签时是 SQLite，SQLite 的文件写成 !drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle。
 //     所以在本仓库里要用每个标签再编译、测试一遍。
 //   - internal/module/<模块>/ 下是模块：product 是 drugox module new 的样板（SampleModule），只在 module new 时复制；
-//     book、bookimport、lending、notice 是图书示例的模块，只在 drugox new --example 时复制。
+//     book、bookimport、lending、notice 是图书示例的模块，按 drugox new --profile 复制，空项目 hello 没有。
 //     模块目录里的 _templates/ 不复制，放模块要合并进项目配置的片段（模板）：config.yaml 是模块的配置段，
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组。
 //     drugox new 用它们渲染新项目的配置，module new 先处理功能标记再渲染，把结果插进已有项目的 config/config.yaml。
 //   - migrations/<分组>/ 下的迁移按文件名里的模块挑选：骨架只带队列需要的 mqueue（queue 分组，数据库队列时）；
 //     模块的迁移都放在 business 分组（BusinessGroup），只取项目数据库的那份（.sqlite.sql、.mysql.sql、.postgres.sql、
-//     .sqlserver.sql 或 .oracle.sql），按模块的注册顺序重新编号、日期换成当天；示例 saas 的模块每个租户一个库，
+//     .sqlserver.sql 或 .oracle.sql），按模块的注册顺序重新编号、日期换成当天；profile saas 的模块每个租户一个库，
 //     迁移复制到 TenantGroup，其他都在 BusinessGroup。
 //
 // # 功能标记
 //
 // 模块的可选功能（Features）用标记写在样板和示例的源码里，生成时按打开的功能留下或去掉：
 // module new 打开 crud，再按 --with-queue、--with-job 打开对应的功能，http 按项目发布的程序有没有 serve
-// （cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume。图书示例只按 tenant_dbs：示例 saas 打开它，
+// （cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume。图书示例只按 tenant_dbs：profile saas 打开它，
 // 没有对应的命令行参数。
 // 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
 //
@@ -44,10 +44,10 @@
 // 标记和文档注释之间空一行；注释掉的段里的文档注释写成 // // 开头。包文档必须紧挨着 package，要分两种写时，
 // 标记写成 // drugox:if（// 后面有空格），gofmt 把它当成普通的注释文字，不会挪动，见样板的 entry/doc.go。
 //
-// guides/ 是五个示例的启动和操作说明，渲染后插进新项目的 README。
+// guides/ 是带图书示例的五个 profile 的启动和操作说明，渲染后插进新项目的 README。
 //
 // 模块样板和示例的数据层只通过 internal/infra/idb 读写业务库，按 data 包里的常量 Tenancy 选库：
-// 样板和大部分示例不分租户，用共享业务库；示例 saas 的模块是多库多租户，用 ctx 里租户的库 tenant_<id>，
+// 样板和大部分示例不分租户，用共享业务库；profile saas 的模块是多库多租户，用 ctx 里租户的库 tenant_<id>，
 // 认不出租户时返回 idb.ErrUnknownTenant，不回退到别的租户的数据。生成器没有租户参数：模块要分租户时照 idb 的
 // 包文档手工改。
 //
@@ -79,7 +79,7 @@ const (
 	MigrationsDir = "migrations"
 	// BusinessGroup 是共享业务库的分组，骨架里模块的迁移都在这里。
 	BusinessGroup = "business"
-	// TenantGroup 是租户库的分组，示例 saas 的模块的迁移生成到这里。
+	// TenantGroup 是租户库的分组，profile saas 的模块的迁移生成到这里。
 	TenantGroup = "tenant"
 	// QueueGroup 是数据库队列的分组，只有 mqueue 的迁移。
 	QueueGroup = "queue"
@@ -111,7 +111,7 @@ const (
 	FeatureConsume = "consume"
 	// FeatureJob 是 --with-job：清理停用记录的后台任务。
 	FeatureJob = "job"
-	// FeatureTenantDBs 是多库多租户，每个租户一个库：只有图书示例的模块用它，示例 saas 打开，没有命令行参数。
+	// FeatureTenantDBs 是多库多租户，每个租户一个库：只有图书示例的模块用它，profile saas 打开，没有命令行参数。
 	FeatureTenantDBs = "tenant_dbs"
 )
 

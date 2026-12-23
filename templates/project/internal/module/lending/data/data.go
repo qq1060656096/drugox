@@ -18,7 +18,7 @@ import (
 
 //drugox:else
 
-// Tenancy 是本模块的数据按租户分开的方式：不分租户，表在共享业务库里。图书示例 saas（drugox new --example saas）
+// Tenancy 是本模块的数据按租户分开的方式：不分租户，表在共享业务库里。profile saas（drugox new --profile saas）
 // 生成的是多库多租户：每个馆（租户）一个库，按 ctx 里的租户切库。图书示例的模块要用同一种方式。
 const Tenancy = idb.NoTenant
 

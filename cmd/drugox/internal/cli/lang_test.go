@@ -79,17 +79,17 @@ func TestExecuteLanguage(t *testing.T) {
 		require.Equal(t, 0, code)
 		assert.Contains(t, out, "new <目录>")
 		assert.Contains(t, out, "--no-tidy")
-		assert.Contains(t, out, "standard", "the example list is still shown")
+		assert.Contains(t, out, "standard", "the profile list is still shown")
 	})
-	t.Run("example descriptions", func(t *testing.T) {
+	t.Run("profile descriptions", func(t *testing.T) {
 		env := testLangEnv(t, nil)
-		zh, errOut, code := execCLI(t, env, "example", "--lang", "zh-CN")
+		zh, errOut, code := execCLI(t, env, "profile", "--lang", "zh-CN")
 		require.Equal(t, 0, code, errOut)
-		assert.Contains(t, zh, "图书示例（drugox new <目录> --example <名字>）：")
-		assert.Contains(t, zh, "  lite      基础入门：图书管理\n            HTTP、CLI、CRUD、参数校验\n            模块：book\n")
-		en, errOut, code := execCLI(t, env, "example", "list", "--lang", "en")
+		assert.Contains(t, zh, "profile（drugox new <目录> --profile <名字>，默认是 hello）：")
+		assert.Contains(t, zh, "  lite            基础入门：图书管理\n                  HTTP、CLI、CRUD、参数校验\n                  模块：book\n")
+		en, errOut, code := execCLI(t, env, "profile", "list", "--lang", "en")
 		require.Equal(t, 0, code, errOut)
-		for _, e := range examples {
+		for _, e := range profiles {
 			for _, text := range []string{e.title(t.Context()), e.covers(t.Context())} { // 没有翻译器时是英文原文
 				assert.Contains(t, en, text, e.Name)
 				assert.NotContains(t, zh, text, e.Name)

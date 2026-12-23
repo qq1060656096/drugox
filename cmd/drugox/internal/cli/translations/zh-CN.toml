@@ -1,5 +1,5 @@
-["  drugox new myshop\n  drugox new myshop -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example lite\n  drugox new report --commands job,version   # the app has only job and version\n  drugox new agent --no-commands             # only the modules' commands\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox\n  drugox new myshop --queue kafka --dry-run   # list the files without creating them"]
-other = "  drugox new myshop\n  drugox new myshop -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --example lite\n  drugox new report --commands job,version   # 应用只有 job 和 version 两个自带命令\n  drugox new agent --no-commands             # 只有模块自己的命令\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox\n  drugox new myshop --queue kafka --dry-run   # 只列出会生成的文件，不建目录"
+["  drugox new myshop\n  drugox new myshop -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --profile lite\n  drugox new report --commands job,version   # the app has only job and version\n  drugox new agent --no-commands             # only the modules' commands\n  drugox new ./demo --replace ~/src/drugox   # use a local drugox\n  drugox new myshop --queue kafka --dry-run   # list the files without creating them"]
+other = "  drugox new myshop\n  drugox new myshop -m example.com/myshop\n  drugox new myshop --db mysql --cache redis --queue kafka\n  drugox new lib --profile lite\n  drugox new report --commands job,version   # 应用只有 job 和 version 两个自带命令\n  drugox new agent --no-commands             # 只有模块自己的命令\n  drugox new ./demo --replace ~/src/drugox   # 用本地的 drugox\n  drugox new myshop --queue kafka --dry-run   # 只列出会生成的文件，不建目录"
 
 ["--commands and --no-commands cannot be used together"]
 other = "--commands 和 --no-commands 不能一起用"
@@ -13,8 +13,8 @@ other = "--commands 至少要写一个自带命令；一个都不要时用 --no-
 ["--consume generates only a consumer, without a table; it cannot be used with {{.Flags}}"]
 other = "--consume 只生成消费者，没有表，不能和 {{.Flags}} 一起用"
 
-["--example cannot be used with --commands or --no-commands: the examples use all the built-in commands"]
-other = "--example 不能和 --commands、--no-commands 一起用：示例要用全部自带命令"
+["--profile {{.Name}} cannot be used with --commands or --no-commands: its modules use all the built-in commands"]
+other = "--profile {{.Name}} 不能和 --commands、--no-commands 一起用：它的模块要用全部自带命令"
 
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
@@ -33,6 +33,9 @@ other = "<名字>"
 
 ["Added to the queue connection {{.Conn}} in {{.File}}:"]
 other = "已在 {{.File}} 的队列连接 {{.Conn}} 下加上："
+
+["An empty project: no business modules"]
+other = "空项目：没有业务模块"
 
 ["Asynchronous tasks: book management and batch import"]
 other = "异步任务：图书管理、批量导入"
@@ -55,17 +58,14 @@ other = "生成的迁移文件："
 ["Error: {{.Err}}"]
 other = "错误：{{.Err}}"
 
-["Examples (drugox new <dir> --example <name>):"]
-other = "图书示例（drugox new <目录> --example <名字>）："
-
-["Generate a new Go project in <dir>. Choose what it runs on with --db, --cache and --queue;\nthe defaults need no external services (SQLite, no cache, no queue).\nThe project has no business modules; add them with go tool drugox module new <name> in the project.\nWith --example it also includes a book example; the example fills in the capabilities it needs.\nThe data of a project is not split by tenant; for a database per tenant, start from --example saas.\n\nBy default the app has all the built-in commands (serve, migrate, queue and the others). With --commands\nthe app you build and ship has only the listed ones, and with --no-commands none: only the modules'\ncommands. make init and the other development targets build with -tags drugox_app_all_commands, which brings\nall of them back; make build-ops builds such a binary for migrations in deployment. Without serve the\nproject has no HTTP server: no make run, no http config, and module new generates no HTTP interface.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
-other = "在 <dir> 生成一个新的 Go 项目。用 --db、--cache 和 --queue 选择运行能力；\n默认值不需要任何外部服务（SQLite、不缓存、没有队列）。\n项目里没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n加 --example 时还会带上一个图书示例，示例需要的能力会自动补上。\n项目的数据不分租户；要每个租户一个库时，从 --example saas 开始。\n\n应用默认有全部自带命令（serve、migrate、queue 等）。加 --commands 时编译、发布的程序只有列出的自带命令，\n加 --no-commands 时一个都没有，只有模块的命令。make init 等开发用的目标带 -tags drugox_app_all_commands 编译，\n自带命令都有；make build-ops 编译这样的程序，部署时执行迁移用。没有 serve 时项目没有 HTTP 服务：\n没有 make run 和 http 配置，module new 也不生成 HTTP 接口。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
+["Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.\nThe default profile, hello, has no business modules; add them with go tool drugox module new <name> in the project.\nThe other profiles are the book examples, listed below. drugox only provides these starting points:\nhow the business works is up to the project.\nChoose what the project runs on with --db, --cache and --queue; the defaults need no external services\n(SQLite, no cache, no queue), and a profile fills in the capabilities it needs.\nThe data of a project is not split by tenant; for a database per tenant, start from --profile saas.\n\nBy default the app has all the built-in commands (serve, migrate, queue and the others). With --commands\nthe app you build and ship has only the listed ones, and with --no-commands none: only the modules'\ncommands. make init and the other development targets build with -tags drugox_app_all_commands, which brings\nall of them back; make build-ops builds such a binary for migrations in deployment. Without serve the\nproject has no HTTP server: no make run, no http config, and module new generates no HTTP interface.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
+other = "在 <dir> 按一个 profile 生成新的 Go 项目：profile 是一份完整的项目，用 --profile 选择。\n默认的 profile 是 hello，没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n其他的 profile 是图书示例，见下面的列表。drugox 只提供这几种起点，业务怎么做由项目自己决定。\n用 --db、--cache 和 --queue 选择运行能力；默认值不需要任何外部服务（SQLite、不缓存、没有队列），\nprofile 需要的能力会自动补上。\n项目的数据不分租户；要每个租户一个库时，从 --profile saas 开始。\n\n应用默认有全部自带命令（serve、migrate、queue 等）。加 --commands 时编译、发布的程序只有列出的自带命令，\n加 --no-commands 时一个都没有，只有模块的命令。make init 等开发用的目标带 -tags drugox_app_all_commands 编译，\n自带命令都有；make build-ops 编译这样的程序，部署时执行迁移用。没有 serve 时项目没有 HTTP 服务：\n没有 make run 和 http 配置，module new 也不生成 HTTP 接口。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
 
 ["Generate a new module in the current project"]
 other = "在当前项目里生成一个新模块"
 
-["Generate a new project with the chosen capabilities"]
-other = "按选择的能力生成一个新项目"
+["Generate a new project from a profile, with the chosen capabilities"]
+other = "按选择的 profile 和能力生成一个新项目"
 
 ["Generate the autocompletion script for the specified shell"]
 other = "生成指定 shell 的自动补全脚本"
@@ -73,11 +73,8 @@ other = "生成指定 shell 的自动补全脚本"
 ["Generated module {{.Name}} in {{.Dir}} ({{.Count}} files)"]
 other = "已生成模块 {{.Name}}：{{.Dir}}（{{.Count}} 个文件）"
 
-["Generated project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
-other = "已生成项目 {{.Name}}，带示例 {{.Example}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
-
-["Generated project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
-other = "已生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
+["Generated project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "已按 profile {{.Profile}} 生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
 
 ["HTTP, CLI, CRUD and input validation"]
 other = "HTTP、CLI、CRUD、参数校验"
@@ -85,11 +82,11 @@ other = "HTTP、CLI、CRUD、参数校验"
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
-["List the book examples drugox new can include"]
-other = "列出 drugox new 可以带上的图书示例"
+["List the profiles drugox new can start a project from"]
+other = "列出 drugox new 可以用的 profile"
 
-["List the book examples that drugox new --example can include. Each example covers one topic,\nfrom the basics to multi-tenancy, runs from an empty directory and picks the capabilities it needs.\nRunning drugox example without a subcommand is equivalent to drugox example list."]
-other = "列出 drugox new --example 可以带上的图书示例。每个示例讲一个学习主题，从基础入门到多租户，\n从空目录就能运行，并选好它需要的能力。不带子命令执行 drugox example\n等同于 drugox example list。"
+["List the profiles that drugox new --profile can start a project from. A profile is a complete project\nthat runs from an empty directory: hello has no business modules, and each of the others is a book example\non one topic, from the basics to multi-tenancy, and picks the capabilities it needs.\nRunning drugox profile without a subcommand is equivalent to drugox profile list."]
+other = "列出 drugox new --profile 可以用的 profile。一个 profile 是一份完整的项目，从空目录就能运行：\nhello 没有业务模块，其他的各是一个图书示例，每个讲一个学习主题，从基础入门到多租户，并选好它需要的能力。\n不带子命令执行 drugox profile 等同于 drugox profile list。"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
@@ -117,6 +114,9 @@ other = "注意：已设置 {{.Var}}={{.Value}}，它优先于保存的默认语
 
 ["Print the drugox version"]
 other = "打印 drugox 的版本"
+
+["Profiles (drugox new <dir> --profile <name>; the default is {{.Default}}):"]
+other = "profile（drugox new <目录> --profile <名字>，默认是 {{.Default}}）："
 
 ["README.en.md describes the project and what to try next"]
 other = "README.md 介绍了项目和接下来可以做什么"
@@ -191,11 +191,8 @@ other = "会生成 {{.Count}} 个文件："
 ["Would generate module {{.Name}} in {{.Dir}} ({{.Count}} files):"]
 other = "会生成模块 {{.Name}}：{{.Dir}}（{{.Count}} 个文件）："
 
-["Would generate project {{.Name}} with example {{.Example}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
-other = "会生成项目 {{.Name}}，带示例 {{.Example}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
-
-["Would generate project {{.Name}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
-other = "会生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
+["Would generate project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})"]
+other = "会按 profile {{.Profile}} 生成项目 {{.Name}}：{{.Dir}}（模块 {{.Module}}，drugox {{.Version}}）"
 
 ["Would register the module in {{.File}}:"]
 other = "会在 {{.File}} 里注册模块："
@@ -220,6 +217,9 @@ other = "加上任务 <名字>:purge_inactive，分批删除停用的记录"
 
 ["add your first module"]
 other = "添加第一个模块"
+
+["add your modules with go tool drugox module new"]
+other = "用 go tool drugox module new 添加自己的模块"
 
 ["add {{.File}} to embed the migrations (//go:embed *) and pass its FS as Migrations in app.Options in cmd/app/main.go"]
 other = "添加 {{.File}} 嵌入迁移（//go:embed *），并在 cmd/app/main.go 的 app.Options 里把它的 FS 传给 Migrations"
@@ -299,8 +299,8 @@ other = "不把模块的设置存进 config/config.yaml，也不检查它；改�
 ["drugox is a development build and has no release version; set --drugox-version or --replace"]
 other = "drugox 是开发构建，没有发布版本；请设置 --drugox-version 或 --replace"
 
-["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project with the chosen capabilities, optionally with a book example\n  drugox example [list]         list the book examples\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)\n  drugox version                print the version"]
-other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的能力生成新项目，可以带上图书示例\n  drugox example [list]         列出图书示例\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox completion <shell>     生成 shell 的补全脚本（bash、zsh、fish 或 powershell）\n  drugox version                打印版本"
+["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project from a profile, with the chosen capabilities\n  drugox profile [list]         list the profiles\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox lang                   show or set the language of drugox\n  drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)\n  drugox version                print the version"]
+other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的 profile 和能力生成新项目\n  drugox profile [list]         列出 profile\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox lang                   查看或设置 drugox 的语言\n  drugox completion <shell>     生成 shell 的补全脚本（bash、zsh、fish 或 powershell）\n  drugox version                打印版本"
 
 ["drugox scaffold: generate projects and modules"]
 other = "drugox 脚手架：生成项目和模块"
@@ -310,9 +310,6 @@ other = "go.mod 里依赖的 drugox 版本（默认是本命令的版本）"
 
 ["duplicate --driver \"{{.Driver}}\""]
 other = "--driver \"{{.Driver}}\" 重复了"
-
-["example \"{{.Name}}\" needs a message queue; use --queue database or --queue kafka"]
-other = "示例 \"{{.Name}}\" 需要消息队列；用 --queue database 或 --queue kafka"
 
 ["generate only a consumer of this topic, e.g. one that another system writes (the project needs a queue)"]
 other = "只生成这个 topic 的消费者，如别的系统写的 topic（项目要有队列）"
@@ -340,9 +337,6 @@ other = "在另一个终端运行：处理新建事件"
 
 ["in another terminal: handle the messages; until you write the handling, they are only validated and logged"]
 other = "在另一个终端运行：处理消息；还没写怎么处理时，只检查消息、写一行日志"
-
-["include a book example (see drugox example list); the examples use all the built-in commands, so not with --commands or --no-commands"]
-other = "带上一个图书示例（见 drugox example list）；示例要用全部自带命令，不能和 --commands、--no-commands 一起用"
 
 ["invalid --driver \"{{.Driver}}\": use lowercase letters and digits like mysql, or _ for every database"]
 other = "--driver \"{{.Driver}}\" 不合法：只能用小写字母和数字，如 mysql，或者用 _ 表示所有数据库"
@@ -419,6 +413,9 @@ other = "模块：{{.Modules}}"
 ["no language is set or detected"]
 other = "没有设置语言，也没有识别出系统语言"
 
+["no modules"]
+other = "没有模块"
+
 ["only the dead letter topic; --all, which make init uses, would also create {{.Topic}} if the name is wrong"]
 other = "只建死信 topic；make init 用的 --all 会在 {{.Topic}} 的名字写错时把它也建出来"
 
@@ -427,6 +424,9 @@ other = "本地 drugox 仓库的路径，在 go.mod 里加 replace（开发 drug
 
 ["plural of the name, used in table names and routes (generated by English rules by default, e.g. category → categories)"]
 other = "名字的复数，用在表名、路由里（默认按英文规则生成，如 category → categories）"
+
+["profile \"{{.Name}}\" needs a message queue; use --queue database or --queue kafka"]
+other = "profile \"{{.Name}}\" 需要消息队列；用 --queue database 或 --queue kafka"
 
 ["project generated in {{.Dir}}, but {{.Err}}; fix it and run go mod tidy there"]
 other = "项目已生成在 {{.Dir}}，但 {{.Err}}；修复后在该目录执行 go mod tidy"
@@ -464,6 +464,9 @@ other = "请求或命令没有指定语言时，应用用中文回复；要用�
 ["the app has no built-in commands, only the modules' commands"]
 other = "应用没有自带命令，只有模块的命令"
 
+["the project to start from (see drugox profile list; default hello); the profiles with modules use all the built-in commands, so only hello goes with --commands or --no-commands"]
+other = "项目从哪个 profile 开始（见 drugox profile list，默认 hello）；带模块的 profile 要用全部自带命令，只有 hello 能和 --commands、--no-commands 一起用"
+
 ["the routes use the plural: /{{.Plural}}"]
 other = "路由用复数：/{{.Plural}}"
 
@@ -491,8 +494,8 @@ other = "事务发件箱、事件驱动、失败补偿"
 ["unknown built-in command \"{{.Name}}\" in --commands; choose from {{.Names}}"]
 other = "--commands 里的 \"{{.Name}}\" 不是自带命令，可以写：{{.Names}}"
 
-["unknown example \"{{.Name}}\", available: {{.Available}}"]
-other = "没有示例 \"{{.Name}}\"，可选：{{.Available}}"
+["unknown profile \"{{.Name}}\", available: {{.Available}}"]
+other = "没有 profile \"{{.Name}}\"，可选：{{.Available}}"
 
 ["unsupported language \"{{.Value}}\"; supported: {{.Supported}}"]
 other = "不支持语言 \"{{.Value}}\"，支持的语言：{{.Supported}}"

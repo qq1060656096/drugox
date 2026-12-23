@@ -32,4 +32,4 @@ curl -s localhost:8080/books/2                     # 404，"detail":"图书不�
 ```
 
 停掉服务再启动，`go run ./cmd/app book list` 里图书 1 还在，书名是修改后的：数据在{{if eq .DB "sqlite"}} `runtime/app.db` 里{{else}}业务库（`.env` 的 `DB_DSN`）里{{end}}。
-有册数借出时不能删除图书，也不能把册数改得比借出的少（409）：借阅见示例 `standard`。
+有册数借出时不能删除图书，也不能把册数改得比借出的少（409）：借阅见 profile `standard`。

@@ -83,7 +83,7 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 
 ## 从 v0.3.0 及更早的版本升级
 
-v0.3.0 及更早的项目按 profile 生成，之后改成按运行能力（`--db`、`--cache`、`--queue`）生成，结构变化大，只换版本编译不过。建议按上面第 4 步用新版本、同样的能力生成一个参照项目，把模块搬过去，再对照下表逐项检查：
+v0.3.0 及更早的项目按当时的 profile（`lite`、`standard` 这样的档位）生成，之后运行能力改用 `--db`、`--cache`、`--queue` 选，现在的 profile 只决定项目带哪些模块。结构变化大，只换版本编译不过。建议按上面第 4 步用新版本、同样的能力生成一个参照项目，把模块搬过去，再对照下表逐项检查：
 
 | 改了什么 | 怎么改 |
 | --- | --- |
@@ -98,7 +98,8 @@ v0.3.0 及更早的项目按 profile 生成，之后改成按运行能力（`--d
 | `app.Module` 的 `Consumers` 返回 `[]mqueue.Consumer`：`Name` 兼作消费组 ID，`Topics` 写订阅的 topic | 改成返回 `[]app.Consumer`，每项写 `Connection`、`GroupID`、`Handler`；订阅的 topic、失败后怎么办写在配置里这个消费组下 |
 | `app.Module` 的 `Commands` 是 `func(a *app.App) []*cobra.Command`，模块命令的帮助是英文 | 改成 `func(lctx context.Context, a *app.App) []*cobra.Command`，帮助文字用 `mlang.T(lctx, ...)` 翻译，和自带命令的帮助同一种语言；`idb.Flags` 第一个参数也是 `lctx` |
 | `module new` 用 `--profile` 选模板模块、`--dir` 指定目录 | 这两个参数没有了：模块按 `.drugox.yaml` 里的能力生成，总在 `internal/module` 下；要发消息、加清理任务时加 `--with-queue`、`--with-job` |
-| `drugox new --tenant-dbs`、`module new --with-tenant-rows`、`--with-tenant-dbs` | 这三个参数没有了，`.drugox.yaml` 里的 `tenant_dbs` 也不再读，可以删掉。已有的分租户模块照常用；新模块生成出来不分租户，要分时手工改，要租户库的新项目从 `--example saas` 开始，见[教程第 6 章](../tutorial/06-multitenancy.md) |
+| v0.3.1 的 `drugox new --example`、`drugox example list` | 改成 `--profile`、`drugox profile list`；示例 `plus` 改名 `standard-queue`，不带示例的空项目是 profile `hello`（不写 `--profile` 时就是它）。已有项目把 `.drugox.yaml` 里的 `example:` 改成 `profile:`，没有这一行的写上 `profile: hello`；这一项只是记录，不改也不影响 `module new` |
+| `drugox new --tenant-dbs`、`module new --with-tenant-rows`、`--with-tenant-dbs` | 这三个参数没有了，`.drugox.yaml` 里的 `tenant_dbs` 也不再读，可以删掉。已有的分租户模块照常用；新模块生成出来不分租户，要分时手工改，要租户库的新项目从 `--profile saas` 开始，见[教程第 6 章](../tutorial/06-multitenancy.md) |
 | 用 `mtenant.IDFromContext` 取租户，用 `mtenant.Credential`、`mtenant.Host` 识别租户 | 这三个没有了：取租户用 `mtenant.ID`（整数 ID 用 `mtenant.IDInt64`），没有租户时返回 `mtenant.ErrNotFound`；登录凭证、自定义域名里的租户由自己的中间件用 `mtenant.WithID` 放进 ctx，写法见 [mtenant：业务自己确定的租户](../../mtenant/README.md#业务自己确定的租户) |
 | 租户识别失败时 HTTP 400 的 `detail` 都是 `Invalid or missing tenant` | 拆成没有租户时的 `Missing tenant` 和 ID 不合法时的 `Invalid tenant ID`，按这段文字判断的客户端跟着改 |
 | `app.New` 把 `slog` 的默认 logger 设成 `app` 通道，`mhttpx.WriteError` 记的 5xx 在 `app` 通道 | `New` 不再改默认 logger，5xx 记在 `http` 通道；代码里 `slog.Info` 这类全局调用要写进配置的输出时，自己调用 `slog.SetDefault(a.Log.Slog())` |

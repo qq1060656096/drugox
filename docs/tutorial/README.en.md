@@ -31,13 +31,13 @@ Apart from the tutorial and the root README, the documentation, including the co
 
 ## Contents
 
-| Chapter | Example | What you learn |
+| Chapter | Profile | What you learn |
 | --- | --- | --- |
 | [Chapter 1 Install and run the library](01-run.en.md) | `lite` | Install the CLI, generate and run a project, the command line and HTTP |
 | [Chapter 2 Write your own module: reviews](02-module.en.md) | `lite` | `module new`, the four layers of a module, new migrations, calling another module |
 | [Chapter 3 Bulk import: message queues](03-queue.en.md) | `queue` | Sending and consuming, idempotency, retries, dead letters |
 | [Chapter 4 Lending: transactions, concurrency and caching](04-transactions.en.md) | `standard` | Transactions, concurrency control, cache consistency |
-| [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) | `plus` | Transactional outbox, background jobs, recovering from failures |
+| [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) | `standard-queue` | Transactional outbox, background jobs, recovering from failures |
 | [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
 | [Chapter 7 Going live](07-ship.en.md) | `lite` | Building the image, running the deployment steps in order |
-| [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) | empty project | `module new --consume`, consuming messages written by another system, calling an internal API, losing nothing while it is down; skip it if you do not need it |
+| [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) | `hello` (an empty project) | `module new --consume`, consuming messages written by another system, calling an internal API, losing nothing while it is down; skip it if you do not need it |

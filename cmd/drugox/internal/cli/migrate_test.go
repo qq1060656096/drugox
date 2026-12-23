@@ -14,7 +14,7 @@ import (
 )
 
 func TestMigrateNew(t *testing.T) {
-	dir := newProject(t, "--example", "lite")
+	dir := newProject(t, "--profile", "lite")
 	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.FixedZone("CST", 8*3600)) // UTC 12 月 20 日
 
 	// 不传 --driver：一个所有数据库通用的文件，接在 book 的建表迁移后面
@@ -59,7 +59,7 @@ func TestMigrateNewEmbedHint(t *testing.T) {
 }
 
 func TestMigrateNewCommand(t *testing.T) {
-	t.Chdir(newProject(t, "--example", "lite"))
+	t.Chdir(newProject(t, "--profile", "lite"))
 	out, err := run(t, "v0.1.0", "migrate", "new", "book", "add_books_slug", "--driver", "mysql,postgres")
 	require.NoError(t, err)
 	assert.Contains(t, out, "add_books_slug.book.mysql.sql\n")
@@ -77,7 +77,7 @@ func TestMigrateNewCommand(t *testing.T) {
 }
 
 func TestMigrateNewDefaultGroup(t *testing.T) {
-	dir := newProject(t, "--example", "saas")
+	dir := newProject(t, "--profile", "saas")
 	now := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)
 	create := func(module string) string {
 		var out bytes.Buffer
@@ -135,7 +135,7 @@ func TestMigrateNewErrors(t *testing.T) {
 
 // TestMigrateNewDryRun 检查 --dry-run 只打印会建的文件名，不建文件。
 func TestMigrateNewDryRun(t *testing.T) {
-	dir := newProject(t, "--example", "lite")
+	dir := newProject(t, "--profile", "lite")
 	now := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
 	opts := migrateNewOptions{Module: "book", Name: "add_books_slug", Group: "business", DryRun: true}

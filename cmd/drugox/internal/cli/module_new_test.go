@@ -123,11 +123,11 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Contains(t, out, "go run ./cmd/app product create --name test")
 		assert.Contains(t, out, "curl 'localhost:8080/products?page=1&size=20'")
 	})
-	t.Run("in the saas example", func(t *testing.T) {
+	t.Run("in the saas profile", func(t *testing.T) {
 		// 示例的模块每个租户一个库；新生成的模块不分租户，表在共享业务库
-		dir := newProject(t, "--example", "saas")
-		example := migrationFiles(t, dir, "tenant")
-		require.Len(t, example, 3)
+		dir := newProject(t, "--profile", "saas")
+		before := migrationFiles(t, dir, "tenant")
+		require.Len(t, before, 3)
 		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
 		_, err = moduleNew(t, dir, moduleNewOptions{Name: "setting"}, "v0.1.0")
@@ -136,7 +136,7 @@ func TestModuleNewVariants(t *testing.T) {
 			"000001_" + today() + "_create_products.product.sqlite.sql",
 			"000002_" + today() + "_create_settings.setting.sqlite.sql",
 		}, migrationFiles(t, dir, "business"))
-		assert.Equal(t, example, migrationFiles(t, dir, "tenant"), "the tenant databases keep only the example's tables")
+		assert.Equal(t, before, migrationFiles(t, dir, "tenant"), "the tenant databases keep only the profile's tables")
 		assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_")
 		assert.Contains(t, readText(t, dir, "internal/module/product/data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
 		assert.NotContains(t, out, "--tenant-id")
@@ -158,8 +158,8 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Contains(t, out, "  go run ./cmd/app job run order:purge_inactive   # delete the records inactive for more than 30 days\n")
 		assert.NotContains(t, out, "--tenant-id")
 	})
-	t.Run("after an example", func(t *testing.T) {
-		dir := newProject(t, "--example", "standard")
+	t.Run("after a profile with modules", func(t *testing.T) {
+		dir := newProject(t, "--profile", "standard")
 		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
 		files := migrationFiles(t, dir, "business")
@@ -457,8 +457,8 @@ func TestModuleNewQueueVariants(t *testing.T) {
 		assert.Contains(t, config, "        acks: all ")
 		assert.Contains(t, out, "go run ./cmd/app order create --name test")
 	})
-	t.Run("after the queue example", func(t *testing.T) {
-		dir := newProject(t, "--example", "queue")
+	t.Run("after the queue profile", func(t *testing.T) {
+		dir := newProject(t, "--profile", "queue")
 		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
 		require.NoError(t, err)
 		cfg, err := readYAML(filepath.Join(dir, "config/config.yaml"))
@@ -646,7 +646,7 @@ func TestModuleNewFeatures(t *testing.T) {
 		{name: "no serve queue", project: []string{"--queue", "database", "--commands", "queue,migrate"}, opts: moduleNewOptions{Queue: true}, noHTTP: true},
 		{name: "queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Queue: true, Job: true}},
 		{name: "kafka queue job", project: []string{"--queue", "kafka"}, opts: moduleNewOptions{Queue: true, Job: true}},
-		{name: "in the saas example", project: []string{"--example", "saas"}, opts: moduleNewOptions{Queue: true, Job: true}},
+		{name: "in the saas profile", project: []string{"--profile", "saas"}, opts: moduleNewOptions{Queue: true, Job: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

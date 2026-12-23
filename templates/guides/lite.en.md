@@ -36,4 +36,4 @@ curl -s localhost:8080/books/2                     # 404, "detail":"Book not fou
 ```
 
 Stop the server and start it again: `go run ./cmd/app book list` still has book 1 with its new title. The data is in{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} the business database (`DB_DSN` in `.env`){{end}}.
-A book with copies on loan cannot be deleted, and its copies cannot drop below the number on loan (409); lending is in example `standard`.
+A book with copies on loan cannot be deleted, and its copies cannot drop below the number on loan (409); lending is in the profile `standard`.

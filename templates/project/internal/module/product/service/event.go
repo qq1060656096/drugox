@@ -53,7 +53,7 @@ type ProductCreatedEvent struct {
 // 按顺序处理；value 是 ProductCreatedEvent 的 JSON。没有生产者时什么都不做。返回时事件已经持久化在队列里。
 //
 // 事件在记录保存之后才发：发送失败时记录已经保存，调用方却收到错误。要保证写库和发事件都不丢，
-// 改成在同一个事务里把事件写进本地的发件箱表，再由任务转发到队列，见图书示例 plus 里的 notice 模块（drugox new --example plus）。
+// 改成在同一个事务里把事件写进本地的发件箱表，再由任务转发到队列，见 profile standard-queue 里的 notice 模块（drugox new --profile standard-queue）。
 func (s *ProductService) publishCreated(ctx context.Context, p Product) error {
 	if s.producer == nil {
 		return nil

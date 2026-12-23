@@ -2,7 +2,7 @@ This project shows several libraries run independently (multi-tenancy). Each lib
 ({{if eq .DB "sqlite"}}`runtime/tenant_a.db` and `runtime/tenant_b.db`{{else}}{{.DBName}} {{if .TenantSchemas}}schemas{{else}}databases{{end}} `tenant_a` and `tenant_b`{{end}}), so lending
 policies, books, readers and loans are separate and their IDs each start at 1. Cache keys carry the library, queue messages
 carry `x-tenant-id`, and handling, retries and dead letter replays go back to the message's library. HTTP requests pick the
-library with header `x-tenant-id`; commands use `--tenant-id`. The modules are those of example `plus`:
+library with header `x-tenant-id`; commands use `--tenant-id`. The modules are those of the profile `standard-queue`:
 `internal/module/book`, `lending` and `notice`.
 
 The outputs below are in English. The generated config sets `lang.default_language: zh-CN`, so requests without
@@ -59,7 +59,7 @@ curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400, "detail":"Unknown t
 The project answers in `lang.default_language`, which is `zh-CN`, so without `-H 'Accept-Language: en'` the `detail` above is
 Chinese ("缺少租户", "租户不存在"); see Message language below.
 
-Recovery: the three drills of example `plus` work here too, with `-H 'x-tenant-id: <library>'` on requests and
+Recovery: the three drills of the profile `standard-queue` work here too, with `-H 'x-tenant-id: <library>'` on requests and
 `--tenant-id <library>` on commands. With `fail_reader_ids: [1]` and `fail_attempts: 0`, each library gets a dead letter; set it
 back to `[]` and one `go run ./cmd/app queue dead-letter replay notice.notifier --all` replays both into their own
 libraries, while `go run ./cmd/app job run notice:relay` relays the outbox of every library. To add a library, see the

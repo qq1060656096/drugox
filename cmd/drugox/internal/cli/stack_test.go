@@ -61,10 +61,10 @@ func TestReadStack(t *testing.T) {
 	require.ErrorIs(t, err, errNoProjectFile)
 	assert.ErrorContains(t, err, ".drugox.yaml not found in the project root")
 
-	want := stack{DB: "mysql", Cache: "redis", Queue: "kafka", Example: "saas"}
+	want := stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "saas"}
 	with := want
 	with.TenantDBs = true
-	assert.NotContains(t, string(with.marshal()), "tenant", "tenant databases come from the example and are not recorded")
+	assert.NotContains(t, string(with.marshal()), "tenant", "tenant databases come from the profile and are not recorded")
 	require.NoError(t, os.WriteFile(filepath.Join(root, projectFile), with.marshal(), 0o644))
 	got, err := readStack(t.Context(), root)
 	require.NoError(t, err)

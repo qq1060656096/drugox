@@ -31,15 +31,16 @@ var errInvalidCommands = errors.New("invalid --commands")
 
 // resolveCommands 检查 drugox new 的 --commands（names，set 表示命令行写了它）和 --no-commands（none），
 // 返回发布的程序要挂的自带命令，按 builtinCommands 的顺序：两个都没写时返回 nil，表示全部挂上；--no-commands 时是空切片。
-// example 是 --example，示例要用全部自带命令，不能和这两个参数一起用。
-func resolveCommands(ctx context.Context, names []string, set, none bool, example string) ([]string, error) {
+// p 是项目的 profile：带模块的 profile，模块要用全部自带命令，不能和这两个参数一起用。
+func resolveCommands(ctx context.Context, names []string, set, none bool, p profile) ([]string, error) {
 	switch {
 	case set && none:
 		return nil, clilang.WrapError(mlang.T(ctx, "--commands and --no-commands cannot be used together"), errInvalidCommands)
 	case !set && !none:
 		return nil, nil
-	case example != "":
-		return nil, clilang.WrapError(mlang.T(ctx, "--example cannot be used with --commands or --no-commands: the examples use all the built-in commands"), errInvalidCommands)
+	case len(p.Modules) > 0:
+		return nil, clilang.WrapError(mlang.T(ctx, "--profile {{.Name}} cannot be used with --commands or --no-commands: its modules use all the built-in commands",
+			map[string]any{"Name": p.Name}), errInvalidCommands)
 	case none:
 		return []string{}, nil
 	case len(names) == 0:

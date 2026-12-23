@@ -102,8 +102,8 @@ func TestExecuteUnknownSubcommand(t *testing.T) {
 		suggest string // 建议的相近命令，为空时不应有建议
 	}{
 		{name: "command without subcommands", args: []string{"version", "extra"}, wantErr: `Error: unknown command "extra" for "drugox version"`},
-		{name: "unknown example subcommand", args: []string{"example", "lis"}, wantErr: `Error: unknown command "lis" for "drugox example"`, suggest: "list"},
-		{name: "example list takes no arguments", args: []string{"example", "list", "extra"}, wantErr: `Error: unknown command "extra" for "drugox example list"`},
+		{name: "unknown profile subcommand", args: []string{"profile", "lis"}, wantErr: `Error: unknown command "lis" for "drugox profile"`, suggest: "list"},
+		{name: "profile list takes no arguments", args: []string{"profile", "list", "extra"}, wantErr: `Error: unknown command "extra" for "drugox profile list"`},
 		{name: "suggests a subcommand", args: []string{"lang", "sett"}, wantErr: `Error: unknown command "sett" for "drugox lang"`, suggest: "set"},
 		{name: "suggests module for make", args: []string{"make", "module", "x"}, wantErr: `Error: unknown command "make" for "drugox"`, suggest: "module"},
 		{name: "unknown module subcommand", args: []string{"module", "neww"}, wantErr: `Error: unknown command "neww" for "drugox module"`, suggest: "new"},

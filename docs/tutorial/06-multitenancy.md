@@ -2,7 +2,7 @@
 
 简体中文 | [English](06-multitenancy.en.md)
 
-图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用示例 `saas` 看租户怎么从请求一路走到数据库，开一个新馆，再把自己的模块改成分租户。
+图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用profile `saas` 看租户怎么从请求一路走到数据库，开一个新馆，再把自己的模块改成分租户。
 
 ## 目标
 
@@ -13,20 +13,20 @@
 
 ## 前提
 
-- 第 5 章（发件箱）：`saas` 的模块和 `plus` 相同。
-- 示例会补上 `--cache memory --queue database`，并带上租户库：只有这个示例的项目有租户库，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
+- 第 5 章（发件箱）：`saas` 的模块和 `standard-queue` 相同。
+- 这个 profile 会补上 `--cache memory --queue database`，并带上租户库：只有这个 profile 的项目有租户库，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
 
 ## 步骤
 
 1. 生成项目并初始化：
 
    ```bash
-   drugox new library-saas --example saas --mod-path example.com/library
+   drugox new library-saas --profile saas --mod-path example.com/library
    cd library-saas
    make init      # 在每个馆的库里建表
    ```
 
-2. 照生成项目 `README.md` 里“示例：saas”一节的步骤跑一遍：
+2. 照生成项目 `README.md` 里“示例”一节的步骤跑一遍：
    - 两个馆的数据 ID 相同，书名和借阅规则不同；
    - 交替查询两个馆的图书 1，各自返回自己的书名；
    - 请求没带租户，或者带的租户不存在，都返回 400。

@@ -2,7 +2,7 @@
 
 [简体中文](03-queue.md) | English
 
-The library registers books in batches. The HTTP endpoint only sends each book to a queue as one message, and a consumer registers them one by one. This chapter uses the `queue` example to follow a message from sending to consuming, retries, the dead letter queue and replay, and then adds a queue to your own module.
+The library registers books in batches. The HTTP endpoint only sends each book to a queue as one message, and a consumer registers them one by one. This chapter uses the `queue` profile to follow a message from sending to consuming, retries, the dead letter queue and replay, and then adds a queue to your own module.
 
 ## Goal
 
@@ -20,14 +20,14 @@ The library registers books in batches. The HTTP endpoint only sends each book t
 1. Generate the project and initialize it:
 
    ```bash
-   drugox new library-queue --example queue --mod-path example.com/library
+   drugox new library-queue --profile queue --mod-path example.com/library
    cd library-queue
    make init      # run migrations, create topics and consumer groups
    ```
 
-   Capabilities an example needs are added automatically: the `queue` example adds `--queue database`.
+   Capabilities a profile needs are added automatically: the `queue` profile adds `--queue database`.
 
-2. Follow the steps in the "Example: queue" section of the generated project's `README.en.md`:
+2. Follow the steps in the "Example" section of the generated project's `README.en.md`:
    - first run only `make run`, without a consumer, submit three books, and see the messages wait in the queue with `queue consumer lag`;
    - then run `make consumer` in another terminal: two spellings of the same book register one book, and the invalid one goes to the dead letter queue;
    - finally handle the dead letters with `queue dead-letter show`, `skip` and `replay`.

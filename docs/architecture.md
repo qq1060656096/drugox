@@ -93,7 +93,7 @@ entry → service → biz ← data
 | 分组 | 是什么 | 迁移 |
 | --- | --- | --- |
 | `business` | 共享业务库，它的 `default` 连接 | `migrations/business/` |
-| `tenant` | 租户库，每个租户一个 `tenant_<租户 ID>`；只有 `drugox new --example saas` 的项目有，别的项目要用时照它加配置 | `migrations/tenant/`，对每个租户库各执行一遍 |
+| `tenant` | 租户库，每个租户一个 `tenant_<租户 ID>`；只有 `drugox new --profile saas` 的项目有，别的项目要用时照它加配置 | `migrations/tenant/`，对每个租户库各执行一遍 |
 
 迁移是项目级的，不属于某个模块：每个分组一条序号线，文件名里带着模块名和数据库驱动，如 `000002_20261214_create_orders.order.mysql.sql`，`migrate up` 按序号执行。见 [mmigrate：迁移文件](../mmigrate/README.md#迁移文件)、[app：数据库迁移](../app/README.md#数据库迁移)。
 
@@ -105,7 +105,7 @@ entry → service → biz ← data
 | --- | --- | --- |
 | `NoTenant` | `module new` 生成的模块 | 共享业务库，所有请求看到同一份 |
 | `TenantRows` | 手工改的模块 | 共享业务库，表有 `tenant_id` 列，模块的仓储按当前租户过滤（见下面第 3 步） |
-| `TenantDBs` | 示例 `saas` 的图书模块，手工改的模块 | 当前租户自己的库，表里不用 `tenant_id` |
+| `TenantDBs` | profile `saas` 的图书模块，手工改的模块 | 当前租户自己的库，表里不用 `tenant_id` |
 
 生成器没有租户的参数：框架只负责把租户带到每一层、安全地切库，数据怎么按租户分开是项目的代码。把生成的模块改成分租户的步骤见[教程第 6 章](tutorial/06-multitenancy.md)。
 
@@ -122,7 +122,7 @@ entry → service → biz ← data
 
 | 命令 | 从哪里来 | 做什么 |
 | --- | --- | --- |
-| `drugox new` | 项目骨架 `templates/project` | 按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件，把选择记在 `.drugox.yaml`；`--example` 带上图书示例的模块 |
+| `drugox new` | 项目骨架 `templates/project` | 按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件，把选择记在 `.drugox.yaml`；按 `--profile` 带上图书示例的模块，默认的 `hello` 没有模块 |
 | `drugox module new` | 模块样板 `templates/project/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移 |
 | `drugox migrate new` | — | 在模块所在分组的序号线末尾加一个空的迁移文件 |
 

@@ -15,7 +15,7 @@
 //
 // 共享业务库是数据库配置 business 分组（Group）的 default 连接，迁移在项目的 migrations/business/；
 // 租户库在 tenant 分组（TenantGroup），迁移在 migrations/tenant/，对每个租户库各执行一遍。
-// 同一个项目里三种模块可以同时存在。只有 drugox new --example saas 生成的项目配了 tenant 分组，
+// 同一个项目里三种模块可以同时存在。只有 drugox new --profile saas 生成的项目配了 tenant 分组，
 // 其他项目要用 TenantDBs 时，先照它在 config/config.yaml 里加上 database.tenant。
 //
 // ctx 里的租户：HTTP 请求由租户中间件（config.yaml 的 tenant 段）放进去，消息处理时由 mqueue 放回，
@@ -33,7 +33,7 @@
 // 模块里跟着 Tenancy 变的部分不用改：命令行的 --tenant-id（Flags）、缓存的 bin（CacheBin），
 // 以及 HTTP 接口、消息处理遇到 ErrUnknownTenant 时的处理。
 //
-// 改成 TenantDBs（每个租户一个库），drugox new --example saas 的 book、lending、notice 是完整的例子：
+// 改成 TenantDBs（每个租户一个库），drugox new --profile saas 的 book、lending、notice 是完整的例子：
 //
 //   - data/data.go 的常量 Tenancy 改成 idb.TenantDBs。
 //   - 模块的迁移文件放到 migrations/tenant/，序号接在这个分组已有迁移的后面。

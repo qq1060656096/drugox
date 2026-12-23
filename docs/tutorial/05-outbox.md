@@ -2,7 +2,7 @@
 
 简体中文 | [English](05-outbox.en.md)
 
-读者可以订阅借完了的书，有人还书、这本书又能借了，就给订阅的读者发提醒。还书写库和发消息必须都成功，提醒也不能重复发。这一章用示例 `plus` 看发件箱、补发任务和按读者去重，再给自己的模块加一个后台任务。
+读者可以订阅借完了的书，有人还书、这本书又能借了，就给订阅的读者发提醒。还书写库和发消息必须都成功，提醒也不能重复发。这一章用profile `standard-queue` 看发件箱、补发任务和按读者去重，再给自己的模块加一个后台任务。
 
 ## 目标
 
@@ -13,24 +13,24 @@
 ## 前提
 
 - 第 3 章（消息队列）和第 4 章（事务）。
-- 示例会补上 `--cache memory --queue database`。
+- 这个 profile 会补上 `--cache memory --queue database`。
 
 ## 步骤
 
 1. 生成项目并初始化：
 
    ```bash
-   drugox new library-plus --example plus --mod-path example.com/library
-   cd library-plus
+   drugox new library-standard-queue --profile standard-queue --mod-path example.com/library
+   cd library-standard-queue
    make init
    ```
 
-2. 照生成项目 `README.md` 里“示例：plus”一节的步骤跑一遍：
+2. 照生成项目 `README.md` 里“示例”一节的步骤跑一遍：
    - 一个终端运行 `make run`，另一个运行 `make consumer`；
    - 一位读者借走唯一的一册，两位读者订阅这本书，还书后两人各收到一条提醒；
    - 再做三项故障演练：部分读者发送失败后补发，重放死信，从发件箱补发。
 
-3. 读代码：为什么要用发件箱。第 3 章的 `order` 在记录保存之后才发事件，保存成功、发送失败时，记录在库里，事件却丢了。`plus` 把事件和还书写在同一个事务里：
+3. 读代码：为什么要用发件箱。第 3 章的 `order` 在记录保存之后才发事件，保存成功、发送失败时，记录在库里，事件却丢了。`standard-queue` 把事件和还书写在同一个事务里：
    - lending 模块在还书的事务里调用钩子 `Hook.Returned`（`internal/module/lending/event`）；
    - notice 模块的钩子把还书事件写进发件箱表 `notice_outbox`（`data.AddOutbox`），和还书一起提交或回滚。
 

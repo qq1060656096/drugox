@@ -2,7 +2,7 @@
 
 [简体中文](05-outbox.md) | English
 
-Readers can subscribe to a book that is all lent out. When someone returns it and it can be borrowed again, the subscribed readers get a notice. Writing the return and sending the message must both succeed, and a notice must not be sent twice. This chapter uses the `plus` example to show the outbox, the relay job and per-reader deduplication, and then adds a background job to your own module.
+Readers can subscribe to a book that is all lent out. When someone returns it and it can be borrowed again, the subscribed readers get a notice. Writing the return and sending the message must both succeed, and a notice must not be sent twice. This chapter uses the `standard-queue` profile to show the outbox, the relay job and per-reader deduplication, and then adds a background job to your own module.
 
 ## Goal
 
@@ -13,24 +13,24 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 ## Prerequisites
 
 - Chapter 3 (message queues) and chapter 4 (transactions).
-- The example adds `--cache memory --queue database`.
+- The profile adds `--cache memory --queue database`.
 
 ## Steps
 
 1. Generate the project and initialize it:
 
    ```bash
-   drugox new library-plus --example plus --mod-path example.com/library
-   cd library-plus
+   drugox new library-standard-queue --profile standard-queue --mod-path example.com/library
+   cd library-standard-queue
    make init
    ```
 
-2. Follow the steps in the "Example: plus" section of the generated project's `README.en.md`:
+2. Follow the steps in the "Example" section of the generated project's `README.en.md`:
    - run `make run` in one terminal and `make consumer` in another;
    - one reader borrows the only copy, two readers subscribe to the book, and after the return each of them gets one notice;
    - then rehearse three failures: resending after some readers failed, replaying a dead letter, and relaying from the outbox.
 
-3. Read the code: why an outbox. The `order` module in chapter 3 sends its event after the record is saved; when saving succeeds and sending fails, the record is in the database but the event is lost. `plus` writes the event in the same transaction as the return:
+3. Read the code: why an outbox. The `order` module in chapter 3 sends its event after the record is saved; when saving succeeds and sending fails, the record is in the database but the event is lost. `standard-queue` writes the event in the same transaction as the return:
    - the lending module calls the hook `Hook.Returned` (`internal/module/lending/event`) inside the return transaction;
    - the notice module's hook writes the return event to the outbox table `notice_outbox` (`data.AddOutbox`), which commits or rolls back with the return.
 

@@ -35,15 +35,15 @@ var errNoProjectFile = errors.New("project file not found")
 type stack struct {
 	// DB 是业务库的数据库：sqlite、mysql、postgres、sqlserver 或 oracle，同 mdb 的驱动名。
 	DB string `mapstructure:"db"`
-	// TenantDBs 表示项目有租户库（数据库配置的 tenant 分组，每个租户一个库）：只有示例 saas 的项目有，
-	// 生成项目时由示例决定，不写进 .drugox.yaml。
+	// TenantDBs 表示项目有租户库（数据库配置的 tenant 分组，每个租户一个库）：只有 profile saas 的项目有，
+	// 生成项目时由 profile 决定，不写进 .drugox.yaml。
 	TenantDBs bool `mapstructure:"-"`
 	// Cache 是缓存 bin default 的驱动：none（不缓存）、memory 或 redis。
 	Cache string `mapstructure:"cache"`
 	// Queue 是消息队列：none、database（消息存在数据库里）或 kafka。
 	Queue string `mapstructure:"queue"`
-	// Example 是生成时带的示例名，没有示例时为空，只做记录。
-	Example string `mapstructure:"example"`
+	// Profile 是生成时用的 profile 的名字，只做记录。
+	Profile string `mapstructure:"profile"`
 }
 
 // validate 检查各项的取值，错误信息说明可选的值。
@@ -117,16 +117,13 @@ func (s stack) marshal() []byte {
 	var b bytes.Buffer
 	b.WriteString("# drugox new 生成项目时写入，go tool drugox module new 读取，随项目提交。\n")
 	b.WriteString("# db 决定新模块的迁移文件：改了 config/config.yaml 里业务库的数据库种类时同步修改。\n")
-	b.WriteString("# cache、queue、example 只是生成时的记录，以后改配置不用改这里。\n")
-	fmt.Fprintf(&b, "db: %s\ncache: %s\nqueue: %s\n", s.DB, s.Cache, s.Queue)
-	if s.Example != "" {
-		fmt.Fprintf(&b, "example: %s\n", s.Example)
-	}
+	b.WriteString("# cache、queue、profile 只是生成时的记录，以后改配置不用改这里。\n")
+	fmt.Fprintf(&b, "db: %s\ncache: %s\nqueue: %s\nprofile: %s\n", s.DB, s.Cache, s.Queue, s.Profile)
 	return b.Bytes()
 }
 
 // readStack 读项目根目录 root 下的 .drugox.yaml。文件不存在时返回包装 errNoProjectFile 的错误。
-// 不认识的字段忽略；cache、queue 没写时按 none 处理，db 必须写。v0.3.0 及更早的项目只记了 profile，
+// 不认识的字段忽略；cache、queue 没写时按 none 处理，db 必须写。v0.3.0 及更早的项目只记了 profile、没有 db，
 // 这时提示去看升级指南，而不只是报 db 不合法。
 func readStack(ctx context.Context, root string) (stack, error) {
 	data, err := os.ReadFile(filepath.Join(root, projectFile))

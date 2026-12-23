@@ -27,7 +27,7 @@ func TestResolveCommands(t *testing.T) {
 		names   []string
 		set     bool
 		none    bool
-		example string
+		profile string
 		want    []string
 		wantErr string
 	}{
@@ -38,12 +38,15 @@ func TestResolveCommands(t *testing.T) {
 		{name: "empty", set: true, wantErr: "--commands needs at least one built-in command; use --no-commands for none"},
 		{name: "unknown", names: []string{"job", "help"}, set: true, wantErr: `unknown built-in command "help" in --commands; choose from serve, lang, config, module, route, job, migrate, queue, version, completion`},
 		{name: "twice", names: []string{"job", "job"}, set: true, wantErr: `--commands lists "job" twice`},
-		{name: "with an example", names: []string{"job"}, set: true, example: "lite", wantErr: "--example cannot be used with --commands or --no-commands"},
-		{name: "example without the flags", example: "lite", want: nil},
+		{name: "with a profile that has modules", names: []string{"job"}, set: true, profile: "lite", wantErr: "--profile lite cannot be used with --commands or --no-commands"},
+		{name: "with the empty profile", names: []string{"job"}, set: true, profile: "hello", want: []string{"job"}},
+		{name: "profile without the flags", profile: "lite", want: nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := resolveCommands(t.Context(), tt.names, tt.set, tt.none, tt.example)
+			p, err := findProfile(t.Context(), tt.profile)
+			require.NoError(t, err)
+			got, err := resolveCommands(t.Context(), tt.names, tt.set, tt.none, p)
 			if tt.wantErr != "" {
 				require.ErrorIs(t, err, errInvalidCommands)
 				assert.ErrorContains(t, err, tt.wantErr)

@@ -21,7 +21,7 @@ type product struct {
 	Status      string `json:"status"`
 }
 
-// TestE2EBusiness 是“开始自己的项目”：不带示例生成项目，先加 product、改它，再加 order_item，
+// TestE2EBusiness 是“开始自己的项目”：用空项目 hello 生成项目，先加 product、改它，再加 order_item，
 // 两个模块都要能注册、迁移、编译、测试和运行，且不影响已有的手写代码、配置和迁移。
 // 生成的模块不分租户；分租户的两个子测试照生成项目 idb 包文档“把模块改成分租户”的步骤手工改。
 func TestE2EBusiness(t *testing.T) {
@@ -29,8 +29,8 @@ func TestE2EBusiness(t *testing.T) {
 		t.Parallel()
 		p := newProject(t)
 		assert.NotContains(t, p.read("README.md"), "## 示例")
-		assert.Empty(t, p.files("internal/module"), "no example modules")
-		assert.Empty(t, p.files("migrations/business"), "no example migrations")
+		assert.Empty(t, p.files("internal/module"), "the hello profile has no modules")
+		assert.Empty(t, p.files("migrations/business"), "no module migrations")
 		p.addProductAndOrderItem()
 		p.check()
 		p.init()
@@ -84,7 +84,7 @@ func TestE2EBusiness(t *testing.T) {
 
 	t.Run("tenant databases by hand", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--example", "saas")
+		p := newProject(t, "--profile", "saas")
 		example := p.files("migrations/tenant")
 		// product 的迁移是 business 分组的最后一个，移走后这个分组的序号仍然连续
 		p.moduleNew("setting")
@@ -121,9 +121,9 @@ func TestE2EBusiness(t *testing.T) {
 		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "inactive records purged")
 	})
 
-	t.Run("after removing the example", func(t *testing.T) {
+	t.Run("after removing the example modules", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--example", "lite")
+		p := newProject(t, "--profile", "lite")
 		require.NoError(t, removeAll(p, "internal/module/book"))
 		for _, name := range p.files("migrations/business") {
 			require.NoError(t, removeAll(p, "migrations/business/"+name))
@@ -179,7 +179,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 
 	t.Run("tenant databases by hand with database queue", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--example", "saas")
+		p := newProject(t, "--profile", "saas")
 		p.moduleNew("order", "--with-queue", "--with-job")
 		p.tenantDBsByHand("order")
 		p.check()
@@ -201,9 +201,9 @@ func TestE2EQueueAndJob(t *testing.T) {
 		assert.Contains(t, p.app("job", "run", "order:purge_inactive"), "count=0")
 	})
 
-	t.Run("kafka after the queue example", func(t *testing.T) {
+	t.Run("kafka after the queue profile", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--example", "queue", "--queue", "kafka")
+		p := newProject(t, "--profile", "queue", "--queue", "kafka")
 		p.moduleNew("order", "--with-queue")
 		p.check()
 		p.build()

@@ -17,7 +17,7 @@ func Project() fs.FS {
 	return sub
 }
 
-// Guides 返回示例的说明 guides/：每个示例两份，<示例名>.md（中文）和 <示例名>.en.md（英文），
+// Guides 返回图书示例的说明 guides/：带示例的 profile 每个两份，<profile>.md（中文）和 <profile>.en.md（英文），
 // 都是 text/template 模板，渲染后插进项目 README 的「示例」一节。
 func Guides() fs.FS {
 	sub, _ := fs.Sub(files, "guides")

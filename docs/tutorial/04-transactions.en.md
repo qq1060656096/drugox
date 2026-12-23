@@ -2,7 +2,7 @@
 
 [简体中文](04-transactions.md) | English
 
-Every time a reader borrows or returns a book, several tables change together, and two people may try to borrow the last copy at the same time. This chapter uses the `standard` example to show how to write a transaction, how to prevent lending more copies than exist, and how to handle the cache after a transaction commits. Then you open a transaction in your own module.
+Every time a reader borrows or returns a book, several tables change together, and two people may try to borrow the last copy at the same time. This chapter uses the `standard` profile to show how to write a transaction, how to prevent lending more copies than exist, and how to handle the cache after a transaction commits. Then you open a transaction in your own module.
 
 ## Goal
 
@@ -13,19 +13,19 @@ Every time a reader borrows or returns a book, several tables change together, a
 ## Prerequisites
 
 - drugox, installed in chapter 1.
-- No message queue needed. The example adds `--cache memory`: the cache lives in process memory.
+- No message queue needed. The profile adds `--cache memory`: the cache lives in process memory.
 
 ## Steps
 
 1. Generate the project and initialize it:
 
    ```bash
-   drugox new library-standard --example standard --mod-path example.com/library
+   drugox new library-standard --profile standard --mod-path example.com/library
    cd library-standard
    make init
    ```
 
-2. Follow the steps in the "Example: standard" section of the generated project's `README.en.md`:
+2. Follow the steps in the "Example" section of the generated project's `README.en.md`:
    - set up a book with one copy and two readers, and let both borrow it at the same time: one gets 201, the other 409;
    - return the book; returning it again gets 409;
    - set `lending.fail_return` to `true` to rehearse a failed return: stock, the loan and the reader's loan count are all rolled back.

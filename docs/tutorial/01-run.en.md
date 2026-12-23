@@ -2,7 +2,7 @@
 
 [简体中文](01-run.md) | English
 
-In this chapter you install the drugox CLI, generate the library project (example `lite`), register a book from the command line, and fetch it over HTTP.
+In this chapter you install the drugox CLI, generate the library project (profile `lite`), register a book from the command line, and fetch it over HTTP.
 
 ## Goal
 
@@ -14,7 +14,7 @@ In this chapter you install the drugox CLI, generate the library project (exampl
 
 - Go 1.27 or later; check with `go version`.
 - A C compiler, because the SQLite driver uses cgo. On macOS run `xcode-select --install`; on Debian or Ubuntu install `gcc`.
-- No database, Redis or Docker: the `lite` example uses SQLite and keeps its data in the project's `runtime/app.db`.
+- No database, Redis or Docker: the `lite` profile uses SQLite and keeps its data in the project's `runtime/app.db`.
 
 ## Steps
 
@@ -30,7 +30,7 @@ In this chapter you install the drugox CLI, generate the library project (exampl
 2. Generate the project in the directory where you keep projects:
 
    ```bash
-   drugox new library --example lite --mod-path example.com/library
+   drugox new library --profile lite --mod-path example.com/library
    ```
 
    drugox creates `library/`, writes its own version into the project's `go.mod`, and runs `go mod tidy` (which downloads the dependencies the first time). The "next steps" it prints at the end are the next few steps here.
@@ -95,7 +95,7 @@ In this chapter you install the drugox CLI, generate the library project (exampl
 
 7. Go back to the first terminal and press Ctrl+C. The server stops accepting requests, waits for the ones in progress, and exits.
 
-The "Example: lite" section of the generated project's `README.en.md` also shows how to update, delete and page through books.
+The "Example" section of the generated project's `README.en.md` also shows how to update, delete and page through books.
 
 ## Expand your understanding
 

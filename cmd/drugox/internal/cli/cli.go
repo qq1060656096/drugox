@@ -1,8 +1,8 @@
-// Package cli 实现 drugox 命令行：new、example、module new、migrate new、lang、version。
+// Package cli 实现 drugox 命令行：new、profile、module new、migrate new、lang、version。
 //
 // 命令只负责解析参数和打印提示，生成逻辑写成可单独测试的函数：
 // generate.go 按构建标签挑文件、渲染模板、挑迁移，register.go 在 main.go 里注册模块，
-// rename.go 名字的词形和替换规则，stack.go 项目的运行能力和 .drugox.yaml，example.go 图书示例。
+// rename.go 名字的词形和替换规则，stack.go 项目的运行能力和 .drugox.yaml，profile.go 能选的 profile。
 // 骨架、模块样板和示例在 templates 包里。
 //
 // 命令行显示的文字（帮助、输出和自己的错误信息）都写成 mlang.T 里的英文原文，
@@ -101,8 +101,8 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
 		Use:   "drugox",
 		Short: mlang.T(ctx, "drugox scaffold: generate projects and modules"),
 		Long: mlang.T(ctx, `drugox is the command line of the drugox scaffold:
-  drugox new <dir>              generate a new project with the chosen capabilities, optionally with a book example
-  drugox example [list]         list the book examples
+  drugox new <dir>              generate a new project from a profile, with the chosen capabilities
+  drugox profile [list]         list the profiles
   drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)
   drugox migrate new <module> <name>
                                 create migration files in a project's migrations directory
@@ -123,7 +123,7 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
 	root.PersistentFlags().String("lang", "", mlang.T(ctx, "language of the output, such as en or zh-CN (default: the system language)"))
 	root.AddCommand(
 		newCommand(ctx, version),
-		exampleCommand(ctx),
+		profileCommand(ctx),
 		moduleCommand(ctx, version),
 		migrateCommand(ctx),
 		langCommand(ctx, sel, env),

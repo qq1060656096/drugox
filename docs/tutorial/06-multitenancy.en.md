@@ -2,7 +2,7 @@
 
 [简体中文](06-multitenancy.md) | English
 
-The library opens branches, and each branch is a tenant: books, readers and lending rules are separate per branch, and branches cannot see each other's data. This chapter uses the `saas` example to follow the tenant from the request all the way to the database, opens a new branch, and then splits your own module by tenant.
+The library opens branches, and each branch is a tenant: books, readers and lending rules are separate per branch, and branches cannot see each other's data. This chapter uses the `saas` profile to follow the tenant from the request all the way to the database, opens a new branch, and then splits your own module by tenant.
 
 ## Goal
 
@@ -13,20 +13,20 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
 ## Prerequisites
 
-- Chapter 5 (the outbox): `saas` has the same modules as `plus`.
-- The example adds `--cache memory --queue database` and brings the tenant databases: only a project of this example has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
+- Chapter 5 (the outbox): `saas` has the same modules as `standard-queue`.
+- The profile adds `--cache memory --queue database` and brings the tenant databases: only a project of this profile has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
 
 ## Steps
 
 1. Generate the project and initialize it:
 
    ```bash
-   drugox new library-saas --example saas --mod-path example.com/library
+   drugox new library-saas --profile saas --mod-path example.com/library
    cd library-saas
    make init      # create the tables in every branch's database
    ```
 
-2. Follow the steps in the "Example: saas" section of the generated project's `README.en.md`:
+2. Follow the steps in the "Example" section of the generated project's `README.en.md`:
    - the two branches have the same data IDs but different titles and lending rules;
    - query book 1 of both branches in turn: each returns its own title;
    - a request without a tenant, or with a tenant that does not exist, gets 400.

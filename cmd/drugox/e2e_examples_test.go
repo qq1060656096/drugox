@@ -50,7 +50,7 @@ type subscription struct {
 // TestE2ELite 验证图书管理：命令行登记，HTTP 查询、修改和删除。
 func TestE2ELite(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "lite")
+	p := newProject(t, "--profile", "lite")
 	p.check()
 	p.init()
 	p.build()
@@ -86,7 +86,7 @@ func TestE2ELite(t *testing.T) {
 // TestE2EQueue 验证图书批量导入，再在同一个项目里加 product：不用为它配置任何队列资源。
 func TestE2EQueue(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "queue")
+	p := newProject(t, "--profile", "queue")
 	config := p.read("config/config.yaml")
 	p.moduleNew("product")
 	assert.Equal(t, config, p.read("config/config.yaml"))
@@ -137,7 +137,7 @@ func TestE2EQueue(t *testing.T) {
 // TestE2EStandard 验证图书借还和“归还事务回滚”演练。
 func TestE2EStandard(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "standard")
+	p := newProject(t, "--profile", "standard")
 	assert.NotContains(t, p.read("config/config.yaml"), "\nqueue:", "no message queue")
 	p.check()
 	p.init()
@@ -228,10 +228,10 @@ func waitNotices(t *testing.T, url string, header []string, c *proc, want ...int
 	})
 }
 
-// TestE2EPlus 验证图书可借提醒和三项故障演练：部分发送失败后补发、死信重放、提交后发送前退出（发件箱补发）。
-func TestE2EPlus(t *testing.T) {
+// TestE2EStandardQueue 验证图书可借提醒和三项故障演练：部分发送失败后补发、死信重放、提交后发送前退出（发件箱补发）。
+func TestE2EStandardQueue(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "plus")
+	p := newProject(t, "--profile", "standard-queue")
 	p.check()
 	p.init()
 	p.build()
@@ -302,7 +302,7 @@ func TestE2EPlus(t *testing.T) {
 // 再在同一个项目里加 product，照教程第 6 章手工改成每个馆一个库，它也按馆分库。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--example", "saas")
+	p := newProject(t, "--profile", "saas")
 	p.moduleNew("product")
 	p.tenantDBsByHand("product")
 	p.check()

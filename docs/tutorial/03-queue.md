@@ -2,7 +2,7 @@
 
 简体中文 | [English](03-queue.en.md)
 
-图书馆一次要登记一批书。HTTP 接口只把每本书作为一条消息发到队列，由消费者逐条登记。这一章用示例 `queue` 弄清一条消息从发送到消费、重试、进死信的全过程，再给自己的模块加上队列。
+图书馆一次要登记一批书。HTTP 接口只把每本书作为一条消息发到队列，由消费者逐条登记。这一章用profile `queue` 弄清一条消息从发送到消费、重试、进死信的全过程，再给自己的模块加上队列。
 
 ## 目标
 
@@ -20,14 +20,14 @@
 1. 生成项目并初始化：
 
    ```bash
-   drugox new library-queue --example queue --mod-path example.com/library
+   drugox new library-queue --profile queue --mod-path example.com/library
    cd library-queue
    make init      # 执行迁移，建 topic 和消费组
    ```
 
-   示例缺的能力会自动补上：`queue` 示例会补上 `--queue database`。
+   profile 缺的能力会自动补上：profile `queue` 会补上 `--queue database`。
 
-2. 照生成项目 `README.md` 里“示例：queue”一节的步骤跑一遍：
+2. 照生成项目 `README.md` 里“示例”一节的步骤跑一遍：
    - 先只运行 `make run`，不运行消费者，提交三本书，用 `queue consumer lag` 看到消息积压在队列里；
    - 再另开一个终端运行 `make consumer`，结果是同一本书的两种写法只登记了一本，无效的那本进了死信；
    - 最后用 `queue dead-letter show`、`skip`、`replay` 处理死信。
