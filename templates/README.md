@@ -32,7 +32,7 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 
 两份名单的键都可以是以 `/` 结尾的目录：
 
-- `different` 里的目录条目，如 `"internal/module/": {"saas"}`：列出的 profile 里这个目录整个不对照，目录下的文件内容可以不同，也可以比别处多或者少。
+- `different` 里的目录条目：列出的 profile 里这个目录整个不对照，目录下的文件内容可以不同，也可以比别处多或者少。现在名单里没有这种条目：整个目录放宽后，目录下本该一样的文件也不再对照，所以 `saas` 的模块是按文件列的（如 `"internal/module/book/data/data.go": {"saas"}`）。
 - `only` 里的目录条目，如 `"internal/infra/idb/": {"saas"}`、`"docker/": except("hello")`：目录下的所有文件都只有列出的 profile 有，而且它们每个都有。
 - 一个文件同时有几条管着时只看最具体的一条：先找文件自己的条目，再从里到外找包含它的目录条目，几条之间不合并。如 `docker/` 除了 `hello` 都有，其中 `docker/mysql/01-tenants.sql.tmpl` 另有一条，只有 `saas` 有。
 
