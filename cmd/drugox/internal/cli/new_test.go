@@ -127,24 +127,28 @@ func TestNew(t *testing.T) {
 	for _, f := range []string{
 		"go.mod", ".drugox.yaml", "Makefile", "Dockerfile", "README.md", "README.en.md", "AGENTS.md", "CLAUDE.md",
 		".gitignore", ".air.toml", ".env.example", "config/config.yaml", "cmd/app/main.go", "cmd/app/main_test.go",
-		"internal/infra/idb/doc.go", "internal/infra/idb/db.go", "internal/infra/idb/tenant.go",
-		"internal/infra/idb/idbtest/sqlite.go", "translations/zh-CN.toml", "migrations/embed.go", "runtime/.gitkeep",
+		"internal/infra/idbtest/doc.go", "internal/infra/idbtest/idbtest.go", "internal/infra/idbtest/sqlite.go",
+		"translations/zh-CN.toml", "migrations/embed.go", "runtime/.gitkeep",
 	} {
 		assert.Contains(t, files, f)
 	}
 	for _, f := range []string{
-		"internal/infra/idb/idbtest/mysql.go", "docker-compose.yml", "go.mod.tmpl",
+		"internal/infra/idbtest/mysql.go", "docker-compose.yml", "go.mod.tmpl",
 	} {
 		assert.NotContains(t, files, f)
 	}
 	for _, f := range files {
 		assert.NotContains(t, f, "internal/module/", "the empty profile has no modules")
+		assert.NotContains(t, f, "internal/infra/idb/", "only the saas profile chooses databases by tenant")
 		assert.False(t, strings.HasSuffix(f, ".tmpl"), f)
 		if isText(f) {
 			text := readText(t, dir, f)
 			for _, s := range []string{"drugox-project", "drugox_project", "drugox/templates", "//go:build drugox_", "{{", "placeholder"} {
 				assert.NotContains(t, text, s, "%s contains %q", f, s)
 			}
+			// 只有 saas 分租户
+			assert.NotContains(t, strings.ToLower(text), "tenan", "%s mentions tenants", f)
+			assert.NotContains(t, text, "租户", "%s mentions tenants", f)
 		}
 	}
 	assert.Empty(t, migrationFiles(t, dir, "default"), "no module migrations")
@@ -162,19 +166,20 @@ func TestNew(t *testing.T) {
 	assert.Contains(t, config, "  name: demo")
 	assert.Contains(t, config, "driver: \"null\"")
 	assert.NotContains(t, config, "\nqueue:")
-	assert.Contains(t, config, "\ntenant:\n", "every project can resolve tenants, for modules split by tenant by hand")
-	assert.Contains(t, config, "  required: false")
-	assert.Contains(t, config, "\n    tenant:\n      driver: \"null\"", "the cache bin of modules with tenants")
 	assert.Contains(t, config, "\n  default:\n    default:\n")
-	assert.NotContains(t, config, "\n  tenant:\n", "no tenant databases")
+	assert.Contains(t, config, "\n    default:\n      driver: \"null\"", "the cache bin of the modules")
+	assert.NotContains(t, config, "tenant", "no tenant resolution, tenant databases or tenant cache bin")
 	assert.NotContains(t, config, "\nredis:")
 	assert.Contains(t, readText(t, dir, "Makefile"), "APP_NAME := demo\n")
 	readme := readText(t, dir, "README.md")
 	assert.Contains(t, readme, "简体中文 | [English](README.en.md)")
 	assert.NotContains(t, readme, "## 示例")
-	assert.Contains(t, readme, "## 租户")
-	assert.Contains(t, readText(t, dir, "README.en.md"), "[简体中文](README.md) | English")
-	assert.Contains(t, readText(t, dir, "internal/infra/idb/db.go"), "package idb")
+	assert.NotContains(t, readme, "## 租户")
+	readmeEn := readText(t, dir, "README.en.md")
+	assert.Contains(t, readmeEn, "[简体中文](README.md) | English")
+	assert.NotContains(t, readmeEn, "## Tenants")
+	assert.Contains(t, readText(t, dir, "internal/infra/idbtest/idbtest.go"), "package idbtest")
+	assert.Empty(t, readText(t, dir, "translations/zh-CN.toml"), "no interface text outside the modules yet")
 }
 
 func TestNewCapabilities(t *testing.T) {
@@ -188,22 +193,28 @@ func TestNewCapabilities(t *testing.T) {
 		out      []string          // 输出要包含的内容
 	}{
 		{
-			name:   "tenant databases come with the saas profile",
-			args:   []string{"--profile", "saas"},
+			name: "tenant databases come with the saas profile",
+			args: []string{"--profile", "saas"},
+			files: []string{
+				"internal/infra/idb/doc.go", "internal/infra/idb/db.go", "internal/infra/idb/tenant.go",
+				"internal/infra/idb/idbtest/sqlite.go", "internal/infra/idbtest/sqlite.go",
+			},
 			absent: []string{"docker-compose.yml"},
 			contains: map[string]string{
-				"config/config.yaml": "\n  tenant:\n",
-				"README.md":          "tenant_<id>",
-				"README.en.md":       "tenant_<id>",
-				".drugox.yaml":       "profile: saas",
+				"config/config.yaml":       "\n  tenant:\n",
+				"README.md":                "tenant_<id>",
+				"README.en.md":             "tenant_<id>",
+				".drugox.yaml":             "profile: saas",
+				"internal/infra/idb/db.go": "package idb",
+				"translations/zh-CN.toml":  "[\"Unknown tenant\"]",
 			},
 			excludes: map[string]string{".drugox.yaml": "tenant_dbs"},
 		},
 		{
 			name:   "mysql redis kafka",
 			args:   []string{"--db", "mysql", "--cache", "redis", "--queue", "kafka"},
-			files:  []string{"docker-compose.yml", "internal/infra/idb/idbtest/mysql.go"},
-			absent: []string{"internal/infra/idb/idbtest/sqlite.go", "docker/mysql/01-tenants.sql"},
+			files:  []string{"docker-compose.yml", "internal/infra/idbtest/mysql.go"},
+			absent: []string{"internal/infra/idbtest/sqlite.go", "internal/infra/idb/db.go", "docker/mysql/01-tenants.sql"},
 			contains: map[string]string{
 				"config/config.yaml": "driver: kafka",
 				".env.example":       "KAFKA_BOOTSTRAP_SERVERS",
@@ -393,7 +404,8 @@ func TestNewDatabases(t *testing.T) {
 				assert.Equal(t, f == tt.driver, slices.Contains(files, f), f)
 			}
 			for _, f := range helpers {
-				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/idb/idbtest/"+f), f)
+				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/idb/idbtest/"+f), "idb/idbtest/"+f)
+				assert.Equal(t, f == tt.db+".go", slices.Contains(files, "internal/infra/idbtest/"+f), "idbtest/"+f)
 			}
 			for _, f := range inits {
 				assert.Equal(t, f == tt.init, slices.Contains(files, f), f)
@@ -474,15 +486,26 @@ func TestNewProfiles(t *testing.T) {
 				assert.Contains(t, main, "\t\t\t"+mod+".Module(")
 			}
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
-			tenantDBs := ex.Name == "saas" // 只有 saas 的模块每个租户一个库
-			tenancy := "\nconst Tenancy = idb.NoTenant\n"
+			// 只有 saas 分租户：模块每个租户一个库，经过 idb 选库；别的 profile 的模块直接用应用的默认库，整个项目不提租户
+			tenantDBs := ex.Name == "saas"
+			bookData := "\nfunc NewData(db *gorm.DB, cache mcache.Cache) *Data {\n"
 			if tenantDBs {
-				tenancy = "\nconst Tenancy = idb.TenantDBs\n"
+				bookData = "\nconst Tenancy = idb.TenantDBs\n"
 			}
-			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), tenancy)
-			for _, f := range listFiles(t, dir) {
-				if isText(f) {
-					assert.NotContains(t, readText(t, dir, f), "drugox:", "%s keeps a feature marker", f)
+			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), bookData)
+			files := listFiles(t, dir)
+			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/db.go"), "idb")
+			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/idbtest/sqlite.go"), "idb/idbtest")
+			assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
+			for _, f := range files {
+				if !isText(f) {
+					continue
+				}
+				text := readText(t, dir, f)
+				assert.NotContains(t, text, "drugox:", "%s keeps a feature marker", f)
+				if !tenantDBs {
+					assert.NotContains(t, strings.ToLower(text), "tenan", "%s mentions tenants", f)
+					assert.NotContains(t, text, "租户", "%s mentions tenants", f)
 				}
 			}
 
@@ -506,6 +529,9 @@ func TestNewProfiles(t *testing.T) {
 			assert.Equal(t, ex.Queue == "database", len(migrationFiles(t, dir, "queue")) == 1)
 
 			config := readText(t, dir, "config/config.yaml")
+			assert.Equal(t, tenantDBs, strings.Contains(config, "\ntenant:\n"), "tenant resolution")
+			assert.Equal(t, tenantDBs, strings.Contains(config, "\n  tenant:\n"), "tenant databases")
+			assert.Equal(t, tenantDBs, strings.Contains(config, "\n    tenant:\n      driver: "), "the cache bin of modules with tenants")
 			if ex.NeedsQueue {
 				assert.Contains(t, config, "\n    topics:\n")
 				assert.Contains(t, config, "\n    consumers:\n")
@@ -514,6 +540,8 @@ func TestNewProfiles(t *testing.T) {
 			}
 			readme, readmeEn := readText(t, dir, "README.md"), readText(t, dir, "README.en.md")
 			assert.Contains(t, readme, "## 示例\n")
+			assert.Equal(t, tenantDBs, strings.Contains(readme, "## 租户\n"))
+			assert.Equal(t, tenantDBs, strings.Contains(readmeEn, "## Tenants\n"))
 			assert.Contains(t, readme, "profile `"+ex.Name+"`")
 			assert.Contains(t, readmeEn, "## Example\n")
 			assert.Contains(t, readmeEn, "the profile `"+ex.Name+"`")

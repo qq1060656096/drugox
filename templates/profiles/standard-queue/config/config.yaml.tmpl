@@ -35,8 +35,8 @@ lang:
   languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
 
-# 数据库：分组 → 连接，每个连接一个连接池。模块都通过 internal/infra/idb 读写业务库。
-# default 分组是共享业务库：不分租户和单库多租户的模块的表在这里，迁移在 migrations/default/。
+# 数据库：分组 → 连接，每个连接一个连接池。
+# default 分组的 default 连接是业务库：模块用 a.DB.MustDefault() 读写，迁移在 migrations/default/。
 database:
   default:
 {{- if eq .DB "sqlite"}}
@@ -76,15 +76,6 @@ database:
       conn_max_idle_time: 600
 {{- end}}
 {{- end}}
-
-# 租户识别：从请求头 x-tenant-id 取租户 ID 放进 ctx，只作用于模块的路由（/healthz、/readyz 不受影响）。
-# 不强制带租户：不分租户的模块用不到；分租户的模块（data 包的 Tenancy 不是 NoTenant）在 ctx 里没有租户时返回 400。
-# 请求头是客户端随意填写的，只用来选择租户，不能当作访问授权：鉴权中间件还要确认当前用户属于这个租户，见 AGENTS.md。
-# 网关之后、服务之间用 header；直接面向公网时改用 subdomain 或 path 一种，不要几种混着用。
-tenant:
-  resolvers: [header]           # 按顺序尝试：header / subdomain / query / path
-  required: false               # 识别不出租户时也放行，由分租户的模块拒绝
-  header: x-tenant-id
 {{- if eq .Cache "redis"}}
 
 # Redis：客户端名 → 客户端配置
@@ -98,7 +89,7 @@ redis:
 cache:
   prefix: "${CACHE_PREFIX:-{{.Name}}}"  # key 前缀；多个应用或环境共用一个 Redis 时要不同
   bins:
-    # 不分租户的模块读 default；分租户的模块读 tenant，见 idb.Tenancy.CacheBin
+    # 模块读 default：a.Cache.Bin("default")
     default:
 {{- if eq .Cache "none"}}
       driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）
@@ -111,18 +102,6 @@ cache:
       connection: default       # 用哪个 redis 客户端
 {{- end}}
       ttl: 10m                  # 默认过期时间
-    tenant:
-{{- if eq .Cache "none"}}
-      driver: "null"
-{{- else if eq .Cache "memory"}}
-      driver: memory
-      max_entries: 10000
-{{- else}}
-      driver: redis
-      connection: default
-{{- end}}
-      ttl: 10m
-      scope: tenant             # key 里自动带上 ctx 里的租户 ID，租户之间互不可见；ctx 里没有租户时读写报错
 {{- if ne .Queue "none"}}
 
 # 消息队列，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue

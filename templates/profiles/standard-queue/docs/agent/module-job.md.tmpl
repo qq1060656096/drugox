@@ -25,7 +25,7 @@ go tool drugox module new order_ref --no-register --with-job
 
 - 任务的名字是英文小写加下划线，完整名字是 `<模块>:<任务名>`；`Description` 写英文，执行后用模块的日志通道记一条结果。
 - 任务的 `Run` 在应用 `Boot` 之后执行，直接调用 service，和 HTTP、命令行一样不碰 biz、data。
-- 任务的 ctx 里没有租户，data 层用 `r.data.db.Each` 处理所有业务库：多库多租户时对每个租户的库调用一次（传入的 ctx 带着这个租户），其他时候只调用一次共享业务库。单库多租户的任务处理所有租户的行，所以查询不按 `tenant_id` 过滤；删缓存时要用 `mtenant.WithID(ctx, rec.TenantID)` 带上那条记录的租户（参照不分租户，没有这一步）。
+- data 层的任务方法直接在 `r.data.db.WithContext(ctx)` 上读写。带条件的查询链不能存起来复用：要用几次时包成每次返回新链的函数，如参照 `PurgeInactive` 里的 `inactive()`。
 - 大量数据分批处理，每批一个短事务，不要一个事务处理全部；批之间重新查询，条件里再带上一次筛选条件，避免误处理中途变了的记录。
 - 改了数据后删掉对应记录的缓存（参照里的 `forget`）。
 - 任务可能中途失败后重跑，写成重复执行也没有问题的样子。

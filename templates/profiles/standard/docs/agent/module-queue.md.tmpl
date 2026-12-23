@@ -28,8 +28,7 @@ go tool drugox module new order_ref --no-register --with-queue
 
 - 名字的规则：topic 是 `<模块>.<事件>`（过去式，如 `order.created`、`order.paid`），生产者是模块名，消费组是 `<模块>.<用途>`，死信 topic 是 `<消费组>.dlq`，读死信的消费组是 `<消费组>.dead-letter`。消费组上线后不要改名，改名相当于换一个新的消费组。
 - 消息的 key 用记录 ID：同一条记录的消息在同一个分区里按顺序处理。value 用 JSON。
-- 消息自动带上发送时 ctx 里的租户 ID（header `x-tenant-id`），消费者处理时 ctx 里是同一个租户，分租户的模块不用自己传。
-- 分层：消息的格式是 service 里的事件类型（如 `OrderCreatedEvent`），和接口返回的类型分开；entry 的方法解码消息、调用 service 的 `Handle<事件>`，再用 `consumeError` 把再试也不会成功的错误（校验失败、记录不存在、租户不存在）包成 `mqueue.Permanent`，直接进死信，校验失败时错误后面接上各字段的提示语，死信里能看到原因；无法解码的消息也直接进死信。service 不引用 `mqueue.TopicMessage`。
+- 分层：消息的格式是 service 里的事件类型（如 `OrderCreatedEvent`），和接口返回的类型分开；entry 的方法解码消息、调用 service 的 `Handle<事件>`，再用 `consumeError` 把再试也不会成功的错误（校验失败、记录不存在）包成 `mqueue.Permanent`，直接进死信，校验失败时错误后面接上各字段的提示语，死信里能看到原因；无法解码的消息也直接进死信。service 不引用 `mqueue.TopicMessage`。
 - 处理函数要能重复执行：同一条消息可能处理不止一次。
 - 一个模块有几个消费组时，`Consumer` 上每个消费组一个方法，`Consumers` 的列表里每个消费组一项。要给某个消费者加限流、去重等，用 `func(mqueue.Handler) mqueue.Handler` 形式的函数包一层再交给 `Handler`。
 - 服务（`make run`）只发送；消费者另开进程运行（`make consumer`）。
@@ -60,7 +59,7 @@ topic 是别的系统在 Kafka 上建的时候：`config/config.yaml` 里的 `pa
 
 - 哪件事发事件（新建、修改、状态变化……），在哪个 service 方法里发，消息里放哪些字段：问清楚用户。
 - 谁处理：处理逻辑属于别的模块时，消费组、`Consumers`、`entry/consumer.go` 和处理方法放在那个模块里，发送的模块只放生产者和 topic。
-- 不能丢消息时：参照是保存之后再发，发送失败时记录已经保存了。要保证写库和发消息都不丢，用发件箱：在同一个事务里把消息写进本地的发件箱表，再由后台任务转发到队列；做法见图书示例的 notice 模块（`drugox new --example plus` 生成的项目里），先和用户确认要不要做。
+- 不能丢消息时：参照是保存之后再发，发送失败时记录已经保存了。要保证写库和发消息都不丢，用发件箱：在同一个事务里把消息写进本地的发件箱表，再由后台任务转发到队列；做法见图书示例的 notice 模块（`drugox new --profile standard-queue` 生成的项目里），先和用户确认要不要做。
 
 ## 检查
 

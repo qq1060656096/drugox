@@ -6,8 +6,8 @@
 
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
-| 业务库 | {{.DBName}} | 共享业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
-| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`：`default` 给不分租户的模块，`tenant` 按租户隔离 |
+| 业务库 | {{.DBName}} | 业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
+| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`，模块用 `default` |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时见 drugox 的 mqueue 文档{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
 | 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
@@ -124,13 +124,13 @@ curl -s localhost:8080/products/1   # make run 运行时
 | `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
 | `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob{{if not (.Has "job")}}（发布的程序要有 `job` 命令，本项目没有）{{end}} |
 
-生成的模块不分租户：表在共享业务库里，要分租户时手工改，见下面的“租户”一节。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
+生成的模块的表在业务库里。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
 生成后的代码属于项目，可以随意修改；以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
 
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
 
 模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
-服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层只通过 `internal/infra/idb` 访问业务库，用 `data` 包的常量 `Tenancy` 选库和缓存。
+服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层用模块的 `Boot` 传给 `data.NewData` 的业务库（`a.DB.MustDefault()`）和缓存（`cache.bins.default`）。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 
@@ -160,17 +160,6 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
 {{- end}}
 {{- end}}
-
-## 租户
-
-- `module new` 生成的模块不分租户，模块在 `data` 包里用常量 `Tenancy` 声明（`idb.NoTenant`）。要把模块改成单库多租户（表里加 `tenant_id` 列）或多库多租户（每个租户一个库）时手工改，步骤在 `internal/infra/idb` 包文档的“把模块改成分租户”一节（`go doc ./internal/infra/idb`）。
-- 分租户的模块{{if .Has "serve"}}用请求头 `x-tenant-id` 指定租户，命令行用 `--tenant-id`{{else}}在命令行用 `--tenant-id` 指定租户{{end}}。没有租户、租户 ID 不合法时拒绝操作{{if .Has "serve"}}（HTTP 400）{{end}}。不分租户的模块不看租户。
-- 租户 ID 只能用小写字母、数字和 `_`，最长 56 个字符：规则在 `internal/infra/idb` 的 `TenantID`，租户 ID 是整数时改成用 `mtenant.IDInt64` 取。
-- 单库多租户的模块，读写都从 `data` 包的 `rows()` 开始，按 `tenant_id` 过滤；后来加的查询、Join、原生 SQL 也要从它开始，`idb` 只选库，不替查询加条件。
-{{- if .Has "serve"}}
-- 请求头由客户端填写，只用来选择租户，**不是访问授权**：分租户的路由上线前要有鉴权中间件，核对登录用户所属的租户，和请求的租户不一致时返回 403，一致时用 `mtenant.WithID` 换成用户所属的租户。写法见 drugox 的 mtenant 文档“业务自己确定的租户”一节。
-{{- end}}
-- 分租户的模块的缓存在 `cache.bins.tenant`，key 自动带上租户 ID{{if ne .Queue "none"}}；队列消息自动带上 `x-tenant-id`，消费和重放时放回 ctx{{end}}。
 {{- if ne .Queue "none"}}
 
 ## 消息队列
@@ -204,7 +193,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | 命令 | 说明 |
 | --- | --- |
-| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idb/idbtest`），没设置时跳过{{end}} |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idbtest`），没设置时跳过{{end}} |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
 | `make migrate-status` | 查看迁移状态 |
 {{- if .Has "serve"}}

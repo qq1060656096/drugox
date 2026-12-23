@@ -144,8 +144,9 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.NotContains(t, out, "--tenant-id")
 	})
 	t.Run("without idb in the project", func(t *testing.T) {
+		// 只有 saas 的项目有按租户选库的 idb；生成的模块不经过它
 		dir := newProject(t)
-		require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra/idb")))
+		require.NoDirExists(t, filepath.Join(dir, "internal/infra/idb"))
 		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err, "the module does not go through idb")
 		assert.FileExists(t, filepath.Join(dir, "internal/module/product/module.go"))

@@ -23,18 +23,21 @@ var allProfiles = []string{"empty", "lite", "queue", "saas", "standard", "standa
 // 键以 / 结尾时是目录条目，如 "internal/module/"：列出的 profile 里这个目录整个不对照，
 // 目录下的文件内容可以不同，也可以比别处多或者少。一个文件同时有几条管着时只看最具体的一条，见 listed。
 var different = map[string][]string{
-	// 项目说明：第一行的 profile 名、“示例”一节，saas 还有租户库
+	// 项目说明：第一行的 profile 名、“示例”一节，saas 还有租户库和“租户”一节
 	"README.md.tmpl":    allProfiles,
 	"README.en.md.tmpl": allProfiles,
 	// 注册的模块
 	"cmd/app/main.go": allProfiles,
-	// 模块的 topic、生产者、消费组和配置段，saas 还有 database.tenant；empty 和 lite 没有这些，两份一样
+	// 模块的 topic、生产者、消费组和配置段，saas 还有 database.tenant、tenant 段和缓存 bin tenant；
+	// empty 和 lite 没有这些，两份一样
 	"config/config.yaml.tmpl": {"queue", "standard", "standard-queue", "saas"},
 	// 租户库：环境变量、给 AI 的说明、开发环境的服务和建库脚本
 	".env.example.tmpl":                      {"saas"},
 	"AGENTS.md.tmpl":                         {"saas"},
 	"docker-compose.yml.tmpl":                {"saas"},
 	"docker/sqlserver/01-databases.sql.tmpl": {"saas"},
+	// 模块以外的界面文字：saas 有 idb 的租户提示语，别处还没有，是空文件
+	"translations/zh-CN.toml": {"saas"},
 	// 图书示例的模块在 saas 里每个租户一个库（Tenancy 是 idb.TenantDBs）
 	// TODO(ch12)：暂时整目录放宽，第 12 章收紧成文件名单
 	"internal/module/": {"saas"},
@@ -49,6 +52,8 @@ var only = map[string][]string{
 	"docker/mysql/01-tenants.sql.tmpl":    {"saas"},
 	"docker/oracle/01-tenants.sql.tmpl":   {"saas"},
 	"docker/postgres/01-tenants.sql.tmpl": {"saas"},
+	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库
+	"internal/infra/idb/": {"saas"},
 }
 
 // listed 返回名单 list（different 或 only）里管着对照路径 key（见 syncKey）的那一条：它的键和列出的 profile。
