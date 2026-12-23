@@ -1,23 +1,88 @@
 # {{.Name}} 开发约定
 
-本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}，缓存 {{.Cache}}，队列 {{.Queue}}。
+本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}，缓存 {{.Cache}}，队列 {{.Queue}}。这份文件定的是模块怎么分层、入口怎么写，改代码时照它做。
 {{- if .Filtered}}
 发布的程序只有 `cmd/app/main.go` 里 `BuiltinCommands` 列出的自带命令（{{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}}）；`make init` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有，要用别的自带命令时也加上这个标签。模块的命令不能用自带命令的名字。
 {{- end}}
 
-## 开发与验证
+## 项目结构
 
-- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
-- 提交前执行 `make check`。单元测试用 `internal/infra/idbtest` 建临时库，不要读写开发库。
-- 包名的前缀：`m` 开头的是 drugox 的组件包（`mdb`、`mcache` 等），不要改；项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，不是接口），如 `idbtest`，新加的也照这样起名；业务模块在 `internal/module/`，不带前缀。
+```text
+cmd/app/main.go           入口：在 app.Options 的 Modules 里注册模块
+config/config.yaml        配置：drugox 组件的段，加上和模块同名的段
+internal/module/<模块>/   业务模块，一个模块一个目录
+  module.go               组装各层，注册入口
+  entry/                  入口层
+  service/                应用层
+  biz/                    业务层
+  data/                   数据层
+  translations/           模块的译文
+internal/infra/           项目自己的基础库，如测试连库用的 idbtest
+migrations/default/       业务库的迁移
+translations/             项目级的译文
+docs/agent/               给已有模块加功能的分步说明
+```
 
-## 新增业务模块
+包名的前缀：`m` 开头的是 drugox 的组件包（`mdb`、`mcache` 等），不要改；项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，不是接口），如 `idbtest`；业务模块不带前缀。
+
+## 分层和依赖
+
+模块内分四层，依赖方向是 `entry → service → biz ← data`。入口有好几种，都调用同一个 `service`，所以同一件事不管从哪里进来，校验和业务规则只写一遍：
+
+```text
+HTTP 请求   ─ entry/http.go ─────┐
+命令行      ─ entry/cmd.go ──────┤
+队列的消息  ─ entry/consumer.go ─┼─▶ service ─▶ biz ◀─ data ─▶ 数据库、缓存
+后台任务    ─ module.go 的 Jobs ─┘
+```
+
+本项目有哪几种入口，见下面的“入口”。
+
+| 层 | 放什么 | 可以引用 | 不能做 |
+| --- | --- | --- | --- |
+| `entry` | 各种调用方的格式转换 | `service`；`biz` 只用来认错误，如 `errors.Is(err, biz.ErrNotFound)` | 写校验和业务规则；调用 usecase、仓储 |
+| `service` | `XxxService`，各入口共用的请求和返回类型 | `biz` | 引用 `net/http`、`mhttpx`、`chi`、`cobra`（`service/imports_test.go` 会查）；引用 `data` |
+| `biz` | 业务对象 `Xxx`、存取接口 `XxxRepo`、业务规则 `XxxUsecase`、错误 `ErrXxx` | 不引用另外三层 | 引用 `gorm`、`mcache` 和 HTTP 的包；给业务对象加 `json`、`gorm` 标签 |
+| `data` | `Data`（库和缓存）、表的行 `record`、仓储 `xxxRepo` | `biz` | 引用 `service`、`entry`；让 `record`、`*gorm.DB` 出现在别的层 |
+
+只有 `module.go` 同时引用这四层：`Boot` 里按 `data → biz → service` 创建，再把 `service` 交给各个入口。要逆着箭头引用才写得出来时，是设计有问题：改设计，不要加这个 import。
+
+### 各层要做的事
+
+- **entry**：把调用方的输入转成 `service` 的请求，调用 `service`，再按调用方的方式输出。`service` 返回的错误有三类，每个入口都要处理：`*mvalid.Error`（没通过校验）、`biz.ErrNotFound` 这样的业务错误、其他错误。HTTP 在 `httpError` 里转成状态码，命令行在 `cmdError` 里转成一行文字，消费者在 `consumeError` 里决定重试还是进死信。
+- **service**：用 `mvalid.Validate` 校验请求，转成业务对象调用 usecase，再把结果转成返回类型。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`。
+- **biz**：业务规则写在 usecase 里。usecase 只依赖自己定义的接口 `XxxRepo`，不知道数据存在哪。
+- **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo(d *Data) biz.XxxRepo`。`record` 和业务对象之间用 `toBiz`、`toRecord` 转换。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
+- **读写库和缓存**：表在业务库里（`config/config.yaml` 的 `database.default.default`），缓存用 `cache.bins.default`；`Boot` 把 `a.DB.MustDefault()` 和 `a.Cache.Bin("default")` 交给 `data.NewData`，仓储只从 `Data` 取，不自己建连接。每次读写从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，读写缓存放在回调外面。修改、删除后删除缓存。
+
+### 入口
+
+| 调用方 | 写在哪 | 在 `module.go` 的哪个字段注册 | 怎么运行 |
+| --- | --- | --- | --- |
+{{- if .Has "serve"}}
+| HTTP 请求 | `entry/http.go` | `Routes` | `make run` |
+{{- end}}
+| 命令行 | `entry/cmd.go` | `Commands` | `go run ./cmd/app <模块> <子命令>` |
+{{- if and (ne .Queue "none") (.Has "queue")}}
+| 队列的消息 | `entry/consumer.go`，每个消费组一个方法 | `Consumers` | `make consumer` |
+{{- end}}
+{{- if .Has "job"}}
+| 后台任务 | `module.go`，直接调用 `service` | `Jobs` | `go run ./cmd/app job run <模块>:<任务名>` |
+{{- end}}
+
+- 加一种入口只动 `entry` 和 `module.go`；`service` 缺方法时先在 `service` 加，再让入口调用它。
+- `Commands`{{if and (ne .Queue "none") (.Has "queue")}}、`Consumers`{{end}} 在 `Boot` 之前调用，那时 `service` 还没创建：交给入口的是取它的函数，如 `func() *service.XxxService { return svc }`，不要直接传 `svc`。
+{{- if and (ne .Queue "none") (.Has "queue")}}
+- 消费者用的 topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，名字和 `module.go` 里的常量一致。
+{{- end}}
+
+## 新增模块
 
 1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
-2. 保持 `entry → service → biz ← data` 的依赖方向：`entry` 接{{if .Has "serve"}} HTTP 和{{end}}命令行，`service` 校验请求，`biz` 是业务对象、存取接口和业务规则，`data` 用 GORM 实现存取接口。命名照 Kratos：`data` 有 `Data`/`NewData`，仓储是 `xxxRepo`/`NewXxxRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`；`biz` 是 `XxxRepo`、`XxxUsecase`/`NewXxxUsecase`；`service` 是 `XxxService`/`NewXxxService`，方法是动词加实体名（`CreateXxx`、`GetXxx`、`ListXxx`），收 `*CreateXxxRequest`、返回 `*CreateXxxReply`。`service` 只调用 usecase，不直接用仓储；模块的 `Boot` 按 `data → biz → service` 组装。文件组织：每个包的包文档只写在 `doc.go`；`entry` 每种调用方一个文件，`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息队列的消费者），模块里有几个资源时按资源分，如 `order_item_http.go`；`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`，`data/data.go` 只放各仓储共用的 `Data`；测试是同名的 `_test.go`。
-3. 模块的表在业务库里（`config/config.yaml` 的 `database.default.default`），缓存用 `cache.bins.default`：`Boot` 里把 `a.DB.MustDefault()` 和 `a.Cache.Bin("default")` 取到的缓存传给 `data.NewData`，只有 `data` 包读写它们。仓储每次读写都从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，读写缓存放在回调外面。修改、删除后删除缓存。
-4. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，一般是 `migrations/default/`），已经执行过的迁移不要改。
-5. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
+2. 按 `biz → data → service → entry` 的顺序改生成的代码：先在 `biz` 定业务对象、存取接口和规则，再在 `data` 实现接口，在 `service` 加请求和返回类型，最后改各个入口。
+3. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，一般是 `migrations/default/`），已经执行过的迁移不要改。
+4. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。
+5. 执行 `make check`。
 
 ## 给已有模块加功能
 
@@ -30,3 +95,24 @@
 | 后台任务 | {{if .Has "job"}}`docs/agent/module-job.md`{{else}}不能加：发布的程序没有 `job` 命令{{end}} |
 | 发消息、处理消息 | {{if eq .Queue "none"}}不能加：项目没有队列{{else if not (.Has "queue")}}不能加：发布的程序没有 `queue` 命令{{else}}`docs/agent/module-queue.md`{{end}} |
 | 模块里再加一个资源（新表的增删改查） | `docs/agent/module-crud.md` |
+
+## 测试
+
+测试和代码放在一起，是同名的 `_test.go`，每层单独测：
+
+- `entry`、`service`、`biz` 的测试用 `biz/biztest` 里的内存仓储，不连库。
+- `data` 的测试用 `internal/infra/idbtest` 建临时库和缓存，不要读写开发库。
+
+## 命名
+
+- 类型照 Kratos：`XxxService`/`NewXxxService`、`XxxUsecase`/`NewXxxUsecase`、接口 `XxxRepo`（在 `biz`）和它的实现 `xxxRepo`/`NewXxxRepo`（在 `data`）、`Data`/`NewData`。
+- 方法：`service` 是动词加实体名，收请求、返回回复，如 `CreateXxx(ctx, *CreateXxxRequest) (*CreateXxxReply, error)`；仓储是 `Save`、`Update`、`FindByID`、`List`、`Delete`。
+- 文件：每个包的包文档只写在 `doc.go`。`entry` 每种调用方一个文件，模块里有几个资源时按资源分，如 `order_item_http.go`。`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`；`data/data.go` 只放各仓储共用的 `Data`。
+- 错误：业务错误在 `biz` 里定义成 `ErrXxx`；错误信息用英文、小写开头、不带句号，以模块名开头，如 `product: not found`。
+- 注释用中文，导出标识符的注释以名字开头。
+
+## 开发与验证
+
+- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
+- 提交前执行 `make check`：格式、vet、lint、测试。
+- 密码等敏感值不写进 `config/config.yaml`：配置里写成 `${VAR}`，值放在 `.env`，`.env` 不提交。
