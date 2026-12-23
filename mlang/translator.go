@@ -48,7 +48,7 @@ func New(cfg Config) (*Translator, error) {
 		}
 	}
 	t.matcher = language.NewMatcher(t.tags)
-	t.vary = varyHeaders(cfg.Negotiation, cfg.Header)
+	t.vary = varyHeaders(cfg.Negotiation)
 	t.bundle = goi18n.NewBundle(t.sourceTag)
 	t.source = goi18n.NewBundle(t.sourceTag)
 	// 预先登记源语言和所有支持的语言：确认 go-i18n 有它们的复数规则，

@@ -71,7 +71,7 @@ make module name=product           # 即 go tool drugox module new product
 
 ## 提示语的语言
 
-- 问候语、校验错误这类提示语按请求的语言翻译：查询参数 `?lang=`、cookie `lang`、请求头 `X-Language` 或 `Accept-Language`；都没有时用 `config/config.yaml` 的 `lang.default_language`，生成的项目是 `zh-CN`。
+- 问候语、校验错误这类提示语按请求的语言翻译：查询参数 `?lang=`、cookie `lang` 或请求头 `Accept-Language`；都没有时用 `config/config.yaml` 的 `lang.default_language`，生成的项目是 `zh-CN`。
 - 命令的帮助和自带命令的提示按命令行的语言：环境变量 `DRUGOX_LANG` › `drugox lang set` 保存的默认语言 › 系统语言 › 英语。
 - 要全部用英文：把 `lang.default_language` 改成 `en`，并设 `DRUGOX_LANG=en`。按提示语断言的测试和脚本也要固定这两项，或者只断言 HTTP 状态码。
 

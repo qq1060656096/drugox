@@ -12,10 +12,10 @@ import (
 
 // request 是一次测试请求里携带的语言信息，空值表示不带。
 type request struct {
-	query, cookie, header, accept string
+	query, cookie, accept string
 }
 
-// newRequest 构造带上 q 里语言信息的请求，使用默认的参数名、cookie 名和请求头名。
+// newRequest 构造带上 q 里语言信息的请求，使用默认的参数名和 cookie 名。
 func newRequest(q request) *http.Request {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	if q.query != "" {
@@ -23,9 +23,6 @@ func newRequest(q request) *http.Request {
 	}
 	if q.cookie != "" {
 		r.AddCookie(&http.Cookie{Name: "lang", Value: q.cookie})
-	}
-	if q.header != "" {
-		r.Header.Set("X-Language", q.header)
 	}
 	if q.accept != "" {
 		r.Header.Set("Accept-Language", q.accept)
@@ -45,7 +42,6 @@ func TestNegotiate(t *testing.T) {
 		{name: "nothing uses default", want: "en"},
 		{name: "query", req: request{query: "zh-CN"}, want: "zh-CN"},
 		{name: "cookie", req: request{cookie: "ja"}, want: "ja"},
-		{name: "header", req: request{header: "zh-CN"}, want: "zh-CN"},
 		{name: "accept language", req: request{accept: "ja,en;q=0.5"}, want: "ja"},
 		{name: "accept language closest match", req: request{accept: "zh-Hans-CN;q=0.9,en;q=0.8"}, want: "zh-CN"},
 		{name: "accept language skips unsupported", req: request{accept: "fr;q=0.9,ja;q=0.8"}, want: "ja"},
@@ -58,15 +54,13 @@ func TestNegotiate(t *testing.T) {
 		{name: "query needs exact language", req: request{query: "zh"}, want: "en"},
 		{name: "query invalid", req: request{query: "not-a-language!"}, want: "en"},
 		{name: "cookie unsupported", req: request{cookie: "fr"}, want: "en"},
-		{name: "header unsupported", req: request{header: "fr"}, want: "en"},
 		{
 			name: "query first",
-			req:  request{query: "ja", cookie: "zh-CN", header: "zh-CN", accept: "zh-CN"},
+			req:  request{query: "ja", cookie: "zh-CN", accept: "zh-CN"},
 			want: "ja",
 		},
-		{name: "cookie before header", req: request{cookie: "zh-CN", header: "ja", accept: "ja"}, want: "zh-CN"},
-		{name: "header before accept language", req: request{header: "ja", accept: "zh-CN"}, want: "ja"},
-		{name: "unsupported falls through", req: request{query: "fr", cookie: "de", header: "ja"}, want: "ja"},
+		{name: "cookie before accept language", req: request{cookie: "zh-CN", accept: "ja"}, want: "zh-CN"},
+		{name: "unsupported falls through", req: request{query: "fr", cookie: "de", accept: "ja"}, want: "ja"},
 		{
 			name: "configured order",
 			cfg:  &Config{Languages: []string{"en", "zh-CN", "ja"}, Negotiation: []string{"accept_language", "query"}},
@@ -75,8 +69,8 @@ func TestNegotiate(t *testing.T) {
 		},
 		{
 			name: "unconfigured method not used",
-			cfg:  &Config{Languages: []string{"en", "zh-CN", "ja"}, Negotiation: []string{"header"}},
-			req:  request{query: "ja", cookie: "ja", accept: "ja"},
+			cfg:  &Config{Languages: []string{"en", "zh-CN", "ja"}, Negotiation: []string{"cookie"}},
+			req:  request{query: "ja", accept: "ja"},
 			want: "en",
 		},
 		{
@@ -104,10 +98,21 @@ func TestNegotiate(t *testing.T) {
 	}
 }
 
+// TestNegotiateIgnoresCustomHeader 验证请求头只认标准的 Accept-Language：X-Language 这样的自定义请求头不参与协商。
+func TestNegotiateIgnoresCustomHeader(t *testing.T) {
+	tr := newTranslator(t, Config{Languages: []string{"en", "zh-CN", "ja"}})
+	r := newRequest(request{})
+	r.Header.Set("X-Language", "ja")
+	assert.Equal(t, "en", tr.Negotiate(r), "a custom header does not choose the language")
+
+	r.Header.Set("Accept-Language", "zh-CN")
+	assert.Equal(t, "zh-CN", tr.Negotiate(r))
+}
+
 // TestNegotiateUnknownMethod 验证未知的协商方式不确定语言（配置校验会拒绝它，这里直接调用内部方法）。
 func TestNegotiateUnknownMethod(t *testing.T) {
 	tr := newTranslator(t, Config{Languages: []string{"en", "ja"}})
-	lang, ok := tr.negotiate("unknown", newRequest(request{query: "ja", cookie: "ja", header: "ja", accept: "ja"}))
+	lang, ok := tr.negotiate("unknown", newRequest(request{query: "ja", cookie: "ja", accept: "ja"}))
 	assert.False(t, ok)
 	assert.Empty(t, lang)
 }
@@ -115,7 +120,7 @@ func TestNegotiateUnknownMethod(t *testing.T) {
 func TestNegotiateCustomNames(t *testing.T) {
 	tr := newTranslator(t, Config{
 		Languages:  []string{"en", "zh-CN", "ja"},
-		QueryParam: "locale", Cookie: "locale", Header: "X-Locale",
+		QueryParam: "locale", Cookie: "locale",
 	})
 	tests := []struct {
 		name string
@@ -124,13 +129,11 @@ func TestNegotiateCustomNames(t *testing.T) {
 	}{
 		{name: "query", req: func(r *http.Request) { r.URL.RawQuery = "locale=ja" }, want: "ja"},
 		{name: "cookie", req: func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "locale", Value: "ja"}) }, want: "ja"},
-		{name: "header", req: func(r *http.Request) { r.Header.Set("X-Locale", "ja") }, want: "ja"},
 		{
 			name: "default names not used",
 			req: func(r *http.Request) {
 				r.URL.RawQuery = "lang=ja"
 				r.AddCookie(&http.Cookie{Name: "lang", Value: "ja"})
-				r.Header.Set("X-Language", "ja")
 			},
 			want: "en",
 		},
@@ -192,7 +195,7 @@ func TestMiddlewareVary(t *testing.T) {
 		{
 			name: "default negotiation",
 			cfg:  Config{Languages: langs},
-			want: []string{"Cookie", "X-Language", "Accept-Language"},
+			want: []string{"Cookie", "Accept-Language"},
 		},
 		{
 			name: "query only",
@@ -204,11 +207,6 @@ func TestMiddlewareVary(t *testing.T) {
 			want: []string{"Accept-Language", "Cookie"},
 		},
 		{
-			name: "custom header canonicalized",
-			cfg:  Config{Languages: langs, Negotiation: []string{"header"}, Header: "x-locale"},
-			want: []string{"X-Locale"},
-		},
-		{
 			name: "duplicate method listed once",
 			cfg:  Config{Languages: langs, Negotiation: []string{"accept_language", "accept_language"}},
 			want: []string{"Accept-Language"},
@@ -216,8 +214,8 @@ func TestMiddlewareVary(t *testing.T) {
 		{
 			name:     "existing values kept and not repeated",
 			cfg:      Config{Languages: langs},
-			existing: []string{"Accept-Encoding, accept-language", "cookie"},
-			want:     []string{"Accept-Encoding, accept-language", "cookie", "X-Language"},
+			existing: []string{"Accept-Encoding, accept-language"},
+			want:     []string{"Accept-Encoding, accept-language", "Cookie"},
 		},
 		{
 			name:     "wildcard left alone",

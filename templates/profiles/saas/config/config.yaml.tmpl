@@ -33,7 +33,7 @@ lang:
   source_language: en           # 代码里原文的语言
   default_language: zh-CN       # 协商不出语言时使用的语言
   languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
-  # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 X-Language → Accept-Language
+  # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 Accept-Language
 
 # 数据库：分组 → 连接，每个连接一个连接池。
 # default 分组的 default 连接是共享业务库：不分租户的模块（go tool drugox module new 生成的）用 a.DB.MustDefault() 读写，

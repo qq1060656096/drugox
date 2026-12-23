@@ -22,7 +22,7 @@ type getResponse struct {
 }
 
 // handleGet 处理 GET /hello?name=World，返回 {"message":"Hi, World!"}，中文是“你好，World！”。
-// 语言由请求决定：查询参数 ?lang=、cookie lang、请求头 X-Language 或 Accept-Language，
+// 语言由请求决定：查询参数 ?lang=、cookie lang 或请求头 Accept-Language，
 // 都没有时用配置里的 lang.default_language。
 func handleGet(w http.ResponseWriter, r *http.Request) error {
 	q := getQuery{Name: r.URL.Query().Get("name")}

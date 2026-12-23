@@ -71,7 +71,7 @@ The modules and migrations that `drugox module new` and `drugox migrate new` gen
 
 ## Message language
 
-- Messages such as the greeting and validation errors are translated into the language of the request: `?lang=`, the `lang` cookie, the `X-Language` header or `Accept-Language`; without any of them, into `lang.default_language` in `config/config.yaml`, which is `zh-CN` in a generated project.
+- Messages such as the greeting and validation errors are translated into the language of the request: `?lang=`, the `lang` cookie or the `Accept-Language` header; without any of them, into `lang.default_language` in `config/config.yaml`, which is `zh-CN` in a generated project.
 - Command help and the built-in commands' messages use the command-line language: the `DRUGOX_LANG` environment variable › the default saved with `drugox lang set` › the system language › English.
 - For English everywhere, set `lang.default_language` to `en` and `DRUGOX_LANG=en`. Tests and scripts that check message text must pin both as well, or check only the HTTP status.
 

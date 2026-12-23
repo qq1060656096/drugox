@@ -75,12 +75,11 @@
 //
 //	query            查询参数，如 ?lang=zh-CN
 //	cookie           cookie，如 lang=zh-CN
-//	header           请求头，如 X-Language: zh-CN
 //	accept_language  Accept-Language 头，用 golang.org/x/text/language 的 Matcher 找最接近的语言
 //
 // 协商结果只会是 languages 里的语言。Translator.Middleware 把协商出的语言和 Translator 放进 ctx，
 // 设置响应头 Content-Language，并在响应头 Vary 里列出协商用到的请求头（cookie 列 Cookie，
-// header 列配置的请求头，accept_language 列 Accept-Language），避免缓存串语言。
+// accept_language 列 Accept-Language），避免缓存串语言。请求头只认标准的 Accept-Language，没有自定义的请求头。
 // 不在请求链路里时，用 WithLanguage、WithTranslator 自己放进 ctx。
 //
 // # 配置
@@ -89,10 +88,9 @@
 //	  source_language: en            # 代码里原文的语言，默认 en
 //	  default_language: zh-CN        # 协商不出来时用，默认等于 source_language
 //	  languages: [en, zh-CN]         # 支持的语言（BCP 47），必须包含 default_language
-//	  negotiation: [query, cookie, header, accept_language]  # 默认就是这个顺序
+//	  negotiation: [query, cookie, accept_language]  # 默认就是这个顺序
 //	  query_param: lang              # 默认 lang
 //	  cookie: lang                   # 默认 lang
-//	  header: X-Language             # 默认 X-Language
 //
 //	var cfg mlang.Config
 //	if err := src.Decode("lang", &cfg); err != nil {

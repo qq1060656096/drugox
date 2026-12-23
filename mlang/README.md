@@ -24,7 +24,7 @@ import "github.com/qq1060656096/drugox/mlang"
 - **从 ctx 取翻译器和语言**：中间件协商出语言后放进 ctx，业务代码只传 ctx；ctx 里没有翻译器时（单元测试、后台任务）按原文输出，不会 panic。
 - **语境和复数**：`TC` 区分同一原文的不同意思；`FormatPlural` 按 CLDR 复数规则选形式，各语言的规则都内置。
 - **翻译分层覆盖**：框架、模块、项目各带一份翻译，`Load` 多次调用，后加载的覆盖先加载的；空值不覆盖。
-- **可配置的语言协商**：query、cookie、请求头、`Accept-Language` 按配置顺序尝试，结果只会是支持的语言；自动设置 `Content-Language` 和 `Vary`，避免缓存串语言。
+- **可配置的语言协商**：query、cookie、`Accept-Language` 按配置顺序尝试，结果只会是支持的语言；自动设置 `Content-Language` 和 `Vary`，避免缓存串语言。
 - **自动提取**：`mlang/extract` 扫描源码生成翻译文件，已有翻译保留，新文本写空值占位。
 - **配置错误一次报全**：所有配置错误用 `errors.Join` 一次返回。
 
@@ -116,7 +116,6 @@ type Config struct {
 	Negotiation     []string `mapstructure:"negotiation"`
 	QueryParam      string   `mapstructure:"query_param"`
 	Cookie          string   `mapstructure:"cookie"`
-	Header          string   `mapstructure:"header"`
 }
 ```
 
@@ -125,10 +124,9 @@ type Config struct {
 | `source_language` | `en` | 代码里原文的语言 |
 | `default_language` | 等于 `source_language` | 协商不出语言时用，必须在 `languages` 里 |
 | `languages` | 只有 `default_language` | 支持的语言，协商结果只会是其中之一 |
-| `negotiation` | `[query, cookie, header, accept_language]` | 按顺序尝试的协商方式，见[语言协商](#语言协商) |
+| `negotiation` | `[query, cookie, accept_language]` | 按顺序尝试的协商方式，见[语言协商](#语言协商) |
 | `query_param` | `lang` | `query` 方式的查询参数名 |
 | `cookie` | `lang` | `cookie` 方式的 cookie 名 |
-| `header` | `X-Language` | `header` 方式的请求头名 |
 
 - 语言都用 BCP 47 标签，如 `en`、`zh-CN`、`zh-Hant-TW`。比较时按解析后的标签，`zh_cn`、`zh-cn` 和 `zh-CN` 是同一种语言，对外一律返回规范写法 `zh-CN`。
 - `source_language` 不必在 `languages` 里；不在时协商不会选中它，但它的翻译文件照样加载，见[源语言的翻译文件](#源语言的翻译文件)。
@@ -140,10 +138,9 @@ lang:
   source_language: en
   default_language: zh-CN
   languages: [en, zh-CN, zh-TW, ja]
-  negotiation: [query, cookie, header, accept_language]
+  negotiation: [query, cookie, accept_language]
   query_param: lang
   cookie: lang
-  header: X-Language
 ```
 
 `Config.Validate` 先填默认值再校验：语言标签都能解析、`default_language` 在 `languages` 里、协商方式名合法。所有错误一次返回：
@@ -292,12 +289,12 @@ other = "Sign in"
 | --- | --- | --- |
 | `query` | 查询参数，参数名是 `query_param` | `?lang=zh-CN` |
 | `cookie` | cookie，名字是 `cookie` | `lang=zh-CN` |
-| `header` | 请求头，名字是 `header` | `X-Language: zh-CN` |
 | `accept_language` | `Accept-Language` 头 | `Accept-Language: zh-Hans-CN;q=0.9,en;q=0.8` |
 
-- `query`、`cookie`、`header` 的值必须是 `languages` 里的语言才算命中（`zh_cn` 也算 `zh-CN`）；不支持的语言、不合法的值不算命中，接着试下一种方式。
+- `query`、`cookie` 的值必须是 `languages` 里的语言才算命中（`zh_cn` 也算 `zh-CN`）；不支持的语言、不合法的值不算命中，接着试下一种方式。
 - `accept_language` 用 `golang.org/x/text/language` 的 `Matcher` 在 `languages` 里找最接近的语言，如 `zh-Hans-CN` 命中 `zh-CN`；一个都不匹配时不算命中。
 - 协商结果都是 `Languages()` 里的值。
+- 请求头只认标准的 `Accept-Language`，没有 `X-Language` 这样的自定义请求头：前端要指定语言时，在请求里设置 `Accept-Language`（`fetch` 允许设置它），或者用查询参数、cookie。
 - 本包不写 cookie：用户切换语言时由应用设置 cookie。
 
 ### 中间件
@@ -306,12 +303,11 @@ other = "Sign in"
 
 1. 用 `Negotiate` 协商语言，把语言和 `Translator` 放进 ctx，包级 `T`、`TC`、`FormatPlural` 直接可用；
 2. 设置响应头 `Content-Language`；
-3. 在响应头 `Vary` 里列出协商用到的请求头：`cookie` 列 `Cookie`，`header` 列配置的请求头，`accept_language` 列 `Accept-Language`；`query` 在 URL 里，本来就是缓存 key 的一部分，不用列。`Vary` 里已有的不重复加，`Vary` 为 `*` 时不加。
+3. 在响应头 `Vary` 里列出协商用到的请求头：`cookie` 列 `Cookie`，`accept_language` 列 `Accept-Language`；`query` 在 URL 里，本来就是缓存 key 的一部分，不用列。`Vary` 里已有的不重复加，`Vary` 为 `*` 时不加。
 
 ```text
 Content-Language: zh-CN
 Vary: Cookie
-Vary: X-Language
 Vary: Accept-Language
 ```
 

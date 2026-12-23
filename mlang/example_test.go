@@ -92,10 +92,10 @@ func ExampleTranslator_Negotiate() {
 		fmt.Println(tr.Negotiate(r))
 	}
 	negotiate("/?lang=zh-CN", nil)
-	negotiate("/", map[string]string{"X-Language": "zh_cn"})
+	negotiate("/?lang=zh_cn", nil)
 	negotiate("/", map[string]string{"Accept-Language": "zh-Hans-CN;q=0.9,en;q=0.8"})
-	negotiate("/", map[string]string{"X-Language": "en", "Accept-Language": "zh-CN"}) // header 排在 accept_language 前面
-	negotiate("/?lang=fr", map[string]string{"Accept-Language": "fr"})                // an unsupported language does not match
+	negotiate("/?lang=en", map[string]string{"Accept-Language": "zh-CN"}) // query 排在 accept_language 前面
+	negotiate("/?lang=fr", map[string]string{"Accept-Language": "fr"})    // an unsupported language does not match
 	// Output:
 	// zh-CN
 	// zh-CN
@@ -130,5 +130,5 @@ func ExampleTranslator_Middleware() {
 	fmt.Println(strings.Join(rec.Header().Values("Vary"), ", "))
 	// Output:
 	// zh-CN 你好，Gopher！
-	// Cookie, X-Language, Accept-Language
+	// Cookie, Accept-Language
 }

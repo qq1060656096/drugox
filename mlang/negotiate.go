@@ -10,7 +10,7 @@ import (
 
 // Negotiate 按配置的协商顺序确定请求 r 的语言，返回第一个命中的；都没命中时返回默认语言。
 //
-// query、cookie、header 的值必须是 languages 里的语言（大小写不敏感，zh_CN 也算 zh-CN）才算命中；
+// query、cookie 的值必须是 languages 里的语言（大小写不敏感，zh_CN 也算 zh-CN）才算命中；
 // accept_language 用 language.Matcher 在 languages 里找最接近的语言，
 // 如 Accept-Language: zh-Hans-CN 命中 zh-CN。返回的都是 Languages 里的值。
 func (t *Translator) Negotiate(r *http.Request) string {
@@ -27,8 +27,7 @@ func (t *Translator) Negotiate(r *http.Request) string {
 // 并设置响应头 Content-Language。
 //
 // 响应内容随协商用到的请求头变化，所以同时在响应头 Vary 里列出它们，避免缓存把一种语言的响应
-// 返回给别的语言：cookie 列 Cookie，header 列配置的请求头（默认 X-Language），
-// accept_language 列 Accept-Language；query 在 URL 里，本来就是缓存 key 的一部分，不用列。
+// 返回给别的语言：cookie 列 Cookie，accept_language 列 Accept-Language；query 在 URL 里，本来就是缓存 key 的一部分，不用列。
 // Vary 里已有的（不区分大小写）不重复加，Vary 为 * 时不加。
 func (t *Translator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -41,15 +40,13 @@ func (t *Translator) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// varyHeaders 返回协商方式 methods 用到的请求头名，按 methods 的顺序；header 方式用请求头 header。
-func varyHeaders(methods []string, header string) []string {
+// varyHeaders 返回协商方式 methods 用到的请求头名，按 methods 的顺序。
+func varyHeaders(methods []string) []string {
 	var names []string
 	for _, method := range methods {
 		switch method {
 		case negotiationCookie:
 			names = append(names, "Cookie")
-		case negotiationHeader:
-			names = append(names, http.CanonicalHeaderKey(header))
 		case negotiationAcceptLanguage:
 			names = append(names, "Accept-Language")
 		}
@@ -87,8 +84,6 @@ func (t *Translator) negotiate(method string, r *http.Request) (string, bool) {
 			return "", false
 		}
 		return t.lookup(c.Value)
-	case negotiationHeader:
-		return t.lookup(r.Header.Get(t.cfg.Header))
 	case negotiationAcceptLanguage:
 		return t.match(r.Header.Get("Accept-Language"))
 	}

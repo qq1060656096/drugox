@@ -19,8 +19,8 @@ func TestConfigValidate(t *testing.T) {
 			name: "full",
 			cfg: Config{
 				SourceLanguage: "en", DefaultLanguage: "zh-CN", Languages: []string{"en", "zh-CN"},
-				Negotiation: []string{"accept_language", "header", "cookie", "query"},
-				QueryParam:  "locale", Cookie: "locale", Header: "X-Locale",
+				Negotiation: []string{"accept_language", "cookie", "query"},
+				QueryParam:  "locale", Cookie: "locale",
 			},
 		},
 		{name: "default only", cfg: Config{DefaultLanguage: "zh-CN"}},
@@ -52,6 +52,12 @@ func TestConfigValidate(t *testing.T) {
 			name:    "unknown negotiation",
 			cfg:     Config{Negotiation: []string{"query", "session"}},
 			wantMsg: []string{`lang.negotiation[1]: mlang: unknown method "session"`},
+		},
+		{
+			// 自定义请求头的方式已经去掉：请求头只认 Accept-Language
+			name:    "custom header method removed",
+			cfg:     Config{Negotiation: []string{"query", "header"}},
+			wantMsg: []string{`lang.negotiation[1]: mlang: unknown method "header"`},
 		},
 		{
 			name:    "negotiation is case sensitive",
@@ -103,8 +109,8 @@ func TestConfigWithDefaults(t *testing.T) {
 			cfg:  Config{},
 			want: Config{
 				SourceLanguage: "en", DefaultLanguage: "en", Languages: []string{"en"},
-				Negotiation: []string{"query", "cookie", "header", "accept_language"},
-				QueryParam:  "lang", Cookie: "lang", Header: "X-Language",
+				Negotiation: []string{"query", "cookie", "accept_language"},
+				QueryParam:  "lang", Cookie: "lang",
 			},
 		},
 		{
@@ -112,19 +118,19 @@ func TestConfigWithDefaults(t *testing.T) {
 			cfg:  Config{SourceLanguage: "zh-CN"},
 			want: Config{
 				SourceLanguage: "zh-CN", DefaultLanguage: "zh-CN", Languages: []string{"zh-CN"},
-				Negotiation: []string{"query", "cookie", "header", "accept_language"},
-				QueryParam:  "lang", Cookie: "lang", Header: "X-Language",
+				Negotiation: []string{"query", "cookie", "accept_language"},
+				QueryParam:  "lang", Cookie: "lang",
 			},
 		},
 		{
 			name: "set values kept",
 			cfg: Config{
 				SourceLanguage: "en", DefaultLanguage: "zh-CN", Languages: []string{"zh-CN", "en"},
-				Negotiation: []string{"header"}, QueryParam: "l", Cookie: "c", Header: "X-L",
+				Negotiation: []string{"cookie"}, QueryParam: "l", Cookie: "c",
 			},
 			want: Config{
 				SourceLanguage: "en", DefaultLanguage: "zh-CN", Languages: []string{"zh-CN", "en"},
-				Negotiation: []string{"header"}, QueryParam: "l", Cookie: "c", Header: "X-L",
+				Negotiation: []string{"cookie"}, QueryParam: "l", Cookie: "c",
 			},
 		},
 	}
@@ -143,10 +149,9 @@ func TestConfigDecode(t *testing.T) {
 		"source_language":  "en",
 		"default_language": "zh-CN",
 		"languages":        []any{"en", "zh-CN"},
-		"negotiation":      []any{"query", "cookie", "header", "accept_language"},
+		"negotiation":      []any{"query", "cookie", "accept_language"},
 		"query_param":      "lang",
 		"cookie":           "lang",
-		"header":           "X-Language",
 	}
 	var cfg Config
 	require.NoError(t, mapstructure.Decode(raw, &cfg))
@@ -155,10 +160,9 @@ func TestConfigDecode(t *testing.T) {
 		SourceLanguage:  "en",
 		DefaultLanguage: "zh-CN",
 		Languages:       []string{"en", "zh-CN"},
-		Negotiation:     []string{"query", "cookie", "header", "accept_language"},
+		Negotiation:     []string{"query", "cookie", "accept_language"},
 		QueryParam:      "lang",
 		Cookie:          "lang",
-		Header:          "X-Language",
 	}
 	assert.Equal(t, want, cfg)
 	assert.NoError(t, cfg.Validate())

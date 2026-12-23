@@ -13,7 +13,6 @@ import (
 const (
 	negotiationQuery          = "query"
 	negotiationCookie         = "cookie"
-	negotiationHeader         = "header"
 	negotiationAcceptLanguage = "accept_language"
 )
 
@@ -22,12 +21,11 @@ const (
 	defaultSourceLanguage = "en"
 	defaultQueryParam     = "lang"
 	defaultCookie         = "lang"
-	defaultHeader         = "X-Language"
 )
 
 // defaultNegotiation 是默认的协商顺序。
 var defaultNegotiation = []string{
-	negotiationQuery, negotiationCookie, negotiationHeader, negotiationAcceptLanguage,
+	negotiationQuery, negotiationCookie, negotiationAcceptLanguage,
 }
 
 // Config 是翻译和语言协商配置。语言都用 BCP 47 标签，如 en、zh-CN。
@@ -38,15 +36,13 @@ type Config struct {
 	DefaultLanguage string `mapstructure:"default_language"`
 	// Languages 是支持的语言，必须包含 DefaultLanguage，默认只有 DefaultLanguage。
 	Languages []string `mapstructure:"languages"`
-	// Negotiation 是按顺序尝试的协商方式：query、cookie、header、accept_language，
-	// 为空时就是这个顺序。
+	// Negotiation 是按顺序尝试的协商方式：query、cookie、accept_language，
+	// 为空时就是这个顺序。请求头只认标准的 Accept-Language，没有自定义的请求头。
 	Negotiation []string `mapstructure:"negotiation"`
 	// QueryParam 是 query 方式使用的查询参数名，默认 lang。
 	QueryParam string `mapstructure:"query_param"`
 	// Cookie 是 cookie 方式使用的 cookie 名，默认 lang。
 	Cookie string `mapstructure:"cookie"`
-	// Header 是 header 方式使用的请求头名，默认 X-Language。
-	Header string `mapstructure:"header"`
 }
 
 // withDefaults 返回填好默认值的配置副本，不修改 c。
@@ -61,7 +57,6 @@ func (c Config) withDefaults() Config {
 	}
 	c.QueryParam = cmp.Or(c.QueryParam, defaultQueryParam)
 	c.Cookie = cmp.Or(c.Cookie, defaultCookie)
-	c.Header = cmp.Or(c.Header, defaultHeader)
 	return c
 }
 

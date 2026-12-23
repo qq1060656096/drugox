@@ -248,7 +248,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 ## Message language
 
-- Messages such as validation and business errors are translated into `lang.default_language` in `config/config.yaml`, which is `zh-CN` in a generated project{{if .Has "serve"}}; an HTTP request can choose the language with `?lang=`, the `lang` cookie, the `X-Language` header or `Accept-Language`{{end}}. Module commands' messages while they run use `lang.default_language` too.
+- Messages such as validation and business errors are translated into `lang.default_language` in `config/config.yaml`, which is `zh-CN` in a generated project{{if .Has "serve"}}; an HTTP request can choose the language with `?lang=`, the `lang` cookie or the `Accept-Language` header{{end}}. Module commands' messages while they run use `lang.default_language` too.
 - Command help (module commands' included) and the built-in commands' messages use the command-line language: the `DRUGOX_LANG` environment variable › the default saved with `go tool drugox lang set` › the system language › English.
 - For English everywhere, set `lang.default_language` to `en` and `DRUGOX_LANG=en`. Tests and scripts that check message text must pin both as well{{if .Has "serve"}}, or check only the HTTP status{{end}}.
 
