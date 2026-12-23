@@ -125,8 +125,8 @@ runs with is kept elsewhere. With --dry-run nothing is changed: it prints the fi
 what it would change in cmd/app/main.go and config/config.yaml.
 
 What it needs comes from the project: the module path in go.mod, db and queue in .drugox.yaml, and
-config/config.yaml (the database group default and the cache bin cache.bins.default; not checked with
---no-save-config, and not needed with --consume).
+config/config.yaml (the database group default; not checked with --no-save-config, and not needed with
+--consume).
 Files are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run
 removes what it left and starts again.
 
@@ -396,7 +396,7 @@ func parseGoMod(gomod []byte) goModInfo {
 }
 
 // checkModuleConfig 检查项目的 config/config.yaml 里有模块 opts 需要的配置：默认库所在的分组 default
-// （驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin default。
+// （驱动和 .drugox.yaml 的 db 一致）。
 // 只读配置文件本身，不展开 ${VAR}。缺了哪一项就在错误里说明怎么补。--no-save-config 时应用的配置可能不在
 // config/config.yaml，不检查。--consume 的模块不读写数据，只要求有配置文件。
 func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNewOptions) error {
@@ -427,10 +427,6 @@ func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNew
 			return missing(mlang.T(ctx, "{{.File}}: database.{{.Group}}.{{.Conn}} uses driver {{.Driver}}, but {{.Project}} says db: {{.DB}}; make them match, the migration of the new module is written for {{.DB}}",
 				map[string]any{"File": file, "Group": group, "Conn": name, "Driver": driver, "Project": projectFile, "DB": s.DB}))
 		}
-	}
-	if lookup(cfg, "cache", "bins", "default") == nil {
-		return missing(mlang.T(ctx, `{{.File}} has no cache.bins.default; modules cache details in it (use driver: "null" to turn caching off)`,
-			map[string]any{"File": file}))
 	}
 	return nil
 }

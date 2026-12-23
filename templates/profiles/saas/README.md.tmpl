@@ -7,7 +7,7 @@
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
 | 业务库 | {{.DBName}}，另有每个租户一个的租户库 | 共享业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}}；租户 `<id>` 的库是{{if .TenantSchemas}} schema{{end}} `tenant_<id>`，预置租户 `a`、`b` |
-| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`：`default` 给不分租户的模块，`tenant` 按租户隔离 |
+| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，要缓存时不分租户的模块用 `default`，分租户的用按租户隔离的 `tenant` |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时见 drugox 的 mqueue 文档{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
 | 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
@@ -56,7 +56,7 @@ curl -s localhost:8080/healthz
 ## 示例
 
 本项目演示多图书馆运营（多租户）：每个馆是一个租户，有自己的库（{{if eq .DB "sqlite"}}`runtime/tenant_a.db`、`runtime/tenant_b.db`{{else}}{{.DBName}} {{if .TenantSchemas}}schema{{else}}库{{end}} `tenant_a`、`tenant_b`{{end}}），
-所以借阅规则、图书、读者、借阅记录各馆独立，ID 各自从 1 开始。缓存的 key 带馆，队列消息带 `x-tenant-id`，
+所以借阅规则、图书、读者、借阅记录各馆独立，ID 各自从 1 开始。队列消息带 `x-tenant-id`，
 处理、重试和重放死信时回到消息所属的馆。HTTP 请求用请求头 `x-tenant-id` 指定馆，命令行用 `--tenant-id`。
 模块和 profile `standard-queue` 相同：`internal/module/book`、`lending`、`notice`。
 
@@ -97,13 +97,12 @@ done
 curl -s -H 'x-tenant-id: a' 'localhost:8080/readers/1/loans?active=true'   # due_at 是借出后 15 天，乙馆是 30 天
 ```
 
-交替查询两馆的图书 1，缓存预热后仍然各自返回自己的书名：
+两馆的图书 1 各自返回自己的书名：
 
 ```bash
-for i in 1 2; do for t in a b; do curl -s -H "x-tenant-id: $t" localhost:8080/books/1 | grep -o '"title":"[^"]*"'; done; done
+for t in a b; do curl -s -H "x-tenant-id: $t" localhost:8080/books/1 | grep -o '"title":"[^"]*"'; done
 # "title":"Branch a: Clean Code"
 # "title":"Branch b: Clean Code"
-# ……（重复一遍，结果相同）
 curl -s localhost:8080/books/1                        # 400，"detail":"缺少租户"：没带租户
 curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400，"detail":"租户不存在"：不会落到别的馆
 ```
@@ -154,7 +153,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
 
 模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
-服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。生成的模块的数据层用模块的 `Boot` 传给 `data.NewData` 的共享业务库（`a.DB.MustDefault()`）和缓存（`cache.bins.default`）；图书模块分租户，数据层通过 `internal/infra/idb` 按租户选库和缓存，见下面的“租户”一节。
+服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。生成的模块的数据层用模块的 `Boot` 传给 `data.NewData` 的共享业务库（`a.DB.MustDefault()`）；图书模块分租户，数据层通过 `internal/infra/idb` 按租户选库，见下面的“租户”一节。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 
@@ -196,7 +195,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 - 请求头由客户端填写，只用来选择租户，**不是访问授权**：分租户的路由上线前要有鉴权中间件，核对登录用户所属的租户，和请求的租户不一致时返回 403，一致时用 `mtenant.WithID` 换成用户所属的租户。写法见 drugox 的 mtenant 文档“业务自己确定的租户”一节。
 {{- end}}
 - 新租户：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.tenant` 照着加一个连接 `tenant_<id>`{{else if eq .DB "postgres"}}在库里建 schema `tenant_<id>`（`CREATE SCHEMA tenant_<id>`），写进 `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}建 schema `tenant_<id>`（`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`），写进 `database.tenant.cluster_1.db_names`{{else}}在 {{.DBName}} 里建库 `tenant_<id>`，写进 `database.tenant.cluster_1.db_names`{{end}}，再执行 `make init` 建表。生产环境只给新库执行迁移（`migrate up --group tenant {{if eq .DB "sqlite"}}--conn{{else}}--database{{end}} tenant_<id>`），并重启 `serve`{{if ne .Queue "none"}} 和消费者{{end}}，步骤见 drugox 的部署文档“新租户的库”一节。
-- 分租户的模块的缓存在 `cache.bins.tenant`，key 自动带上租户 ID{{if ne .Queue "none"}}；队列消息自动带上 `x-tenant-id`，消费和重放时放回 ctx{{end}}。
+- 分租户的模块要用缓存时用 `cache.bins.tenant`，key 自动带上租户 ID{{if ne .Queue "none"}}；队列消息自动带上 `x-tenant-id`，消费和重放时放回 ctx{{end}}。
 {{- if ne .Queue "none"}}
 
 ## 消息队列

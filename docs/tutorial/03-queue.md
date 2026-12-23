@@ -77,4 +77,4 @@
 - [mqueue：配置](../../mqueue/README.md#配置)
 - [架构概览：应用内核和模块](../architecture.md#应用内核和模块)：`Consumers` 什么时候调用。
 
-上一章：[第 2 章 写自己的模块：书评](02-module.md) · 下一章：[第 4 章 借阅：事务、并发和缓存](04-transactions.md)
+上一章：[第 2 章 写自己的模块：书评](02-module.md) · 下一章：[第 4 章 借阅：事务和并发](04-transactions.md)

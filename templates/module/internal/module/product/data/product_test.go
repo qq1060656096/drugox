@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/mcache"
-
 	"github.com/qq1060656096/drugox/templates/module/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 )
@@ -20,7 +18,7 @@ import (
 // TestRepo 在临时库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
 func TestRepo(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t)))
+	repo := NewProductRepo(NewData(db))
 	ctx := t.Context()
 
 	first, err := repo.Save(ctx, &biz.Product{Name: "First", Description: "one", Status: biz.StatusActive})
@@ -57,38 +55,12 @@ func TestRepo(t *testing.T) {
 	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 
-// TestRepoCache 检查详情走缓存，修改和删除之后不再返回旧值。
-func TestRepoCache(t *testing.T) {
-	_, db := idbtest.Open(t)
-	cache := idbtest.Cache(t)
-	repo := NewProductRepo(NewData(db, cache))
-	ctx := t.Context()
-
-	p, err := repo.Save(ctx, &biz.Product{Name: "Cached", Status: biz.StatusActive})
-	require.NoError(t, err)
-	_, err = repo.FindByID(ctx, p.ID)
-	require.NoError(t, err)
-	cached, err := mcache.GetJSON[record](ctx, cache, cacheKey(p.ID))
-	require.NoError(t, err, "the first FindByID fills the cache")
-	assert.Equal(t, "Cached", cached.Name)
-
-	_, err = repo.Update(ctx, &biz.Product{ID: p.ID, Name: "Fresh"})
-	require.NoError(t, err)
-	got, err := repo.FindByID(ctx, p.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "Fresh", got.Name, "update removes the cached value")
-
-	require.NoError(t, repo.Delete(ctx, p.ID))
-	_, err = repo.FindByID(ctx, p.ID)
-	require.ErrorIs(t, err, biz.ErrNotFound, "delete removes the cached value")
-}
-
 //drugox:if job
 
-// TestRepoPurgeInactive 检查分批删除停用且最后修改时间早于 before 的记录，并删除它们的缓存。
+// TestRepoPurgeInactive 检查分批删除停用且最后修改时间早于 before 的记录。
 func TestRepoPurgeInactive(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t)))
+	repo := NewProductRepo(NewData(db))
 	ctx := t.Context()
 
 	old := now().Add(-48 * time.Hour)
@@ -105,15 +77,12 @@ func TestRepoPurgeInactive(t *testing.T) {
 		ids = append(ids, saved.ID)
 	}
 	require.NoError(t, db.WithContext(ctx).Model(&record{}).Where("id IN ?", ids[:4]).Update("updated_at", old).Error)
-	_, err := repo.FindByID(ctx, ids[0]) // 放进缓存
-	require.NoError(t, err)
-
 	n, err := repo.PurgeInactive(ctx, now().Add(-24*time.Hour), 2)
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, n, "two batches")
 	for _, id := range ids[:3] {
 		_, err := repo.FindByID(ctx, id)
-		require.ErrorIs(t, err, biz.ErrNotFound, "purged, the cache too")
+		require.ErrorIs(t, err, biz.ErrNotFound, "purged")
 	}
 	for _, id := range ids[3:] {
 		_, err := repo.FindByID(ctx, id)

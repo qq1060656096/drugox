@@ -57,13 +57,12 @@ type library struct {
 
 // newLibrary 为可借提醒准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
 func newLibrary(t *testing.T, ctx context.Context, db *gorm.DB, cfg Config, failReturn bool) *library {
-	cache := idbtest.Cache(t)
 	l := &library{db: db, producer: &fakeProducer{}}
 	l.svc, l.repo = newNoticeService(db, l.producer, cfg)
 	opts := lendingdata.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
-	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(lendingdata.NewData(db, cache), opts))
+	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(lendingdata.NewData(db), opts))
 
-	b, err := bookdata.NewBookRepo(bookdata.NewData(db, cache)).Save(ctx, &bookbiz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
+	b, err := bookdata.NewBookRepo(bookdata.NewData(db)).Save(ctx, &bookbiz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
 	require.NoError(t, err)
 	l.book = b.ID
 	for i := range l.readers {

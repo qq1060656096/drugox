@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/mcache"
-
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/infra/idbtest"
 	bookbiz "github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/biz"
 	bookdata "github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/data"
@@ -19,18 +17,16 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/event"
 )
 
-// fixture 是一个测试的数据库、缓存、馆藏和借阅。
+// fixture 是一个测试的数据库、馆藏和借阅。
 type fixture struct {
 	db    *gorm.DB
-	cache mcache.Cache
 	books bookbiz.BookRepo
 	repo  biz.LendingRepo
 }
 
 func newFixture(t *testing.T, opts Options) fixture {
 	_, db := idbtest.Open(t)
-	c := idbtest.Cache(t)
-	return fixture{db: db, cache: c, books: bookdata.NewBookRepo(bookdata.NewData(db, c)), repo: NewLendingRepo(NewData(db, c), opts)}
+	return fixture{db: db, books: bookdata.NewBookRepo(bookdata.NewData(db)), repo: NewLendingRepo(NewData(db), opts)}
 }
 
 // book 登记一本有 copies 册的书，返回 ID。
@@ -47,24 +43,24 @@ func (f fixture) reader(t *testing.T, ctx context.Context) uint64 {
 	return r.ID
 }
 
-// available 返回图书详情（读缓存）里的可借册数。
+// available 返回图书详情里的可借册数。
 func (f fixture) available(t *testing.T, ctx context.Context, id uint64) int {
 	b, err := f.books.FindByID(ctx, id)
 	require.NoError(t, err)
 	return b.Available
 }
 
-// TestBorrowAndReturn 检查借书、还书改动库存和读者借阅数，应还时间按借期算，详情缓存在提交后更新；重复还书报错。
+// TestBorrowAndReturn 检查借书、还书改动库存和读者借阅数，应还时间按借期算，图书详情里是提交后的可借册数；重复还书报错。
 func TestBorrowAndReturn(t *testing.T) {
 	f := newFixture(t, Options{})
 	ctx := t.Context()
 	book, reader := f.book(t, ctx, "9780132350884", 2), f.reader(t, ctx)
-	require.Equal(t, 2, f.available(t, ctx, book)) // 预热缓存
+	require.Equal(t, 2, f.available(t, ctx, book))
 
 	loan, err := f.repo.Borrow(ctx, reader, book)
 	require.NoError(t, err)
 	assert.Equal(t, loan.BorrowedAt.AddDate(0, 0, 30), loan.DueAt, "the default policy lends for 30 days")
-	assert.Equal(t, 1, f.available(t, ctx, book), "the cached detail is refreshed after the commit")
+	assert.Equal(t, 1, f.available(t, ctx, book), "the book detail shows the copy taken")
 	r, err := f.repo.FindReaderByID(ctx, reader)
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.ActiveLoans)

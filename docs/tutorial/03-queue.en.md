@@ -77,4 +77,4 @@ The library registers books in batches. The HTTP endpoint only sends each book t
 - [mqueue: configuration](../../mqueue/README.md#配置) (in Chinese)
 - [Architecture: the application kernel and modules](../architecture.md#应用内核和模块) (in Chinese): when `Consumers` is called.
 
-Previous: [Chapter 2 Write your own module: reviews](02-module.en.md) · Next: [Chapter 4 Lending: transactions, concurrency and caching](04-transactions.en.md)
+Previous: [Chapter 2 Write your own module: reviews](02-module.en.md) · Next: [Chapter 4 Lending: transactions and concurrency](04-transactions.en.md)

@@ -17,7 +17,7 @@ import (
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	repo := NewBookRepo(NewData(db))
 	ctx := idbtest.Context(t, Tenancy)
 
 	first, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
@@ -45,23 +45,19 @@ func TestRegisterIsUnique(t *testing.T) {
 }
 
 // TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减；
-// 借出、还回后删除缓存，详情和提交结果一致。
+// 借出、还回后详情和提交结果一致。
 func TestCopiesOnLoan(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
-	cache := idbtest.Cache(t, Tenancy)
-	repo := NewBookRepo(NewData(db, cache))
+	repo := NewBookRepo(NewData(db))
 	ctx := idbtest.Context(t, Tenancy)
 
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
 	require.NoError(t, err)
-	_, err = repo.FindByID(ctx, b.ID) // 预热缓存
-	require.NoError(t, err)
 
 	require.NoError(t, db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
-	require.NoError(t, stock.Forget(ctx, cache, b.ID))
 	got, err := repo.FindByID(ctx, b.ID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, got.Available, "the cache is refreshed after the commit")
+	assert.Equal(t, 1, got.Available, "the detail shows the copy taken by another module")
 
 	require.ErrorIs(t, repo.Delete(ctx, b.ID), biz.ErrOnLoan)
 	titleOnly, err := repo.Update(ctx, &biz.Book{ID: b.ID, Title: "Clean Code, 2nd"})
@@ -93,7 +89,7 @@ func TestCopiesOnLoan(t *testing.T) {
 // TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
 func TestTakeLastCopy(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	repo := NewBookRepo(NewData(db))
 	ctx := idbtest.Context(t, Tenancy)
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
 	require.NoError(t, err)
@@ -117,28 +113,26 @@ func TestTakeLastCopy(t *testing.T) {
 	require.ErrorIs(t, db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, 999) }), stock.ErrNotFound)
 }
 
-// TestTenantsKeepTheirBooks 在多库多租户时检查两个租户 ID 相同、书名不同的图书各自返回，缓存预热后也一样；
+// TestTenantsKeepTheirBooks 在多库多租户时检查两个租户 ID 相同、书名不同的图书各自返回；
 // 没带租户时返回 ErrUnknownTenant。
 func TestTenantsKeepTheirBooks(t *testing.T) {
 	if Tenancy != idb.TenantDBs {
 		t.Skip("the module has no tenant databases")
 	}
 	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	repo := NewBookRepo(NewData(db))
 	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
 	ba, err := repo.Save(a, &biz.Book{ISBN: "9780132350884", Title: "Book of A", Copies: 1})
 	require.NoError(t, err)
 	bb, err := repo.Save(b, &biz.Book{ISBN: "9780132350884", Title: "Book of B", Copies: 1})
 	require.NoError(t, err, "the same ISBN in another tenant is another book")
 	require.Equal(t, ba.ID, bb.ID)
-	for range 3 {
-		got, err := repo.FindByID(a, ba.ID)
-		require.NoError(t, err)
-		assert.Equal(t, "Book of A", got.Title)
-		got, err = repo.FindByID(b, bb.ID)
-		require.NoError(t, err)
-		assert.Equal(t, "Book of B", got.Title)
-	}
+	got, err := repo.FindByID(a, ba.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Book of A", got.Title)
+	got, err = repo.FindByID(b, bb.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Book of B", got.Title)
 	_, err = repo.FindByID(t.Context(), ba.ID)
-	assert.ErrorIs(t, err, idb.ErrUnknownTenant, "without a tenant the cache of the tenant bin fails first")
+	assert.ErrorIs(t, err, idb.ErrUnknownTenant, "without a tenant there is no database to read")
 }

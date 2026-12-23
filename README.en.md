@@ -23,7 +23,7 @@ The [tutorial](docs/tutorial/README.en.md) follows a library from your first pro
 - [Chapter 1 Install and run the library](docs/tutorial/01-run.en.md): install the CLI, generate and run a project.
 - [Chapter 2 Write your own module: reviews](docs/tutorial/02-module.en.md): `module new`, new migrations, calling another module, adding features with an AI coding assistant.
 - [Chapter 3 Bulk import: message queues](docs/tutorial/03-queue.en.md): sending and consuming, idempotency, retries and dead letters, `--with-queue`.
-- [Chapter 4 Lending: transactions, concurrency and caching](docs/tutorial/04-transactions.en.md): transactions, conditional updates against over-lending, deleting the cache after commit.
+- [Chapter 4 Lending: transactions and concurrency](docs/tutorial/04-transactions.en.md): transactions, conditional updates against over-lending, changing another module's table in a transaction.
 - [Chapter 5 Availability notices: the outbox and background jobs](docs/tutorial/05-outbox.en.md): the outbox, the relay job, per-reader deduplication, `--with-job`.
 - [Chapter 6 Running several branches: multi-tenancy](docs/tutorial/06-multitenancy.en.md): resolving tenants, choosing the database by tenant, opening a new branch, splitting a module by tenant.
 - [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.

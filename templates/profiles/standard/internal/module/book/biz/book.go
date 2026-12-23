@@ -166,7 +166,7 @@ func (uc *BookUsecase) DeleteBook(ctx context.Context, id uint64) error {
 	return uc.repo.Delete(ctx, id)
 }
 
-// GetBook 返回图书 id（读缓存），不存在时返回 ErrNotFound。
+// GetBook 返回图书 id，不存在时返回 ErrNotFound。
 func (uc *BookUsecase) GetBook(ctx context.Context, id uint64) (*Book, error) {
 	return uc.repo.FindByID(ctx, id)
 }

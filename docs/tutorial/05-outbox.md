@@ -13,7 +13,7 @@
 ## 前提
 
 - 第 3 章（消息队列）和第 4 章（事务）。
-- 这个 profile 会补上 `--cache memory --queue database`。
+- 这个 profile 会补上 `--queue database`。
 
 ## 步骤
 
@@ -72,4 +72,4 @@
 - [mqueue：失败处理](../../mqueue/README.md#失败处理)：原地重试和死信。
 - [mjob](../../mjob/README.md)：跑完就结束的任务，由系统定时任务调度。
 
-上一章：[第 4 章 借阅：事务、并发和缓存](04-transactions.md) · 下一章：[第 6 章 多馆运营：多租户](06-multitenancy.md)
+上一章：[第 4 章 借阅：事务和并发](04-transactions.md) · 下一章：[第 6 章 多馆运营：多租户](06-multitenancy.md)

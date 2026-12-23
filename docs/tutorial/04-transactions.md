@@ -1,19 +1,19 @@
-# 第 4 章 借阅：事务、并发和缓存
+# 第 4 章 借阅：事务和并发
 
 简体中文 | [English](04-transactions.en.md)
 
-读者借书、还书，每次都要同时改好几张表，还可能两个人同时借最后一册。这一章用profile `standard` 看事务怎么写、怎么防止超借、事务提交后怎么处理缓存，再在自己的模块里开事务。
+读者借书、还书，每次都要同时改好几张表，还可能两个人同时借最后一册。这一章用 profile `standard` 看事务怎么写、怎么防止超借、怎么在同一个事务里改别的模块的表，再在自己的模块里开事务。
 
 ## 目标
 
 - 在一个事务里改几张表，任何一步失败时一起回滚。
 - 两个请求同时借最后一册时，只有一个成功。
-- 事务提交之后再删缓存，查到的是提交后的数据。
+- 在自己的事务里改别的模块的表，但不直接写它的表。
 
 ## 前提
 
 - 第 1 章装好的 drugox。
-- 不需要消息队列。这个 profile 会补上 `--cache memory`：缓存放在进程内存里。
+- 不需要消息队列和缓存。
 
 ## 步骤
 
@@ -47,9 +47,7 @@
 
 5. 读代码：在同一个事务里改别的模块的表。`books` 表归 book 模块管，lending 不直接写它，而是调用 book 模块提供给别的模块用的 `stock` 包（`internal/module/book/stock`）：`stock.Take`、`stock.Restore` 接收 lending 的事务 `tx`，在这个事务里借出、还回一册。
 
-6. 读代码：缓存。图书详情缓存在缓存 bin `default` 里，key 是 `book:<ID>`。lending 在事务提交之后才删缓存（`r.forget` 调用 `stock.Forget`）。要是在事务里删，提交之前别的请求可能又把旧值读回缓存。删缓存失败只记日志，不让已经提交的借书报错。
-
-7. 在自己的模块里用事务。`module new` 生成的模块，`data` 包的 `Data` 里是应用的默认库（`*gorm.DB`），仓储里直接用 gorm 的 `Transaction`：
+6. 在自己的模块里用事务。`module new` 生成的模块，`data` 包的 `Data` 里是应用的默认库（`*gorm.DB`），仓储里直接用 gorm 的 `Transaction`：
 
    ```go
    err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -58,18 +56,15 @@
    })
    ```
 
-   回调里只用 `tx` 读写：用 `r.data.db` 的读写不在这个事务里。不要把 `tx` 带出回调；读写缓存这样的慢操作放在回调外面，回调期间占着一个数据库连接。
+   回调里只用 `tx` 读写：用 `r.data.db` 的读写不在这个事务里。不要把 `tx` 带出回调；调用别的服务这样的慢操作放在回调外面，回调期间占着一个数据库连接。
 
 ## 进一步了解
 
-- **生成的模块已经在用缓存**：读详情用 `mcache.Remember` 先读缓存，修改、删除之后删缓存。项目用 `--cache none` 生成时缓存什么都不存，换成 `memory` 或 `redis` 就生效了，代码不用改。
-- **多个实例要用 Redis**：`memory` 缓存只在一个进程里。开多个实例时，一个实例删了缓存，别的实例还留着旧值，所以要用 `--cache redis`，见[部署和运维：多实例](../guides/deploy.md#多实例)。
-- **防击穿**：很多请求同时读一个没缓存的 key 时，`Remember` 只让一个去查库，见 [mcache：Remember](../../mcache/README.md#remember)、[mcache：防击穿](../../mcache/README.md#防击穿)。
+- **要加缓存时**：项目里的模块都直接读库。某个查询确实要缓存时，只在这个模块的 `data` 包里做：读的时候用 `mcache.Remember`，自己的修改、删除提交之后删掉对应的 key。别的模块会在它们的事务里改的列（如这里的可借册数）不要放进缓存，这样别的模块不用知道有缓存。用法见 [mcache：Remember](../../mcache/README.md#remember)；开多个实例时缓存要用 Redis，见[部署和运维：多实例](../guides/deploy.md#多实例)。
 - **按租户切库时的事务**：第 6 章的项目里，分租户的模块不直接拿连接池，读写和事务都写在 `Use`、`Transaction` 的回调里；回调里为什么只能用 `tx`、不能嵌套，见 [mdb：回调里的规矩](../../mdb/README.md#回调里的规矩)、[mdb：不要嵌套 Use](../../mdb/README.md#不要嵌套-use)。
 
 ## 相关概念
 
 - [mdb：单库](../../mdb/README.md#单库)：分组、连接和连接池。
-- [mcache：读写](../../mcache/README.md#读写)：bin、key 和过期时间。
 
 上一章：[第 3 章 批量导入：消息队列](03-queue.md) · 下一章：[第 5 章 可借提醒：发件箱和后台任务](05-outbox.md)

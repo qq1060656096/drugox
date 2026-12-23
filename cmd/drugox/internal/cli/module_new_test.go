@@ -56,8 +56,8 @@ func TestModuleNew(t *testing.T) {
 		assert.NotContains(t, text, "drugox:", f)
 	}
 	// 模块直接用应用的默认库和缓存 bin default，测试用项目的 idbtest 连库
-	assert.Contains(t, readText(t, module, "module.go"), "data.NewData(a.DB.MustDefault(), cache)")
-	assert.Contains(t, readText(t, module, "data/data.go"), "\nfunc NewData(db *gorm.DB, cache mcache.Cache) *Data {\n")
+	assert.Contains(t, readText(t, module, "module.go"), "data.NewData(a.DB.MustDefault())")
+	assert.Contains(t, readText(t, module, "data/data.go"), "\nfunc NewData(db *gorm.DB) *Data {\n")
 	assert.Contains(t, readText(t, module, "data/product.go"), "\ntype productRepo struct {\n")
 	assert.Contains(t, readText(t, module, "data/product_test.go"), `"example.com/demo/internal/infra/idbtest"`)
 	for _, s := range []string{"mqueue", "mjob", "PurgeInactive", "tenant", "Tenan", "租户", `internal/infra/idb"`} {
@@ -140,7 +140,7 @@ func TestModuleNewVariants(t *testing.T) {
 		}, migrationFiles(t, dir, "default"))
 		assert.Equal(t, before, migrationFiles(t, dir, "tenant"), "the tenant databases keep only the profile's tables")
 		assert.Contains(t, out, "Created migration files:\n  migrations/default/000001_")
-		assert.Contains(t, readText(t, dir, "internal/module/product/module.go"), "data.NewData(a.DB.MustDefault(), cache)")
+		assert.Contains(t, readText(t, dir, "internal/module/product/module.go"), "data.NewData(a.DB.MustDefault())")
 		assert.NotContains(t, out, "--tenant-id")
 	})
 	t.Run("without idb in the project", func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestModuleNewVariants(t *testing.T) {
 }
 
 func TestModuleNewErrors(t *testing.T) {
-	const okConfig = "database:\n  default:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default:\n      driver: \"null\"\n"
+	const okConfig = "database:\n  default:\n    default:\n      driver: sqlite\n"
 	tests := []struct {
 		name    string
 		opts    moduleNewOptions
@@ -241,14 +241,11 @@ func TestModuleNewErrors(t *testing.T) {
 			target: errMissingConfig, wantErr: "config/config.yaml not found"},
 		{name: "invalid config", setup: func(t *testing.T, dir string) { writeText(t, dir, "config/config.yaml", "database: [\n") }, wantErr: "config/config.yaml: "},
 		{name: "no connections in the default group", setup: func(t *testing.T, dir string) {
-			writeText(t, dir, "config/config.yaml", "database:\n  queue:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default: {}\n")
+			writeText(t, dir, "config/config.yaml", "database:\n  queue:\n    default:\n      driver: sqlite\n")
 		}, target: errMissingConfig, wantErr: "no connections in database.default"},
 		{name: "driver mismatch", setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", strings.Replace(okConfig, "driver: sqlite", "driver: mysql", 1))
 		}, target: errMissingConfig, wantErr: "database.default.default uses driver mysql, but .drugox.yaml says db: sqlite"},
-		{name: "no default cache bin", setup: func(t *testing.T, dir string) {
-			writeText(t, dir, "config/config.yaml", "database:\n  default:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    other: {}\n")
-		}, target: errMissingConfig, wantErr: "has no cache.bins.default"},
 		{name: "queue without a queue", opts: moduleNewOptions{Queue: true}, target: errMissingConfig,
 			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
 		// --no-save-config 只跳过 config/config.yaml，.drugox.yaml 里的能力照样检查
@@ -683,7 +680,7 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Equal(t, opts.Job, strings.Contains(main, "Jobs:"), "jobs")
 			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
 			// 表在应用的默认库里，没有 tenant_id 列
-			assert.Contains(t, main, "data.NewData(a.DB.MustDefault(), cache)")
+			assert.Contains(t, main, "data.NewData(a.DB.MustDefault())")
 
 			migrations := migrationFiles(t, dir, "default")
 			require.Len(t, migrations, 1)

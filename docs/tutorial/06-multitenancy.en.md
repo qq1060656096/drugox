@@ -7,14 +7,14 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 ## Goal
 
 - Know how requests, commands and messages carry the tenant.
-- Know how data, cache and messages are kept apart per tenant.
+- Know how data, messages and jobs are kept apart per tenant.
 - Open a new branch.
 - Split a generated module by tenant, and know what shared-database and database-per-tenant multi-tenancy each take.
 
 ## Prerequisites
 
 - Chapter 5 (the outbox): `saas` has the same modules as `standard-queue`.
-- The profile adds `--cache memory --queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant: only a project of this profile has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
+- The profile adds `--queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant: only a project of this profile has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
 
 ## Steps
 
@@ -44,7 +44,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    The tenant ID rule is in `TenantID` in `idb/tenant.go`: only lowercase letters, digits and `_`. The rule belongs to the project, and you can change it.
 
-5. Read the code: the cache and jobs are per tenant too. Tenant-aware modules use the cache bin `tenant`, whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese). The job `notice:relay` runs branch by branch with `Each` of `idb.DB`.
+5. Read the code: jobs are per tenant too. The job `notice:relay` runs branch by branch with `Each` of `idb.DB`. No module of the project uses a cache; a tenant-aware module that needs one uses the cache bin `tenant` (`data.Tenancy.CacheBin()`), whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese).
 
 6. Open a new branch `c`. With SQLite each tenant is a connection in the tenant group `database.tenant`; add one like `tenant_b`:
 
@@ -84,7 +84,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    1. `data/data.go`: add the constant `Tenancy` (`idb.TenantDBs`) and the interface `DB`, and change the database in `Data` from `*gorm.DB` to `DB`.
    2. `data/invoice.go`: put the reads and writes of every method inside the callback of `r.data.db.Use`, and use only `tx` in the callback.
-   3. `module.go`: the database becomes `idb.New(a.DB, data.Tenancy)`, the cache bin becomes `data.Tenancy.CacheBin()`, and `idb.Flags` adds `--tenant-id` to the command.
+   3. `module.go`: the database becomes `idb.New(a.DB, data.Tenancy)`, and `idb.Flags` adds `--tenant-id` to the command.
    4. `entry`: the commands put the tenant into ctx with `idb.CommandContext`; the command line and HTTP turn `idb.ErrUnknownTenant` into their own errors, 400 for HTTP.
    5. The migration: move it from `migrations/default/` to `migrations/tenant/`, numbered after the ones that are there.
    6. The tests: the tests of the `data` package switch to `internal/infra/idb/idbtest`, which creates the databases for the `Tenancy` and gives a ctx with a tenant.

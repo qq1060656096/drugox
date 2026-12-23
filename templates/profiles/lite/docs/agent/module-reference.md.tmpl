@@ -17,7 +17,7 @@
 ## 1. 看清目标模块和项目
 
 - 目标模块是 `internal/module/<模块>`。一个模块可能有几个资源（实体），先确定给哪个资源加功能：`biz` 包里的 `Xxx`、`XxxUsecase`，`service` 包里的 `XxxService`。下面用实体 `order` 举例，类型名是 `Order`。
-- 参照的表在业务库里（`a.DB.MustDefault()`），缓存用 `cache.bins.default`，和 `module new` 生成的模块一样。目标模块的 `data` 包写法不同时（如用了别的库或别的缓存 bin），移过来的代码照目标模块已有的代码改。
+- 参照的表在业务库里（`a.DB.MustDefault()`），和 `module new` 生成的模块一样。目标模块的 `data` 包写法不同时（如用了别的库，或者加了缓存），移过来的代码照目标模块已有的代码改。
 - 项目的运行能力在 `.drugox.yaml`：`db`（数据库）、`queue`（队列）。
 - 先看 `git status`，记下已有的改动，最后核对只改了该改的文件。
 

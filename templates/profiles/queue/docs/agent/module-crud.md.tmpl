@@ -25,8 +25,8 @@ go tool drugox module new order_item --no-register
 | `module.go` 的 `Routes`、`Commands` | 在目标已有的 `Routes` 里加一行；命令作为目标模块命令的子命令（`order item create`），或者问用户要不要单独的命令 |
 | 参照的迁移 `migrations/<分组>/<序号>_<日期>_create_order_items.order_item.<数据库>.sql` | 改名为 `...create_order_items.order.<数据库>.sql`：文件名里的模块段换成目标模块名，序号和日期不动 |
 
-- 同一个包里会重名的名字加上资源名，如 `itemRecord`、`OrderItemHTTP`；和主资源相同的常量（`cacheTTL`、`findTimeout`、`defaultPage`、`defaultSize` 等）直接用目标已有的。常见的有 `record`、`toBiz`、`toRecord`、`find`、`forget`、`cacheKey`、`fieldErrors`，`entry` 里的 `HTTP`、`NewHTTP`、`Command` 和各个处理函数，以及测试里的 `recordRepo`、`newService`、`seed`、`newTestRouter` 和测试函数名；以 `go build`、`go vet` 报的重复定义为准。
-- 参照里写着 `order_item` 的错误信息前缀、日志通道改成模块名加资源，如 `order: create item: ...`；缓存 key 要带上资源名，和主资源的 key 区分开（参照的 `cacheKey`）。
+- 同一个包里会重名的名字加上资源名，如 `itemRecord`、`OrderItemHTTP`；和主资源相同的常量（`defaultPage`、`defaultSize` 等）直接用目标已有的。常见的有 `record`、`toBiz`、`toRecord`、`find`、`fieldErrors`，`entry` 里的 `HTTP`、`NewHTTP`、`Command` 和各个处理函数，以及测试里的 `recordRepo`、`newService`、`seed`、`newTestRouter` 和测试函数名；以 `go build`、`go vet` 报的重复定义为准。
+- 参照里写着 `order_item` 的错误信息前缀、日志通道改成模块名加资源，如 `order: create item: ...`。
 - 迁移文件在清理之前改名，清理时 `rm migrations/*/*.order_item.*.sql` 就不会删掉它；如果已经有执行过的同名迁移，停下来问用户。
 - 资源之间的关联（如订单行属于订单）写在 biz 的规则里，不要在 data 里跨仓储调用：要在新建订单行时检查订单存在，就让 `NewOrderItemUsecase` 也收 `OrderRepo`，在 `Boot` 里把同一个订单仓储传进去；订单不存在时返回单独的错误（如 `biz.ErrOrderNotFound`），入口转成 400，不要用 `ErrNotFound`，否则会被当成订单行不存在返回 404。要不要检查、删除订单时订单行怎么办，问用户。
 

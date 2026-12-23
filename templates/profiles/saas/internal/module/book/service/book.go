@@ -133,7 +133,7 @@ func (s *BookService) DeleteBook(ctx context.Context, req *DeleteBookRequest) (*
 	return &DeleteBookReply{}, nil
 }
 
-// GetBook 返回一本书（读缓存）。
+// GetBook 返回一本书。
 func (s *BookService) GetBook(ctx context.Context, req *GetBookRequest) (*GetBookReply, error) {
 	b, err := s.uc.GetBook(ctx, req.ID)
 	if err != nil {

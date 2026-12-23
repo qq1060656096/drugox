@@ -183,7 +183,7 @@ func (m *moduleEditor) step1Data(tenancy, how string) {
 	const file = "data/data.go"
 	m.edit(file, "import (\n\t\"time\"\n", "import (\n\t\"context\"\n\t\"time\"\n")
 	// 这个文件还没有项目自己的那组导入，在最后另起一组
-	m.edit(file, "\t\"github.com/qq1060656096/drugox/mcache\"\n)\n", "\t\"github.com/qq1060656096/drugox/mcache\"\n\n"+idbImport+")\n")
+	m.edit(file, "\t\"gorm.io/gorm\"\n)\n", "\t\"gorm.io/gorm\"\n\n"+idbImport+")\n")
 	m.edit(file, "// Data 是本模块各个仓储共用的数据源", `// Tenancy 是本模块的数据按租户分开的方式：`+how+`。
 const Tenancy = idb.`+tenancy+`
 
@@ -194,15 +194,14 @@ type DB interface {
 }
 
 // Data 是本模块各个仓储共用的数据源`)
-	m.edit(file, "\tdb    *gorm.DB\n", "\tdb    DB\n")
-	m.edit(file, "func NewData(db *gorm.DB, cache mcache.Cache) *Data {", "func NewData(db DB, cache mcache.Cache) *Data {")
+	m.edit(file, "\tdb *gorm.DB\n", "\tdb DB\n")
+	m.edit(file, "func NewData(db *gorm.DB) *Data {", "func NewData(db DB) *Data {")
 }
 
-// step2Repo 是第 2 步，data/product.go：import 加 idb，每个方法的读写放进 r.data.db.Use 的回调。
+// step2Repo 是第 2 步，data/product.go：每个方法的读写放进 r.data.db.Use 的回调。
 func (m *moduleEditor) step2Repo() {
 	m.p.t.Helper()
 	const file = "data/product.go"
-	m.importIDB(file)
 
 	// Save
 	m.edit(file, "\tif err := r.data.db.WithContext(ctx).Create(&rec).Error; err != nil {\n",
@@ -228,21 +227,14 @@ func (m *moduleEditor) step2Repo() {
 	})
 `)
 
-	// FindByID：读缓存这一步认不出租户时，用 CacheError 换成 ErrUnknownTenant
-	m.edit(file, `		return find(r.data.db.WithContext(ctx), id)
+	// FindByID
+	m.edit(file, `	rec, err := find(r.data.db.WithContext(ctx), id)
+`, `	var rec record
+	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
+		var err error
+		rec, err = find(tx, id)
+		return err
 	})
-	if err != nil {
-		return nil, err
-`, `		var rec record
-		err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-			var err error
-			rec, err = find(tx, id)
-			return err
-		})
-		return rec, err
-	})
-	if err != nil {
-		return nil, idb.CacheError(err)
 `)
 
 	// List：从 db := r.data.db.WithContext(ctx) 到 items := make([]*biz.Product, len(recs)) 的前一行
@@ -262,8 +254,8 @@ func (m *moduleEditor) step2Repo() {
 	}
 `)
 
-	// Delete：从 res := r.data.db.WithContext(ctx).Delete(&record{}, id) 到 return r.forget(ctx, id) 的前一行
-	m.upTo(file, "func (r *productRepo) Delete(", "res := r.data.db.WithContext(ctx).Delete(&record{}, id)", "return r.forget(ctx, id)", `	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
+	// Delete：从 res := r.data.db.WithContext(ctx).Delete(&record{}, id) 到最后的 return nil 这一段
+	m.through(file, "func (r *productRepo) Delete(", "res := r.data.db.WithContext(ctx).Delete(&record{}, id)", "\treturn nil", `	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
 		res := tx.Delete(&record{}, id)
 		if res.Error != nil {
 			return fmt.Errorf("product: delete %d: %w", id, res.Error)
@@ -273,9 +265,6 @@ func (m *moduleEditor) step2Repo() {
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
 `)
 
 	// PurgeInactive（--with-job）：从 db := r.data.db.WithContext(ctx) 到 total += res.RowsAffected 这一段
@@ -308,14 +297,13 @@ func (m *moduleEditor) step2Repo() {
 	}
 }
 
-// step3Module 是第 3 步，module.go：import 加 idb，库和缓存的 bin 随 data.Tenancy，命令加 --tenant-id，
+// step3Module 是第 3 步，module.go：import 加 idb，库随 data.Tenancy，命令加 --tenant-id，
 // 任务（--with-job）用 Each 逐个租户执行。
 func (m *moduleEditor) step3Module() {
 	m.p.t.Helper()
 	const file = "module.go"
 	m.importIDB(file)
-	m.edit(file, `cache, err := a.Cache.Bin("default")`, `cache, err := a.Cache.Bin(data.Tenancy.CacheBin())`)
-	m.edit(file, `d := data.NewData(a.DB.MustDefault(), cache)`, `d := data.NewData(idb.New(a.DB, data.Tenancy), cache)`)
+	m.edit(file, `d := data.NewData(a.DB.MustDefault())`, `d := data.NewData(idb.New(a.DB, data.Tenancy))`)
 	m.edit(file, `			return []*cobra.Command{entry.Command(lctx, func() *service.ProductService { return svc })}
 `, `			cmd := entry.Command(lctx, func() *service.ProductService { return svc })
 			idb.Flags(lctx, cmd, data.Tenancy) // 加 --tenant-id
@@ -407,14 +395,13 @@ func (m *moduleEditor) migration() string {
 	return found[0]
 }
 
-// step6Test 是第 6 步，data/product_test.go：idbtest 换成 idb/idbtest，Open、Cache 和 ctx 每一处都带上 Tenancy；
+// step6Test 是第 6 步，data/product_test.go：idbtest 换成 idb/idbtest，Open 和 ctx 每一处都带上 Tenancy；
 // TestRepoPurgeInactive（--with-job）里直接改库的那一句放进 Use。
 func (m *moduleEditor) step6Test() {
 	m.p.t.Helper()
 	const file = "data/product_test.go"
 	m.edit(file, `"`+demoModule+`/internal/infra/idbtest"`, `"`+demoModule+`/internal/infra/idb/idbtest"`)
 	m.editAll(file, "idbtest.Open(t)", "idbtest.Open(t, Tenancy)")
-	m.editAll(file, "idbtest.Cache(t)", "idbtest.Cache(t, Tenancy)")
 	m.editAll(file, "ctx := t.Context()", "ctx := idbtest.Context(t, Tenancy)")
 	if m.job {
 		m.edit(file, "\t\"github.com/stretchr/testify/require\"\n", "\t\"github.com/stretchr/testify/require\"\n\t\"gorm.io/gorm\"\n")
@@ -438,11 +425,12 @@ func (m *moduleEditor) rowsStep1Migration() {
 		m.r.Replace("CREATE INDEX idx_products_status ON products (status);\nCREATE INDEX idx_products_tenant ON products (tenant_id, id);\n"))
 }
 
-// rowsStep2Record 是“改成 TenantRows”的第 2 步，data/product.go：record 加字段 TenantID，加上函数 rows。
+// rowsStep2Record 是“改成 TenantRows”的第 2 步，data/product.go：import 加 idb，record 加字段 TenantID，加上函数 rows。
 func (m *moduleEditor) rowsStep2Record() {
 	m.p.t.Helper()
 	const file = "data/product.go"
-	m.edit(file, "\tID          uint64    `json:\"id\"`\n", "\tID          uint64    `json:\"id\"`\n\tTenantID    string    `json:\"-\"`\n")
+	m.importIDB(file)
+	m.edit(file, "\tID          uint64\n", "\tID          uint64\n\tTenantID    string\n")
 	m.edit(file, "// find 在 db 上读", `// rows 返回在 tx 上读写表 products 里 ctx 的租户的行的查询，本模块的读写都从它开始。
 func rows(tx *gorm.DB) *gorm.DB {
 	q := tx.Model(&record{})
@@ -458,7 +446,7 @@ func rows(tx *gorm.DB) *gorm.DB {
 }
 
 // rowsStep3Queries 是“改成 TenantRows”的第 3 步，data/product.go：读写改成从 rows 开始，Save 新建时填上租户；
-// PurgeInactive（--with-job）处理所有租户的行，删缓存时带上记录的租户。左边是做完 step2Repo 之后的写法。
+// PurgeInactive（--with-job）处理所有租户的行，不用改。左边是做完 step2Repo 之后的写法。
 func (m *moduleEditor) rowsStep3Queries() {
 	m.p.t.Helper()
 	const file = "data/product.go"
@@ -476,10 +464,6 @@ func (m *moduleEditor) rowsStep3Queries() {
 		return tx.Create(&rec).Error
 	})
 `)
-	if m.job {
-		m.edit(file, "\t\"github.com/qq1060656096/drugox/mcache\"\n", "\t\"github.com/qq1060656096/drugox/mcache\"\n\t\"github.com/qq1060656096/drugox/mtenant\"\n")
-		m.edit(file, `if err := r.forget(ctx, rec.ID); err != nil {`, `if err := r.forget(mtenant.WithID(ctx, rec.TenantID), rec.ID); err != nil {`)
-	}
 }
 
 // rowsStep4Test 是“改成 TenantRows”的第 4 步：在 data/product_test.go 里加一个测试，用 idbtest.WithTenant 换租户，
@@ -491,7 +475,7 @@ func (m *moduleEditor) rowsStep4Test() {
 // TestTenantsKeepTheirRows 检查一个租户读不到、改不了、删不了另一个租户的行，ctx 里没有租户时不能新建。
 func TestTenantsKeepTheirRows(t *testing.T) {
 	_, db := idbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
+	repo := NewProductRepo(NewData(db))
 	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
 
 	mine, err := repo.Save(a, &biz.Product{Name: "Desk", Status: biz.StatusActive})

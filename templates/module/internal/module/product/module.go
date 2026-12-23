@@ -1,5 +1,5 @@
 // drugox:if crud
-// Package product 是一个业务模块：记录的增删改查和分页，入口见 entry 包，用到数据库、缓存和多语言。
+// Package product 是一个业务模块：记录的增删改查和分页，入口见 entry 包，用到数据库和多语言。
 // 它由 go tool drugox module new 生成，之后就是项目自己的代码，可以随意修改；以后再生成别的模块不会改动它。
 //
 // 模块内参考 Kratos 分层，依赖方向是 entry → service → biz ← data：
@@ -7,8 +7,8 @@
 //	entry    入口层：HTTP 接口、命令行子命令等（见 entry 包），把调用方的输入转成 service 的请求，按调用方的方式输出
 //	service  应用层：ProductService，方法如 CreateProduct 收 *CreateProductRequest、返回 *CreateProductReply；
 //	         校验请求，转成 biz.Product 调用 ProductUsecase；不知道是谁在调用
-//	biz      领域对象 Product、存取接口 ProductRepo、业务规则 ProductUsecase；不依赖 HTTP、数据库和缓存
-//	data     Data（数据库和缓存）和 ProductRepo 的实现 productRepo：用 gorm 读写表 products，详情读缓存
+//	biz      领域对象 Product、存取接口 ProductRepo、业务规则 ProductUsecase；不依赖 HTTP 和数据库
+//	data     Data（数据库）和 ProductRepo 的实现 productRepo：用 gorm 读写表 products
 //
 // 各层的类型和构造函数照 Kratos 命名：NewData、NewProductRepo、NewProductUsecase、NewProductService。
 // 本包只负责组装：Boot 里按 data → biz → service 创建，app.Module 的其他字段注册各个入口。
@@ -100,19 +100,14 @@ func Module() app.Module {
 		Translations: tr,
 		Boot: func(_ context.Context, a *app.App) error {
 			//drugox:if queue
-			if a.DB == nil || a.Cache == nil || a.Queue == nil {
-				return errors.New("product: database, cache and queue must be configured (see config/config.yaml)")
+			if a.DB == nil || a.Queue == nil {
+				return errors.New("product: database and queue must be configured (see config/config.yaml)")
 			}
 			//drugox:else
-			// if a.DB == nil || a.Cache == nil {
-			// 	return errors.New("product: database and cache must be configured (see config/config.yaml)")
+			// if a.DB == nil {
+			// 	return errors.New("product: database must be configured (see config/config.yaml)")
 			// }
 			//drugox:end
-			// 缓存详情用的 bin，即 config/config.yaml 的 cache.bins.default
-			cache, err := a.Cache.Bin("default")
-			if err != nil {
-				return err
-			}
 			//drugox:if queue
 			p, err := a.Queue.MustConnection(connection).Producer(producer)
 			if err != nil {
@@ -120,7 +115,7 @@ func Module() app.Module {
 			}
 			//drugox:end
 			// 表在应用的默认库里，即 config/config.yaml 的 database.default.default
-			d := data.NewData(a.DB.MustDefault(), cache)
+			d := data.NewData(a.DB.MustDefault())
 			uc := biz.NewProductUsecase(data.NewProductRepo(d))
 			//drugox:if queue
 			svc = service.NewProductService(uc, service.WithEvents(p, topicCreated))

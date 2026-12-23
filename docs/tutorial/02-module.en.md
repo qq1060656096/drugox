@@ -36,7 +36,7 @@ In this chapter you add a review module `review` to the library: generate it wit
      entry/          entry points: http.go is the HTTP API, cmd.go is the command line
      service/        ReviewService: validates requests, calls biz, converts the result for the caller
      biz/            the domain object Review, the storage interface ReviewRepo, the business rules ReviewUsecase
-     data/           the ReviewRepo implementation: reads and writes the reviews table in the default database with gorm, reads details from the cache first
+     data/           the ReviewRepo implementation: reads and writes the reviews table in the default database with gorm
      translations/   translations of the module's messages
    ```
 

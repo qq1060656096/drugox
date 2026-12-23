@@ -13,7 +13,7 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 ## Prerequisites
 
 - Chapter 3 (message queues) and chapter 4 (transactions).
-- The profile adds `--cache memory --queue database`.
+- The profile adds `--queue database`.
 
 ## Steps
 
@@ -72,4 +72,4 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 - [mqueue: failure handling](../../mqueue/README.md#失败处理) (in Chinese): in-place retries and dead letters.
 - [mjob](../../mjob/README.md) (in Chinese): jobs that run to completion and are scheduled by the system scheduler.
 
-Previous: [Chapter 4 Lending: transactions, concurrency and caching](04-transactions.en.md) · Next: [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md)
+Previous: [Chapter 4 Lending: transactions and concurrency](04-transactions.en.md) · Next: [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md)

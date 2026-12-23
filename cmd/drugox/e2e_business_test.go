@@ -85,7 +85,7 @@ func TestE2EBusiness(t *testing.T) {
 		expect(t, http.StatusNotFound, http.MethodGet, s.url+"/products/1", nil, b...)
 		expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/products/1", nil)
 		expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/products/1", nil, "x-tenant-id", "bad tenant")
-		// 共用一张表、ID 连续；缓存按租户隔离：b 读不到 a 的 1 号
+		// 共用一张表、ID 连续：b 读不到 a 的 1 号
 		lamp := decode[product](t, expect(t, http.StatusCreated, http.MethodPost, s.url+"/products", map[string]any{"name": "Lamp"}, b...))
 		for range 2 {
 			assert.Equal(t, "Desk", decode[product](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/products/1", nil, a...)).Name)
@@ -280,7 +280,7 @@ func (p *project) crud(url string, header ...string) {
 	assert.Equal(t, int64(2), page.Total)
 	require.Len(t, page.Items, 1)
 
-	// 改完立即读到新值：缓存不返回旧值
+	// 改完立即读到新值
 	assert.Equal(t, "Chair", decode[product](t, expect(t, http.StatusOK, http.MethodGet, url+"/products/2", nil, header...)).Name)
 	expect(t, http.StatusOK, http.MethodPut, url+"/products/2", map[string]any{"name": "Chair 2", "status": "inactive"}, header...)
 	got := decode[product](t, expect(t, http.StatusOK, http.MethodGet, url+"/products/2", nil, header...))

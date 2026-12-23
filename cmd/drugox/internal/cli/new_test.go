@@ -167,7 +167,7 @@ func TestNew(t *testing.T) {
 	assert.Contains(t, config, "driver: \"null\"")
 	assert.NotContains(t, config, "\nqueue:")
 	assert.Contains(t, config, "\n  default:\n    default:\n")
-	assert.Contains(t, config, "\n    default:\n      driver: \"null\"", "the cache bin of the modules")
+	assert.Contains(t, config, "\n    default:\n      driver: \"null\"", "the default cache bin")
 	assert.NotContains(t, config, "tenant", "no tenant resolution, tenant databases or tenant cache bin")
 	assert.NotContains(t, config, "\nredis:")
 	assert.Contains(t, readText(t, dir, "Makefile"), "APP_NAME := demo\n")
@@ -490,7 +490,7 @@ func TestNewProfiles(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
 			// 只有 saas 分租户：模块每个租户一个库，经过 idb 选库；别的 profile 的模块直接用应用的默认库，整个项目不提租户
 			tenantDBs := ex.Name == "saas"
-			bookData := "\nfunc NewData(db *gorm.DB, cache mcache.Cache) *Data {\n"
+			bookData := "\nfunc NewData(db *gorm.DB) *Data {\n"
 			if tenantDBs {
 				bookData = "\nconst Tenancy = idb.TenantDBs\n"
 			}

@@ -22,7 +22,7 @@
 // ctx 里的租户：HTTP 请求由租户中间件（config.yaml 的 tenant 段）放进去，消息处理时由 mqueue 放回，
 // 命令行由 CommandContext 放进去。中间件不强制带租户：不分租户的模块不需要；分租户的模块在 ctx 里没有租户、
 // 租户 ID 不合规（TenantID 是项目对租户 ID 的规则）、或者（TenantDBs）这个租户没有库时返回 ErrUnknownTenant，
-// 不会落到别的租户的数据。缓存也按 Tenancy 选 bin（CacheBin）：分租户的模块用按租户隔离的 bin，key 里自动带上租户 ID。
+// 不会落到别的租户的数据。模块要用缓存时也按 Tenancy 选 bin，见下面的“分租户的模块用缓存”。
 //
 // 租户中间件识别出的租户是客户端填的，只能用来选租户，不是访问授权：有鉴权的项目在鉴权中间件里确认当前用户属于这个租户，
 // 不一致时返回 403，再用 mtenant.WithID 换成用户所属的租户。
@@ -32,14 +32,14 @@
 // # 把模块改成分租户
 //
 // go tool drugox module new 生成的模块不分租户：表在共享业务库（database.default）里，Boot 把 a.DB.MustDefault()
-// 交给 data.NewData，仓储从 r.data.db.WithContext(ctx) 开始读写，缓存用 cache.bins.default。要分租户就改成经过本包读写，
+// 交给 data.NewData，仓储从 r.data.db.WithContext(ctx) 开始读写。要分租户就改成经过本包读写，
 // 写法照本项目的 book 模块（internal/module/book）。最好在模块刚生成、迁移还没执行时改。
 // 只消费消息的模块（--consume）没有表，不用改。
 //
 // 下面以 go tool drugox module new product 生成的模块为例，文件都在 internal/module/product/ 下；别的模块把
 // product、Product、products 换成自己的名字。<项目> 是 go.mod 里的模块路径，“import 加 idb”加的是
 // "<项目>/internal/infra/idb"。带 --with-queue、--with-job 生成的模块多出来的几处单独标明，没有的跳过。
-// 代码里的注释（如 data/doc.go、module.go 的包文档说的默认库、cache.bins.default）跟着改，下面不一一列出。
+// 代码里的注释（如 data/doc.go、module.go 的包文档说的默认库）跟着改，下面不一一列出。
 //
 // 改成 TenantDBs（每个租户一个库），共 6 步。
 //
@@ -57,15 +57,14 @@
 // 再把 Data 的字段 db 和 NewData 的参数 db 的类型从 *gorm.DB 换成 DB：
 //
 //	type Data struct {
-//		db    DB
-//		cache mcache.Cache
+//		db DB
 //	}
 //
-//	func NewData(db DB, cache mcache.Cache) *Data {
+//	func NewData(db DB) *Data {
 //
-// 第 2 步，data/product.go：import 加 idb。r.data.db 不再是 *gorm.DB，没有 WithContext：每个方法的读写放进
-// r.data.db.Use(ctx, func(tx *gorm.DB) error { ... }) 的回调，回调里只用 tx，回调外面要用的结果先在外面声明，
-// 读写缓存（r.forget）留在回调外面；几条语句要在一个事务里时用 r.data.db.Transaction，参数和 Use 一样。
+// 第 2 步，data/product.go：r.data.db 不再是 *gorm.DB，没有 WithContext：每个方法的读写放进
+// r.data.db.Use(ctx, func(tx *gorm.DB) error { ... }) 的回调，回调里只用 tx，回调外面要用的结果先在外面声明；
+// 几条语句要在一个事务里时用 r.data.db.Transaction，参数和 Use 一样。
 // 包里收 *gorm.DB 的函数 find 不用改，传给它回调里的 tx。逐个方法改。
 //
 // Save，把
@@ -97,25 +96,18 @@
 //		return err
 //	})
 //
-// FindByID，分租户的模块的缓存按租户隔离，认不出租户时读缓存这一步就失败，用 CacheError 把它换成 ErrUnknownTenant。把
+// FindByID，把
 //
-//		return find(r.data.db.WithContext(ctx), id)
-//	})
-//	if err != nil {
-//		return nil, err
+//	rec, err := find(r.data.db.WithContext(ctx), id)
 //
 // 换成
 //
-//		var rec record
-//		err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-//			var err error
-//			rec, err = find(tx, id)
-//			return err
-//		})
-//		return rec, err
+//	var rec record
+//	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
+//		var err error
+//		rec, err = find(tx, id)
+//		return err
 //	})
-//	if err != nil {
-//		return nil, idb.CacheError(err)
 //
 // List，从 db := r.data.db.WithContext(ctx) 到 items := make([]*biz.Product, len(recs)) 的前一行这一段换成
 //
@@ -134,9 +126,9 @@
 //		return nil, 0, err
 //	}
 //
-// Delete，从 res := r.data.db.WithContext(ctx).Delete(&record{}, id) 到 return r.forget(ctx, id) 的前一行这一段换成
+// Delete，从 res := r.data.db.WithContext(ctx).Delete(&record{}, id) 到最后的 return nil 这一段换成
 //
-//	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
+//	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
 //		res := tx.Delete(&record{}, id)
 //		if res.Error != nil {
 //			return fmt.Errorf("product: delete %d: %w", id, res.Error)
@@ -146,9 +138,6 @@
 //		}
 //		return nil
 //	})
-//	if err != nil {
-//		return err
-//	}
 //
 // PurgeInactive（带 --with-job 的模块才有），它只处理 ctx 里的租户的库，逐个租户执行写在第 3 步的 module.go 里。
 // 从 db := r.data.db.WithContext(ctx) 到 total += res.RowsAffected 这一段换成
@@ -178,21 +167,13 @@
 //		}
 //		total += deleted
 //
-// 第 3 步，module.go：import 加 idb。库和缓存的 bin 都随 data.Tenancy，Boot 里把
+// 第 3 步，module.go：import 加 idb。库随 data.Tenancy，Boot 里把
 //
-//	cache, err := a.Cache.Bin("default")
-//
-// 换成
-//
-//	cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
-//
-// 把
-//
-//	d := data.NewData(a.DB.MustDefault(), cache)
+//	d := data.NewData(a.DB.MustDefault())
 //
 // 换成
 //
-//	d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
+//	d := data.NewData(idb.New(a.DB, data.Tenancy))
 //
 // Commands 里给命令加上选择租户的参数 --tenant-id，把
 //
@@ -262,7 +243,6 @@
 // （两个包同名，后一个按 Tenancy 建库、给出带租户的 ctx），然后每一处都换：
 //
 //	idbtest.Open(t)     换成 idbtest.Open(t, Tenancy)
-//	idbtest.Cache(t)    换成 idbtest.Cache(t, Tenancy)
 //	ctx := t.Context()  换成 ctx := idbtest.Context(t, Tenancy)
 //
 // TestRepoPurgeInactive（带 --with-job 的模块才有）里直接改库的那一句也放进 Use：import 加 "gorm.io/gorm"，把
@@ -300,9 +280,9 @@
 //	CREATE INDEX idx_products_status ON products (status);
 //	CREATE INDEX idx_products_tenant ON products (tenant_id, id);
 //
-// 第 2 步，data/product.go 的 record 加字段 TenantID，标签 json:"-" 让它不进缓存：
+// 第 2 步，data/product.go：import 加 idb，record 加字段 TenantID：
 //
-//	TenantID string `json:"-"`
+//	TenantID string
 //
 // 再加上函数 rows，模块对这张表的每条读写都从它开始；ctx 里没有租户时查询返回 ErrUnknownTenant，不会碰到别的租户的行：
 //
@@ -340,20 +320,21 @@
 //		return tx.Create(&rec).Error
 //	})
 //
-// PurgeInactive（带 --with-job 的模块才有）处理所有租户的行，inactive 不从 rows 开始；任务的 ctx 里没有租户
-// （Each 对 TenantRows 只调用一次，ctx 原样传入），删缓存时带上记录的租户：import 加
-// "github.com/qq1060656096/drugox/mtenant"，把
-//
-//	if err := r.forget(ctx, rec.ID); err != nil {
-//
-// 换成
-//
-//	if err := r.forget(mtenant.WithID(ctx, rec.TenantID), rec.ID); err != nil {
+// PurgeInactive（带 --with-job 的模块才有）处理所有租户的行，inactive 不从 rows 开始：任务的 ctx 里没有租户
+// （Each 对 TenantRows 只调用一次，ctx 原样传入）。
 //
 // 以后加的查询、Join、原生 SQL 也从 rows 开始，或者自己带上 tenant_id 的条件。
 //
 // 第 4 步，测试：在 data/product_test.go 里加一个测试，用 idbtest.WithTenant 换租户，
 // 检查一个租户读不到、改不了、删不了另一个租户的行。
+//
+// # 分租户的模块用缓存
+//
+// 本项目的模块都直接读库，不用缓存。分租户的模块要缓存时，bin 用 Tenancy.CacheBin() 返回的那个
+// （a.Cache.Bin(data.Tenancy.CacheBin())）：分租户时是配置里的 cache.bins.tenant，按租户隔离，key 里自动带上
+// ctx 里的租户 ID，两个租户 ID 相同的记录不会读到对方的。ctx 里没有租户或租户 ID 不合法时读写这个 bin 报错，
+// 用 CacheError 把它换成 ErrUnknownTenant，和查库时一样。测试里用 internal/infra/idb/idbtest 的
+// Cache(t, Tenancy) 取隔离范围相同的缓存。
 package idb
 
 import (

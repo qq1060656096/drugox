@@ -85,11 +85,11 @@ redis:
     password: "${REDIS_PASSWORD:-}"
 {{- end}}
 
-# 缓存：模块的详情查询读缓存，修改、删除后删掉对应的 key。
+# 缓存：项目里的模块都直接读库，不用缓存。模块要缓存时取一个 bin，如 a.Cache.Bin("default")，
+# 用法见 https://pkg.go.dev/github.com/qq1060656096/drugox/mcache
 cache:
   prefix: "${CACHE_PREFIX:-{{.Name}}}"  # key 前缀；多个应用或环境共用一个 Redis 时要不同
   bins:
-    # 模块读 default：a.Cache.Bin("default")
     default:
 {{- if eq .Cache "none"}}
       driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）

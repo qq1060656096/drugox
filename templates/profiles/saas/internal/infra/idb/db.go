@@ -45,7 +45,7 @@ func (t Tenancy) Group() string {
 	return Group
 }
 
-// CacheBin 返回 t 的模块缓存详情用的 bin，即配置里 cache.bins 的名字：NoTenant 是 default，
+// CacheBin 返回 t 的模块用缓存时用的 bin，即配置里 cache.bins 的名字：NoTenant 是 default，
 // 分租户时是按租户隔离的 tenant（key 里自动带上 ctx 里的租户 ID，没有租户时读写报错）。
 func (t Tenancy) CacheBin() string {
 	if t == NoTenant {

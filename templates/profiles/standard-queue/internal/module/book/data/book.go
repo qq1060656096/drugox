@@ -9,28 +9,18 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/qq1060656096/drugox/mcache"
-
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/stock"
 )
 
-const (
-	// cacheTTL 是一本书的详情在缓存里保留的时间。
-	cacheTTL = 5 * time.Minute
-	// findTimeout 是没命中缓存时查库的超时时间（mcache.Remember 传给查库函数的 ctx 不随请求取消）。
-	findTimeout = 5 * time.Second
-)
-
-// record 是表 books 的一行，也是缓存里的格式（JSON）。
+// record 是表 books 的一行。
 type record struct {
-	ID        uint64    `json:"id"`
-	ISBN      string    `json:"isbn" gorm:"column:isbn"`
-	Title     string    `json:"title"`
-	Copies    int       `json:"copies"`
-	Available int       `json:"available"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        uint64
+	ISBN      string `gorm:"column:isbn"`
+	Title     string
+	Copies    int
+	Available int
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // TableName 返回表名 books。
@@ -42,12 +32,12 @@ func (rec record) toBiz() *biz.Book {
 	return &b
 }
 
-// bookRepo 是 biz.BookRepo 的实现：读写表 books，详情读过之后缓存 cacheTTL，修改、删除之后删除缓存。
+// bookRepo 是 biz.BookRepo 的实现：读写表 books。
 type bookRepo struct {
 	data *Data
 }
 
-// NewBookRepo 返回在 data 的数据库上存取、用 data 的缓存缓存详情的 biz.BookRepo。
+// NewBookRepo 返回在 data 的数据库上存取的 biz.BookRepo。
 func NewBookRepo(data *Data) biz.BookRepo { return &bookRepo{data: data} }
 
 // Save 登记新书：在事务里先按 ISBN 查，已有时返回 *biz.DuplicateError；插入失败时再查一次，
@@ -94,7 +84,7 @@ func (r *bookRepo) SaveIfAbsent(ctx context.Context, b *biz.Book) (bool, error) 
 }
 
 // Update 修改书名和册数，可借册数增减同样的数；新册数少于借出的册数时不改，返回 biz.ErrOnLoan。
-// 读回整行返回，删除缓存。
+// 读回整行返回。
 func (r *bookRepo) Update(ctx context.Context, b *biz.Book) (*biz.Book, error) {
 	var rec record
 	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -120,26 +110,19 @@ func (r *bookRepo) Update(ctx context.Context, b *biz.Book) (*biz.Book, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := stock.Forget(ctx, r.data.cache, b.ID); err != nil {
-		return nil, err
-	}
 	return rec.toBiz(), nil
 }
 
-// FindByID 先读缓存，没有再查库并缓存 cacheTTL；不存在时返回 biz.ErrNotFound，不缓存。
+// FindByID 返回图书 id，不存在时返回 biz.ErrNotFound。
 func (r *bookRepo) FindByID(ctx context.Context, id uint64) (*biz.Book, error) {
-	rec, err := mcache.Remember(ctx, r.data.cache, stock.CacheKey(id), cacheTTL, func(ctx context.Context) (record, error) {
-		ctx, cancel := context.WithTimeout(ctx, findTimeout)
-		defer cancel()
-		return find(r.data.db.WithContext(ctx), id)
-	})
+	rec, err := find(r.data.db.WithContext(ctx), id)
 	if err != nil {
 		return nil, err
 	}
 	return rec.toBiz(), nil
 }
 
-// List 按 ID 倒序返回第 page 页的 size 本书和总数，不走缓存。
+// List 按 ID 倒序返回第 page 页的 size 本书和总数。
 func (r *bookRepo) List(ctx context.Context, page, size int) ([]*biz.Book, int64, error) {
 	db := r.data.db.WithContext(ctx)
 	var total int64
@@ -157,9 +140,9 @@ func (r *bookRepo) List(ctx context.Context, page, size int) ([]*biz.Book, int64
 	return items, total, nil
 }
 
-// Delete 删除图书 id，有册数借出未还时不删，返回 biz.ErrOnLoan；删除后删除缓存。
+// Delete 删除图书 id，有册数借出未还时不删，返回 biz.ErrOnLoan。
 func (r *bookRepo) Delete(ctx context.Context, id uint64) error {
-	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Where("available = copies").Delete(&record{}, id)
 		if res.Error != nil {
 			return fmt.Errorf("book: delete %d: %w", id, res.Error)
@@ -172,13 +155,9 @@ func (r *bookRepo) Delete(ctx context.Context, id uint64) error {
 		}
 		return biz.ErrOnLoan
 	})
-	if err != nil {
-		return err
-	}
-	return stock.Forget(ctx, r.data.cache, id)
 }
 
-// find 在 db 上读图书 id，不读缓存；不存在时返回 biz.ErrNotFound。db 是带着 ctx 的库或事务。
+// find 在 db 上读图书 id，不存在时返回 biz.ErrNotFound。db 是带着 ctx 的库或事务。
 func find(db *gorm.DB, id uint64) (record, error) {
 	var rec record
 	err := db.First(&rec, id).Error

@@ -7,14 +7,14 @@
 ## 目标
 
 - 知道请求、命令和消息怎么带上租户。
-- 知道数据、缓存和消息怎么按租户隔离。
+- 知道数据、消息和任务怎么按租户隔离。
 - 开一个新馆。
 - 把生成的模块改成分租户，知道共享库多租户和独立库多租户各要改什么。
 
 ## 前提
 
 - 第 5 章（发件箱）：`saas` 的模块和 `standard-queue` 相同。
-- 这个 profile 会补上 `--cache memory --queue database`，并带上租户库和按租户选库的 `internal/infra/idb`：只有这个 profile 的项目有它们，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
+- 这个 profile 会补上 `--queue database`，并带上租户库和按租户选库的 `internal/infra/idb`：只有这个 profile 的项目有它们，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
 
 ## 步骤
 
@@ -44,7 +44,7 @@
 
    租户 ID 的规则写在 `idb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
 
-5. 读代码：缓存和任务也按租户分开。分租户的模块用缓存 bin `tenant`，key 里自动带上租户 ID，所以两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。任务 `notice:relay` 用 `idb.DB` 的 `Each` 逐个馆执行。
+5. 读代码：任务也按租户分开。任务 `notice:relay` 用 `idb.DB` 的 `Each` 逐个馆执行。项目里的模块都不用缓存；分租户的模块要缓存时用缓存 bin `tenant`（`data.Tenancy.CacheBin()`），key 里自动带上租户 ID，两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。
 
 6. 开一个新馆 `c`。SQLite 每个租户是租户分组 `database.tenant` 里的一个连接，照着 `tenant_b` 加一个：
 
@@ -84,7 +84,7 @@
 
    1. `data/data.go`：加上常量 `Tenancy`（`idb.TenantDBs`）和接口 `DB`，`Data` 里的库从 `*gorm.DB` 换成 `DB`。
    2. `data/invoice.go`：每个方法的读写放进 `r.data.db.Use` 的回调，回调里只用 `tx`。
-   3. `module.go`：库换成 `idb.New(a.DB, data.Tenancy)`，缓存的 bin 换成 `data.Tenancy.CacheBin()`，用 `idb.Flags` 给命令加上 `--tenant-id`。
+   3. `module.go`：库换成 `idb.New(a.DB, data.Tenancy)`，用 `idb.Flags` 给命令加上 `--tenant-id`。
    4. `entry`：命令用 `idb.CommandContext` 把租户放进 ctx；命令行和 HTTP 把 `idb.ErrUnknownTenant` 转成自己的错误，HTTP 是 400。
    5. 迁移：从 `migrations/default/` 移到 `migrations/tenant/`，序号接在已有的后面。
    6. 测试：`data` 包的测试换成用 `internal/infra/idb/idbtest`，它按 `Tenancy` 建库、给出带租户的 ctx。

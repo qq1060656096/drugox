@@ -16,7 +16,7 @@ import (
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db, idbtest.Cache(t)))
+	repo := NewBookRepo(NewData(db))
 	ctx := t.Context()
 
 	first, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
@@ -44,23 +44,19 @@ func TestRegisterIsUnique(t *testing.T) {
 }
 
 // TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减；
-// 借出、还回后删除缓存，详情和提交结果一致。
+// 借出、还回后详情和提交结果一致。
 func TestCopiesOnLoan(t *testing.T) {
 	_, db := idbtest.Open(t)
-	cache := idbtest.Cache(t)
-	repo := NewBookRepo(NewData(db, cache))
+	repo := NewBookRepo(NewData(db))
 	ctx := t.Context()
 
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 2})
 	require.NoError(t, err)
-	_, err = repo.FindByID(ctx, b.ID) // 预热缓存
-	require.NoError(t, err)
 
 	require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
-	require.NoError(t, stock.Forget(ctx, cache, b.ID))
 	got, err := repo.FindByID(ctx, b.ID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, got.Available, "the cache is refreshed after the commit")
+	assert.Equal(t, 1, got.Available, "the detail shows the copy taken by another module")
 
 	require.ErrorIs(t, repo.Delete(ctx, b.ID), biz.ErrOnLoan)
 	titleOnly, err := repo.Update(ctx, &biz.Book{ID: b.ID, Title: "Clean Code, 2nd"})
@@ -92,7 +88,7 @@ func TestCopiesOnLoan(t *testing.T) {
 // TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
 func TestTakeLastCopy(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db, idbtest.Cache(t)))
+	repo := NewBookRepo(NewData(db))
 	ctx := t.Context()
 	b, err := repo.Save(ctx, &biz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
 	require.NoError(t, err)

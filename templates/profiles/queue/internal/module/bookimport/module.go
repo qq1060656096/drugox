@@ -33,7 +33,7 @@ func Module() app.Module {
 		Name:     "bookimport",
 		Requires: []string{"book"},
 		Boot: func(_ context.Context, a *app.App) error {
-			books, err := book.NewUsecase(a) // book 模块的业务规则，用同一个库和缓存
+			books, err := book.NewUsecase(a) // book 模块的业务规则，用同一个库
 			if err != nil {
 				return err
 			}

@@ -65,7 +65,7 @@ var different = map[string][]string{
 	"internal/module/notice/data/data.go":          {"saas"},
 	"internal/module/notice/data/doc.go":           {"saas"},
 	"internal/module/notice/data/notice.go":        {"saas"},
-	// 组装：库和缓存的 bin 随 Tenancy，命令加 --tenant-id，notice 的任务 relay 逐个租户库转发发件箱
+	// 组装：库随 Tenancy，命令加 --tenant-id，notice 的任务 relay 逐个租户库转发发件箱
 	"internal/module/book/module.go":    {"saas"},
 	"internal/module/lending/module.go": {"saas"},
 	"internal/module/notice/module.go":  {"saas"},

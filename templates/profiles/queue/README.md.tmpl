@@ -7,7 +7,7 @@
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
 | 业务库 | {{.DBName}} | 业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
-| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`，模块用 `default` |
+| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default` |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时见 drugox 的 mqueue 文档{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
 | 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
@@ -125,7 +125,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
 
 模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
-服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层用模块的 `Boot` 传给 `data.NewData` 的业务库（`a.DB.MustDefault()`）和缓存（`cache.bins.default`）。
+服务的方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply`。数据层用模块的 `Boot` 传给 `data.NewData` 的业务库（`a.DB.MustDefault()`）。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 

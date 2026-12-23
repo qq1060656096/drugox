@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -21,8 +20,6 @@ type Options struct {
 	Hooks []event.Hook
 	// FailReturn 打开时还书在调用完钩子、提交之前返回 biz.ErrDrill，演练回滚。
 	FailReturn bool
-	// Log 记录提交后删除缓存失败等不影响结果的错误，为 nil 时用 slog.Default()。
-	Log *slog.Logger
 }
 
 type readerRecord struct {
@@ -70,11 +67,8 @@ type lendingRepo struct {
 	opts Options
 }
 
-// NewLendingRepo 返回在 data 的数据库上存取借阅的 biz.LendingRepo，借还后删除 data 的缓存里的图书详情。
+// NewLendingRepo 返回在 data 的数据库上存取借阅的 biz.LendingRepo。
 func NewLendingRepo(data *Data, opts Options) biz.LendingRepo {
-	if opts.Log == nil {
-		opts.Log = slog.Default()
-	}
 	return &lendingRepo{data: data, opts: opts}
 }
 
@@ -101,7 +95,7 @@ func (r *lendingRepo) FindReaderByID(ctx context.Context, id uint64) (*biz.Reade
 }
 
 // Borrow 在一个事务里：按借阅规则给读者的借阅数加 1（带条件的 UPDATE，到上限时不加）、借出一册、写借阅记录。
-// 任何一步失败整个事务回滚。提交后删除图书的详情缓存。
+// 任何一步失败整个事务回滚。
 func (r *lendingRepo) Borrow(ctx context.Context, readerID, bookID uint64) (*biz.Loan, error) {
 	var loan loanRecord
 	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -138,12 +132,11 @@ func (r *lendingRepo) Borrow(ctx context.Context, readerID, bookID uint64) (*biz
 	if err != nil {
 		return nil, err
 	}
-	r.forget(ctx, bookID)
 	return loan.toBiz(), nil
 }
 
 // Return 在一个事务里：写还书时间（只对没还的记录生效，重复还书返回 biz.ErrAlreadyReturned）、
-// 读者借阅数减 1、还回一册、调用钩子的 Returned。提交后删除图书的详情缓存，再调用钩子的 Committed。
+// 读者借阅数减 1、还回一册、调用钩子的 Returned。提交后调用钩子的 Committed。
 func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, error) {
 	var (
 		loan loanRecord
@@ -185,7 +178,6 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, err
 	if err != nil {
 		return nil, err
 	}
-	r.forget(ctx, loan.BookID)
 	for _, h := range r.opts.Hooks {
 		h.Committed(ctx, ev)
 	}
@@ -236,11 +228,4 @@ func policy(db *gorm.DB) (biz.Policy, error) {
 		return biz.Policy{}, fmt.Errorf("lending: read policy (run make init): %w", err)
 	}
 	return biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil
-}
-
-// forget 在事务提交后删除图书的详情缓存；失败时只记日志：借还已经完成，缓存最多到过期时间后更新。
-func (r *lendingRepo) forget(ctx context.Context, bookID uint64) {
-	if err := stock.Forget(ctx, r.data.cache, bookID); err != nil {
-		r.opts.Log.ErrorContext(ctx, "delete book cache failed", "book_id", bookID, "error", err)
-	}
 }

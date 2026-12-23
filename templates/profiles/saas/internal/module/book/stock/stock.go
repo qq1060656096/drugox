@@ -1,17 +1,13 @@
-// Package stock 是 book 模块给其他模块（如借阅）用的库存操作：在调用方的事务里借出、还回一册，
-// 提交后删除图书的详情缓存。表 books 和缓存 key 都归 book 模块管，其他模块不要直接读写。
+// Package stock 是 book 模块给其他模块（如借阅）用的库存操作：在调用方的事务里借出、还回一册。
+// 表 books 归 book 模块管，其他模块不要直接读写，要改库存时调用这里的函数。
 package stock
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"gorm.io/gorm"
-
-	"github.com/qq1060656096/drugox/mcache"
 )
 
 var (
@@ -20,9 +16,6 @@ var (
 	// ErrUnavailable 表示没有可借的册数。
 	ErrUnavailable = errors.New("stock: no copies available")
 )
-
-// CacheKey 返回图书 id 的详情在缓存 bin default 里的 key，book 模块的数据层也用它。
-func CacheKey(id uint64) string { return "book:" + strconv.FormatUint(id, 10) }
 
 // Take 在事务 tx 里借出图书 id 的一册：可借册数减 1。用一条带条件的 UPDATE 完成，
 // 两个请求同时借最后一册时只有一个成功。没有可借的册数返回 ErrUnavailable，图书不存在返回 ErrNotFound。
@@ -64,14 +57,6 @@ func Available(tx *gorm.DB, id uint64) (int, error) {
 		return 0, ErrNotFound
 	}
 	return rows[0], nil
-}
-
-// Forget 删除图书 id 的详情缓存。借出、还回的事务提交之后调用，之后查询详情看到的是提交后的可借册数。
-func Forget(ctx context.Context, c mcache.Cache, id uint64) error {
-	if err := c.Delete(ctx, CacheKey(id)); err != nil {
-		return fmt.Errorf("stock: delete cache of book %d: %w", id, err)
-	}
-	return nil
 }
 
 // now 返回截断到毫秒的当前时间（UTC），和表里时间列的精度一致。

@@ -37,19 +37,19 @@ type profile struct {
 	NoStack bool
 	// NeedsQueue 表示模块要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
-	// Cache、Queue 是没指定 --cache、--queue 时用的值。
-	Cache, Queue string
+	// Queue 是没指定 --queue 时用的值。示例模块都不用缓存，没指定 --cache 时是 none。
+	Queue string
 }
 
 // profiles 是所有 profile：先是空项目，再是最小的 hello，然后按学习顺序从基础入门到多租户。
 var profiles = []profile{
-	{Name: defaultProfile, Cache: "none", Queue: "none"},
-	{Name: "hello", Modules: []string{"hello"}, NoStack: true, Cache: "none", Queue: "none"},
-	{Name: "lite", Modules: []string{"book"}, Cache: "none", Queue: "none"},
-	{Name: "queue", Modules: []string{"book", "bookimport"}, NeedsQueue: true, Cache: "none", Queue: "database"},
-	{Name: "standard", Modules: []string{"book", "lending"}, Cache: "memory", Queue: "none"},
-	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Cache: "memory", Queue: "database"},
-	{Name: "saas", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Cache: "memory", Queue: "database"},
+	{Name: defaultProfile, Queue: "none"},
+	{Name: "hello", Modules: []string{"hello"}, NoStack: true, Queue: "none"},
+	{Name: "lite", Modules: []string{"book"}, Queue: "none"},
+	{Name: "queue", Modules: []string{"book", "bookimport"}, NeedsQueue: true, Queue: "database"},
+	{Name: "standard", Modules: []string{"book", "lending"}, Queue: "none"},
+	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
+	{Name: "saas", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 }
 
 // title 返回 profile 是什么项目：空项目、最小的项目，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
@@ -85,7 +85,7 @@ func (p profile) covers(ctx context.Context) string {
 	case "queue":
 		return mlang.T(ctx, "asynchronous consumers, idempotency, retries and dead letters")
 	case "standard":
-		return mlang.T(ctx, "database transactions, concurrency control and cache consistency")
+		return mlang.T(ctx, "database transactions and concurrency control")
 	case "standard-queue":
 		return mlang.T(ctx, "transactional outbox, event-driven processing and failure compensation")
 	case "saas":
@@ -158,9 +158,6 @@ func (p profile) defaults(ctx context.Context) string {
 	if p.NoStack {
 		return strings.Join(append(parts, mlang.T(ctx, "takes no --db, --cache or --queue")), "; ")
 	}
-	if p.Cache != cacheChoices[0] {
-		parts = append(parts, "--cache "+p.Cache)
-	}
 	if p.NeedsQueue {
 		parts = append(parts, mlang.T(ctx, "--queue {{.Queue}} (a queue is required)", map[string]any{"Queue": p.Queue}))
 	}
@@ -181,9 +178,6 @@ func resolveStack(ctx context.Context, opts newOptions, p profile) (stack, error
 		return stack{DB: noDB, Cache: cacheChoices[0], Queue: queueChoices[0], Profile: p.Name}, nil
 	}
 	s := stack{DB: opts.DB, Cache: opts.Cache, Queue: opts.Queue, Profile: p.Name}
-	if s.Cache == "" {
-		s.Cache = p.Cache
-	}
 	if s.Queue == "" {
 		s.Queue = p.Queue
 	}

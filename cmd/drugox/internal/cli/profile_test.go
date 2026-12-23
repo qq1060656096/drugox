@@ -26,14 +26,13 @@ func TestProfiles(t *testing.T) {
 			dirs = append(dirs, e.Name())
 		}
 		assert.ElementsMatch(t, p.Modules, dirs, "%s: Modules lists the directories in %s", p.Name, templates.ModuleRoot)
-		assert.Contains(t, cacheChoices, p.Cache, p.Name)
 		assert.Contains(t, queueChoices, p.Queue, p.Name)
 		assert.Equal(t, p.NeedsQueue, p.Queue != "none", "%s: a queue is chosen exactly when it is needed", p.Name)
-		// 没有数据库的 profile 没有迁移目录，也不选缓存和队列；别的 profile 都有迁移目录
+		// 没有数据库的 profile 没有迁移目录，也不选队列；别的 profile 都有迁移目录
 		_, err = fs.Stat(templates.Profile(p.Name), templates.MigrationsDir)
 		if p.NoStack {
 			require.ErrorIs(t, err, fs.ErrNotExist, "%s has no database, so no migrations", p.Name)
-			assert.Equal(t, []string{"none", "none"}, []string{p.Cache, p.Queue}, p.Name)
+			assert.Equal(t, "none", p.Queue, p.Name)
 			assert.Contains(t, p.defaults(t.Context()), "takes no --db, --cache or --queue", p.Name)
 		} else {
 			require.NoError(t, err, p.Name)
@@ -77,7 +76,7 @@ func TestProfileCommand(t *testing.T) {
 		}
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "  standard-queue  Reliable events: book management, lending and availability notices\n")
-		assert.Contains(t, out, "modules: book, lending, notice; --cache memory; --queue database (a queue is required)")
+		assert.Contains(t, out, "modules: book, lending, notice; --queue database (a queue is required)")
 	}
 	_, err := run(t, "v0.1.0", "profile", "list", "extra")
 	require.Error(t, err)
@@ -101,15 +100,15 @@ func TestResolveStack(t *testing.T) {
 		{name: "invalid flag", opts: newOptions{Queue: "rabbitmq"}, wantErr: `invalid --queue "rabbitmq"`},
 		{name: "lite", profile: "lite", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "lite"}},
 		{name: "queue", profile: "queue", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "queue"}},
-		{name: "standard", profile: "standard", want: stack{DB: "sqlite", Cache: "memory", Queue: "none", Profile: "standard"}},
-		{name: "standard-queue", profile: "standard-queue", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Profile: "standard-queue"}},
+		{name: "standard", profile: "standard", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "standard"}},
+		{name: "standard-queue", profile: "standard-queue", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "standard-queue"}},
 		{name: "flags win over the profile", profile: "standard-queue", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"},
 			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "standard-queue"}},
 		{name: "a profile without a queue may get one", profile: "standard", opts: newOptions{Queue: "database"},
-			want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Profile: "standard"}},
-		{name: "saas is per tenant", profile: "saas", want: stack{DB: "sqlite", Cache: "memory", Queue: "database", Profile: "saas"}},
+			want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "standard"}},
+		{name: "saas is per tenant", profile: "saas", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "saas"}},
 		{name: "saas with flags", profile: "saas", opts: newOptions{DB: "postgres", Queue: "kafka"},
-			want: stack{DB: "postgres", Cache: "memory", Queue: "kafka", Profile: "saas"}},
+			want: stack{DB: "postgres", Cache: "none", Queue: "kafka", Profile: "saas"}},
 		{name: "queue without a queue", profile: "queue", opts: newOptions{Queue: "none"}, wantErr: `profile "queue" needs a message queue; use --queue database or --queue kafka`},
 		{name: "hello has no capabilities", profile: "hello", want: stack{DB: "none", Cache: "none", Queue: "none", Profile: "hello"}},
 		{name: "hello with a database", profile: "hello", opts: newOptions{DB: "sqlite"}, target: errNoStack,

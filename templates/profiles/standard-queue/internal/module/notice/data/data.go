@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Data 是本模块仓储共用的数据源：数据库（本模块不用缓存）。模块里用 NewData 创建，交给 NewNoticeRepo。
+// Data 是本模块仓储共用的数据源：数据库。模块里用 NewData 创建，交给 NewNoticeRepo。
 type Data struct {
 	db *gorm.DB
 }

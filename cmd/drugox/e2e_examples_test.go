@@ -182,7 +182,7 @@ func TestE2EStandard(t *testing.T) {
 	available := func() int {
 		return decode[book](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/books/1", nil)).Available
 	}
-	require.Equal(t, 1, available()) // 预热缓存
+	require.Equal(t, 1, available())
 
 	// 两个并发请求借最后一本
 	var wg sync.WaitGroup
@@ -205,7 +205,7 @@ func TestE2EStandard(t *testing.T) {
 	expect(t, http.StatusConflict, http.MethodPost, fmt.Sprintf("%s/loans/%d/return", s.url, id), nil)
 	assert.Equal(t, 1, available())
 
-	// 归还在提交前失败：库存和借阅记录一起回滚，缓存和库里一致
+	// 归还在提交前失败：库存和借阅记录一起回滚
 	s.stop()
 	p.edit("config/config.yaml", "fail_return: false", "fail_return: true")
 	s = p.serve()
@@ -217,7 +217,7 @@ func TestE2EStandard(t *testing.T) {
 	s.stop()
 	p.edit("config/config.yaml", "fail_return: true", "fail_return: false")
 	s = p.serve()
-	assert.Equal(t, 0, available(), "the cache of the new process agrees")
+	assert.Equal(t, 0, available(), "the new process reads the same stock")
 	expect(t, http.StatusOK, http.MethodPost, fmt.Sprintf("%s/loans/%d/return", s.url, l.ID), nil)
 	assert.Equal(t, 1, available())
 	assert.Empty(t, activeLoans(t, s.url, 1, nil))
@@ -330,7 +330,7 @@ func TestE2EStandardQueue(t *testing.T) {
 	waitNotices(t, s.url, nil, c, 4, 4, 0)
 }
 
-// TestE2ESaaS 验证多图书馆运营：两馆 ID 相同，存储、配置、缓存、去重、异步处理和死信重放都按馆隔离；
+// TestE2ESaaS 验证多图书馆运营：两馆 ID 相同，存储、配置、去重、异步处理和死信重放都按馆隔离；
 // 再在同一个项目里加 product，照项目 idb 包文档的步骤手工改成每个馆一个库（tenantDBsByHand），它也按馆分库。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
@@ -379,12 +379,10 @@ func TestE2ESaaS(t *testing.T) {
 		assert.Equal(t, time.Duration(days)*24*time.Hour, loans[0].DueAt.Sub(loans[0].BorrowedAt).Round(time.Hour), tn)
 	}
 
-	// 缓存按馆隔离
-	for range 2 {
-		for _, tn := range tenants {
-			b := decode[book](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/books/1", nil, h(tn)...))
-			assert.Equal(t, "Branch "+tn+": Clean Code", b.Title)
-		}
+	// 两馆 ID 相同的书各读各的
+	for _, tn := range tenants {
+		b := decode[book](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/books/1", nil, h(tn)...))
+		assert.Equal(t, "Branch "+tn+": Clean Code", b.Title)
 	}
 	expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/books/1", nil)
 	expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/books/1", nil, h("zzz")...)

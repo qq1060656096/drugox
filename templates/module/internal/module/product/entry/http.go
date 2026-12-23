@@ -20,7 +20,7 @@ import (
 // HTTP 是本模块的 HTTP 接口，在模块的 Routes 里创建并注册路由：
 //
 //	GET    /products          分页列出：?page=1&size=20
-//	GET    /products/{id}     取一条（读缓存）
+//	GET    /products/{id}     取一条
 //	POST   /products          新建，响应 201
 //	PUT    /products/{id}     整体替换
 //	DELETE /products/{id}     删除，响应 204

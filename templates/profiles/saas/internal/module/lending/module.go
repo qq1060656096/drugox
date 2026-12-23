@@ -2,7 +2,6 @@
 //
 // 借书在一个事务里检查读者的借阅上限、借出一册（book 模块的 stock 包）、写借阅记录，
 // 两个请求同时借最后一册时只有一个成功；还书在一个事务里写还书时间、还回一册、调用还书钩子。
-// 事务提交后删除图书的详情缓存，查询详情看到的是提交后的可借册数。
 //
 // 分层和命名照 Kratos：Boot 里按 data.NewData、data.NewLendingRepo、biz.NewLendingUsecase、service.NewLendingService 组装。
 // 配置段 lending（config/config.yaml）：fail_return 为 true 时还书在提交前失败，用来演练回滚。
@@ -46,18 +45,14 @@ func Module(hooks ...event.HookFactory) app.Module {
 		Requires:     []string{"book"},
 		Translations: tr,
 		Boot: func(_ context.Context, a *app.App) error {
-			if a.DB == nil || a.Cache == nil {
-				return errors.New("lending: database and cache must be configured (see config/config.yaml)")
+			if a.DB == nil {
+				return errors.New("lending: database must be configured (see config/config.yaml)")
 			}
 			var cfg Config
 			if err := a.Config.Decode("lending", &cfg); err != nil {
 				return err
 			}
-			cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
-			if err != nil {
-				return err
-			}
-			opts := data.Options{FailReturn: cfg.FailReturn, Log: a.Log.Channel("lending")}
+			opts := data.Options{FailReturn: cfg.FailReturn}
 			for _, f := range hooks {
 				h, err := f(a)
 				if err != nil {
@@ -65,7 +60,7 @@ func Module(hooks ...event.HookFactory) app.Module {
 				}
 				opts.Hooks = append(opts.Hooks, h)
 			}
-			d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
+			d := data.NewData(idb.New(a.DB, data.Tenancy))
 			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(d, opts)))
 			return nil
 		},

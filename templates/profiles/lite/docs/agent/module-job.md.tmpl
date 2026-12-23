@@ -27,7 +27,6 @@ go tool drugox module new order_ref --no-register --with-job
 - 任务的 `Run` 在应用 `Boot` 之后执行，直接调用 service，和 HTTP、命令行一样不碰 biz、data。
 - data 层的任务方法直接在 `r.data.db.WithContext(ctx)` 上读写。带条件的查询链不能存起来复用：要用几次时包成每次返回新链的函数，如参照 `PurgeInactive` 里的 `inactive()`。
 - 大量数据分批处理，每批一个短事务，不要一个事务处理全部；批之间重新查询，条件里再带上一次筛选条件，避免误处理中途变了的记录。
-- 改了数据后删掉对应记录的缓存（参照里的 `forget`）。
 - 任务可能中途失败后重跑，写成重复执行也没有问题的样子。
 
 ## 按业务写的部分

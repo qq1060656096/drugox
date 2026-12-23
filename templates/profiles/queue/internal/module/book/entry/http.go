@@ -19,7 +19,7 @@ import (
 //
 //	GET    /books          分页列出：?page=1&size=20
 //	POST   /books          登记，响应 201；ISBN 已登记时响应 409，不覆盖原书
-//	GET    /books/{id}     取一本（读缓存）
+//	GET    /books/{id}     取一本
 //	PUT    /books/{id}     修改书名和册数
 //	DELETE /books/{id}     删除，响应 204；有册数借出未还时响应 409
 type HTTP struct {
