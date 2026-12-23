@@ -94,6 +94,54 @@ func TestExecuteCompletion(t *testing.T) {
 	assert.Contains(t, out, "new\t", "module new is completed")
 }
 
+func TestVersionFlag(t *testing.T) {
+	env := testLangEnv(t, nil)
+	want, _, code := execCLI(t, env, "version")
+	require.Equal(t, 0, code)
+	require.True(t, strings.HasPrefix(want, "drugox v0.1.0 ("), want)
+
+	for _, args := range [][]string{{"-v"}, {"--version"}, {"--lang", "zh-CN", "-v"}, {"-v", "--lang", "zh-CN"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			out, errOut, code := execCLI(t, env, args...)
+			require.Equal(t, 0, code, errOut)
+			assert.Equal(t, want, out, "prints the same line as drugox version, untranslated")
+			assert.Empty(t, errOut)
+		})
+	}
+
+	t.Run("listed in the help of the root command only", func(t *testing.T) {
+		out, _, code := execCLI(t, env, "--help")
+		require.Equal(t, 0, code)
+		assert.Contains(t, out, "-v, --version")
+		assert.Contains(t, out, "print the version, same as drugox version")
+
+		out, _, code = execCLI(t, env, "profile", "--help")
+		require.Equal(t, 0, code)
+		assert.NotContains(t, out, "--version")
+	})
+
+	t.Run("translated help", func(t *testing.T) {
+		out, _, code := execCLI(t, env, "--lang", "zh-CN", "--help")
+		require.Equal(t, 0, code)
+		assert.Contains(t, out, "-v, --version")
+		assert.NotContains(t, out, "print the version, same as drugox version")
+	})
+
+	t.Run("an unknown command is still an error", func(t *testing.T) {
+		out, errOut, code := execCLI(t, env, "-v", "bogus")
+		assert.Equal(t, 1, code)
+		assert.Empty(t, out)
+		assert.Contains(t, errOut, `Error: unknown command "bogus" for "drugox"`)
+	})
+
+	t.Run("not a flag of the subcommands", func(t *testing.T) {
+		out, errOut, code := execCLI(t, env, "profile", "-v")
+		assert.Equal(t, 1, code)
+		assert.Empty(t, out)
+		assert.Contains(t, errOut, "unknown shorthand flag: 'v' in -v")
+	})
+}
+
 func TestExecuteUnknownSubcommand(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -18,6 +18,8 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 drugox version
 ```
 
+`drugox -v`、`drugox --version` 输出一样。
+
 ### 命令补全
 
 `drugox completion <shell>` 生成 bash、zsh、fish 或 powershell 的补全脚本，装上后按 Tab 能补全子命令和参数。zsh 在 `~/.zshrc` 的 `compinit` 之后加一行，重开终端生效：

@@ -108,19 +108,24 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
                                 create migration files in a project's migrations directory
   drugox lang                   show or set the language of drugox
   drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)
-  drugox version                print the version`),
+  drugox version                print the version (also drugox -v, drugox --version)`),
 		// 设成可运行的命令，未知命令才会报翻译过的错误，而不是 cobra 自己的错误。
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return cmd.Help()
+			if len(args) > 0 {
+				return clilang.UnknownCommand(ctx, cmd, args[0])
 			}
-			return clilang.UnknownCommand(ctx, cmd, args[0])
+			if v, _ := cmd.Flags().GetBool("version"); v {
+				return printVersion(cmd.OutOrStdout(), version)
+			}
+			return cmd.Help()
 		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().String("lang", "", mlang.T(ctx, "language of the output, such as en or zh-CN (default: the system language)"))
+	// 只加在根命令上：drugox -v、drugox --version 和 drugox version 输出一样，子命令没有这个参数
+	root.Flags().BoolP("version", "v", false, mlang.T(ctx, "print the version, same as drugox version"))
 	root.AddCommand(
 		newCommand(ctx, version),
 		profileCommand(ctx),
@@ -143,15 +148,20 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
 	return root
 }
 
-// versionCommand 返回 version 命令：打印 drugox 的版本、Go 版本和平台。
+// versionCommand 返回 version 命令：打印 drugox 的版本、Go 版本和平台。根命令的 -v、--version 输出一样。
 func versionCommand(ctx context.Context, version string) *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: mlang.T(ctx, "Print the drugox version"),
 		Args:  clilang.NoArgs(ctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "drugox %s (%s %s/%s)\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
-			return err
+			return printVersion(cmd.OutOrStdout(), version)
 		},
 	}
+}
+
+// printVersion 把 drugox 的版本、Go 版本和平台写到 w，一行。这一行不翻译：脚本会解析它。
+func printVersion(w io.Writer, version string) error {
+	_, err := fmt.Fprintf(w, "drugox %s (%s %s/%s)\n", version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	return err
 }
