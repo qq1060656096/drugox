@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"io/fs"
 	"testing"
 
@@ -28,6 +29,15 @@ func TestProfiles(t *testing.T) {
 		assert.Contains(t, cacheChoices, p.Cache, p.Name)
 		assert.Contains(t, queueChoices, p.Queue, p.Name)
 		assert.Equal(t, p.NeedsQueue, p.Queue != "none", "%s: a queue is chosen exactly when it is needed", p.Name)
+		// 没有数据库的 profile 没有迁移目录，也不选缓存和队列；别的 profile 都有迁移目录
+		_, err = fs.Stat(templates.Profile(p.Name), templates.MigrationsDir)
+		if p.NoStack {
+			require.ErrorIs(t, err, fs.ErrNotExist, "%s has no database, so no migrations", p.Name)
+			assert.Equal(t, []string{"none", "none"}, []string{p.Cache, p.Queue}, p.Name)
+			assert.Contains(t, p.defaults(t.Context()), "takes no --db, --cache or --queue", p.Name)
+		} else {
+			require.NoError(t, err, p.Name)
+		}
 		assert.NotEqual(t, p.Name, p.title(t.Context()), p.Name)
 		assert.NotEmpty(t, p.covers(t.Context()), p.Name)
 	}
@@ -45,7 +55,11 @@ func TestProfiles(t *testing.T) {
 	assert.Equal(t, defaultProfile, p.Name, "no --profile means the default profile")
 	_, err = findProfile(t.Context(), "nope")
 	require.ErrorIs(t, err, errUnknownProfile)
-	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, lite, queue, standard, standard-queue, saas`)
+	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, hello, lite, queue, standard, standard-queue, saas`)
+	assert.Len(t, profiles, 7)
+	hello, err := findProfile(t.Context(), "hello")
+	require.NoError(t, err)
+	assert.True(t, hello.NoStack, "hello has no database, cache or queue")
 }
 
 func TestProfileCommand(t *testing.T) {
@@ -54,7 +68,13 @@ func TestProfileCommand(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "Profiles (drugox new <dir> --profile <name>; the default is empty):\n")
 		assert.Contains(t, out, "  empty           An empty project: no business modules\n                  add your modules with go tool drugox module new\n                  no modules\n")
+		assert.Contains(t, out, "  hello           The smallest project: one endpoint that greets in the language of the request\n"+
+			"                  HTTP, configuration, logging and translations, without a database\n"+
+			"                  modules: hello; takes no --db, --cache or --queue\n")
 		assert.Contains(t, out, "  lite            Basics: book management\n                  HTTP, CLI, CRUD and input validation\n                  modules: book\n")
+		for _, p := range profiles {
+			assert.Contains(t, out, fmt.Sprintf("\n  %-15s %s\n", p.Name, p.title(t.Context())), "all seven profiles are listed")
+		}
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "  standard-queue  Reliable events: book management, lending and availability notices\n")
 		assert.Contains(t, out, "modules: book, lending, notice; --cache memory; --queue database (a queue is required)")
@@ -74,6 +94,7 @@ func TestResolveStack(t *testing.T) {
 		profile string
 		want    stack
 		wantErr string
+		target  error // 不为 nil 时错误要包装它
 	}{
 		{name: "defaults", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "empty"}},
 		{name: "flags", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"}, want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "empty"}},
@@ -90,6 +111,11 @@ func TestResolveStack(t *testing.T) {
 		{name: "saas with flags", profile: "saas", opts: newOptions{DB: "postgres", Queue: "kafka"},
 			want: stack{DB: "postgres", Cache: "memory", Queue: "kafka", Profile: "saas"}},
 		{name: "queue without a queue", profile: "queue", opts: newOptions{Queue: "none"}, wantErr: `profile "queue" needs a message queue; use --queue database or --queue kafka`},
+		{name: "hello has no capabilities", profile: "hello", want: stack{DB: "none", Cache: "none", Queue: "none", Profile: "hello"}},
+		{name: "hello with a database", profile: "hello", opts: newOptions{DB: "sqlite"}, target: errNoStack,
+			wantErr: `profile "hello" has no database, cache or message queue, so it cannot be used with --db; to use them, start from --profile empty`},
+		{name: "hello with a cache", profile: "hello", opts: newOptions{Cache: "none"}, target: errNoStack, wantErr: "so it cannot be used with --cache; "},
+		{name: "hello with a queue", profile: "hello", opts: newOptions{Queue: "database"}, target: errNoStack, wantErr: "so it cannot be used with --queue; "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,6 +124,9 @@ func TestResolveStack(t *testing.T) {
 			got, err := resolveStack(t.Context(), tt.opts, p)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
+				if tt.target != nil {
+					assert.ErrorIs(t, err, tt.target)
+				}
 				return
 			}
 			require.NoError(t, err)

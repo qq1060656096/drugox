@@ -58,8 +58,8 @@ other = "生成的迁移文件："
 ["Error: {{.Err}}"]
 other = "错误：{{.Err}}"
 
-["Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.\nThe default profile, empty, has no business modules; add them with go tool drugox module new <name> in the project.\nThe other profiles are the book examples, listed below. drugox only provides these starting points:\nhow the business works is up to the project.\nChoose what the project runs on with --db, --cache and --queue; the defaults need no external services\n(SQLite, no cache, no queue), and a profile fills in the capabilities it needs.\nThe data of a project is not split by tenant; for a database per tenant, start from --profile saas.\n\nBy default the app has all the built-in commands (serve, migrate, queue and the others). With --commands\nthe app you build and ship has only the listed ones, and with --no-commands none: only the modules'\ncommands. make init and the other development targets build with -tags drugox_app_all_commands, which brings\nall of them back; make build-ops builds such a binary for migrations in deployment. Without serve the\nproject has no HTTP server: no make run, no http config, and module new generates no HTTP interface.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
-other = "在 <dir> 按一个 profile 生成新的 Go 项目：profile 是一份完整的项目，用 --profile 选择。\n默认的 profile 是 empty，没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\n其他的 profile 是图书示例，见下面的列表。drugox 只提供这几种起点，业务怎么做由项目自己决定。\n用 --db、--cache 和 --queue 选择运行能力；默认值不需要任何外部服务（SQLite、不缓存、没有队列），\nprofile 需要的能力会自动补上。\n项目的数据不分租户；要每个租户一个库时，从 --profile saas 开始。\n\n应用默认有全部自带命令（serve、migrate、queue 等）。加 --commands 时编译、发布的程序只有列出的自带命令，\n加 --no-commands 时一个都没有，只有模块的命令。make init 等开发用的目标带 -tags drugox_app_all_commands 编译，\n自带命令都有；make build-ops 编译这样的程序，部署时执行迁移用。没有 serve 时项目没有 HTTP 服务：\n没有 make run 和 http 配置，module new 也不生成 HTTP 接口。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
+["Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.\nThe default profile, empty, has no business modules; add them with go tool drugox module new <name> in the project.\nhello is the smallest project: HTTP, configuration, logging and translations, with one example endpoint.\nThe other profiles are the book examples, listed below. drugox only provides these starting points:\nhow the business works is up to the project.\nChoose what the project runs on with --db, --cache and --queue; the defaults need no external services\n(SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello has no database,\ncache or queue, so it takes none of the three, and module new and migrate new do not work in it.\nThe data of a project is not split by tenant; for a database per tenant, start from --profile saas.\n\nBy default the app has all the built-in commands (serve, migrate, queue and the others). With --commands\nthe app you build and ship has only the listed ones, and with --no-commands none: only the modules'\ncommands. make init and the other development targets build with -tags drugox_app_all_commands, which brings\nall of them back; make build-ops builds such a binary for migrations in deployment. Without serve the\nproject has no HTTP server: no make run, no http config, and module new generates no HTTP interface.\n\nThe project depends on the released drugox module and pins this command as a go tool, so\ngo tool drugox module new uses the same drugox version as the project. It fails if <dir> already\nexists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the\nfiles it would generate."]
+other = "在 <dir> 按一个 profile 生成新的 Go 项目：profile 是一份完整的项目，用 --profile 选择。\n默认的 profile 是 empty，没有业务模块，在项目里用 go tool drugox module new <名字> 添加。\nhello 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口。\n其他的 profile 是图书示例，见下面的列表。drugox 只提供这几种起点，业务怎么做由项目自己决定。\n用 --db、--cache 和 --queue 选择运行能力；默认值不需要任何外部服务（SQLite、不缓存、没有队列），\nprofile 需要的能力会自动补上。hello 没有数据库、缓存和队列，这三个参数都不能用，\n在它的项目里 module new、migrate new 也不能用。\n项目的数据不分租户；要每个租户一个库时，从 --profile saas 开始。\n\n应用默认有全部自带命令（serve、migrate、queue 等）。加 --commands 时编译、发布的程序只有列出的自带命令，\n加 --no-commands 时一个都没有，只有模块的命令。make init 等开发用的目标带 -tags drugox_app_all_commands 编译，\n自带命令都有；make build-ops 编译这样的程序，部署时执行迁移用。没有 serve 时项目没有 HTTP 服务：\n没有 make run 和 http 配置，module new 也不生成 HTTP 接口。\n\n项目依赖发布的 drugox 模块，并把这个命令固定为 go tool，所以\ngo tool drugox module new 和项目用同一个 drugox 版本。<dir> 已存在且不为空时报错，\n不会覆盖任何文件。加 --dry-run 时什么都不建，\n只打印会生成的文件。"
 
 ["Generate a new module in the current project"]
 other = "在当前项目里生成一个新模块"
@@ -79,14 +79,17 @@ other = "已按 profile {{.Profile}} 生成项目 {{.Name}}：{{.Dir}}（模块 
 ["HTTP, CLI, CRUD and input validation"]
 other = "HTTP、CLI、CRUD、参数校验"
 
+["HTTP, configuration, logging and translations, without a database"]
+other = "HTTP、配置、日志、多语言，不带数据库"
+
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
 ["List the profiles drugox new can start a project from"]
 other = "列出 drugox new 可以用的 profile"
 
-["List the profiles that drugox new --profile can start a project from. A profile is a complete project\nthat runs from an empty directory: empty has no business modules, and each of the others is a book example\non one topic, from the basics to multi-tenancy, and picks the capabilities it needs.\nRunning drugox profile without a subcommand is equivalent to drugox profile list."]
-other = "列出 drugox new --profile 可以用的 profile。一个 profile 是一份完整的项目，从空目录就能运行：\nempty 没有业务模块，其他的各是一个图书示例，每个讲一个学习主题，从基础入门到多租户，并选好它需要的能力。\n不带子命令执行 drugox profile 等同于 drugox profile list。"
+["List the profiles that drugox new --profile can start a project from. A profile is a complete project\nthat runs from an empty directory: empty has no business modules, hello is the smallest project, with no\ndatabase, cache or message queue, and each of the others is a book example on one topic, from the basics\nto multi-tenancy, and picks the capabilities it needs.\nRunning drugox profile without a subcommand is equivalent to drugox profile list."]
+other = "列出 drugox new --profile 可以用的 profile。一个 profile 是一份完整的项目，从空目录就能运行：\nempty 没有业务模块，hello 是最小的项目，没有数据库、缓存和消息队列，\n其他的各是一个图书示例，每个讲一个学习主题，从基础入门到多租户，并选好它需要的能力。\n不带子命令执行 drugox profile 等同于 drugox profile list。"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
@@ -172,6 +175,9 @@ other = "已跳过 go mod tidy，之后在 {{.Dir}} 里手动执行"
 ["Supported: {{.Supported}}"]
 other = "支持的语言：{{.Supported}}"
 
+["The smallest project: one endpoint that greets in the language of the request"]
+other = "最小的项目：一个接口，按请求的语言问候"
+
 ["Transactions and concurrency: book management and lending"]
 other = "事务与并发：图书管理、借阅管理"
 
@@ -256,6 +262,9 @@ other = "找不到用户配置目录：{{.Err}}"
 
 ["capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}"]
 other = "能力：--db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}"
+
+["capabilities: no database, cache or message queue"]
+other = "能力：没有数据库、缓存和消息队列"
 
 ["change nothing: print the file names that would be created"]
 other = "什么都不改：打印会生成的文件名"
@@ -425,6 +434,9 @@ other = "本地 drugox 仓库的路径，在 go.mod 里加 replace（开发 drug
 ["plural of the name, used in table names and routes (generated by English rules by default, e.g. category → categories)"]
 other = "名字的复数，用在表名、路由里（默认按英文规则生成，如 category → categories）"
 
+["profile \"{{.Name}}\" has no database, cache or message queue, so it cannot be used with --{{.Flag}}; to use them, start from --profile {{.Default}}"]
+other = "profile \"{{.Name}}\" 没有数据库、缓存和消息队列，不能和 --{{.Flag}} 一起用；要用这些能力，从 --profile {{.Default}} 开始"
+
 ["profile \"{{.Name}}\" needs a message queue; use --queue database or --queue kafka"]
 other = "profile \"{{.Name}}\" 需要消息队列；用 --queue database 或 --queue kafka"
 
@@ -451,6 +463,9 @@ other = "启动 HTTP 服务，监听 :8080"
 
 ["start {{.Services}}"]
 other = "启动 {{.Services}}"
+
+["takes no --db, --cache or --queue"]
+other = "不能加 --db、--cache、--queue"
 
 ["target directory is not empty: {{.Dir}}"]
 other = "目标目录不为空：{{.Dir}}"
@@ -487,6 +502,12 @@ other = "然后在 {{.Dir}}/service/event.go 里写上消息的字段和收到�
 
 ["this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module new {{.Name}} in the project to use the project's version"]
 other = "项目依赖 drugox {{.Project}}，这个命令是 drugox {{.Version}}；在项目里执行 go tool drugox module new {{.Name}}，用项目的版本"
+
+["this project has no database ({{.File}} says db: none), and the modules that module new generates need one; to add such modules, generate a project with drugox new --profile empty or another profile that has a database"]
+other = "这个项目没有数据库（{{.File}} 里写着 db: none），module new 生成的模块要用数据库；要加这样的模块，用 drugox new --profile empty 或别的带数据库的 profile 生成项目"
+
+["this project has no database ({{.File}} says db: none), so it has no migrations; to use a database, generate a project with drugox new --profile empty or another profile that has one"]
+other = "这个项目没有数据库（{{.File}} 里写着 db: none），所以没有迁移；要用数据库，用 drugox new --profile empty 或别的带数据库的 profile 生成项目"
 
 ["transactional outbox, event-driven processing and failure compensation"]
 other = "事务发件箱、事件驱动、失败补偿"

@@ -14,7 +14,12 @@ import (
 )
 
 // allProfiles 是所有 profile，给 different 里“每个 profile 都不一样”的文件用。
-var allProfiles = []string{"empty", "lite", "queue", "saas", "standard", "standard-queue"}
+var allProfiles = []string{"empty", "hello", "lite", "queue", "saas", "standard", "standard-queue"}
+
+// except 返回 allProfiles 里除 names 以外的 profile，给 only 里“除了某个 profile 都有”的文件用。
+func except(names ...string) []string {
+	return slices.DeleteFunc(slices.Clone(allProfiles), func(p string) bool { return slices.Contains(names, p) })
+}
 
 // different 是故意不一样的文件：路径 → 内容和别处不同的 profile。没列在这里的 profile（和模块样板）里，
 // 同一个路径的文件必须一字不差，见 TestProfilesInSync。改公共文件时所有 profile 一起改；
@@ -26,14 +31,21 @@ var different = map[string][]string{
 	// 项目说明：第一行的 profile 名、“示例”一节，saas 还有租户库和“租户”一节
 	"README.md.tmpl":    allProfiles,
 	"README.en.md.tmpl": allProfiles,
-	// 注册的模块
+	// 注册的模块；hello 没有迁移，不传 Migrations
 	"cmd/app/main.go": allProfiles,
 	// 模块的 topic、生产者、消费组和配置段，saas 还有 database.tenant、tenant 段和缓存 bin tenant；
-	// empty 和 lite 没有这些，两份一样
-	"config/config.yaml.tmpl": {"queue", "standard", "standard-queue", "saas"},
-	// 租户库：环境变量、给 AI 的说明、开发环境的服务和建库脚本
-	".env.example.tmpl":                      {"saas"},
-	"AGENTS.md.tmpl":                         {"saas"},
+	// empty 和 lite 没有这些，两份一样。hello 只有 app、http、log、lang 四段
+	"config/config.yaml.tmpl": {"hello", "queue", "standard", "standard-queue", "saas"},
+	// hello 没有数据库、缓存、队列，也不能选自带命令，这几个文件是写死的：没有按数据库、缓存、队列和自带命令取舍的条件，
+	// 没有迁移、消费者、module 这些 make 目标，go.mod 里没有 drugox 的 tool 指令，冒烟测试不提连库
+	"Dockerfile.tmpl":      {"hello"},
+	"Makefile.tmpl":        {"hello"},
+	"go.mod.tmpl":          {"hello"},
+	"cmd/app/main_test.go": {"hello"},
+	// 租户库：环境变量、给 AI 的说明、开发环境的服务和建库脚本；hello 的环境变量只有 APP_ENV、HTTP_ADDR，
+	// 给 AI 的说明讲怎么照 hello 模块手写
+	".env.example.tmpl":                      {"hello", "saas"},
+	"AGENTS.md.tmpl":                         {"hello", "saas"},
 	"docker-compose.yml.tmpl":                {"saas"},
 	"docker/sqlserver/01-databases.sql.tmpl": {"saas"},
 	// 模块以外的界面文字：saas 有 idb 的租户提示语，别处还没有，是空文件
@@ -54,6 +66,18 @@ var only = map[string][]string{
 	"docker/postgres/01-tenants.sql.tmpl": {"saas"},
 	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库
 	"internal/infra/idb/": {"saas"},
+	// hello 没有数据库、缓存、队列，下面这些它都没有：选数据库驱动的文件、开发环境的服务（docker/ 里
+	// saas 的建租户库脚本另有上面更具体的条目）、module new 用的说明、测试连库的包、迁移目录。
+	// 后两个模块样板里也有一份（样板的名字是 ModuleDir）
+	"cmd/app/driver.go":           except("hello"),
+	"cmd/app/driver_oracle.go":    except("hello"),
+	"cmd/app/driver_postgres.go":  except("hello"),
+	"cmd/app/driver_sqlserver.go": except("hello"),
+	"docker-compose.yml.tmpl":     except("hello"),
+	"docker/":                     except("hello"),
+	"docs/agent/":                 except("hello"),
+	"internal/infra/idbtest/":     append(except("hello"), ModuleDir),
+	"migrations/":                 append(except("hello"), ModuleDir),
 }
 
 // listed 返回名单 list（different 或 only）里管着对照路径 key（见 syncKey）的那一条：它的键和列出的 profile。

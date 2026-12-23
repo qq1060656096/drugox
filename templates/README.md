@@ -9,6 +9,7 @@
 | profile | 目录 | 模块（按注册顺序） | 和别的 profile 不同的地方 |
 | --- | --- | --- | --- |
 | `empty` | [profiles/empty](profiles/empty/README.md.tmpl) | 无 | 空项目，不写 `--profile` 时就是它 |
+| `hello` | [profiles/hello](profiles/hello/README.md.tmpl) | [`hello`](profiles/hello/internal/module/hello/module.go) | 最小的项目：只有 HTTP、配置、日志、多语言，没有数据库、缓存、队列和迁移，不接受 `--db`、`--cache`、`--queue`；模块不分层 |
 | `lite` | [profiles/lite](profiles/lite/README.md.tmpl) | [`book`](profiles/lite/internal/module/book/module.go) | |
 | `queue` | [profiles/queue](profiles/queue/README.md.tmpl) | [`book`](profiles/queue/internal/module/book/module.go)、[`bookimport`](profiles/queue/internal/module/bookimport/module.go) | 配置里有 `book.import` 的 topic、生产者和消费组 |
 | `standard` | [profiles/standard](profiles/standard/README.md.tmpl) | [`book`](profiles/standard/internal/module/book/module.go)、[`lending`](profiles/standard/internal/module/lending/module.go) | 配置里有 `lending` 段 |

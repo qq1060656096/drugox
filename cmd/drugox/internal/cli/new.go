@@ -59,10 +59,12 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 		Short: mlang.T(ctx, "Generate a new project from a profile, with the chosen capabilities"),
 		Long: mlang.T(ctx, `Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.
 The default profile, empty, has no business modules; add them with go tool drugox module new <name> in the project.
+hello is the smallest project: HTTP, configuration, logging and translations, with one example endpoint.
 The other profiles are the book examples, listed below. drugox only provides these starting points:
 how the business works is up to the project.
 Choose what the project runs on with --db, --cache and --queue; the defaults need no external services
-(SQLite, no cache, no queue), and a profile fills in the capabilities it needs.
+(SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello has no database,
+cache or queue, so it takes none of the three, and module new and migrate new do not work in it.
 The data of a project is not split by tenant; for a database per tenant, start from --profile saas.
 
 By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
@@ -112,7 +114,7 @@ type projectData struct {
 	Lib           string   // 库名：项目名里的连字符换成下划线
 	ModulePath    string   // module 路径
 	DrugoxVersion string   // go.mod 里 drugox 的版本
-	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle
+	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle；没有数据库的 profile（hello）是 none，它的模板不用这几项
 	DBName        string   // 数据库给人看的名字，如 PostgreSQL
 	TestDSNEnv    string   // 数据层测试连数据库用的环境变量名，SQLite 时为空
 	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle），只有 profile saas 用到
@@ -193,8 +195,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	}
 	fmt.Fprintln(out, mlang.T(ctx, "Generated project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})",
 		map[string]any{"Name": name, "Profile": pf.Name, "Dir": opts.Dir, "Module": modulePath, "Version": drugoxVersion}))
-	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
-		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
+	printCapabilities(ctx, out, s)
 	printCommands(ctx, out, data)
 
 	if opts.NoTidy {
@@ -212,9 +213,11 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	if data.Compose {
 		fmt.Fprintf(out, "  make up      # %s\n", mlang.T(ctx, "start {{.Services}}", map[string]any{"Services": data.Services}))
 	}
-	if s.Queue == "none" {
+	switch {
+	case !s.hasDB(): // 没有数据库就没有迁移，不用 make init
+	case s.Queue == "none":
 		fmt.Fprintf(out, "  make init    # %s\n", mlang.T(ctx, "apply migrations; safe to repeat"))
-	} else {
+	default:
 		fmt.Fprintf(out, "  make init    # %s\n", mlang.T(ctx, "apply migrations, create topics and consumer groups; safe to repeat"))
 	}
 	if data.Has("serve") {
@@ -270,8 +273,7 @@ func previewProject(ctx context.Context, out io.Writer, opts newOptions, src fs.
 	}
 	vars := map[string]any{"Name": data.Name, "Profile": pf.Name, "Dir": opts.Dir, "Module": data.ModulePath, "Version": data.DrugoxVersion, "Count": len(files)}
 	fmt.Fprintln(out, mlang.T(ctx, "Would generate project {{.Name}} from profile {{.Profile}}: {{.Dir}} (module {{.Module}}, drugox {{.Version}})", vars))
-	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
-		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
+	printCapabilities(ctx, out, s)
 	printCommands(ctx, out, data)
 	fmt.Fprintln(out, mlang.FormatPlural(ctx, len(files), "Would create {{.Count}} file:", "Would create {{.Count}} files:", vars))
 	for _, f := range files {
@@ -283,6 +285,16 @@ func previewProject(ctx context.Context, out io.Writer, opts newOptions, src fs.
 	return nil
 }
 
+// printCapabilities 打印项目的运行能力 s；没有数据库的项目没有可选的能力，打印它没有数据库、缓存和队列。
+func printCapabilities(ctx context.Context, out io.Writer, s stack) {
+	if !s.hasDB() {
+		fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: no database, cache or message queue"))
+		return
+	}
+	fmt.Fprintln(out, "  "+mlang.T(ctx, "capabilities: --db {{.DB}} --cache {{.Cache}} --queue {{.Queue}}",
+		map[string]any{"DB": s.DB, "Cache": s.Cache, "Queue": s.Queue}))
+}
+
 // printCommands 在只挂部分自带命令的项目里打印发布的程序有哪些自带命令；全部挂上时什么都不打印。
 func printCommands(ctx context.Context, out io.Writer, data projectData) {
 	if data.Filtered {
@@ -292,7 +304,7 @@ func printCommands(ctx context.Context, out io.Writer, data projectData) {
 }
 
 // generateProject 把 profile pf 的目录 src 写进目录 dir：整个目录按 fileMaker 的规则挑选和渲染，
-// 迁移只留项目数据库的那份，再写上 go.mod 和 .drugox.yaml。
+// 迁移只留项目数据库的那份，再写上 go.mod 和 .drugox.yaml。没有数据库的 profile 没有迁移目录，这一步跳过。
 func generateProject(dir string, src fs.FS, data projectData, s stack, pf profile, gomod []byte, now time.Time) error {
 	m := fileMaker{
 		src:  src,
@@ -331,7 +343,7 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, pf profil
 
 	// 迁移：每个分组照 profile 里的序号，只留项目数据库的文件，日期换成当天；queue 分组只有数据库队列的项目要
 	groups, err := fs.ReadDir(src, templates.MigrationsDir)
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, g := range groups {

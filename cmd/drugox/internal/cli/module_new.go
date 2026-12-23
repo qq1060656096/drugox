@@ -193,7 +193,8 @@ func checkConsume(ctx context.Context, opts moduleNewOptions) error {
 }
 
 // runModuleNew 在项目根目录 root 里生成模块：迁移的序号接在已有迁移后面、日期是 now 的日期，提示写到 out。
-// version 是本命令的版本，和项目依赖的 drugox 不同时拒绝生成。
+// version 是本命令的版本，和项目依赖的 drugox 不同时拒绝生成。项目没有数据库（.drugox.yaml 里 db: none）时
+// 返回包装 errNoDatabase 的错误：生成的模块要用数据库。
 func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNewOptions, version string, now time.Time) error {
 	to := forms{singular: opts.Name, plural: cmp.Or(opts.Plural, plural(opts.Name))}
 	if err := checkModuleName(ctx, to.singular); err != nil {
@@ -219,13 +220,18 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	if mod.path == "" {
 		return errors.New(mlang.T(ctx, "module path not found in go.mod"))
 	}
+	// 没有数据库的项目先拒绝：它的 go.mod 里没有 drugox 的 tool 指令，下面版本不一致时让人改用 go tool drugox 的提示帮不上忙
+	s, stackErr := readStack(ctx, root)
+	if stackErr == nil && !s.hasDB() {
+		return clilang.WrapError(mlang.T(ctx, "this project has no database ({{.File}} says db: none), and the modules that module new generates need one; to add such modules, generate a project with drugox new --profile empty or another profile that has a database",
+			map[string]any{"File": projectFile}), errNoDatabase)
+	}
 	if mod.drugox != "" && !mod.replaced && isRelease(version) && version != mod.drugox {
 		return clilang.WrapError(mlang.T(ctx, "this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module new {{.Name}} in the project to use the project's version",
 			map[string]any{"Project": mod.drugox, "Version": version, "Name": opts.Name}), errVersionMismatch)
 	}
-	s, err := readStack(ctx, root)
-	if err != nil {
-		return err
+	if stackErr != nil {
+		return stackErr
 	}
 	queueFlag := "--with-queue"
 	if opts.Consume != "" {

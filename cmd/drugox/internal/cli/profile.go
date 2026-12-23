@@ -13,29 +13,38 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 )
 
-// errUnknownProfile 表示 --profile 的 profile 不存在。
-var errUnknownProfile = errors.New("unknown profile")
+var (
+	// errUnknownProfile 表示 --profile 的 profile 不存在。
+	errUnknownProfile = errors.New("unknown profile")
+	// errNoStack 表示给没有数据库、缓存和队列的 profile 写了 --db、--cache 或 --queue。
+	errNoStack = errors.New("profile has no database, cache or message queue")
+)
 
 // defaultProfile 是没写 --profile 时用的 profile：没有业务模块的空项目。
 const defaultProfile = "empty"
 
 // profile 是 drugox new --profile 能选的一种项目：一个可以直接运行的起点。empty 是空项目，
-// 其他的带图书示例的模块，每个讲一个学习主题。drugox 只提供这几种起点，业务怎么做由项目自己决定。
+// hello 是最小的项目（只有 HTTP、配置、日志、多语言），其他的带图书示例的模块，每个讲一个学习主题。
+// drugox 只提供这几种起点，业务怎么做由项目自己决定。
 // 每个 profile 是 templates 包 profiles/<Name>/ 下的一份完整项目，生成时整个复制；这里只记命令行要用的几项。
 type profile struct {
 	// Name 是 --profile 用的名字，也是 templates 包里的目录名。
 	Name string
 	// Modules 是项目带的模块（internal/module/ 下的目录），按注册顺序，给 profile list 显示。empty 没有模块。
 	Modules []string
+	// NoStack 表示项目没有数据库、缓存和消息队列：--db、--cache、--queue 都不能写，
+	// .drugox.yaml 里三项都记成 none，项目里不能用 module new、migrate new。
+	NoStack bool
 	// NeedsQueue 表示模块要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
 	// Cache、Queue 是没指定 --cache、--queue 时用的值。
 	Cache, Queue string
 }
 
-// profiles 是所有 profile：先是空项目，再按学习顺序从基础入门到多租户。
+// profiles 是所有 profile：先是空项目，再是最小的 hello，然后按学习顺序从基础入门到多租户。
 var profiles = []profile{
 	{Name: defaultProfile, Cache: "none", Queue: "none"},
+	{Name: "hello", Modules: []string{"hello"}, NoStack: true, Cache: "none", Queue: "none"},
 	{Name: "lite", Modules: []string{"book"}, Cache: "none", Queue: "none"},
 	{Name: "queue", Modules: []string{"book", "bookimport"}, NeedsQueue: true, Cache: "none", Queue: "database"},
 	{Name: "standard", Modules: []string{"book", "lending"}, Cache: "memory", Queue: "none"},
@@ -43,11 +52,13 @@ var profiles = []profile{
 	{Name: "saas", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Cache: "memory", Queue: "database"},
 }
 
-// title 返回 profile 是什么项目：空项目，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
+// title 返回 profile 是什么项目：空项目、最小的项目，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
 func (p profile) title(ctx context.Context) string {
 	switch p.Name {
 	case defaultProfile:
 		return mlang.T(ctx, "An empty project: no business modules")
+	case "hello":
+		return mlang.T(ctx, "The smallest project: one endpoint that greets in the language of the request")
 	case "lite":
 		return mlang.T(ctx, "Basics: book management")
 	case "queue":
@@ -67,6 +78,8 @@ func (p profile) covers(ctx context.Context) string {
 	switch p.Name {
 	case defaultProfile:
 		return mlang.T(ctx, "add your modules with go tool drugox module new")
+	case "hello":
+		return mlang.T(ctx, "HTTP, configuration, logging and translations, without a database")
 	case "lite":
 		return mlang.T(ctx, "HTTP, CLI, CRUD and input validation")
 	case "queue":
@@ -112,8 +125,9 @@ func profileCommand(ctx context.Context) *cobra.Command {
 		Use:   "profile",
 		Short: list.Short,
 		Long: mlang.T(ctx, `List the profiles that drugox new --profile can start a project from. A profile is a complete project
-that runs from an empty directory: empty has no business modules, and each of the others is a book example
-on one topic, from the basics to multi-tenancy, and picks the capabilities it needs.
+that runs from an empty directory: empty has no business modules, hello is the smallest project, with no
+database, cache or message queue, and each of the others is a book example on one topic, from the basics
+to multi-tenancy, and picks the capabilities it needs.
 Running drugox profile without a subcommand is equivalent to drugox profile list.`),
 		Args: clilang.NoArgs(ctx),
 		RunE: list.RunE,
@@ -134,11 +148,15 @@ func profileListing(ctx context.Context) string {
 	return b.String()
 }
 
-// defaults 返回 profile 的模块和默认能力，如 "modules: book, bookimport; --queue database (a queue is required)"。
+// defaults 返回 profile 的模块和默认能力，如 "modules: book, bookimport; --queue database (a queue is required)"；
+// 没有数据库、缓存和队列的 profile 写明不能选能力。
 func (p profile) defaults(ctx context.Context) string {
 	parts := []string{mlang.T(ctx, "no modules")}
 	if len(p.Modules) > 0 {
 		parts[0] = mlang.T(ctx, "modules: {{.Modules}}", map[string]any{"Modules": strings.Join(p.Modules, ", ")})
+	}
+	if p.NoStack {
+		return strings.Join(append(parts, mlang.T(ctx, "takes no --db, --cache or --queue")), "; ")
 	}
 	if p.Cache != cacheChoices[0] {
 		parts = append(parts, "--cache "+p.Cache)
@@ -151,7 +169,17 @@ func (p profile) defaults(ctx context.Context) string {
 
 // resolveStack 决定新项目的运行能力：命令行指定的优先，没指定的按 profile p 补齐，
 // 再没有的用默认值（sqlite、none、none）。和 profile 的要求冲突时返回错误。
+// 没有数据库、缓存和队列的 profile（NoStack）三项都是 none，命令行写了其中一个就返回包装 errNoStack 的错误。
 func resolveStack(ctx context.Context, opts newOptions, p profile) (stack, error) {
+	if p.NoStack {
+		for _, f := range []struct{ flag, value string }{{"db", opts.DB}, {"cache", opts.Cache}, {"queue", opts.Queue}} {
+			if f.value != "" {
+				return stack{}, clilang.WrapError(mlang.T(ctx, `profile "{{.Name}}" has no database, cache or message queue, so it cannot be used with --{{.Flag}}; to use them, start from --profile {{.Default}}`,
+					map[string]any{"Name": p.Name, "Flag": f.flag, "Default": defaultProfile}), errNoStack)
+			}
+		}
+		return stack{DB: noDB, Cache: cacheChoices[0], Queue: queueChoices[0], Profile: p.Name}, nil
+	}
 	s := stack{DB: opts.DB, Cache: opts.Cache, Queue: opts.Queue, Profile: p.Name}
 	if s.Cache == "" {
 		s.Cache = p.Cache

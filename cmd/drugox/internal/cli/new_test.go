@@ -465,6 +465,9 @@ func today() string { return time.Now().UTC().Format("20060102") }
 
 func TestNewProfiles(t *testing.T) {
 	for _, ex := range profiles[1:] {
+		if ex.NoStack {
+			continue // hello 不是图书示例，没有数据库，见 TestNewHello
+		}
 		t.Run(ex.Name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
 			out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", ex.Name, "--no-tidy")
@@ -577,6 +580,133 @@ func TestNewProfiles(t *testing.T) {
 	}
 }
 
+// TestNewHello 检查 profile hello：只有 HTTP、配置、日志、多语言和 hello 模块，没有数据库、缓存、队列和迁移，
+// 在生成的项目里 module new、migrate new 都拒绝。
+func TestNewHello(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "hello", "--no-tidy")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Generated project demo from profile hello: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
+		"  capabilities: no database, cache or message queue\n")
+	assert.Contains(t, out, "\n  cd "+dir+"\n  cp .env.example .env\n  make run     # start the HTTP server on :8080\n")
+	for _, s := range []string{"make init", "make up", "make module", "--db"} {
+		assert.NotContains(t, out, s)
+	}
+
+	assert.ElementsMatch(t, []string{
+		".air.toml", ".dockerignore", ".drugox.yaml", ".env.example", ".gitignore", "AGENTS.md", "CLAUDE.md", "Dockerfile", "Makefile",
+		"README.en.md", "README.md", "cmd/app/main.go", "cmd/app/main_test.go", "config/config.yaml", "go.mod",
+		"internal/module/hello/handler.go", "internal/module/hello/handler_test.go", "internal/module/hello/module.go",
+		"internal/module/hello/translations/zh-CN.toml", "runtime/.gitkeep", "translations/zh-CN.toml",
+	}, listFiles(t, dir))
+	for _, f := range listFiles(t, dir) {
+		if !isText(f) {
+			continue
+		}
+		text := readText(t, dir, f)
+		for _, s := range []string{"drugox-project", "drugox_project", "drugox/templates", "//go:build drugox_", "placeholder", "drugox:if", "租户"} {
+			assert.NotContains(t, text, s, "%s contains %q", f, s)
+		}
+		assert.NotContains(t, strings.ToLower(text), "tenan", "%s mentions tenants", f)
+		// 配置、入口和模块里不提数据库；README、AGENTS.md、.drugox.yaml 要说明它没有
+		if strings.HasPrefix(f, "config/") || strings.HasPrefix(f, "cmd/") || strings.HasPrefix(f, "internal/") {
+			assert.NotContains(t, strings.ToLower(text), "database", "%s mentions a database", f)
+			assert.NotContains(t, text, "数据库", "%s mentions a database", f)
+		}
+	}
+
+	s, err := readStack(t.Context(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, stack{DB: "none", Cache: "none", Queue: "none", Profile: "hello"}, s)
+	assert.Contains(t, readText(t, dir, ".drugox.yaml"), "\ndb: none\ncache: none\nqueue: none\nprofile: hello\n")
+
+	gomod := readText(t, dir, "go.mod")
+	assert.Equal(t, "module example.com/demo\n\ngo 1.27.0\n\ntoolchain go1.27.5\n\nrequire github.com/qq1060656096/drugox v0.1.0\n", gomod,
+		"no database driver and no drugox tool: module new does not work in this project")
+	// 没缩进、不是注释的行：配置的顶层段，.env.example 的变量
+	topLevel := func(text string) []string {
+		var lines []string
+		for line := range strings.SplitSeq(text, "\n") {
+			if line != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "#") {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+	config := readText(t, dir, "config/config.yaml")
+	assert.Equal(t, []string{"app:", "http:", "log:", "lang:"}, topLevel(config), "no database, cache or queue section")
+	assert.Contains(t, config, "  name: demo\n")
+	main := readText(t, dir, "cmd/app/main.go")
+	assert.Contains(t, main, "\t\"example.com/demo/internal/module/hello\"\n")
+	assert.Contains(t, main, "\t\t\thello.Module(),\n")
+	assert.NotContains(t, main, "Migrations")
+	assert.Contains(t, readText(t, dir, "internal/module/hello/handler.go"), `mlang.T(r.Context(), "Hi, {{.Name}}!"`)
+	assert.Contains(t, readText(t, dir, "internal/module/hello/translations/zh-CN.toml"), "你好，{{.Name}}！")
+
+	makefile := readText(t, dir, "Makefile")
+	assert.Contains(t, makefile, "APP_NAME := demo\n")
+	assert.Contains(t, makefile, "\nrun:\n")
+	for _, target := range []string{"init", "migrate-status", "consumer", "up", "down", "module", "build-ops"} {
+		assert.NotContains(t, makefile, "\n"+target+":", "make %s", target)
+	}
+	assert.Contains(t, readText(t, dir, "Dockerfile"), "CGO_ENABLED=0 go build")
+	assert.Equal(t, []string{"APP_ENV=dev", "HTTP_ADDR=:8080"}, topLevel(readText(t, dir, ".env.example")))
+
+	readme, readmeEn := readText(t, dir, "README.md"), readText(t, dir, "README.en.md")
+	assert.Contains(t, readme, "# demo\n\n简体中文 | [English](README.en.md)\n")
+	assert.Contains(t, readme, "profile `hello`")
+	assert.Contains(t, readme, "## 示例\n")
+	assert.Contains(t, readme, "要加带数据库的业务模块，用 `--profile empty` 或其他 profile 生成项目")
+	assert.Contains(t, readmeEn, "# demo\n\n[简体中文](README.md) | English\n")
+	assert.Contains(t, readmeEn, "the profile `hello`")
+	assert.Contains(t, readmeEn, "## Example\n")
+	assert.Contains(t, readmeEn, "generate a project from `--profile empty` or another profile")
+	for _, text := range []string{readme, readmeEn} {
+		assert.Contains(t, text, "curl -s 'localhost:8080/hello?name=World&lang=en'\n# {\"message\":\"Hi, World!\"}\n")
+		assert.Contains(t, text, "curl -s 'localhost:8080/hello?name=World&lang=zh-CN'\n# {\"message\":\"你好，World！\"}\n")
+		assert.NotContains(t, text, "{{")
+		assert.NotContains(t, text, "make init")
+	}
+	assert.Contains(t, readText(t, dir, "AGENTS.md"), "# demo 开发约定\n")
+
+	// 没有数据库，不能生成模块和迁移；module new 不先报版本不一致：项目的 go.mod 里没有 drugox 的 tool 指令
+	for _, version := range []string{"v0.1.0", "v0.2.0"} {
+		_, err = moduleNew(t, dir, moduleNewOptions{Name: "product"}, version)
+		require.ErrorIs(t, err, errNoDatabase, version)
+		assert.EqualError(t, err, "this project has no database (.drugox.yaml says db: none), and the modules that module new generates need one; "+
+			"to add such modules, generate a project with drugox new --profile empty or another profile that has a database")
+	}
+	assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"))
+	var buf bytes.Buffer
+	err = runMigrateNew(t.Context(), &buf, dir, migrateNewOptions{Module: "hello", Name: "create_greetings"}, time.Now())
+	require.ErrorIs(t, err, errNoDatabase)
+	assert.EqualError(t, err, "this project has no database (.drugox.yaml says db: none), so it has no migrations; "+
+		"to use a database, generate a project with drugox new --profile empty or another profile that has one")
+	assert.Empty(t, buf.String())
+	assert.NoDirExists(t, filepath.Join(dir, "migrations"), "nothing is created")
+	// 从命令行执行也一样
+	t.Chdir(dir)
+	_, err = run(t, "v0.1.0", "module", "new", "product")
+	require.ErrorIs(t, err, errNoDatabase)
+	_, err = run(t, "v0.1.0", "migrate", "new", "hello", "create_greetings", "--dry-run")
+	require.ErrorIs(t, err, errNoDatabase)
+}
+
+// TestNewHelloDryRun 检查没有迁移目录的 profile 也能 --dry-run，列出的文件和真正生成的一样。
+func TestNewHelloDryRun(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	args := []string{"new", dir, "--mod-path", "example.com/demo", "--profile", "hello"}
+	out, err := run(t, "v0.1.0", append(args, "--dry-run")...)
+	require.NoError(t, err)
+	assert.NoDirExists(t, dir)
+	assert.Contains(t, out, "Would generate project demo from profile hello: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
+		"  capabilities: no database, cache or message queue\n")
+	_, err = run(t, "v0.1.0", append(args, "--no-tidy")...)
+	require.NoError(t, err)
+	files := listFiles(t, dir)
+	assert.Contains(t, out, fmt.Sprintf("Would create %d files:\n  %s\n", len(files), strings.Join(files, "\n  ")))
+}
+
 func TestNewModulePath(t *testing.T) {
 	tests := []struct {
 		name string
@@ -662,6 +792,11 @@ func TestNewErrors(t *testing.T) {
 		{name: "commands and no commands", version: "v0.1.0", args: []string{"--commands", "job", "--no-commands"}, target: errInvalidCommands},
 		{name: "commands with a profile that has modules", version: "v0.1.0", args: []string{"--no-commands", "--profile", "lite"}, target: errInvalidCommands},
 		{name: "empty commands", version: "v0.1.0", args: []string{"--commands", ""}, target: errInvalidCommands},
+		{name: "hello with a database", version: "v0.1.0", args: []string{"--profile", "hello", "--db", "mysql"}, target: errNoStack},
+		{name: "hello with a cache", version: "v0.1.0", args: []string{"--profile", "hello", "--cache", "memory"}, target: errNoStack},
+		{name: "hello with a queue", version: "v0.1.0", args: []string{"--profile", "hello", "--queue", "database"}, target: errNoStack},
+		{name: "hello with commands", version: "v0.1.0", args: []string{"--profile", "hello", "--commands", "serve"}, target: errInvalidCommands},
+		{name: "hello without commands", version: "v0.1.0", args: []string{"--profile", "hello", "--no-commands"}, target: errInvalidCommands},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -31,16 +31,25 @@ var layerShared = map[string][]string{
 	"service": {"event.go"},
 }
 
+// flatModules 是不分层的模块：<目录>/<模块> → 模块目录里允许的 Go 文件。profile hello 的 hello 模块只有一个处理器，
+// 不值得分 entry、service、biz、data，module.go（模块的定义和包文档）和 handler.go 直接放在模块目录里。
+var flatModules = map[string][]string{
+	ProfilesDir + "/hello/hello": {"module.go", "handler.go", "handler_test.go"},
+}
+
 // TestModuleLayout 检查模块样板和每个 profile 的每个模块的 entry、service、biz、data 包用同样的文件组织，
 // 见仓库 AGENTS.md 的“profile 和模块样板”：
 //   - 包文档只写在 doc.go；
 //   - entry 每种调用方一个文件；
 //   - biz、data、service 按用例、仓储、服务的名字分文件，如 OrderItemService 在 service/order_item.go。
+//
+// empty 没有模块；flatModules 里的模块不分层，只检查它没有这几层、Go 文件就是列出的那些。
 func TestModuleLayout(t *testing.T) {
 	sources := map[string]fs.FS{ModuleDir: Module()}
 	for _, name := range Profiles() {
 		sources[ProfilesDir+"/"+name] = Profile(name)
 	}
+	seen := map[string]bool{} // flatModules 里确实有的模块，名单不留过时的条目
 	for _, src := range slices.Sorted(maps.Keys(sources)) {
 		project := sources[src]
 		modules, err := fs.ReadDir(project, ModuleRoot)
@@ -55,6 +64,11 @@ func TestModuleLayout(t *testing.T) {
 				continue
 			}
 			t.Run(src+"/"+m.Name(), func(t *testing.T) {
+				if want, ok := flatModules[src+"/"+m.Name()]; ok {
+					seen[src+"/"+m.Name()] = true
+					checkFlat(t, project, path.Join(ModuleRoot, m.Name()), want)
+					return
+				}
 				for _, layer := range []string{"entry", "service", "biz", "data"} {
 					dir := path.Join(ModuleRoot, m.Name(), layer)
 					files, err := fs.ReadDir(project, dir)
@@ -67,6 +81,27 @@ func TestModuleLayout(t *testing.T) {
 			})
 		}
 	}
+	for name := range flatModules {
+		assert.True(t, seen[name], "flatModules lists %s, which no longer exists", name)
+	}
+}
+
+// checkFlat 检查不分层的模块 dir：没有 entry、service、biz、data 这几层，Go 文件就是 want 列出的那些。
+func checkFlat(t *testing.T, project fs.FS, dir string, want []string) {
+	t.Helper()
+	entries, err := fs.ReadDir(project, dir)
+	require.NoError(t, err)
+	var files []string
+	for _, e := range entries {
+		if e.IsDir() {
+			assert.NotContains(t, []string{"entry", "service", "biz", "data"}, e.Name(), "%s is a flat module: it has no layers", dir)
+			continue
+		}
+		if strings.HasSuffix(e.Name(), ".go") {
+			files = append(files, e.Name())
+		}
+	}
+	assert.ElementsMatch(t, want, files, "%s: the Go files of a flat module", dir)
 }
 
 // checkLayer 检查模块的一层 dir 里的文件 files，见 TestModuleLayout。

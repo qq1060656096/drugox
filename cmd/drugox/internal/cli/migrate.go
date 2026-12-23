@@ -104,6 +104,7 @@ created: it prints the file names it would create.`),
 }
 
 // runMigrateNew 在项目根目录 root 的 migrations/<分组>/ 下生成迁移文件，日期是 now 的 UTC 日期，提示写到 out。
+// 项目没有数据库（.drugox.yaml 里 db: none）时返回包装 errNoDatabase 的错误。
 func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrateNewOptions, now time.Time) error {
 	if !migrationModuleRe.MatchString(opts.Module) || len(opts.Module) > maxMigrationModule {
 		return errors.New(mlang.T(ctx, `invalid module "{{.Module}}": use lowercase letters, digits and underscores, starting with a letter, at most 64 characters`,
@@ -139,6 +140,11 @@ func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrate
 		return clilang.WrapError(mlang.T(ctx, "go.mod not found in the current directory; run this command in the project root"), err)
 	} else if err != nil {
 		return err
+	}
+	// migrate new 不要求有 .drugox.yaml，所以只在读得出来、并且写着没有数据库时拒绝
+	if s, err := readStack(ctx, root); err == nil && !s.hasDB() {
+		return clilang.WrapError(mlang.T(ctx, "this project has no database ({{.File}} says db: none), so it has no migrations; to use a database, generate a project with drugox new --profile empty or another profile that has one",
+			map[string]any{"File": projectFile}), errNoDatabase)
 	}
 
 	dir := filepath.Join(root, migrationsDir, opts.Group)
