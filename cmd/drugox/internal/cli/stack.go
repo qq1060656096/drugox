@@ -127,7 +127,8 @@ func (s stack) marshal() []byte {
 	if s.hasDB() {
 		b.WriteString("# drugox new 生成项目时写入，go tool drugox module new 读取，随项目提交。\n")
 		b.WriteString("# db 决定新模块的迁移文件：改了 config/config.yaml 里业务库的数据库种类时同步修改。\n")
-		b.WriteString("# cache、queue、profile 只是生成时的记录，以后改配置不用改这里。\n")
+		b.WriteString("# queue 是 none 时 module new 的 --with-queue、--consume 不能用：以后给项目加了消息队列，改成 database 或 kafka。\n")
+		b.WriteString("# cache、profile 只是生成时的记录，以后改配置不用改这里。\n")
 	} else {
 		b.WriteString("# drugox new 生成项目时写入，随项目提交。\n")
 		b.WriteString("# db: none 表示这个项目没有数据库，也没有缓存和队列：drugox module new、drugox migrate new 不能在这里用。\n")

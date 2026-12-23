@@ -16,6 +16,10 @@
 
 全局装的 `drugox` 和项目依赖的版本不同。在项目里用 `go tool drugox module new ...`，它的版本由 `go.mod` 固定，见[升级 drugox](upgrade.md)。
 
+### `--with-queue needs a message queue, but .drugox.yaml says queue: none`
+
+项目生成时没选消息队列，`module new` 的 `--with-queue`、`--consume` 用不了。不用重新生成项目：把队列的配置、迁移和 Makefile 的目标补上，再把 `.drugox.yaml` 的 `queue` 改成 `database` 或 `kafka`，步骤见[给已有的项目加消息队列](../../cmd/drugox/README.md#给已有的项目加消息队列)。
+
 ### `this project has no database (.drugox.yaml says db: none)`
 
 项目是用 `drugox new --profile hello` 生成的：它只有 HTTP、配置、日志和多语言，没有数据库，而 `module new` 生成的模块和 `migrate new` 生成的迁移都要数据库，所以这两个命令拒绝执行。不用数据库的模块照 `internal/module/hello` 手写；要带数据库的模块时，用 `drugox new --profile empty`（不写 `--profile` 也是它）或别的带数据库的 profile 生成项目。

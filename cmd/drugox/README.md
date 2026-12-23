@@ -50,7 +50,7 @@ drugox new myshop --mod-path example.com/myshop
 | `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多个实例共享 | `none` |
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。除了 profile `hello` 的，每个项目都有一个业务库（`database.default.default`，应用的默认库），`module new` 生成的模块的表在里面；项目没有租户的参数，租户库和按租户选库的 `internal/infra/idb` 只有 profile `saas` 带。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。除了 profile `hello` 的，每个项目都有一个业务库（`database.default.default`，应用的默认库），`module new` 生成的模块的表在里面；项目没有租户的参数，租户库和按租户选库的 `internal/infra/idb` 只有 profile `saas` 带。 生成时没选的缓存和消息队列以后可以再加，不用重新生成项目，见[给已有的项目加缓存](#给已有的项目加缓存)和[给已有的项目加消息队列](#给已有的项目加消息队列)。
 
 用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `empty`：没有业务模块的空项目，用 `module new` 加自己的模块。`hello` 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口 `GET /hello`，没有数据库、缓存和消息队列。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
 
@@ -96,6 +96,76 @@ drugox new agent --mod-path example.com/agent --no-commands
 ```bash
 go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 ```
+
+### 给已有的项目加缓存
+
+项目生成时没选缓存（`--cache none`）也带着缓存的配置：`config/config.yaml` 里 bin `default` 的驱动是 `"null"`，什么都不存。后来要缓存时不用重新生成项目，分两步做。
+
+第一步，换驱动。只有一个进程读写被缓存的数据时用进程内的 `memory`：
+
+```yaml
+cache:
+  bins:
+    default:
+      driver: memory
+      max_entries: 10000        # 最多保存的条数，0 表示不限
+      ttl: 10m
+```
+
+多个实例，或者 HTTP 服务之外还有消费者、任务在改同样的数据时，用 `redis`：
+
+```yaml
+redis:
+  default:
+    addrs: ["${REDIS_ADDR}"]    # 一个地址是单机，多个地址是集群
+    password: "${REDIS_PASSWORD:-}"
+
+cache:
+  bins:
+    default:
+      driver: redis
+      connection: default       # 用哪个 redis 客户端
+      ttl: 10m
+```
+
+`REDIS_ADDR` 写在 `.env` 里。开发环境要一个 Redis 时，用同样的参数加上 `--cache redis` 生成一个参照项目，把它的 `docker-compose.yml`、`Makefile` 里的 `up`、`down` 目标和 `.env.example` 里 Redis 的几行搬过来。
+
+第二步，在模块里用。换驱动只是让缓存能用：生成的模块和示例模块都直接读库，哪个模块要缓存，就在它的 `data` 包里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读缓存，并在修改和删除后删掉对应的 key；别的层和别的模块不知道有缓存。读写的写法见 [mcache](../../mcache/README.md)。
+
+`.drugox.yaml` 的 `cache` 只是生成时的记录，`module new` 不看它；改成实际用的值，方便以后看。
+
+### 给已有的项目加消息队列
+
+项目生成时没选队列（`.drugox.yaml` 里是 `queue: none`），后来要用 `module new --with-queue`、`--consume` 时，不用重新生成项目，把队列补上就行。原有的模块和业务库不受影响：数据库队列用自己的库，和业务库分开。
+
+先在别的目录生成一个参照项目：项目名、`--mod-path`、`--db`、`--profile` 和原来一样，多加 `--queue database`（消息存在数据库里）或 `--queue kafka`：
+
+```bash
+drugox new myshop --mod-path example.com/myshop --profile lite --queue database
+```
+
+再把参照项目里和队列有关的部分搬到自己的项目：
+
+| 文件 | 搬什么 |
+| --- | --- |
+| `config/config.yaml` | 文件末尾的 `queue:` 段（连接 `main`）；数据库队列还有 `database` 段里的 `queue` 分组 |
+| `migrations/queue/` | 整个目录：队列的建表迁移。只有数据库队列有 |
+| `Makefile` | `init` 里建 topic、建消费组的两行，和 `consumer` 目标 |
+| `.env.example` 和自己的 `.env` | SQLite 以外的数据库队列有 `DB_QUEUE_DSN`；Kafka 有 `KAFKA_BOOTSTRAP_SERVERS` |
+| `docker-compose.yml` | 只有 Kafka：开发环境的 Kafka 服务 |
+| `.drugox.yaml` | `queue: none` 改成 `queue: database` 或 `queue: kafka` |
+
+拿不准搬全了没有时，用同样的参数再生成一个不带 `--queue` 的项目，`diff -r` 这两个参照项目，差别就是要搬的全部；其中 `AGENTS.md`、`README.md`、`docs/agent/` 是说明，想让 AI 照着写队列的代码时一起搬。
+
+搬完后执行迁移、生成模块，再建新模块的 topic 和消费组：
+
+```bash
+make init
+go tool drugox module new order --with-queue
+make init
+```
+
+之后 HTTP 服务和消费者是两个进程：`make run` 不消费消息，另开一个终端运行 `make consumer`。
 
 ## 添加模块和迁移
 

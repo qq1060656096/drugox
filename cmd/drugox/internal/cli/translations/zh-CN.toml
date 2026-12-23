@@ -554,8 +554,8 @@ other = "{{.File}}：database.{{.Group}}.{{.Conn}} 用的驱动是 {{.Driver}}�
 ["{{.File}}: invalid db \"{{.Value}}\", available: {{.Choices}}"]
 other = "{{.File}}：db \"{{.Value}}\" 不合法，可选：{{.Choices}}"
 
-["{{.Flag}} needs a message queue, but {{.Project}} says queue: none; generate the project with --queue database or --queue kafka"]
-other = "{{.Flag}} 要用消息队列，但 {{.Project}} 里是 queue: none；生成项目时加上 --queue database 或 --queue kafka"
+["{{.Flag}} needs a message queue, but {{.Project}} says queue: none; to add one to this project, generate a reference project with the same options plus --queue database or --queue kafka, copy its queue settings over and set queue in {{.Project}}: see cmd/drugox/README.md in the drugox repository"]
+other = "{{.Flag}} 要用消息队列，但 {{.Project}} 里是 queue: none；给这个项目加队列：用同样的参数加上 --queue database 或 --queue kafka 生成一个参照项目，把它的队列配置搬过来，再改 {{.Project}} 里的 queue，步骤见 drugox 仓库的 cmd/drugox/README.md"
 
 ["{{.Flag}} needs the {{.Command}} command in the app, but BuiltinCommands in {{.File}} does not list it; add \"{{.Command}}\" there first"]
 other = "{{.Flag}} 要求应用有 {{.Command}} 命令，但 {{.File}} 的 BuiltinCommands 里没有它；先在那里加上 \"{{.Command}}\""

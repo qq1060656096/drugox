@@ -238,7 +238,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 		queueFlag = "--consume"
 	}
 	if opts.usesQueue() && s.Queue == "none" {
-		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; generate the project with --queue database or --queue kafka",
+		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; to add one to this project, generate a reference project with the same options plus --queue database or --queue kafka, copy its queue settings over and set queue in {{.Project}}: see cmd/drugox/README.md in the drugox repository",
 			map[string]any{"Flag": queueFlag, "Project": projectFile}), errMissingConfig)
 	}
 	commands, filtered := projectCommands(root)
