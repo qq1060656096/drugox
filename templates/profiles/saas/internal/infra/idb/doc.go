@@ -13,7 +13,7 @@
 //
 // drugox module new 生成的模块都是 NoTenant，要分租户时手工改，见下面的“把模块改成分租户”。
 //
-// 共享业务库是数据库配置 business 分组（Group）的 default 连接，迁移在项目的 migrations/business/；
+// 共享业务库是数据库配置 default 分组（Group）的 default 连接，迁移在项目的 migrations/default/；
 // 租户库在 tenant 分组（TenantGroup），迁移在 migrations/tenant/，对每个租户库各执行一遍。
 // 同一个项目里三种模块可以同时存在。只有 drugox new --profile saas 生成的项目配了 tenant 分组，
 // 其他项目要用 TenantDBs 时，先照它在 config/config.yaml 里加上 database.tenant。
@@ -37,8 +37,8 @@
 //
 //   - data/data.go 的常量 Tenancy 改成 idb.TenantDBs。
 //   - 模块的迁移文件放到 migrations/tenant/，序号接在这个分组已有迁移的后面。
-//     每个分组的序号要连续：模块刚生成、它的迁移是 migrations/business/ 里最后一个时移最省事；
-//     后面还有别的迁移时，那些迁移的序号跟着往前改。移走后 migrations/business/ 空了就删掉这个目录，
+//     每个分组的序号要连续：模块刚生成、它的迁移是 migrations/default/ 里最后一个时移最省事；
+//     后面还有别的迁移时，那些迁移的序号跟着往前改。移走后 migrations/default/ 空了就删掉这个目录，
 //     空的分组目录编译不过。
 //     已经在共享业务库执行过的迁移不要移、不要改序号：在 migrations/tenant/ 另写建表的迁移，数据自己搬。
 //   - 测试里用 idbtest.WithTenant 给 ctx 带上租户。
@@ -74,8 +74,8 @@ import (
 
 // 数据库配置里的分组，也是项目 migrations/ 下的目录名。
 const (
-	// Group 是共享业务库所在的分组，即配置里的 database.business，库是它的 default 连接。
-	Group = "business"
+	// Group 是共享业务库所在的分组，即配置里的 database.default，库是它的 default 连接。
+	Group = "default"
 	// TenantGroup 是租户库所在的分组，即配置里的 database.tenant，每个租户一个库 tenant_<租户 ID>。
 	TenantGroup = "tenant"
 )

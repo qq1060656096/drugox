@@ -57,7 +57,7 @@ curl -s localhost:8080/healthz
 
 This project shows book management (basics): register books from the command line; look them up, change and delete them over HTTP.
 An ISBN, with spaces and hyphens removed, is unique in the library, and registering it again never overwrites the book.
-The code is in `internal/module/book`; the tables are in the migrations of module `book` under `migrations/business/`.
+The code is in `internal/module/book`; the tables are in the migrations of module `book` under `migrations/default/`.
 
 The outputs below are in English. The generated config sets `lang.default_language: zh-CN`, so the command line and
 requests without `Accept-Language` get Chinese; set it to `en` for English.

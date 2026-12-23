@@ -27,7 +27,7 @@ func TestModuleNewRollsBack(t *testing.T) {
 	dir := newProject(t)
 	main := readText(t, dir, "cmd/app/main.go")
 	// 迁移目录不可写：模块目录已经改名过去之后，放迁移文件时失败
-	migrations := filepath.Join(dir, "migrations", "business")
+	migrations := filepath.Join(dir, "migrations", "default")
 	require.NoError(t, os.MkdirAll(migrations, 0o755))
 	require.NoError(t, os.Chmod(migrations, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(migrations, 0o755) })

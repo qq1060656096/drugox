@@ -63,13 +63,13 @@ func TestModuleNew(t *testing.T) {
 			assert.NotContains(t, readText(t, module, f), s, "plain crud: %s", f)
 		}
 	}
-	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "business"))
+	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "default"))
 	main := readText(t, dir, "cmd/app/main.go")
 	assert.Contains(t, main, "\t\"example.com/demo/internal/module/product\"\n")
 	assert.Contains(t, main, "\t\t\tproduct.Module(),\n")
 
 	assert.Contains(t, out, "Generated module product in internal/module/product (20 files)\n")
-	assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_"+today()+"_create_products.product.sqlite.sql\n")
+	assert.Contains(t, out, "Created migration files:\n  migrations/default/000001_"+today()+"_create_products.product.sqlite.sql\n")
 	assert.Contains(t, out, "Registered the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/product\"\n  + product.Module(),\n")
 	assert.Contains(t, out, "  go run ./cmd/app product create --name test\n")
 	assert.Contains(t, out, "  curl 'localhost:8080/products?page=1&size=20' ")
@@ -84,18 +84,18 @@ func TestModuleNew(t *testing.T) {
 	for _, f := range listFiles(t, module) {
 		before[f] = readText(t, module, f)
 	}
-	migration := readText(t, dir, "migrations/business/000001_"+today()+"_create_products.product.sqlite.sql")
+	migration := readText(t, dir, "migrations/default/000001_"+today()+"_create_products.product.sqlite.sql")
 
 	_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item"}, "v0.1.0")
 	require.NoError(t, err)
 	for f, text := range before {
 		assert.Equal(t, text, readText(t, module, f), "%s is kept", f)
 	}
-	assert.Equal(t, migration, readText(t, dir, "migrations/business/000001_"+today()+"_create_products.product.sqlite.sql"))
+	assert.Equal(t, migration, readText(t, dir, "migrations/default/000001_"+today()+"_create_products.product.sqlite.sql"))
 	assert.Equal(t, []string{
 		"000001_" + today() + "_create_products.product.sqlite.sql",
 		"000002_" + today() + "_create_order_items.order_item.sqlite.sql",
-	}, migrationFiles(t, dir, "business"))
+	}, migrationFiles(t, dir, "default"))
 	orderItem := filepath.Join(dir, "internal/module/order_item")
 	for _, f := range listFiles(t, orderItem) {
 		text := readText(t, orderItem, f)
@@ -116,8 +116,8 @@ func TestModuleNewVariants(t *testing.T) {
 		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
 		name := "000001_" + today() + "_create_products.product.mysql.sql"
-		assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
-		migration := readText(t, dir, "migrations/business/"+name)
+		assert.Equal(t, []string{name}, migrationFiles(t, dir, "default"))
+		migration := readText(t, dir, "migrations/default/"+name)
 		assert.Contains(t, migration, "KEY idx_products_status (status)")
 		assert.NotContains(t, migration, "tenant")
 		assert.Contains(t, out, "go run ./cmd/app product create --name test")
@@ -135,9 +135,9 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Equal(t, []string{
 			"000001_" + today() + "_create_products.product.sqlite.sql",
 			"000002_" + today() + "_create_settings.setting.sqlite.sql",
-		}, migrationFiles(t, dir, "business"))
+		}, migrationFiles(t, dir, "default"))
 		assert.Equal(t, before, migrationFiles(t, dir, "tenant"), "the tenant databases keep only the profile's tables")
-		assert.Contains(t, out, "Created migration files:\n  migrations/business/000001_")
+		assert.Contains(t, out, "Created migration files:\n  migrations/default/000001_")
 		assert.Contains(t, readText(t, dir, "internal/module/product/data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
 		assert.NotContains(t, out, "--tenant-id")
 	})
@@ -162,7 +162,7 @@ func TestModuleNewVariants(t *testing.T) {
 		dir := newProject(t, "--profile", "standard")
 		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
-		files := migrationFiles(t, dir, "business")
+		files := migrationFiles(t, dir, "default")
 		require.Len(t, files, 3)
 		assert.Equal(t, "000003_"+today()+"_create_products.product.sqlite.sql", files[2])
 		assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\tlending.Module(),\n\t\t\tproduct.Module(),\n")
@@ -171,7 +171,7 @@ func TestModuleNewVariants(t *testing.T) {
 		dir := newProject(t)
 		out, err := moduleNew(t, dir, moduleNewOptions{Name: "person", Plural: "people"}, "v0.1.0")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"000001_" + today() + "_create_people.person.sqlite.sql"}, migrationFiles(t, dir, "business"))
+		assert.Equal(t, []string{"000001_" + today() + "_create_people.person.sqlite.sql"}, migrationFiles(t, dir, "default"))
 		assert.Contains(t, readText(t, dir, "internal/module/person/entry/http.go"), `"/people/{id}"`)
 		assert.Contains(t, out, "curl 'localhost:8080/people?page=1&size=20' ")
 		assert.Contains(t, out, "the routes use the plural: /people")
@@ -211,7 +211,7 @@ func TestModuleNewVariants(t *testing.T) {
 }
 
 func TestModuleNewErrors(t *testing.T) {
-	const okConfig = "database:\n  business:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default:\n      driver: \"null\"\n"
+	const okConfig = "database:\n  default:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default:\n      driver: \"null\"\n"
 	tests := []struct {
 		name    string
 		opts    moduleNewOptions
@@ -234,14 +234,14 @@ func TestModuleNewErrors(t *testing.T) {
 		},
 			target: errMissingConfig, wantErr: "config/config.yaml not found"},
 		{name: "invalid config", setup: func(t *testing.T, dir string) { writeText(t, dir, "config/config.yaml", "database: [\n") }, wantErr: "config/config.yaml: "},
-		{name: "no business connections", setup: func(t *testing.T, dir string) {
+		{name: "no connections in the default group", setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", "database:\n  queue:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    default: {}\n")
-		}, target: errMissingConfig, wantErr: "no connections in database.business"},
+		}, target: errMissingConfig, wantErr: "no connections in database.default"},
 		{name: "driver mismatch", setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "config/config.yaml", strings.Replace(okConfig, "driver: sqlite", "driver: mysql", 1))
-		}, target: errMissingConfig, wantErr: "database.business.default uses driver mysql, but .drugox.yaml says db: sqlite"},
+		}, target: errMissingConfig, wantErr: "database.default.default uses driver mysql, but .drugox.yaml says db: sqlite"},
 		{name: "no default cache bin", setup: func(t *testing.T, dir string) {
-			writeText(t, dir, "config/config.yaml", "database:\n  business:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    other: {}\n")
+			writeText(t, dir, "config/config.yaml", "database:\n  default:\n    default:\n      driver: sqlite\ncache:\n  bins:\n    other: {}\n")
 		}, target: errMissingConfig, wantErr: "has no cache.bins.default"},
 		{name: "queue without a queue", opts: moduleNewOptions{Queue: true}, target: errMissingConfig,
 			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},
@@ -267,8 +267,8 @@ func TestModuleNewErrors(t *testing.T) {
 		{name: "module directory exists", setup: func(t *testing.T, dir string) { writeText(t, dir, "internal/module/product/notes.md", "mine") },
 			target: errModuleExists, wantErr: "module directory already exists: internal/module/product"},
 		{name: "migration exists", setup: func(t *testing.T, dir string) {
-			writeText(t, dir, "migrations/business/000001_20261201_create_products.product._.sql", "")
-		}, target: errModuleExists, wantErr: "migrations of module product already exist: migrations/business/000001_20261201_create_products.product._.sql"},
+			writeText(t, dir, "migrations/default/000001_20261201_create_products.product._.sql", "")
+		}, target: errModuleExists, wantErr: "migrations of module product already exist: migrations/default/000001_20261201_create_products.product._.sql"},
 		{name: "already imported", setup: func(t *testing.T, dir string) {
 			writeText(t, dir, "cmd/app/main.go", readText(t, dir, "cmd/app/main.go")+"\n// \"example.com/demo/internal/module/product\"\n")
 		}, target: errModuleExists, wantErr: "cmd/app/main.go already imports module product"},
@@ -307,7 +307,7 @@ func TestModuleNewRecoversInterruptedRun(t *testing.T) {
 	dir := newProject(t)
 	main := readText(t, dir, "cmd/app/main.go")
 	config := readText(t, dir, "config/config.yaml")
-	migration := "migrations/business/000001_20261201_create_products.product.sqlite.sql"
+	migration := "migrations/default/000001_20261201_create_products.product.sqlite.sql"
 	// 上次中断时留下的：模块目录、迁移、暂存目录、改过的 main.go 和配置文件，以及记录
 	writeText(t, dir, "internal/module/product/module.go", "package product\n")
 	writeText(t, dir, migration, "CREATE TABLE products (id INTEGER);\n")
@@ -336,7 +336,7 @@ func TestModuleNewRecoversInterruptedRun(t *testing.T) {
 	out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 	require.NoError(t, err)
 	assert.Contains(t, out, "Rolled back the interrupted module new product: removed internal/module/product and its migrations "+migration+"\n")
-	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "business"), "the old migration is removed and the number is reused")
+	assert.Equal(t, []string{"000001_" + today() + "_create_products.product.sqlite.sql"}, migrationFiles(t, dir, "default"), "the old migration is removed and the number is reused")
 	assert.ElementsMatch(t, productFiles, listFiles(t, filepath.Join(dir, "internal/module/product")))
 	assert.Equal(t, 1, strings.Count(readText(t, dir, "cmd/app/main.go"), "product.Module()"))
 	assert.NotContains(t, readText(t, dir, "cmd/app/main.go"), "// registered")
@@ -411,7 +411,7 @@ func TestModuleNewQueue(t *testing.T) {
 		}
 	}
 	assert.Contains(t, readText(t, module, "module.go"), `topicCreated = "order.created"`)
-	assert.Equal(t, []string{"000001_" + today() + "_create_orders.order.sqlite.sql"}, migrationFiles(t, dir, "business"))
+	assert.Equal(t, []string{"000001_" + today() + "_create_orders.order.sqlite.sql"}, migrationFiles(t, dir, "default"))
 
 	after := readText(t, dir, "config/config.yaml")
 	require.True(t, strings.HasPrefix(after, strings.Split(config, "    poll_interval")[0]), "the config before the queue connection is kept")
@@ -555,7 +555,7 @@ func TestModuleNewConsume(t *testing.T) {
 			assert.Regexp(t, `^// Package (.*\n//)*.*\npackage `, readText(t, module, f), "%s: the package doc is right above the package clause", f)
 		}
 		assert.Contains(t, readText(t, module, "module.go"), `groupConsumer = "receipt.consumer"`)
-		assert.Empty(t, migrationFiles(t, dir, "business"))
+		assert.Empty(t, migrationFiles(t, dir, "default"))
 		assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\treceipt.Module(),\n")
 
 		config := readText(t, dir, "config/config.yaml")
@@ -676,9 +676,9 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
 			assert.NotContains(t, readText(t, module, "data/order.go"), "tenant_id")
 
-			migrations := migrationFiles(t, dir, "business")
+			migrations := migrationFiles(t, dir, "default")
 			require.Len(t, migrations, 1)
-			sql := readText(t, dir, "migrations/business/"+migrations[0])
+			sql := readText(t, dir, "migrations/default/"+migrations[0])
 			assert.NotContains(t, sql, "tenant_id")
 			assert.NotContains(t, sql, "drugox:")
 		})
@@ -712,12 +712,12 @@ func TestModuleNewDryRun(t *testing.T) {
 	out, err := moduleNew(t, dir, opts, "v0.1.0")
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(dir, "internal/module/order"))
-	assert.Empty(t, migrationFiles(t, dir, "business"))
+	assert.Empty(t, migrationFiles(t, dir, "default"))
 	assert.NoDirExists(t, filepath.Join(dir, pendingDir))
 	for f, text := range before {
 		assert.Equal(t, text, readText(t, dir, f), f)
 	}
-	assert.Contains(t, out, "Would create migration files:\n  migrations/business/000001_"+today()+"_create_orders.order.sqlite.sql\n")
+	assert.Contains(t, out, "Would create migration files:\n  migrations/default/000001_"+today()+"_create_orders.order.sqlite.sql\n")
 	assert.Contains(t, out, "Would register the module in cmd/app/main.go:\n  + import \"example.com/demo/internal/module/order\"\n  + order.Module(),\n")
 	assert.Contains(t, out, "Would add to the queue connection main in config/config.yaml:\n  + topics: order.created, order.audit.dlq\n")
 	assert.NotContains(t, out, "Next steps")

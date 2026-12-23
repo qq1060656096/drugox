@@ -152,13 +152,13 @@ func TestApplyBuildConstraint(t *testing.T) {
 
 func TestModuleMigrations(t *testing.T) {
 	src := fstest.MapFS{
-		"migrations/business/000001_20261215_create_books.book.sqlite.sql":    {},
-		"migrations/business/000001_20261215_create_books.book.mysql.sql":     {},
-		"migrations/business/000002_20261215_add_index.book._.sql":            {},
-		"migrations/business/000003_20261215_seed.book._.sql":                 {},
-		"migrations/business/000003_20261215_seed.book.mysql.sql":             {},
-		"migrations/business/000004_20261215_create_loans.lending.sqlite.sql": {},
-		"migrations/business/README.md":                                       {},
+		"migrations/default/000001_20261215_create_books.book.sqlite.sql":    {},
+		"migrations/default/000001_20261215_create_books.book.mysql.sql":     {},
+		"migrations/default/000002_20261215_add_index.book._.sql":            {},
+		"migrations/default/000003_20261215_seed.book._.sql":                 {},
+		"migrations/default/000003_20261215_seed.book.mysql.sql":             {},
+		"migrations/default/000004_20261215_create_loans.lending.sqlite.sql": {},
+		"migrations/default/README.md":                                       {},
 	}
 	names := func(list []templateMigration) []string {
 		var out []string
@@ -167,23 +167,23 @@ func TestModuleMigrations(t *testing.T) {
 		}
 		return out
 	}
-	got, err := moduleMigrations(src, "business", "book", "sqlite")
+	got, err := moduleMigrations(src, "default", "book", "sqlite")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"create_books.sqlite", "add_index._", "seed._"}, names(got))
-	assert.Equal(t, "migrations/business/000001_20261215_create_books.book.sqlite.sql", got[0].file)
+	assert.Equal(t, "migrations/default/000001_20261215_create_books.book.sqlite.sql", got[0].file)
 
-	got, err = moduleMigrations(src, "business", "book", "mysql")
+	got, err = moduleMigrations(src, "default", "book", "mysql")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"create_books.mysql", "add_index._", "seed.mysql"}, names(got), "the driver's own file wins")
 
-	got, err = moduleMigrations(src, "business", "lending", "mysql")
+	got, err = moduleMigrations(src, "default", "lending", "mysql")
 	require.NoError(t, err)
 	assert.Empty(t, got)
 	got, err = moduleMigrations(src, "queue", "mqueue", "sqlite")
 	require.NoError(t, err)
 	assert.Empty(t, got, "a missing group has no migrations")
 
-	_, err = moduleMigrations(faultFS{files: src, readDirErr: "migrations/business"}, "business", "book", "sqlite")
+	_, err = moduleMigrations(faultFS{files: src, readDirErr: "migrations/default"}, "default", "book", "sqlite")
 	require.ErrorIs(t, err, errFault)
 }
 

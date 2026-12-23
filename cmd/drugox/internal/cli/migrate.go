@@ -71,7 +71,7 @@ func migrateNewCommand(ctx context.Context) *cobra.Command {
 		Use:   "new " + mlang.T(ctx, "<module> <name>"),
 		Short: mlang.T(ctx, "Create migration files in the project's migrations directory"),
 		Long: mlang.T(ctx, `Run it in the project root (the directory with go.mod). It creates empty migration files in
-migrations/<--group>/ (by default the group that already has the module's migrations, else business), named
+migrations/<--group>/ (by default the group that already has the module's migrations, else default), named
 <number>_<date>_<name>.<module>.<driver>.sql: the number is the largest
 number in the group plus 1, the date is today (UTC), and the module only labels the file.
 
@@ -97,7 +97,7 @@ created: it prints the file names it would create.`),
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.Group, "group", "", mlang.T(ctx, "database group of the migration, a group in the database configuration (default: the group with the module's migrations, else business)"))
+	f.StringVar(&opts.Group, "group", "", mlang.T(ctx, "database group of the migration, a group in the database configuration (default: the group with the module's migrations, else default)"))
 	f.StringSliceVar(&opts.Drivers, "driver", nil, mlang.T(ctx, "create one file per driver, such as mysql; repeat it or separate with commas (default: one file for every database)"))
 	f.BoolVar(&opts.DryRun, "dry-run", false, mlang.T(ctx, "change nothing: print the file names that would be created"))
 	return cmd
@@ -121,7 +121,7 @@ func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrate
 		opts.Group = group
 	}
 	if !migrationNameRe.MatchString(opts.Group) {
-		return errors.New(mlang.T(ctx, `invalid --group "{{.Group}}": use lowercase letters, digits and underscores, like business`,
+		return errors.New(mlang.T(ctx, `invalid --group "{{.Group}}": use lowercase letters, digits and underscores, like default`,
 			map[string]any{"Group": opts.Group}))
 	}
 	seen := make(map[string]bool, len(opts.Drivers))
@@ -186,13 +186,13 @@ func relSlash(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// moduleGroup 返回项目根目录 root 里已经有模块 module 的迁移的分组：多库多租户的模块在 tenant，其他在 business。
-// 都没有时返回 business；几个分组都有时优先 business，其次按名字排在前面的。
+// moduleGroup 返回项目根目录 root 里已经有模块 module 的迁移的分组：多库多租户的模块在 tenant，其他在 default。
+// 都没有时返回 default；几个分组都有时优先 default，其次按名字排在前面的。
 func moduleGroup(root, module string) (string, error) {
 	dir := filepath.Join(root, migrationsDir)
 	groups, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return templates.BusinessGroup, nil
+		return templates.DefaultGroup, nil
 	}
 	if err != nil {
 		return "", err
@@ -213,8 +213,8 @@ func moduleGroup(root, module string) (string, error) {
 			}
 		}
 	}
-	if len(found) == 0 || slices.Contains(found, templates.BusinessGroup) {
-		return templates.BusinessGroup, nil
+	if len(found) == 0 || slices.Contains(found, templates.DefaultGroup) {
+		return templates.DefaultGroup, nil
 	}
 	return found[0], nil // os.ReadDir 按名字排好序
 }

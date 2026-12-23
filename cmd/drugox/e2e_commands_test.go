@@ -39,7 +39,7 @@ func TestE2EBuiltinCommands(t *testing.T) {
 		run(t, p.dir, "make", "build-ops")
 		ops := filepath.Join(p.dir, "bin", "demo-ops")
 		assert.Contains(t, run(t, p.dir, ops, "--help"), "migrate")
-		assert.Contains(t, run(t, p.dir, ops, "migrate", "status"), "business")
+		assert.Contains(t, run(t, p.dir, ops, "migrate", "status"), "default")
 	})
 
 	t.Run("no commands", func(t *testing.T) {

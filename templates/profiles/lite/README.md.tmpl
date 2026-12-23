@@ -56,7 +56,7 @@ curl -s localhost:8080/healthz
 ## 示例
 
 本项目演示图书管理（基础入门）：命令行登记图书，HTTP 查询、修改和删除。ISBN 去掉空格和连字符后在馆内唯一，
-重复登记不会覆盖原书。代码在 `internal/module/book`，表结构在 `migrations/business/` 里模块是 `book` 的迁移。
+重复登记不会覆盖原书。代码在 `internal/module/book`，表结构在 `migrations/default/` 里模块是 `book` 的迁移。
 
 `make init` 之后登记图书：
 

@@ -25,8 +25,8 @@ func TestTenancy(t *testing.T) {
 		tenancy          idb.Tenancy
 		name, group, bin string
 	}{
-		{idb.NoTenant, "NoTenant", "business", "default"},
-		{idb.TenantRows, "TenantRows", "business", "tenant"},
+		{idb.NoTenant, "NoTenant", "default", "default"},
+		{idb.TenantRows, "TenantRows", "default", "tenant"},
 		{idb.TenantDBs, "TenantDBs", "tenant", "tenant"},
 	} {
 		assert.Equal(t, tc.name, tc.tenancy.String())

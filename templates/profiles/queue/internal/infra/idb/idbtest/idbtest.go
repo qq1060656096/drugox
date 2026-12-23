@@ -31,7 +31,7 @@ import (
 var Tenants = []string{"a", "b"}
 
 // Config 返回 tenancy 的模块测试用的数据库配置（database 段的一个分组），库已经建好、还没有表：
-// NoTenant、TenantRows 是 business 分组的连接 default；TenantDBs 是 tenant 分组里每个租户（Tenants）一个连接 tenant_<id>。
+// NoTenant、TenantRows 是 default 分组的连接 default；TenantDBs 是 tenant 分组里每个租户（Tenants）一个连接 tenant_<id>。
 // SQLite 以外的项目没设置测试用的 DSN（见包文档）时跳过测试。
 func Config(tb testing.TB, tenancy idb.Tenancy) mdb.Config {
 	tb.Helper()

@@ -7,7 +7,7 @@
 // 公共的文件每个 profile 各有一份，要一起改，见下面的“修改 profile 或样板”。
 //
 // module/ 是 drugox module new 的样板，布局和项目一样：internal/module/product 是样板模块（SampleModule），
-// migrations/business/ 是它的建表迁移，internal/infra/idb 只为了让样板在本仓库里能编译、能测试。
+// migrations/default/ 是它的建表迁移，internal/infra/idb 只为了让样板在本仓库里能编译、能测试。
 //
 // 每个 profile 和 module/ 都是 drugox module 里能编译、能测试的真代码，导入路径前缀是 ProfileImportPath、
 // ModuleImportPath。生成时按运行能力（数据库、缓存、队列）和自带命令取舍内容，规则如下，生成器据此工作：
@@ -21,10 +21,10 @@
 //     都不带这些标签时是 SQLite，SQLite 的文件写成 !drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle。
 //     所以在本仓库里要用每个标签再编译、测试一遍。
 //   - migrations/<分组>/ 下每个迁移有五种数据库各一份（.sqlite.sql、.mysql.sql、.postgres.sql、.sqlserver.sql、
-//     .oracle.sql），生成时只取项目数据库的那份，序号照旧，日期换成当天。模块的迁移在 BusinessGroup，
+//     .oracle.sql），生成时只取项目数据库的那份，序号照旧，日期换成当天。模块的迁移在 DefaultGroup，
 //     saas 的模块每个租户一个库，在 TenantGroup；QueueGroup 是数据库队列的表，只有用数据库队列的项目要。
 //   - drugox module new 只读 module/：复制 internal/module/product 并把 product 的各个词形换成新模块名，
-//     迁移接在项目里 BusinessGroup 的后面。模块目录里的 _templates/ 不复制，放要合并进项目配置的片段（模板）：
+//     迁移接在项目里 DefaultGroup 的后面。模块目录里的 _templates/ 不复制，放要合并进项目配置的片段（模板）：
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组，
 //     先处理功能标记再渲染，把结果插进项目的 config/config.yaml。profile 里的模块没有 _templates/，
 //     它们的配置直接写在 profile 的 config/config.yaml.tmpl 里。
@@ -94,8 +94,8 @@ const (
 	MetaDir = "_templates"
 	// MigrationsDir 是迁移目录，每个子目录是一个数据库分组。
 	MigrationsDir = "migrations"
-	// BusinessGroup 是共享业务库的分组，不分租户的模块的迁移在这里，module new 生成的迁移也加在这里。
-	BusinessGroup = "business"
+	// DefaultGroup 是共享业务库的分组，不分租户的模块的迁移在这里，module new 生成的迁移也加在这里。
+	DefaultGroup = "default"
 	// TenantGroup 是租户库的分组，profile saas 的模块的迁移在这里。
 	TenantGroup = "tenant"
 	// QueueGroup 是数据库队列的分组，只有 mqueue 的迁移。

@@ -42,7 +42,7 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 | --- | --- |
 | `module/internal/module/product/` | 样板模块，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService` 的 `CreateProduct` 收 `*CreateProductRequest`、返回 `*CreateProductReply` |
 | `module/internal/module/product/_templates/` | 不复制，里面是要合并进项目 `config/config.yaml` 的片段：队列的 topic、生产者、消费组。`module new` 带 `--with-queue`、`--consume` 时把它们插进已有项目的配置 |
-| `module/migrations/business/` | 样板的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时接在项目里 `business` 分组的后面 |
+| `module/migrations/default/` | 样板的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时接在项目里 `default` 分组的后面 |
 | `module/internal/infra/idb/` | 和 profile 里的是同一份，只为了让样板在本仓库里能编译、能测试，不复制到项目 |
 
 ## 生成规则

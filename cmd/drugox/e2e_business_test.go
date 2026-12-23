@@ -30,7 +30,7 @@ func TestE2EBusiness(t *testing.T) {
 		p := newProject(t)
 		assert.NotContains(t, p.read("README.md"), "## 示例")
 		assert.Empty(t, p.files("internal/module"), "the empty profile has no modules")
-		assert.Empty(t, p.files("migrations/business"), "no module migrations")
+		assert.Empty(t, p.files("migrations/default"), "no module migrations")
 		p.addProductAndOrderItem()
 		p.check()
 		p.init()
@@ -86,14 +86,14 @@ func TestE2EBusiness(t *testing.T) {
 		t.Parallel()
 		p := newProject(t, "--profile", "saas")
 		example := p.files("migrations/tenant")
-		// product 的迁移是 business 分组的最后一个，移走后这个分组的序号仍然连续
+		// product 的迁移是 default 分组的最后一个，移走后这个分组的序号仍然连续
 		p.moduleNew("setting")
 		p.moduleNew("product", "--with-job")
-		assert.Len(t, p.files("migrations/business"), 2, "generated modules are in the shared business database")
+		assert.Len(t, p.files("migrations/default"), 2, "generated modules are in the shared business database")
 		assert.Equal(t, example, p.files("migrations/tenant"))
 		p.tenantDBsByHand("product")
 		assert.Len(t, p.files("migrations/tenant"), len(example)+1, "product")
-		assert.Len(t, p.files("migrations/business"), 1, "setting")
+		assert.Len(t, p.files("migrations/default"), 1, "setting")
 		p.check()
 		p.init()
 		p.build()
@@ -125,8 +125,8 @@ func TestE2EBusiness(t *testing.T) {
 		t.Parallel()
 		p := newProject(t, "--profile", "lite")
 		require.NoError(t, removeAll(p, "internal/module/book"))
-		for _, name := range p.files("migrations/business") {
-			require.NoError(t, removeAll(p, "migrations/business/"+name))
+		for _, name := range p.files("migrations/default") {
+			require.NoError(t, removeAll(p, "migrations/default/"+name))
 		}
 		p.edit("cmd/app/main.go", "\t\"example.com/demo/internal/module/book\"\n", "")
 		p.edit("cmd/app/main.go", "\t\t\tbook.Module(),\n", "")
@@ -217,26 +217,26 @@ func TestE2EQueueAndJob(t *testing.T) {
 }
 
 // tenantDBsByHand 把刚生成、迁移还没执行的模块 name 手工改成多库多租户：改 data 包的常量 Tenancy，
-// 把迁移移到 tenant 分组、序号接在已有迁移的后面；business 分组空了就删掉目录（空的分组目录编译不过）。
-// 模块的迁移要是 business 分组的最后一个：每个分组的序号要连续。
+// 把迁移移到 tenant 分组、序号接在已有迁移的后面；default 分组空了就删掉目录（空的分组目录编译不过）。
+// 模块的迁移要是 default 分组的最后一个：每个分组的序号要连续。
 func (p *project) tenantDBsByHand(name string) {
 	t := p.t
 	t.Helper()
 	p.edit("internal/module/"+name+"/data/data.go", "const Tenancy = idb.NoTenant", "const Tenancy = idb.TenantDBs")
 	var moved int
-	for _, file := range p.files("migrations/business") {
+	for _, file := range p.files("migrations/default") {
 		_, rest, _ := strings.Cut(file, "_")
 		if !strings.Contains(rest, "."+name+".") {
 			continue
 		}
 		next := fmt.Sprintf("%06d_%s", len(p.files("migrations/tenant"))+1, rest)
-		p.write("migrations/tenant/"+next, p.read("migrations/business/"+file))
-		require.NoError(t, removeAll(p, "migrations/business/"+file))
+		p.write("migrations/tenant/"+next, p.read("migrations/default/"+file))
+		require.NoError(t, removeAll(p, "migrations/default/"+file))
 		moved++
 	}
 	require.Equal(t, 1, moved, "the migration of %s", name)
-	if len(p.files("migrations/business")) == 0 {
-		require.NoError(t, removeAll(p, "migrations/business"))
+	if len(p.files("migrations/default")) == 0 {
+		require.NoError(t, removeAll(p, "migrations/default"))
 	}
 }
 
@@ -248,9 +248,9 @@ func (p *project) tenantRowsByHand(name string) {
 	p.edit("internal/module/"+name+"/data/data.go", "const Tenancy = idb.NoTenant", "const Tenancy = idb.TenantRows")
 
 	var migration string
-	for _, file := range p.files("migrations/business") {
+	for _, file := range p.files("migrations/default") {
 		if strings.Contains(file, "."+name+".") {
-			migration = "migrations/business/" + file
+			migration = "migrations/default/" + file
 		}
 	}
 	require.NotEmpty(t, migration, "the migration of %s", name)
@@ -272,9 +272,9 @@ func (p *project) addProductAndOrderItem(args ...string) {
 	t.Helper()
 	out := p.moduleNew("product", args...)
 	assert.Contains(t, out, "Registered the module in cmd/app/main.go")
-	migrations := p.files("migrations/business")
+	migrations := p.files("migrations/default")
 	require.Len(t, migrations, 1)
-	migration := p.read("migrations/business/" + migrations[0])
+	migration := p.read("migrations/default/" + migrations[0])
 
 	// 开发者改了 product
 	const mine = "\n// 手写的代码，生成 order_item 后要保留\nvar _ = 1\n"
@@ -283,8 +283,8 @@ func (p *project) addProductAndOrderItem(args ...string) {
 	out = p.moduleNew("order_item", args...)
 	assert.Contains(t, out, "Registered the module in cmd/app/main.go")
 	assert.True(t, strings.HasSuffix(p.read("internal/module/product/service/product.go"), mine))
-	assert.Equal(t, migration, p.read("migrations/business/"+migrations[0]))
-	assert.Len(t, p.files("migrations/business"), 2)
+	assert.Equal(t, migration, p.read("migrations/default/"+migrations[0]))
+	assert.Len(t, p.files("migrations/default"), 2)
 	main := p.read("cmd/app/main.go")
 	assert.Contains(t, main, "\t\t\tproduct.Module(),\n\t\t\torder_item.Module(),\n")
 

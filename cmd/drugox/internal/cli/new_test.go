@@ -147,7 +147,7 @@ func TestNew(t *testing.T) {
 			}
 		}
 	}
-	assert.Empty(t, migrationFiles(t, dir, "business"), "no module migrations")
+	assert.Empty(t, migrationFiles(t, dir, "default"), "no module migrations")
 	assert.Empty(t, migrationFiles(t, dir, "queue"))
 
 	gomod := readText(t, dir, "go.mod")
@@ -165,7 +165,7 @@ func TestNew(t *testing.T) {
 	assert.Contains(t, config, "\ntenant:\n", "every project can resolve tenants, for modules split by tenant by hand")
 	assert.Contains(t, config, "  required: false")
 	assert.Contains(t, config, "\n    tenant:\n      driver: \"null\"", "the cache bin of modules with tenants")
-	assert.Contains(t, config, "\n  business:\n    default:\n")
+	assert.Contains(t, config, "\n  default:\n    default:\n")
 	assert.NotContains(t, config, "\n  tenant:\n", "no tenant databases")
 	assert.NotContains(t, config, "\nredis:")
 	assert.Contains(t, readText(t, dir, "Makefile"), "APP_NAME := demo\n")
@@ -440,8 +440,8 @@ func TestNewDatabases(t *testing.T) {
 			_, err = moduleNew(t, dir, moduleNewOptions{Name: "order_item"}, "v0.1.0")
 			require.NoError(t, err)
 			name := "000001_" + today() + "_create_order_items.order_item." + tt.db + ".sql"
-			assert.Equal(t, []string{name}, migrationFiles(t, dir, "business"))
-			migration := readText(t, dir, "migrations/business/"+name)
+			assert.Equal(t, []string{name}, migrationFiles(t, dir, "default"))
+			migration := readText(t, dir, "migrations/default/"+name)
 			assert.Contains(t, migration, "idx_order_items_status")
 			assert.NotContains(t, migration, "tenant")
 		})
@@ -487,7 +487,7 @@ func TestNewProfiles(t *testing.T) {
 			}
 
 			// 模块的迁移按注册顺序从 1 编号，模块标签和数据库都对；有租户库时在 tenant 分组
-			group, other := "business", "tenant"
+			group, other := "default", "tenant"
 			if tenantDBs {
 				group, other = other, group
 			}
@@ -535,7 +535,7 @@ func TestNewProfiles(t *testing.T) {
 	config = readText(t, dir, "config/config.yaml")
 	assert.Contains(t, config, "      - name: book.import ")
 	assert.Contains(t, config, "      - name: bookimport ")
-	for _, name := range migrationFiles(t, dir, "business") {
+	for _, name := range migrationFiles(t, dir, "default") {
 		assert.True(t, strings.HasSuffix(name, ".mysql.sql"), name)
 	}
 	assert.NotContains(t, config, "acks:", "the database queue has no Kafka settings")

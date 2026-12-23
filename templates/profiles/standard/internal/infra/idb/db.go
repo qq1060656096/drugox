@@ -53,7 +53,7 @@ func (t Tenancy) CacheBin() string {
 	return "tenant"
 }
 
-// sharedConn 是共享业务库在 business 分组里的连接名。
+// sharedConn 是共享业务库在 default 分组里的连接名。
 const sharedConn = "default"
 
 // DB 是模块的业务库，模块在 Boot 里用 New(a.DB, data.Tenancy) 创建。

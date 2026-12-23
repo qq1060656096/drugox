@@ -118,7 +118,7 @@ It follows BuiltinCommands in cmd/app/main.go (drugox new --commands): when the 
 generates no HTTP interface; --with-job needs the job command there, --with-queue and --consume the queue
 command.
 
-It adds the module's migration after the existing ones in migrations/business/ and registers the module in
+It adds the module's migration after the existing ones in migrations/default/ and registers the module in
 cmd/app/main.go. Apart from the queue settings of --with-queue and --consume, it does not change the
 configuration; it never changes other modules or existing migrations. With --no-save-config it leaves
 config/config.yaml alone and prints the queue settings to add instead, e.g. when the configuration the app
@@ -126,7 +126,7 @@ runs with is kept elsewhere. With --dry-run nothing is changed: it prints the fi
 what it would change in cmd/app/main.go and config/config.yaml.
 
 What it needs comes from the project: the module path in go.mod, db and queue in .drugox.yaml, and
-config/config.yaml (the database group business and the cache bin cache.bins.default; not checked with
+config/config.yaml (the database group default and the cache bin cache.bins.default; not checked with
 --no-save-config, and not needed with --consume).
 Files are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run
 removes what it left and starts again.
@@ -415,7 +415,7 @@ func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNew
 	if opts.Consume != "" {
 		return nil
 	}
-	group := templates.BusinessGroup
+	group := templates.DefaultGroup
 	conns, _ := lookup(cfg, "database", group).(map[string]any)
 	if len(conns) == 0 {
 		return missing(mlang.T(ctx, "{{.File}} has no connections in database.{{.Group}}; the module keeps its data in this database group",
@@ -550,7 +550,7 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 		return p, nil
 	}
 	// 样板的迁移和生成的模块的迁移都在共享业务库的分组
-	group := templates.BusinessGroup
+	group := templates.DefaultGroup
 	list, err := moduleMigrations(src, group, sample, s.DB)
 	if err != nil {
 		return nil, err
