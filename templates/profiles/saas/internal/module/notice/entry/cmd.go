@@ -12,7 +12,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/notice/service"
 )
 
-// Command 返回 notice 命令，打印的是 service 返回里的列表（Items）：
+// Command 返回 notice 命令，打印的是 service 输出里的列表（Items）：
 //
 //	notice outbox [--all]               打印发件箱里还没发到队列的还书事件，--all 时也打印已经发出的（最近的 100 条）
 //	notice subscriptions [--book <id>]  打印订阅：status、attempts、last_error 看发送情况
@@ -33,11 +33,11 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 			if err != nil {
 				return err
 			}
-			reply, err := svc().ListOutbox(ctx, &service.ListOutboxRequest{All: all})
+			out, err := svc().ListOutbox(ctx, &service.ListOutboxInput{All: all})
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, reply.Items)
+			return bookentry.PrintJSON(cmd, out.Items)
 		},
 	}
 
@@ -53,11 +53,11 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 			if err != nil {
 				return err
 			}
-			reply, err := svc().ListSubscription(ctx, &service.ListSubscriptionRequest{BookID: bookID})
+			out, err := svc().ListSubscription(ctx, bookID)
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, reply.Items)
+			return bookentry.PrintJSON(cmd, out.Items)
 		},
 	}
 	subs.Flags().Uint64Var(&bookID, "book", 0, mlang.T(lctx, "only subscriptions to this book"))
@@ -72,11 +72,11 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 			if err != nil {
 				return err
 			}
-			reply, err := svc().ListNotification(ctx, &service.ListNotificationRequest{ReaderID: readerID})
+			out, err := svc().ListNotification(ctx, readerID)
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
 			}
-			return bookentry.PrintJSON(cmd, reply.Items)
+			return bookentry.PrintJSON(cmd, out.Items)
 		},
 	}
 	list.Flags().Uint64Var(&readerID, "reader", 0, mlang.T(lctx, "only notices to this reader"))

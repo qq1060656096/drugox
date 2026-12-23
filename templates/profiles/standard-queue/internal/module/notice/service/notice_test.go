@@ -62,25 +62,28 @@ func newLibrary(t *testing.T, ctx context.Context, db *gorm.DB, cfg Config, fail
 	opts := lendingdata.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
 	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(lendingdata.NewData(db), opts))
 
-	b, err := bookdata.NewBookRepo(bookdata.NewData(db)).Save(ctx, &bookbiz.Book{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
+	// 书用工厂 bookbiz.NewBook 造：新书全部可借
+	nb, err := bookbiz.NewBook(ctx, bookbiz.RegisterBookParams{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
+	require.NoError(t, err)
+	b, err := bookdata.NewBookRepo(bookdata.NewData(db)).Save(ctx, nb)
 	require.NoError(t, err)
 	l.book = b.ID
 	for i := range l.readers {
-		r, err := l.lending.CreateReader(ctx, &lendingbiz.Reader{Name: "Reader"})
+		r, err := l.lending.CreateReader(ctx, lendingbiz.CreateReaderParams{Name: "Reader"})
 		require.NoError(t, err)
 		l.readers[i] = r.ID
 	}
-	loan, err := l.lending.BorrowBook(ctx, l.readers[2], l.book)
+	loan, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[2], BookID: l.book})
 	require.NoError(t, err)
 	l.loan = loan.ID
 	for _, r := range l.readers[:2] {
-		reply, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionRequest{ReaderID: r, BookID: l.book})
+		out, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: r, BookID: l.book})
 		require.NoError(t, err)
-		require.True(t, reply.Created)
+		require.True(t, out.Created)
 	}
-	reply, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionRequest{ReaderID: l.readers[0], BookID: l.book})
+	out, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[0], BookID: l.book})
 	require.NoError(t, err)
-	require.False(t, reply.Created, "subscribing again returns the waiting subscription")
+	require.False(t, out.Created, "subscribing again returns the waiting subscription")
 	return l
 }
 
@@ -99,26 +102,26 @@ func (l *library) deliver(ctx context.Context, i, attempt int) error {
 }
 
 // outbox 返回发件箱里还没发的事件。
-func (l *library) outbox(t *testing.T, ctx context.Context) []OutboxEntry {
-	reply, err := l.svc.ListOutbox(ctx, &ListOutboxRequest{})
+func (l *library) outbox(t *testing.T, ctx context.Context) []OutboxEntryOutput {
+	out, err := l.svc.ListOutbox(ctx, &ListOutboxInput{})
 	require.NoError(t, err)
-	return reply.Items
+	return out.Items
 }
 
 // subscriptions 返回这本书的订阅。
-func (l *library) subscriptions(t *testing.T, ctx context.Context) []Subscription {
-	reply, err := l.svc.ListSubscription(ctx, &ListSubscriptionRequest{BookID: l.book})
+func (l *library) subscriptions(t *testing.T, ctx context.Context) []SubscriptionOutput {
+	out, err := l.svc.ListSubscription(ctx, l.book)
 	require.NoError(t, err)
-	return reply.Items
+	return out.Items
 }
 
 // notified 返回每位读者收到的通知数。
 func (l *library) notified(t *testing.T, ctx context.Context) [3]int {
 	var counts [3]int
 	for i, r := range l.readers {
-		reply, err := l.svc.ListNotification(ctx, &ListNotificationRequest{ReaderID: r})
+		out, err := l.svc.ListNotification(ctx, r)
 		require.NoError(t, err)
-		counts[i] = len(reply.Items)
+		counts[i] = len(out.Items)
 	}
 	return counts
 }
@@ -144,7 +147,7 @@ func TestNotifySubscribers(t *testing.T) {
 	}
 
 	// 书又被借走再还回：订阅已经结束，不再通知
-	loan, err := l.lending.BorrowBook(ctx, l.readers[0], l.book)
+	loan, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[0], BookID: l.book})
 	require.NoError(t, err)
 	_, err = l.lending.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
@@ -215,13 +218,27 @@ func TestOutbox(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sent)
 	assert.Empty(t, l.outbox(t, ctx))
-	reply, err := l.svc.ListOutbox(ctx, &ListOutboxRequest{All: true})
+	out, err := l.svc.ListOutbox(ctx, &ListOutboxInput{All: true})
 	require.NoError(t, err)
-	require.Len(t, reply.Items, 1, "All lists the events already sent")
-	assert.Equal(t, "return:1", reply.Items[0].EventID)
-	assert.NotNil(t, reply.Items[0].SentAt)
+	require.Len(t, out.Items, 1, "All lists the events already sent")
+	assert.Equal(t, "return:1", out.Items[0].EventID)
+	assert.NotNil(t, out.Items[0].SentAt)
 	require.NoError(t, l.deliver(ctx, 0, 1))
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
+}
+
+// TestInvalidSubscription 检查订阅的输入不合法时返回 biz 的校验错误（校验的用例在 biz 的测试里），什么都不建。
+func TestInvalidSubscription(t *testing.T) {
+	_, db := idbtest.Open(t)
+	ctx := t.Context()
+	svc, _ := newNoticeService(db, &fakeProducer{}, Config{})
+	_, err := svc.CreateSubscription(ctx, &CreateSubscriptionInput{})
+	ve, ok := errors.AsType[*mvalid.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Len(t, ve.Fields, 2)
+	out, err := svc.ListSubscription(ctx, 0)
+	require.NoError(t, err)
+	assert.Empty(t, out.Items, "nothing is saved")
 }
 
 // TestInvalidEvent 检查不合法的事件返回 *mvalid.Error，由 entry 转成直接进死信。

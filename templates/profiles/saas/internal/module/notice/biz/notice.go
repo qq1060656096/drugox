@@ -10,6 +10,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mvalid"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/lending/event"
 )
 
@@ -28,7 +30,11 @@ const (
 	StatusNotified = "notified"
 )
 
-// Subscription 是读者对一本书的可借订阅。
+// outboxBatch 是 ListOutbox 一次最多返回的事件数，也就是发件箱一次最多发送的事件数。
+const outboxBatch = 100
+
+// Subscription 是读者对一本书的可借订阅。新订阅由 NoticeRepo.SaveSubscription 在事务里建：读者已经在等这本书时
+// 不再建，要对着库判断，所以没有工厂。
 type Subscription struct {
 	ID         uint64
 	ReaderID   uint64
@@ -72,7 +78,7 @@ type Available struct {
 // BookBecameAvailable 报告还书 ev 是否让这本书从没有可借变成可借（还回之后可借册数是 1），只有这时才提醒。
 func BookBecameAvailable(ev event.Return) bool { return ev.Available == 1 }
 
-// NoticeRepo 是可借提醒的存取接口（接口定义在使用方），data 包实现它。方法名照 Kratos 的仓储：Save、List 加实体名，
+// NoticeRepo 是可借提醒的存取接口（接口定义在使用方），data 包实现它：收业务对象、返回业务对象。方法名照 Kratos 的仓储：Save、List 加实体名，
 // 发件箱的状态用 MarkOutboxSent、MarkOutboxFailed。
 type NoticeRepo interface {
 	// SaveSubscription 保存读者 s.ReaderID 对图书 s.BookID 的订阅。读者已经在等这本书时返回原来的订阅，created 为 false；
@@ -101,6 +107,21 @@ type NoticeRepo interface {
 	MarkOutboxFailed(ctx context.Context, id uint64, cause error) error
 }
 
+// CreateSubscriptionParams 是 CreateSubscription 的参数：哪位读者订阅哪本书。
+// json 标签名是校验错误里的字段名，和 HTTP 请求体的字段名一致。
+type CreateSubscriptionParams struct {
+	// ReaderID 是读者 ID，必填。
+	ReaderID uint64 `json:"reader_id" validate:"required"`
+	// BookID 是图书 ID，必填。
+	BookID uint64 `json:"book_id" validate:"required"`
+}
+
+// ListOutboxParams 是 ListOutbox 的参数：要发件箱里的哪些事件。
+type ListOutboxParams struct {
+	// All 为 true 时要最近的事件，已经发出的也算（SentAt 是发出的时间）；为 false 时只要还没发出的。
+	All bool `json:"all"`
+}
+
 // Drill 是演练用的发送失败：给 ReaderIDs 里的读者发提醒时模拟失败，消息第 1~Attempts 次处理时失败，之后成功；
 // Attempts 为 0 时一直失败。ReaderIDs 为空时不模拟。
 type Drill struct {
@@ -110,8 +131,9 @@ type Drill struct {
 	Attempts int
 }
 
-// NoticeUsecase 是可借提醒的业务规则：订阅、还书时写发件箱、给在等的读者发提醒（去重、补发失败的读者）。
-// 方法名照 Kratos：动词加实体名，和 service 里调用它的方法同名。
+// NoticeUsecase 是可借提醒的业务规则：订阅（参数在这里校验）、还书时写发件箱、给在等的读者发提醒（去重、补发失败的读者）。
+// “已经在等就不再订阅”和通知的去重要对着库里的数据判断，由 NoticeRepo 在事务里完成。
+// 方法和 service 里调用它的方法同名：service 收 Input 的，这里收同名的 Params；service 直接收 id 的，这里也直接收 id。
 type NoticeUsecase struct {
 	repo  NoticeRepo
 	drill Drill
@@ -126,9 +148,13 @@ func NewNoticeUsecase(repo NoticeRepo, drill Drill, log *slog.Logger) *NoticeUse
 	return &NoticeUsecase{repo: repo, drill: drill, log: log}
 }
 
-// CreateSubscription 让读者 readerID 订阅图书 bookID 的可借提醒；已经在等时返回原来的订阅，created 为 false。
-func (uc *NoticeUsecase) CreateSubscription(ctx context.Context, readerID, bookID uint64) (sub *Subscription, created bool, err error) {
-	return uc.repo.SaveSubscription(ctx, &Subscription{ReaderID: readerID, BookID: bookID})
+// CreateSubscription 让读者 p.ReaderID 订阅图书 p.BookID 的可借提醒；已经在等时返回原来的订阅，created 为 false。
+// 参数不合法时返回 *mvalid.Error；读者、图书不存在时分别返回 ErrReaderNotFound、ErrBookNotFound。
+func (uc *NoticeUsecase) CreateSubscription(ctx context.Context, p CreateSubscriptionParams) (sub *Subscription, created bool, err error) {
+	if err := mvalid.Validate(ctx, p); err != nil {
+		return nil, false, err
+	}
+	return uc.repo.SaveSubscription(ctx, &Subscription{ReaderID: p.ReaderID, BookID: p.BookID})
 }
 
 // ListSubscription 返回订阅，bookID 不为 0 时只返回这本书的。
@@ -141,13 +167,13 @@ func (uc *NoticeUsecase) ListNotification(ctx context.Context, readerID uint64) 
 	return uc.repo.ListNotifications(ctx, readerID)
 }
 
-// ListOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条；all 为 true 时返回最近的 limit 条事件，
+// ListOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 100 条；p.All 为 true 时返回最近的 100 条事件，
 // 已经发出的也算，用来查一个事件什么时候发出（SentAt）。
-func (uc *NoticeUsecase) ListOutbox(ctx context.Context, all bool, limit int) ([]*OutboxEntry, error) {
-	if all {
-		return uc.repo.ListRecentOutbox(ctx, limit)
+func (uc *NoticeUsecase) ListOutbox(ctx context.Context, p ListOutboxParams) ([]*OutboxEntry, error) {
+	if p.All {
+		return uc.repo.ListRecentOutbox(ctx, outboxBatch)
 	}
-	return uc.repo.ListPendingOutbox(ctx, limit)
+	return uc.repo.ListPendingOutbox(ctx, outboxBatch)
 }
 
 // MarkOutboxSent 把发件箱里的事件 id 标成已发送。

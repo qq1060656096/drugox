@@ -18,9 +18,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/notice/biz"
 )
 
-// flushBatch 是 FlushOutbox 一次最多发送的事件数。
-const flushBatch = 100
-
 // Config 是配置段 notice。
 type Config struct {
 	// PublishAfterCommit 为 true 时还书的事务提交后立刻把发件箱里的事件发到队列；
@@ -37,32 +34,22 @@ func (c Config) Drill() biz.Drill {
 	return biz.Drill{ReaderIDs: c.FailReaderIDs, Attempts: c.FailAttempts}
 }
 
-// CreateSubscriptionRequest 是 CreateSubscription 的请求。
-type CreateSubscriptionRequest struct {
-	ReaderID uint64 `json:"reader_id" validate:"required"`
-	BookID   uint64 `json:"book_id" validate:"required"`
-}
-
-// ListSubscriptionRequest 是 ListSubscription 的请求。
-type ListSubscriptionRequest struct {
-	// BookID 不为 0 时只要这本书的订阅。
+// CreateSubscriptionInput 是 CreateSubscription 的输入：哪位读者订阅哪本书。由 biz.NoticeUsecase.CreateSubscription 校验。
+type CreateSubscriptionInput struct {
+	// ReaderID 是读者 ID，必填。
+	ReaderID uint64 `json:"reader_id"`
+	// BookID 是图书 ID，必填。
 	BookID uint64 `json:"book_id"`
 }
 
-// ListNotificationRequest 是 ListNotification 的请求。
-type ListNotificationRequest struct {
-	// ReaderID 不为 0 时只要这位读者的通知。
-	ReaderID uint64 `json:"reader_id"`
-}
-
-// ListOutboxRequest 是 ListOutbox 的请求。
-type ListOutboxRequest struct {
+// ListOutboxInput 是 ListOutbox 的输入：要发件箱里的哪些事件。
+type ListOutboxInput struct {
 	// All 为 true 时返回最近的事件，已经发出的也算（SentAt 是发出的时间）；为 false 时只返回还没发出的。
 	All bool `json:"all"`
 }
 
-// Subscription 是返回给调用方的一条订阅。
-type Subscription struct {
+// SubscriptionOutput 是返回给调用方的一条订阅。
+type SubscriptionOutput struct {
 	ID         uint64     `json:"id"`
 	ReaderID   uint64     `json:"reader_id"`
 	BookID     uint64     `json:"book_id"`
@@ -73,8 +60,8 @@ type Subscription struct {
 	NotifiedAt *time.Time `json:"notified_at"`
 }
 
-// Notification 是返回给调用方的一条通知。
-type Notification struct {
+// NotificationOutput 是返回给调用方的一条通知。
+type NotificationOutput struct {
 	ID             uint64    `json:"id"`
 	EventID        string    `json:"event_id"`
 	SubscriptionID uint64    `json:"subscription_id"`
@@ -83,8 +70,8 @@ type Notification struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
-// OutboxEntry 是返回给调用方的发件箱里的一条事件。
-type OutboxEntry struct {
+// OutboxEntryOutput 是返回给调用方的发件箱里的一条事件。
+type OutboxEntryOutput struct {
 	ID        uint64     `json:"id"`
 	EventID   string     `json:"event_id"`
 	BookID    uint64     `json:"book_id"`
@@ -94,27 +81,36 @@ type OutboxEntry struct {
 	LastError string     `json:"last_error"`
 }
 
-// CreateSubscriptionReply 是 CreateSubscription 的返回：订阅。
-type CreateSubscriptionReply struct {
-	Subscription
-	// Created 为 false 时读者已经在等这本书，Subscription 是原来的订阅。不写进 JSON，HTTP 接口用状态码区分。
+// CreateSubscriptionOutput 是 CreateSubscription 的输出：订阅，嵌入的 SubscriptionOutput 在 JSON 里平铺。
+type CreateSubscriptionOutput struct {
+	SubscriptionOutput
+	// Created 为 false 时读者已经在等这本书，SubscriptionOutput 是原来的订阅。不写进 JSON，HTTP 接口用状态码区分。
 	Created bool `json:"-"`
 }
 
-// ListSubscriptionReply 是 ListSubscription 的返回：订阅，按 ID 排序。
-type ListSubscriptionReply struct {
-	Items []Subscription `json:"items"`
+// ListSubscriptionOutput 是 ListSubscription 的输出：订阅，按 ID 排序。
+type ListSubscriptionOutput struct {
+	Items []SubscriptionOutput `json:"items"`
 }
 
-// ListNotificationReply 是 ListNotification 的返回：通知，按 ID 排序。
-type ListNotificationReply struct {
-	Items []Notification `json:"items"`
+// ListNotificationOutput 是 ListNotification 的输出：通知，按 ID 排序。
+type ListNotificationOutput struct {
+	Items []NotificationOutput `json:"items"`
 }
 
-// ListOutboxReply 是 ListOutbox 的返回：发件箱里的事件，按 ID 排序。
-type ListOutboxReply struct {
-	Items []OutboxEntry `json:"items"`
+// ListOutboxOutput 是 ListOutbox 的输出：发件箱里的事件，按 ID 排序。
+type ListOutboxOutput struct {
+	Items []OutboxEntryOutput `json:"items"`
 }
+
+// toSubscriptionOutput 把 biz.Subscription 转成 SubscriptionOutput。两者字段相同，可以直接转换。
+func toSubscriptionOutput(s *biz.Subscription) SubscriptionOutput { return SubscriptionOutput(*s) }
+
+// toNotificationOutput 把 biz.Notification 转成 NotificationOutput。两者字段相同，可以直接转换。
+func toNotificationOutput(n *biz.Notification) NotificationOutput { return NotificationOutput(*n) }
+
+// toOutboxEntryOutput 把 biz.OutboxEntry 转成 OutboxEntryOutput。两者字段相同，可以直接转换。
+func toOutboxEntryOutput(e *biz.OutboxEntry) OutboxEntryOutput { return OutboxEntryOutput(*e) }
 
 // Producer 是发送消息用的生产者，正式运行时是 *mqueue.Producer。
 type Producer interface {
@@ -140,49 +136,46 @@ func NewNoticeService(uc *biz.NoticeUsecase, p Producer, topic string, cfg Confi
 }
 
 // CreateSubscription 让读者订阅一本书的可借提醒；已经在等时返回原来的订阅，Created 为 false。
-func (s *NoticeService) CreateSubscription(ctx context.Context, req *CreateSubscriptionRequest) (*CreateSubscriptionReply, error) {
-	if err := mvalid.Validate(ctx, req); err != nil {
-		return nil, err
-	}
-	sub, created, err := s.uc.CreateSubscription(ctx, req.ReaderID, req.BookID)
+func (s *NoticeService) CreateSubscription(ctx context.Context, in *CreateSubscriptionInput) (*CreateSubscriptionOutput, error) {
+	sub, created, err := s.uc.CreateSubscription(ctx, biz.CreateSubscriptionParams{ReaderID: in.ReaderID, BookID: in.BookID})
 	if err != nil {
 		return nil, err
 	}
-	return &CreateSubscriptionReply{Subscription: Subscription(*sub), Created: created}, nil
+	return &CreateSubscriptionOutput{SubscriptionOutput: toSubscriptionOutput(sub), Created: created}, nil
 }
 
-// ListSubscription 返回订阅，BookID 不为 0 时只返回这本书的。
-func (s *NoticeService) ListSubscription(ctx context.Context, req *ListSubscriptionRequest) (*ListSubscriptionReply, error) {
-	subs, err := s.uc.ListSubscription(ctx, req.BookID)
+// ListSubscription 返回订阅，bookID 不为 0 时只返回这本书的。
+func (s *NoticeService) ListSubscription(ctx context.Context, bookID uint64) (*ListSubscriptionOutput, error) {
+	subs, err := s.uc.ListSubscription(ctx, bookID)
 	if err != nil {
 		return nil, err
 	}
-	return &ListSubscriptionReply{Items: convert(subs, func(x *biz.Subscription) Subscription { return Subscription(*x) })}, nil
+	return &ListSubscriptionOutput{Items: convert(subs, toSubscriptionOutput)}, nil
 }
 
-// ListNotification 返回通知，ReaderID 不为 0 时只返回这位读者的。
-func (s *NoticeService) ListNotification(ctx context.Context, req *ListNotificationRequest) (*ListNotificationReply, error) {
-	ns, err := s.uc.ListNotification(ctx, req.ReaderID)
+// ListNotification 返回通知，readerID 不为 0 时只返回这位读者的。
+func (s *NoticeService) ListNotification(ctx context.Context, readerID uint64) (*ListNotificationOutput, error) {
+	ns, err := s.uc.ListNotification(ctx, readerID)
 	if err != nil {
 		return nil, err
 	}
-	return &ListNotificationReply{Items: convert(ns, func(x *biz.Notification) Notification { return Notification(*x) })}, nil
+	return &ListNotificationOutput{Items: convert(ns, toNotificationOutput)}, nil
 }
 
-// ListOutbox 返回发件箱里还没发到队列的事件，req.All 为 true 时返回最近的事件、已经发出的也算；
-// 最多 FlushOutbox 一次发送的条数。
-func (s *NoticeService) ListOutbox(ctx context.Context, req *ListOutboxRequest) (*ListOutboxReply, error) {
-	es, err := s.uc.ListOutbox(ctx, req.All, flushBatch)
+// ListOutbox 返回发件箱里还没发到队列的事件，in.All 为 true 时返回最近的事件、已经发出的也算；最多 100 条。
+func (s *NoticeService) ListOutbox(ctx context.Context, in *ListOutboxInput) (*ListOutboxOutput, error) {
+	es, err := s.uc.ListOutbox(ctx, biz.ListOutboxParams{All: in.All})
 	if err != nil {
 		return nil, err
 	}
-	return &ListOutboxReply{Items: convert(es, func(x *biz.OutboxEntry) OutboxEntry { return OutboxEntry(*x) })}, nil
+	return &ListOutboxOutput{Items: convert(es, toOutboxEntryOutput)}, nil
 }
 
-// FlushOutbox 把发件箱里还没发的事件按顺序发到队列，返回发出的条数。一条发送失败时记下原因、停止，留到下次。
+// FlushOutbox 把发件箱里还没发的事件按顺序发到队列，返回发出的条数，一次最多 100 条（biz.NoticeUsecase.ListOutbox
+// 返回的条数）。一条发送失败时记下原因、停止，留到下次。
 // 同一个事件可能被发出多次（如服务和任务 notice:relay 同时发送），消费者按 (event_id, reader_id) 去重。
 func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
-	entries, err := s.uc.ListOutbox(ctx, false, flushBatch)
+	entries, err := s.uc.ListOutbox(ctx, biz.ListOutboxParams{})
 	if err != nil {
 		return 0, err
 	}

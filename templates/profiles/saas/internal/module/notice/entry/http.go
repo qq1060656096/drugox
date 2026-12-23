@@ -16,7 +16,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/notice/service"
 )
 
-// HTTP 是可借提醒的 HTTP 接口，请求体、响应体是 service 的请求和返回类型：
+// HTTP 是可借提醒的 HTTP 接口，请求体、响应体是 service 的输入和输出类型：
 //
 //	POST /subscriptions                  订阅 {"reader_id":1,"book_id":1}，响应 201；已经在等时响应 200 和原来的订阅
 //	GET  /subscriptions?book_id=1        订阅，可以按图书过滤；status、attempts、last_error 看发送情况
@@ -37,19 +37,19 @@ func (h *HTTP) Routes(r chi.Router) {
 
 // subscribe 处理 POST /subscriptions。
 func (h *HTTP) subscribe(w http.ResponseWriter, r *http.Request) error {
-	var req service.CreateSubscriptionRequest
-	if err := mhttpx.ReadJSON(r, &req); err != nil {
+	var in service.CreateSubscriptionInput
+	if err := mhttpx.ReadJSON(r, &in); err != nil {
 		return err
 	}
-	reply, err := h.svc.CreateSubscription(r.Context(), &req)
+	out, err := h.svc.CreateSubscription(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
 	status := http.StatusOK
-	if reply.Created {
+	if out.Created {
 		status = http.StatusCreated
 	}
-	return mhttpx.WriteJSON(w, status, reply)
+	return mhttpx.WriteJSON(w, status, out)
 }
 
 // subscriptions 处理 GET /subscriptions。
@@ -58,11 +58,11 @@ func (h *HTTP) subscriptions(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reply, err := h.svc.ListSubscription(r.Context(), &service.ListSubscriptionRequest{BookID: bookID})
+	out, err := h.svc.ListSubscription(r.Context(), bookID)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // notifications 处理 GET /notifications。
@@ -71,11 +71,11 @@ func (h *HTTP) notifications(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reply, err := h.svc.ListNotification(r.Context(), &service.ListNotificationRequest{ReaderID: readerID})
+	out, err := h.svc.ListNotification(r.Context(), readerID)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // queryID 读取 ID 查询参数 name，没传时返回 0。
