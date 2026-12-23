@@ -69,7 +69,7 @@
 - **失败处理和死信**：`attempts`、`backoff`、`on_exhausted`，以及死信的查看、重放、跳过，见 [mqueue：失败处理](../../mqueue/README.md#失败处理)、[mqueue：死信](../../mqueue/README.md#死信)、[app：queue 命令](../../app/README.md#queue-命令)。
 - **消费者是单独的进程**：`serve` 不消费消息，消费者用 `queue consumer run` 单独运行，可以和 HTTP 服务分开扩缩容。一个消费组里同时干活的进程数不超过分区数，见[部署和运维：进程](../guides/deploy.md#进程)。
 - **换成 Kafka**：生成项目时用 `--queue kafka`，代码不用改，见 [mqueue：驱动](../../mqueue/README.md#驱动)。消费别的系统写的 topic，见[第 8 章](08-existing-kafka.md)。
-- **租户随消息走**：发消息时，ctx 里的租户 ID 写进消息的 `x-tenant-id` header，处理时再放回 ctx，见第 6 章。
+- **租户随消息走**：这一章的项目不分租户。多租户的项目里（第 6 章），发消息时 ctx 里的租户 ID 写进消息的 `x-tenant-id` header，处理时再放回 ctx。
 
 ## 相关概念
 
