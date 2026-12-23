@@ -18,7 +18,6 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	//drugox:if crud
-	"github.com/qq1060656096/drugox/templates/module/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz/biztest"
 	//drugox:end
@@ -71,7 +70,6 @@ func TestConsumeError(t *testing.T) {
 		&mvalid.Error{},
 		//drugox:if crud
 		biz.ErrNotFound,
-		idb.ErrUnknownTenant,
 		//drugox:end
 		//drugox:if consume
 		service.ErrRejected,

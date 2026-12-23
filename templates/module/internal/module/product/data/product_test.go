@@ -10,21 +10,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	//drugox:if job
-	"gorm.io/gorm"
-	//drugox:end
 
 	"github.com/qq1060656096/drugox/mcache"
 
-	"github.com/qq1060656096/drugox/templates/module/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/module/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 )
 
-// TestRepo 在临时业务库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
+// TestRepo 在临时库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
 func TestRepo(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
-	ctx := idbtest.Context(t, Tenancy)
+	_, db := idbtest.Open(t)
+	repo := NewProductRepo(NewData(db, idbtest.Cache(t)))
+	ctx := t.Context()
 
 	first, err := repo.Save(ctx, &biz.Product{Name: "First", Description: "one", Status: biz.StatusActive})
 	require.NoError(t, err)
@@ -62,10 +59,10 @@ func TestRepo(t *testing.T) {
 
 // TestRepoCache 检查详情走缓存，修改和删除之后不再返回旧值。
 func TestRepoCache(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	cache := idbtest.Cache(t, Tenancy)
+	_, db := idbtest.Open(t)
+	cache := idbtest.Cache(t)
 	repo := NewProductRepo(NewData(db, cache))
-	ctx := idbtest.Context(t, Tenancy)
+	ctx := t.Context()
 
 	p, err := repo.Save(ctx, &biz.Product{Name: "Cached", Status: biz.StatusActive})
 	require.NoError(t, err)
@@ -90,9 +87,9 @@ func TestRepoCache(t *testing.T) {
 
 // TestRepoPurgeInactive 检查分批删除停用且最后修改时间早于 before 的记录，并删除它们的缓存。
 func TestRepoPurgeInactive(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db, idbtest.Cache(t, Tenancy)))
-	ctx := idbtest.Context(t, Tenancy)
+	_, db := idbtest.Open(t)
+	repo := NewProductRepo(NewData(db, idbtest.Cache(t)))
+	ctx := t.Context()
 
 	old := now().Add(-48 * time.Hour)
 	var ids []uint64
@@ -107,9 +104,7 @@ func TestRepoPurgeInactive(t *testing.T) {
 		require.NoError(t, err)
 		ids = append(ids, saved.ID)
 	}
-	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&record{}).Where("id IN ?", ids[:4]).Update("updated_at", old).Error
-	}))
+	require.NoError(t, db.WithContext(ctx).Model(&record{}).Where("id IN ?", ids[:4]).Update("updated_at", old).Error)
 	_, err := repo.FindByID(ctx, ids[0]) // 放进缓存
 	require.NoError(t, err)
 

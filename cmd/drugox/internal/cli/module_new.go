@@ -102,8 +102,7 @@ line create and read, input validation, translations and tests. Flags add featur
   --with-job          the job <name>:purge_inactive deletes the records inactive for more than 30 days in
                       batches; run it with go run ./cmd/app job run <name>:purge_inactive
 
-The module's data is not split by tenant: the table is in the shared business database. To split it by
-tenant, change the module by hand, see the package documentation of internal/infra/idb in the project.
+The generated module is not split by tenant: its table is in the default database.
 
 With --consume <topic> it generates only a consumer instead: no table, HTTP interface, command line or
 producer, and none of the flags above. Use it to handle messages that another module or another system
@@ -390,17 +389,12 @@ func parseGoMod(gomod []byte) goModInfo {
 	return info
 }
 
-// checkModuleConfig 检查项目里有模块 opts 需要的代码和配置：internal/infra/idb、config/config.yaml 里
-// 共享业务库的分组（驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin default。
+// checkModuleConfig 检查项目的 config/config.yaml 里有模块 opts 需要的配置：默认库所在的分组 default
+// （驱动和 .drugox.yaml 的 db 一致）、模块读写的缓存 bin default。
 // 只读配置文件本身，不展开 ${VAR}。缺了哪一项就在错误里说明怎么补。--no-save-config 时应用的配置可能不在
-// config/config.yaml，只检查 idb。--consume 的模块不读写数据，只要求有配置文件。
+// config/config.yaml，不检查。--consume 的模块不读写数据，只要求有配置文件。
 func checkModuleConfig(ctx context.Context, root string, s stack, opts moduleNewOptions) error {
 	missing := func(msg string) error { return clilang.WrapError(msg, errMissingConfig) }
-	idb := "internal/infra/idb"
-	if _, err := os.Stat(filepath.Join(root, idb)); err != nil && opts.Consume == "" {
-		return missing(mlang.T(ctx, "{{.Dir}} not found; modules reach the business database through it (generate a project with drugox new to see it)",
-			map[string]any{"Dir": idb}))
-	}
 	if opts.NoSaveConfig {
 		return nil
 	}
@@ -549,7 +543,7 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 	if opts.Consume != "" {
 		return p, nil
 	}
-	// 样板的迁移和生成的模块的迁移都在共享业务库的分组
+	// 样板的迁移和生成的模块的迁移都在默认库的分组
 	group := templates.DefaultGroup
 	list, err := moduleMigrations(src, group, sample, s.DB)
 	if err != nil {

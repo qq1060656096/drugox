@@ -11,8 +11,7 @@
 // 后台任务（app.Module 的 Jobs）在模块的 module.go 里注册，直接调用 service。
 //
 // 入口只做格式转换：不写校验规则（在 service），不写业务规则（在 biz），只调用 service，不直接调用 biz。
-// 各入口要处理 service 返回的几类错误：*mvalid.Error（输入没通过校验）、biz.ErrNotFound（记录不存在）、
-// idb.ErrUnknownTenant（没有租户、租户 ID 不合规或者租户不存在，只在分租户的模块里出现）、其他错误。
+// 各入口要处理 service 返回的几类错误：*mvalid.Error（输入没通过校验）、biz.ErrNotFound（记录不存在）、其他错误。
 // drugox:else
 // // Package entry 是本模块的入口层：consumer.go 是消息队列的消费者，每个消费组一个方法，把消息解码成 service 的事件，
 // // 调用 service.ProductService，再把错误转成重试或进死信。

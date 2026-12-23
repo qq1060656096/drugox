@@ -1,5 +1,5 @@
 // drugox:if crud
-// Package product 是一个业务模块：记录的增删改查和分页，入口见 entry 包，用到业务库、缓存和多语言。
+// Package product 是一个业务模块：记录的增删改查和分页，入口见 entry 包，用到数据库、缓存和多语言。
 // 它由 go tool drugox module new 生成，之后就是项目自己的代码，可以随意修改；以后再生成别的模块不会改动它。
 //
 // 模块内参考 Kratos 分层，依赖方向是 entry → service → biz ← data：
@@ -8,12 +8,12 @@
 //	service  应用层：ProductService，方法如 CreateProduct 收 *CreateProductRequest、返回 *CreateProductReply；
 //	         校验请求，转成 biz.Product 调用 ProductUsecase；不知道是谁在调用
 //	biz      领域对象 Product、存取接口 ProductRepo、业务规则 ProductUsecase；不依赖 HTTP、数据库和缓存
-//	data     Data（业务库和缓存）和 ProductRepo 的实现 productRepo：通过 internal/infra/idb 读写表 products，详情读缓存
+//	data     Data（数据库和缓存）和 ProductRepo 的实现 productRepo：用 gorm 读写表 products，详情读缓存
 //
 // 各层的类型和构造函数照 Kratos 命名：NewData、NewProductRepo、NewProductUsecase、NewProductService。
 // 本包只负责组装：Boot 里按 data → biz → service 创建，app.Module 的其他字段注册各个入口。
-// 数据怎么按租户分开由 data.Tenancy 决定，见 data 包。表结构写在项目迁移目录里模块是 product 的迁移文件中，
-// 由应用的 migrate up 执行（make init）。
+// 表在应用的默认库里（config/config.yaml 的 database.default.default），表结构写在项目迁移目录里
+// 模块是 product 的迁移文件中，由应用的 migrate up 执行（make init）。
 // drugox:else
 // // Package product 是一个业务模块：消费 topic shop.product.changed 的消息，逐条处理。它没有自己的表，也不发消息。
 // // 它由 go tool drugox module new --consume 生成，之后就是项目自己的代码，可以随意修改；以后再生成别的模块不会改动它。
@@ -48,7 +48,6 @@ import (
 	//drugox:end
 
 	//drugox:if crud
-	"github.com/qq1060656096/drugox/templates/module/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/data"
 	//drugox:end
@@ -69,7 +68,7 @@ var translations embed.FS
 
 // 队列里的名字，和 config/config.yaml 的 queue 段一一对应，make init 建出 topic 和消费组。
 // 新建记录后发一条新建事件，本模块的消费组处理它。服务（make run）只发送；消费者另开进程运行（make consumer），
-// 没运行时事件积压在队列里。事件带着发送时 ctx 里的租户 ID，消费者处理时 ctx 里是同一个租户。
+// 没运行时事件积压在队列里。
 const (
 	connection   = "main"            // queue 段里的连接
 	producer     = "product"         // 发送新建事件的生产者
@@ -109,8 +108,8 @@ func Module() app.Module {
 			// 	return errors.New("product: database and cache must be configured (see config/config.yaml)")
 			// }
 			//drugox:end
-			// 缓存详情用的 bin 随 Tenancy：分租户时按租户隔离，见 idb.Tenancy.CacheBin
-			cache, err := a.Cache.Bin(data.Tenancy.CacheBin())
+			// 缓存详情用的 bin，即 config/config.yaml 的 cache.bins.default
+			cache, err := a.Cache.Bin("default")
 			if err != nil {
 				return err
 			}
@@ -120,7 +119,8 @@ func Module() app.Module {
 				return err
 			}
 			//drugox:end
-			d := data.NewData(idb.New(a.DB, data.Tenancy), cache)
+			// 表在应用的默认库里，即 config/config.yaml 的 database.default.default
+			d := data.NewData(a.DB.MustDefault(), cache)
 			uc := biz.NewProductUsecase(data.NewProductRepo(d))
 			//drugox:if queue
 			svc = service.NewProductService(uc, service.WithEvents(p, topicCreated))
@@ -142,9 +142,7 @@ func Module() app.Module {
 		//drugox:if crud
 		// 构造命令时还没有 Boot，svc 是 nil，交给命令的是取 svc 的函数，执行命令时 Boot 已经创建好 svc
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			cmd := entry.Command(lctx, func() *service.ProductService { return svc })
-			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
-			return []*cobra.Command{cmd}
+			return []*cobra.Command{entry.Command(lctx, func() *service.ProductService { return svc })}
 		},
 		//drugox:end
 		//drugox:if queue

@@ -55,10 +55,12 @@ func TestModuleNew(t *testing.T) {
 		assert.NotContains(t, text, "//go:build drugox_", f)
 		assert.NotContains(t, text, "drugox:", f)
 	}
-	assert.Contains(t, readText(t, module, "module.go"), `"example.com/demo/internal/infra/idb"`)
-	assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
+	// 模块直接用应用的默认库和缓存 bin default，测试用项目的 idbtest 连库
+	assert.Contains(t, readText(t, module, "module.go"), "data.NewData(a.DB.MustDefault(), cache)")
+	assert.Contains(t, readText(t, module, "data/data.go"), "\nfunc NewData(db *gorm.DB, cache mcache.Cache) *Data {\n")
 	assert.Contains(t, readText(t, module, "data/product.go"), "\ntype productRepo struct {\n")
-	for _, s := range []string{"mqueue", "mjob", "mtenant", "PurgeInactive", "tenant_id"} {
+	assert.Contains(t, readText(t, module, "data/product_test.go"), `"example.com/demo/internal/infra/idbtest"`)
+	for _, s := range []string{"mqueue", "mjob", "PurgeInactive", "tenant", "Tenan", "租户", `internal/infra/idb"`} {
 		for _, f := range listFiles(t, module) {
 			assert.NotContains(t, readText(t, module, f), s, "plain crud: %s", f)
 		}
@@ -124,7 +126,7 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Contains(t, out, "curl 'localhost:8080/products?page=1&size=20'")
 	})
 	t.Run("in the saas profile", func(t *testing.T) {
-		// 示例的模块每个租户一个库；新生成的模块不分租户，表在共享业务库
+		// 示例的模块每个租户一个库；新生成的模块不分租户，表在默认库
 		dir := newProject(t, "--profile", "saas")
 		before := migrationFiles(t, dir, "tenant")
 		require.Len(t, before, 3)
@@ -138,8 +140,15 @@ func TestModuleNewVariants(t *testing.T) {
 		}, migrationFiles(t, dir, "default"))
 		assert.Equal(t, before, migrationFiles(t, dir, "tenant"), "the tenant databases keep only the profile's tables")
 		assert.Contains(t, out, "Created migration files:\n  migrations/default/000001_")
-		assert.Contains(t, readText(t, dir, "internal/module/product/data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
+		assert.Contains(t, readText(t, dir, "internal/module/product/module.go"), "data.NewData(a.DB.MustDefault(), cache)")
 		assert.NotContains(t, out, "--tenant-id")
+	})
+	t.Run("without idb in the project", func(t *testing.T) {
+		dir := newProject(t)
+		require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra/idb")))
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+		require.NoError(t, err, "the module does not go through idb")
+		assert.FileExists(t, filepath.Join(dir, "internal/module/product/module.go"))
 	})
 	t.Run("no tenant flags", func(t *testing.T) {
 		dir := newProject(t)
@@ -225,10 +234,6 @@ func TestModuleNewErrors(t *testing.T) {
 		{name: "no go.mod", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, "go.mod"))) }, wantErr: "go.mod not found in the current directory"},
 		{name: "no module path", setup: func(t *testing.T, dir string) { writeText(t, dir, "go.mod", "go 1.27\n") }, wantErr: "module path not found in go.mod"},
 		{name: "no project file", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, projectFile))) }, target: errNoProjectFile},
-		{name: "no idb", setup: func(t *testing.T, dir string) {
-			require.NoError(t, os.RemoveAll(filepath.Join(dir, "internal/infra/idb")))
-		},
-			target: errMissingConfig, wantErr: "internal/infra/idb not found"},
 		{name: "no config", setup: func(t *testing.T, dir string) {
 			require.NoError(t, os.Remove(filepath.Join(dir, "config/config.yaml")))
 		},
@@ -664,7 +669,11 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Equal(t, opts.Queue, slices.Contains(files, "service/event.go"), "event.go")
 			assert.Equal(t, opts.Queue, slices.Contains(files, "entry/consumer.go"), "consumer.go")
 			for _, f := range files {
-				assert.NotContains(t, readText(t, module, f), "drugox:", f)
+				text := readText(t, module, f)
+				assert.NotContains(t, text, "drugox:", f)
+				// 生成的模块都不分租户，不经过 idb
+				assert.NotContains(t, strings.ToLower(text), "tenan", f)
+				assert.NotContains(t, text, `internal/infra/idb"`, f)
 			}
 			main := readText(t, module, "module.go")
 			assert.Equal(t, opts.Queue, strings.Contains(main, "Consumers:"), "consumers")
@@ -672,9 +681,8 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Equal(t, !tt.noHTTP, strings.Contains(main, "chi"), "chi")
 			assert.Equal(t, opts.Job, strings.Contains(main, "Jobs:"), "jobs")
 			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
-			// 生成的模块都不分租户：表在共享业务库，没有 tenant_id 列
-			assert.Contains(t, readText(t, module, "data/data.go"), "\nconst Tenancy = idb.NoTenant\n")
-			assert.NotContains(t, readText(t, module, "data/order.go"), "tenant_id")
+			// 表在应用的默认库里，没有 tenant_id 列
+			assert.Contains(t, main, "data.NewData(a.DB.MustDefault(), cache)")
 
 			migrations := migrationFiles(t, dir, "default")
 			require.Len(t, migrations, 1)

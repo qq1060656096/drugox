@@ -63,7 +63,6 @@ type ProductRepo interface {
 	Delete(ctx context.Context, id uint64) error
 	//drugox:if job
 	// PurgeInactive 删除状态是停用、最后修改时间早于 before 的记录，每批最多 batch 条，删完为止，返回删除的条数。
-	// 分租户时处理所有租户的记录。
 	PurgeInactive(ctx context.Context, before time.Time, batch int) (int64, error)
 	//drugox:end
 }

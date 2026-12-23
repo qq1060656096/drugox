@@ -14,7 +14,6 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/module/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/service"
 )
@@ -25,7 +24,6 @@ import (
 //	product get <id>                                                                 打印一条记录（JSON）
 //	product list [--page 1] [--size 20]                                              打印一页记录（JSON）
 //
-// 分租户时模块在 module.go 里用 idb.Flags 给它加上 --tenant-id <租户 ID>，各子命令用 idb.CommandContext 把租户放进 ctx。
 // 构造命令时应用还没有 Boot、ProductService 还没创建，所以传入取 service 的函数 svc，执行命令时再调用。
 // 请求走和 HTTP 接口相同的 service 方法，校验规则也相同。出错时返回给 app.Main 打印到标准错误、退出码 1，
 // 提示语按 lang.default_language 翻译（app 执行模块命令时把翻译器放进了 cmd.Context()）。
@@ -48,10 +46,7 @@ func createCommand(lctx context.Context, svc func() *service.ProductService) *co
 		Short: mlang.T(lctx, "Create a record and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
+			ctx := cmd.Context()
 			reply, err := svc().CreateProduct(ctx, &req)
 			if err != nil {
 				return cmdError(ctx, err)
@@ -73,10 +68,7 @@ func getCommand(lctx context.Context, svc func() *service.ProductService) *cobra
 		Short: mlang.T(lctx, "Print a record as JSON"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
+			ctx := cmd.Context()
 			// 位数取 63：ID 在库里是有符号的 64 位整数，再大的数驱动传不进去
 			id, err := strconv.ParseUint(args[0], 10, 63)
 			if err != nil || id == 0 {
@@ -99,10 +91,7 @@ func listCommand(lctx context.Context, svc func() *service.ProductService) *cobr
 		Short: mlang.T(lctx, "Print a page of records as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
+			ctx := cmd.Context()
 			reply, err := svc().ListProduct(ctx, &req)
 			if err != nil {
 				return cmdError(ctx, err)
@@ -116,7 +105,7 @@ func listCommand(lctx context.Context, svc func() *service.ProductService) *cobr
 }
 
 // cmdError 把 service 返回的错误转成命令行的错误：校验失败时是各字段的提示语，用 "; " 连接；
-// 记录不存在时是 "Record not found"；租户有问题时是 idb.TenantMessage 的提示；其他错误原样返回。
+// 记录不存在时是 "Record not found"；其他错误原样返回。
 func cmdError(ctx context.Context, err error) error {
 	var ve *mvalid.Error
 	switch {
@@ -128,8 +117,6 @@ func cmdError(ctx context.Context, err error) error {
 		return errors.New(strings.Join(msgs, "; "))
 	case errors.Is(err, biz.ErrNotFound):
 		return errors.New(mlang.T(ctx, "Record not found"))
-	case errors.Is(err, idb.ErrUnknownTenant):
-		return errors.New(idb.TenantMessage(ctx, err))
 	}
 	return err
 }

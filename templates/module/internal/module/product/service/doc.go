@@ -8,10 +8,9 @@
 // 它不知道是谁在调用：HTTP、命令行、队列消费者、任务都经过 entry 包调用这里的方法，
 // 所以本包不引用 net/http、mhttpx、cobra。返回的错误：
 //
-//	*mvalid.Error            请求没通过校验，Fields 是每个字段的错误，提示语已用 ctx 里的语言翻译
-//	biz.ErrNotFound          记录不存在
-//	idb.ErrUnknownTenant   分租户的模块（见 data.Tenancy）在 ctx 里没有租户、租户 ID 不合规，或者这个租户没有库
-//	其他错误                 原样返回（如数据库故障）
+//	*mvalid.Error     请求没通过校验，Fields 是每个字段的错误，提示语已用 ctx 里的语言翻译
+//	biz.ErrNotFound   记录不存在
+//	其他错误          原样返回（如数据库故障）
 //
 // 怎么把它们转成 HTTP 状态码、命令行的错误输出，由 entry 包决定。
 // drugox:else
