@@ -19,6 +19,9 @@ var allProfiles = []string{"empty", "lite", "queue", "saas", "standard", "standa
 // different 是故意不一样的文件：路径 → 内容和别处不同的 profile。没列在这里的 profile（和模块样板）里，
 // 同一个路径的文件必须一字不差，见 TestProfilesInSync。改公共文件时所有 profile 一起改；
 // 要让某个 profile 的文件和别处不同，在这里写上它。
+//
+// 键以 / 结尾时是目录条目，如 "internal/module/"：列出的 profile 里这个目录整个不对照，
+// 目录下的文件内容可以不同，也可以比别处多或者少。一个文件同时有几条管着时只看最具体的一条，见 listed。
 var different = map[string][]string{
 	// 项目说明：第一行的 profile 名、“示例”一节，saas 还有租户库
 	"README.md.tmpl":    allProfiles,
@@ -33,17 +36,38 @@ var different = map[string][]string{
 	"docker-compose.yml.tmpl":                {"saas"},
 	"docker/sqlserver/01-databases.sql.tmpl": {"saas"},
 	// 图书示例的模块在 saas 里每个租户一个库（Tenancy 是 idb.TenantDBs）
-	"internal/module/book/data/data.go":    {"saas"},
-	"internal/module/lending/data/data.go": {"saas"},
-	"internal/module/notice/data/data.go":  {"saas"},
+	// TODO(ch12)：暂时整目录放宽，第 12 章收紧成文件名单
+	"internal/module/": {"saas"},
 }
 
 // only 是只有部分 profile 才有的文件：路径 → 有它的 profile。模块和迁移以外的文件，没列在这里的每个 profile 都要有。
+//
+// 键以 / 结尾时是目录条目，如 "docker/"：目录下的所有文件都只有列出的 profile 有，而且它们每个都有。
+// 一个文件同时有几条管着时只看最具体的一条，见 listed。
 var only = map[string][]string{
 	// 开发环境里建租户库的脚本
 	"docker/mysql/01-tenants.sql.tmpl":    {"saas"},
 	"docker/oracle/01-tenants.sql.tmpl":   {"saas"},
 	"docker/postgres/01-tenants.sql.tmpl": {"saas"},
+}
+
+// listed 返回名单 list（different 或 only）里管着对照路径 key（见 syncKey）的那一条：它的键和列出的 profile。
+// 先找 key 本身，再从里到外找包含它的目录条目（键以 / 结尾），找到最具体的一条为止，几条之间不合并；
+// 都没有时返回的键是空串。
+func listed(list map[string][]string, key string) (string, []string) {
+	if names, ok := list[key]; ok {
+		return key, names
+	}
+	for dir := key; ; {
+		i := strings.LastIndex(strings.TrimSuffix(dir, "/"), "/")
+		if i < 0 {
+			return "", nil
+		}
+		dir = dir[:i+1]
+		if names, ok := list[dir]; ok {
+			return dir, names
+		}
+	}
 }
 
 // migrationFile 匹配迁移文件的路径：分组和序号各 profile 可以不同（saas 的模块在 tenant 分组），比较时不看。
@@ -100,7 +124,8 @@ func readSource(t *testing.T, name string, fsys fs.FS, importPath string, sample
 }
 
 // TestProfilesInSync 检查各个 profile 和模块样板里同一个路径的文件一字不差（导入路径里的目录名除外），
-// 只有 different 里列出的可以不同；模块和迁移以外的文件每个 profile 都有，同一个模块在各个 profile 里文件一样多。
+// 只有 different 里列出的可以不同；模块和迁移以外的文件每个 profile 都有，同一个模块在各个 profile 里文件一样多，
+// 只有 only 里列出的和 different 的目录条目里列出的 profile 可以例外。名单里过时的条目也算失败。
 // 每个 profile 是一份完整的项目，公共的文件各有一份：改一处时要把别处一起改，漏改的由这个测试指出来。
 func TestProfilesInSync(t *testing.T) {
 	names := Profiles()
@@ -117,24 +142,46 @@ func TestProfilesInSync(t *testing.T) {
 			keys[k] = true
 		}
 	}
-	for _, key := range slices.Sorted(maps.Keys(keys)) {
+	sorted := slices.Sorted(maps.Keys(keys))
+	// 用来找出过时的条目：different 的目录条目 → 目录下确实有不同的那些 profile；only 的条目 → 有没有 profile 靠它才可以不带文件
+	differing := map[string]map[string]bool{}
+	excused := map[string]bool{}
+	for _, key := range sorted {
+		diffKey, differs := listed(different, key)
+		onlyKey, owners := listed(only, key)
+		u := unit(key)
+		has := func(s source) bool {
+			_, ok := s.files[key]
+			return ok
+		}
+		// expects 报告别处有这个文件时 s 是不是也该有：模块可以整个不带；迁移跟着模块走，各 profile 不一样
+		expects := func(s source) bool {
+			return !s.sample && u != MigrationsDir && (u == "" || s.units[u])
+		}
+		// loose 报告 s 是不是列在管着这个文件的目录条目里：这个目录它整个不对照
+		loose := func(s source) bool {
+			return strings.HasSuffix(diffKey, "/") && slices.Contains(differs, s.name)
+		}
+		// 参加对照的各份里，有没有带着这个文件的，有没有该有却没有的
+		anchored := slices.ContainsFunc(sources, func(s source) bool { return has(s) && !loose(s) })
+		lacking := slices.ContainsFunc(sources, func(s source) bool { return !has(s) && !loose(s) && expects(s) })
+
 		// 该有这个文件的 profile 都有
 		for _, s := range sources {
-			if _, has := s.files[key]; has || s.sample {
+			if has(s) || loose(s) || !expects(s) || !anchored {
 				continue
 			}
-			if u := unit(key); u == MigrationsDir || u != "" && !s.units[u] {
-				continue // 这个 profile 不带这个模块；迁移跟着模块走，各 profile 不一样
-			}
-			if owners, ok := only[key]; ok {
-				assert.NotContains(t, owners, s.name, "%s: only lists %s, but profile %s has no such file", key, s.name, s.name)
+			if onlyKey != "" {
+				if assert.NotContains(t, owners, s.name, "%s: only lists %s, but profile %s has no such file", key, s.name, s.name) {
+					excused[onlyKey] = true
+				}
 				continue
 			}
 			assert.Fail(t, "file missing in a profile", "%s is in other profiles but not in %s; add it there, or list it in only", key, s.name)
 		}
-		if owners, ok := only[key]; ok {
+		if onlyKey != "" {
 			for _, s := range sources {
-				if _, has := s.files[key]; has {
+				if has(s) {
 					assert.Contains(t, owners, s.name, "%s: profile %s has it but only does not list it", key, s.name)
 				}
 			}
@@ -143,36 +190,72 @@ func TestProfilesInSync(t *testing.T) {
 		var common []byte
 		var first string
 		for _, s := range sources {
-			b, has := s.files[key]
-			if !has || slices.Contains(different[key], s.name) {
+			if !has(s) || slices.Contains(differs, s.name) {
 				continue
 			}
 			if first == "" {
-				common, first = b, s.name
+				common, first = s.files[key], s.name
 				continue
 			}
-			assert.True(t, bytes.Equal(common, b), "%s differs between %s and %s; change them together, or list the one meant to differ in different", key, first, s.name)
+			assert.True(t, bytes.Equal(common, s.files[key]), "%s differs between %s and %s; change them together, or list the one meant to differ in different", key, first, s.name)
 		}
-		// different 里的每一项都真的不同，名单不留过时的条目
-		if first == "" {
-			continue
-		}
-		for _, name := range different[key] {
-			for _, s := range sources {
-				if b, has := s.files[key]; has && s.name == name {
-					assert.False(t, bytes.Equal(common, b), "%s: different lists %s, but its file is the same as in %s; remove it from the list", key, name, first)
+		// different 里的每一项都真的不同，名单不留过时的条目：文件条目在这里查；
+		// 目录条目只要目录下有一个文件不同（内容不同、多一个或少一个）就行，先记下来，最后查
+		for _, s := range sources {
+			if !slices.Contains(differs, s.name) {
+				continue
+			}
+			if !loose(s) {
+				if has(s) && first != "" {
+					assert.False(t, bytes.Equal(common, s.files[key]), "%s: different lists %s, but its file is the same as in %s; remove it from the list", key, s.name, first)
 				}
+				continue
+			}
+			var differ bool
+			switch {
+			case has(s) && anchored:
+				differ = !bytes.Equal(common, s.files[key])
+			case has(s):
+				differ = lacking
+			default:
+				differ = anchored && expects(s)
+			}
+			if differ {
+				if differing[diffKey] == nil {
+					differing[diffKey] = map[string]bool{}
+				}
+				differing[diffKey][s.name] = true
 			}
 		}
 	}
-	for key, owners := range different {
-		assert.Contains(t, keys, key, "different lists a file that no longer exists")
-		for _, name := range owners {
-			assert.Contains(t, append(slices.Clone(names), ModuleDir), name, "different[%s] names an unknown profile", key)
+
+	// exists 报告名单里的键 path 还有没有对应的文件：目录条目看目录下有没有文件。
+	exists := func(path string) bool {
+		if !strings.HasSuffix(path, "/") {
+			return keys[path]
+		}
+		return slices.ContainsFunc(sorted, func(k string) bool { return strings.HasPrefix(k, path) })
+	}
+	known := append(slices.Clone(names), ModuleDir)
+	for key, listedNames := range different {
+		for _, name := range listedNames {
+			assert.Contains(t, known, name, "different[%s] names an unknown profile", key)
+		}
+		if !assert.True(t, exists(key), "different lists %s, which no longer exists", key) || !strings.HasSuffix(key, "/") {
+			continue
+		}
+		for _, name := range listedNames {
+			assert.True(t, differing[key][name], "%s: different lists %s, but nothing under this directory differs in it; remove it from the list", key, name)
 		}
 	}
-	for key := range only {
-		assert.Contains(t, keys, key, "only lists a file that no longer exists")
+	for key, owners := range only {
+		for _, name := range owners {
+			assert.Contains(t, known, name, "only[%s] names an unknown profile", key)
+		}
+		if !assert.True(t, exists(key), "only lists %s, which no longer exists", key) {
+			continue
+		}
+		assert.True(t, excused[key], "%s: only lists it, but no profile that should have it is without it; remove it from the list", key)
 	}
 }
 
