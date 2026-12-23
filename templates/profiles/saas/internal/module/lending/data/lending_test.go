@@ -30,16 +30,22 @@ func newFixture(t *testing.T, opts Options) fixture {
 	return fixture{db: db, books: bookdata.NewBookRepo(bookdata.NewData(db)), repo: NewLendingRepo(NewData(db), opts)}
 }
 
-// book 登记一本有 copies 册的书，返回 ID。
+// book 登记一本有 copies 册的书，返回 ID。书用工厂 bookbiz.NewBook 造：新书全部可借。
 func (f fixture) book(t *testing.T, ctx context.Context, isbn string, copies int) uint64 {
-	b, err := f.books.Save(ctx, &bookbiz.Book{ISBN: isbn, Title: "Book " + isbn, Copies: copies})
+	t.Helper()
+	nb, err := bookbiz.NewBook(ctx, bookbiz.RegisterBookParams{ISBN: isbn, Title: "Book " + isbn, Copies: copies})
+	require.NoError(t, err)
+	b, err := f.books.Save(ctx, nb)
 	require.NoError(t, err)
 	return b.ID
 }
 
-// reader 登记一位读者，返回 ID。
+// reader 登记一位读者，返回 ID。读者用工厂 biz.NewReader 造。
 func (f fixture) reader(t *testing.T, ctx context.Context) uint64 {
-	r, err := f.repo.SaveReader(ctx, &biz.Reader{Name: "Reader"})
+	t.Helper()
+	nr, err := biz.NewReader(ctx, biz.CreateReaderParams{Name: "Reader"})
+	require.NoError(t, err)
+	r, err := f.repo.SaveReader(ctx, nr)
 	require.NoError(t, err)
 	return r.ID
 }

@@ -3,7 +3,10 @@ package biz
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+
+	"github.com/qq1060656096/drugox/mvalid"
 )
 
 var (
@@ -23,15 +26,15 @@ var (
 	ErrDrill = errors.New("lending: return failed on purpose (lending.fail_return is true)")
 )
 
-// Reader 是读者。
+// Reader 是读者。新读者用 NewReader 造。
 type Reader struct {
-	ID          uint64
+	ID          uint64 // 保存时由 LendingRepo 填上
 	Name        string
-	ActiveLoans int // 借阅未还的数量
+	ActiveLoans int // 借阅未还的数量，新读者是 0
 	CreatedAt   time.Time
 }
 
-// Loan 是一次借阅。
+// Loan 是一次借阅，借书时由 LendingRepo 在事务里写下。
 type Loan struct {
 	ID         uint64
 	ReaderID   uint64
@@ -48,10 +51,10 @@ type Policy struct {
 	UpdatedAt time.Time
 }
 
-// LendingRepo 是借阅的存取接口（接口定义在使用方），data 包实现它。方法名照 Kratos 的仓储：Save、FindByID、List 加实体名，
-// 借书、还书是一个事务里的多步操作，用 Borrow、Return。
+// LendingRepo 是借阅的存取接口（接口定义在使用方），data 包实现它：收业务对象、返回业务对象。
+// 方法名照 Kratos 的仓储：Save、FindByID、List 加实体名，借书、还书是一个事务里的多步操作，用 Borrow、Return。
 type LendingRepo interface {
-	// SaveReader 保存新读者 r，返回保存后的读者（填上 ID 和时间）。
+	// SaveReader 保存新读者 r（NewReader 造的），返回保存后的读者（填上 ID 和时间）。
 	SaveReader(ctx context.Context, r *Reader) (*Reader, error)
 	// FindReaderByID 返回读者 id，不存在时返回 ErrReaderNotFound。
 	FindReaderByID(ctx context.Context, id uint64) (*Reader, error)
@@ -67,7 +70,50 @@ type LendingRepo interface {
 	SavePolicy(ctx context.Context, p *Policy) (*Policy, error)
 }
 
-// LendingUsecase 是借阅的业务规则。方法名照 Kratos：动词加实体名，和 service 里调用它的方法同名。
+// CreateReaderParams 是 CreateReader 的参数，由 NewReader 整理和校验。
+// json 标签名是校验错误里的字段名，和 HTTP 请求体的字段名一致。
+type CreateReaderParams struct {
+	// Name 是读者姓名，去掉首尾空白后必填，最长 100 个字符。
+	Name string `json:"name" validate:"required,max=100"`
+}
+
+// BorrowBookParams 是 BorrowBook 的参数：哪位读者借哪本书。
+type BorrowBookParams struct {
+	// ReaderID 是读者 ID，必填。
+	ReaderID uint64 `json:"reader_id" validate:"required"`
+	// BookID 是图书 ID，必填。
+	BookID uint64 `json:"book_id" validate:"required"`
+}
+
+// ListLoanParams 是 ListLoan 的参数：一位读者的借阅记录。
+type ListLoanParams struct {
+	// ReaderID 是读者 ID。
+	ReaderID uint64 `json:"reader_id"`
+	// ActiveOnly 为 true 时只要没还的。
+	ActiveOnly bool `json:"active_only"`
+}
+
+// UpdatePolicyParams 是 UpdatePolicy 的参数：新的借阅规则。
+type UpdatePolicyParams struct {
+	// MaxLoans 是每位读者最多同时借几本，1~100。
+	MaxLoans int `json:"max_loans" validate:"required,min=1,max=100"`
+	// LoanDays 是借期（天），1~365。
+	LoanDays int `json:"loan_days" validate:"required,min=1,max=365"`
+}
+
+// NewReader 按 p 造一位要登记的新读者：姓名去掉首尾空白。返回的读者还没有 ID 和时间，由 LendingRepo 保存时填上。
+// 姓名必填且最长 100 个字符，不合法时返回 *mvalid.Error，提示语用 ctx 里的语言翻译。
+func NewReader(ctx context.Context, p CreateReaderParams) (*Reader, error) {
+	p.Name = strings.TrimSpace(p.Name)
+	if err := mvalid.Validate(ctx, p); err != nil {
+		return nil, err
+	}
+	return &Reader{Name: p.Name}, nil
+}
+
+// LendingUsecase 是借阅的业务规则：登记读者时用 NewReader 整理、校验；借书、修改借阅规则的参数在这里校验；
+// 借阅上限、最后一册、应还时间要对着库里的数据判断，由 LendingRepo 在事务里完成。
+// 方法和 service 里调用它的方法同名：service 收 Input 的，这里收同名的 Params；service 直接收 id 的，这里也直接收 id。
 type LendingUsecase struct {
 	repo LendingRepo
 }
@@ -77,8 +123,12 @@ func NewLendingUsecase(repo LendingRepo) *LendingUsecase {
 	return &LendingUsecase{repo: repo}
 }
 
-// CreateReader 登记读者 r，返回登记后的读者。
-func (uc *LendingUsecase) CreateReader(ctx context.Context, r *Reader) (*Reader, error) {
+// CreateReader 登记读者：用 NewReader 整理、校验后保存，返回登记后的读者。
+func (uc *LendingUsecase) CreateReader(ctx context.Context, p CreateReaderParams) (*Reader, error) {
+	r, err := NewReader(ctx, p)
+	if err != nil {
+		return nil, err
+	}
 	return uc.repo.SaveReader(ctx, r)
 }
 
@@ -87,10 +137,14 @@ func (uc *LendingUsecase) GetReader(ctx context.Context, id uint64) (*Reader, er
 	return uc.repo.FindReaderByID(ctx, id)
 }
 
-// BorrowBook 让读者 readerID 借图书 bookID，返回借阅记录。读者不存在、图书不存在、没有可借的册数、
-// 到了借阅上限时分别返回 ErrReaderNotFound、ErrBookNotFound、ErrNoCopies、ErrLimitReached。
-func (uc *LendingUsecase) BorrowBook(ctx context.Context, readerID, bookID uint64) (*Loan, error) {
-	return uc.repo.Borrow(ctx, readerID, bookID)
+// BorrowBook 让读者 p.ReaderID 借图书 p.BookID，返回借阅记录。参数不合法时返回 *mvalid.Error；
+// 读者不存在、图书不存在、没有可借的册数、到了借阅上限时分别返回
+// ErrReaderNotFound、ErrBookNotFound、ErrNoCopies、ErrLimitReached。
+func (uc *LendingUsecase) BorrowBook(ctx context.Context, p BorrowBookParams) (*Loan, error) {
+	if err := mvalid.Validate(ctx, p); err != nil {
+		return nil, err
+	}
+	return uc.repo.Borrow(ctx, p.ReaderID, p.BookID)
 }
 
 // ReturnBook 还借阅记录 loanID 借的书，返回还书后的借阅记录。记录不存在、已经还过时分别返回
@@ -99,12 +153,12 @@ func (uc *LendingUsecase) ReturnBook(ctx context.Context, loanID uint64) (*Loan,
 	return uc.repo.Return(ctx, loanID)
 }
 
-// ListLoan 返回读者的借阅记录，activeOnly 时只有没还的。读者不存在时返回 ErrReaderNotFound。
-func (uc *LendingUsecase) ListLoan(ctx context.Context, readerID uint64, activeOnly bool) ([]*Loan, error) {
-	if _, err := uc.repo.FindReaderByID(ctx, readerID); err != nil {
+// ListLoan 返回读者 p.ReaderID 的借阅记录，按 ID 倒序，p.ActiveOnly 时只有没还的。读者不存在时返回 ErrReaderNotFound。
+func (uc *LendingUsecase) ListLoan(ctx context.Context, p ListLoanParams) ([]*Loan, error) {
+	if _, err := uc.repo.FindReaderByID(ctx, p.ReaderID); err != nil {
 		return nil, err
 	}
-	return uc.repo.ListLoans(ctx, readerID, activeOnly)
+	return uc.repo.ListLoans(ctx, p.ReaderID, p.ActiveOnly)
 }
 
 // GetPolicy 返回本馆的借阅规则。
@@ -112,7 +166,11 @@ func (uc *LendingUsecase) GetPolicy(ctx context.Context) (*Policy, error) {
 	return uc.repo.FindPolicy(ctx)
 }
 
-// UpdatePolicy 修改借阅规则，返回修改后的规则；已经借出的按借出时的规则，不受影响。
-func (uc *LendingUsecase) UpdatePolicy(ctx context.Context, p *Policy) (*Policy, error) {
-	return uc.repo.SavePolicy(ctx, p)
+// UpdatePolicy 修改借阅规则，返回修改后的规则：每人最多借 1~100 本、借期 1~365 天，不合法时返回 *mvalid.Error；
+// 已经借出的按借出时的规则，不受影响。
+func (uc *LendingUsecase) UpdatePolicy(ctx context.Context, p UpdatePolicyParams) (*Policy, error) {
+	if err := mvalid.Validate(ctx, p); err != nil {
+		return nil, err
+	}
+	return uc.repo.SavePolicy(ctx, &Policy{MaxLoans: p.MaxLoans, LoanDays: p.LoanDays})
 }

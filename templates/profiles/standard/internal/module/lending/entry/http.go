@@ -16,7 +16,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/service"
 )
 
-// HTTP 是借阅的 HTTP 接口，请求体、响应体是 service 的请求和返回类型：
+// HTTP 是借阅的 HTTP 接口，请求体、响应体是 service 的输入和输出类型：
 //
 //	POST /readers                  登记读者 {"name":"..."}，响应 201
 //	GET  /readers/{id}             取一位读者，active_loans 是借阅未还的数量
@@ -45,16 +45,16 @@ func (h *HTTP) Routes(r chi.Router) {
 
 // createReader 处理 POST /readers。
 func (h *HTTP) createReader(w http.ResponseWriter, r *http.Request) error {
-	var req service.CreateReaderRequest
-	if err := mhttpx.ReadJSON(r, &req); err != nil {
+	var in service.CreateReaderInput
+	if err := mhttpx.ReadJSON(r, &in); err != nil {
 		return err
 	}
-	reply, err := h.svc.CreateReader(r.Context(), &req)
+	out, err := h.svc.CreateReader(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	w.Header().Set("Location", "/readers/"+strconv.FormatUint(reply.ID, 10))
-	return mhttpx.WriteJSON(w, http.StatusCreated, reply)
+	w.Header().Set("Location", "/readers/"+strconv.FormatUint(out.ID, 10))
+	return mhttpx.WriteJSON(w, http.StatusCreated, out)
 }
 
 // getReader 处理 GET /readers/{id}。
@@ -63,11 +63,11 @@ func (h *HTTP) getReader(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reply, err := h.svc.GetReader(r.Context(), &service.GetReaderRequest{ID: id})
+	out, err := h.svc.GetReader(r.Context(), id)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // loans 处理 GET /readers/{id}/loans。
@@ -76,24 +76,24 @@ func (h *HTTP) loans(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reply, err := h.svc.ListLoan(r.Context(), &service.ListLoanRequest{ReaderID: id, ActiveOnly: r.URL.Query().Get("active") == "true"})
+	out, err := h.svc.ListLoan(r.Context(), &service.ListLoanInput{ReaderID: id, ActiveOnly: r.URL.Query().Get("active") == "true"})
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // borrow 处理 POST /loans。
 func (h *HTTP) borrow(w http.ResponseWriter, r *http.Request) error {
-	var req service.BorrowBookRequest
-	if err := mhttpx.ReadJSON(r, &req); err != nil {
+	var in service.BorrowBookInput
+	if err := mhttpx.ReadJSON(r, &in); err != nil {
 		return err
 	}
-	reply, err := h.svc.BorrowBook(r.Context(), &req)
+	out, err := h.svc.BorrowBook(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusCreated, reply)
+	return mhttpx.WriteJSON(w, http.StatusCreated, out)
 }
 
 // giveBack 处理 POST /loans/{id}/return。
@@ -102,33 +102,33 @@ func (h *HTTP) giveBack(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	reply, err := h.svc.ReturnBook(r.Context(), &service.ReturnBookRequest{LoanID: id})
+	out, err := h.svc.ReturnBook(r.Context(), id)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // policy 处理 GET /lending/policy。
 func (h *HTTP) policy(w http.ResponseWriter, r *http.Request) error {
-	reply, err := h.svc.GetPolicy(r.Context(), &service.GetPolicyRequest{})
+	out, err := h.svc.GetPolicy(r.Context())
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // setPolicy 处理 PUT /lending/policy。
 func (h *HTTP) setPolicy(w http.ResponseWriter, r *http.Request) error {
-	var req service.UpdatePolicyRequest
-	if err := mhttpx.ReadJSON(r, &req); err != nil {
+	var in service.UpdatePolicyInput
+	if err := mhttpx.ReadJSON(r, &in); err != nil {
 		return err
 	}
-	reply, err := h.svc.UpdatePolicy(r.Context(), &req)
+	out, err := h.svc.UpdatePolicy(r.Context(), &in)
 	if err != nil {
 		return httpError(r.Context(), err)
 	}
-	return mhttpx.WriteJSON(w, http.StatusOK, reply)
+	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // httpError 把 service 返回的错误转成 HTTP 错误。
