@@ -3,7 +3,6 @@
 package service
 
 import (
-	"strings"
 	"testing"
 	//drugox:if job
 	"time"
@@ -25,93 +24,67 @@ func newService(t *testing.T) (*ProductService, *biztest.Repo) {
 	return NewProductService(biz.NewProductUsecase(repo)), repo
 }
 
-// fieldErrors 要求 err 是 *mvalid.Error，返回出错的字段名和规则。ctx 里没有翻译器，提示语是英文原文。
-func fieldErrors(t *testing.T, err error) []string {
-	t.Helper()
-	var ve *mvalid.Error
-	require.ErrorAs(t, err, &ve)
-	var got []string
-	for _, f := range ve.Fields {
-		got = append(got, f.Field+":"+f.Rule)
-	}
-	return got
-}
-
-// TestListProduct 检查分页默认值、倒序和请求校验。
+// TestListProduct 检查列表的输出：biz 填的默认页码和每页条数、倒序、没有记录时是空数组。校验的用例在 biz 的测试里。
 func TestListProduct(t *testing.T) {
 	svc, _ := newService(t)
-	reply, err := svc.ListProduct(t.Context(), &ListProductRequest{})
+	out, err := svc.ListProduct(t.Context(), &ListProductInput{})
 	require.NoError(t, err)
-	assert.Equal(t, int64(3), reply.Total)
-	assert.Equal(t, []int{1, 20}, []int{reply.Page, reply.Size})
-	require.Len(t, reply.Items, 3)
-	assert.Equal(t, uint64(3), reply.Items[0].ID, "newest first")
+	assert.Equal(t, int64(3), out.Total)
+	assert.Equal(t, []int{1, 20}, []int{out.Page, out.Size})
+	require.Len(t, out.Items, 3)
+	assert.Equal(t, uint64(3), out.Items[0].ID, "newest first")
 
-	reply, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: 9})
+	out, err = svc.ListProduct(t.Context(), &ListProductInput{Page: 9})
 	require.NoError(t, err)
-	require.NotNil(t, reply.Items, "items is an empty array, not null, when there are none")
-	assert.Empty(t, reply.Items)
+	require.NotNil(t, out.Items, "items is an empty array, not null, when there are none")
+	assert.Empty(t, out.Items)
 
-	_, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: -1, Size: 101})
-	assert.Equal(t, []string{"page:min", "size:max"}, fieldErrors(t, err))
-	_, err = svc.ListProduct(t.Context(), &ListProductRequest{Page: 461168601842738793, Size: 20})
-	assert.Equal(t, []string{"page:max"}, fieldErrors(t, err), "a page whose offset would overflow is rejected")
+	_, err = svc.ListProduct(t.Context(), &ListProductInput{Size: 101})
+	var ve *mvalid.Error
+	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
 }
 
-// TestCreateProduct 检查新建时的去空白、默认状态和请求校验。
+// TestCreateProduct 检查新建：输入转成参数交给 biz，输出是保存后的整条记录。校验的用例在 biz 的测试里。
 func TestCreateProduct(t *testing.T) {
 	svc, _ := newService(t)
-	req := &CreateProductRequest{Name: "  Pen  ", Description: " blue "}
-	reply, err := svc.CreateProduct(t.Context(), req)
+	in := &CreateProductInput{Name: "  Pen  ", Description: " blue "}
+	out, err := svc.CreateProduct(t.Context(), in)
 	require.NoError(t, err)
-	// 字段经 reply.Product 读：模块名和字段同名时（如 status），reply.Status 是嵌入的整条记录，不是状态
-	got := reply.Product
-	assert.Equal(t, "Pen", got.Name)
-	assert.Equal(t, "blue", got.Description)
-	assert.Equal(t, biz.StatusActive, got.Status)
-	assert.Equal(t, uint64(4), reply.ID)
-	assert.Equal(t, "  Pen  ", req.Name, "the caller's request is not changed")
+	assert.Equal(t, "Pen", out.Name)
+	assert.Equal(t, "blue", out.Description)
+	assert.Equal(t, biz.StatusActive, out.Status)
+	assert.Equal(t, uint64(4), out.ID)
+	assert.False(t, out.CreatedAt.IsZero())
+	assert.Equal(t, "  Pen  ", in.Name, "the caller's input is not changed")
 
-	for _, tt := range []struct {
-		name string
-		req  *CreateProductRequest
-		want []string
-	}{
-		{"name missing", &CreateProductRequest{Name: "   "}, []string{"name:required"}},
-		{"name too long", &CreateProductRequest{Name: strings.Repeat("x", 101)}, []string{"name:max"}},
-		{"bad status", &CreateProductRequest{Name: "Pen", Status: "gone"}, []string{"status:oneof"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := svc.CreateProduct(t.Context(), tt.req)
-			assert.Equal(t, tt.want, fieldErrors(t, err))
-		})
-	}
+	_, err = svc.CreateProduct(t.Context(), &CreateProductInput{Name: "   "})
+	var ve *mvalid.Error
+	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
+	require.Len(t, ve.Fields, 1)
+	assert.Equal(t, "name", ve.Fields[0].Field, "the field is named as in the input's json tag")
 }
 
 // TestUpdateGetDeleteProduct 检查修改、读取和删除，以及记录不存在时的错误。
 func TestUpdateGetDeleteProduct(t *testing.T) {
 	svc, _ := newService(t)
 	ctx := t.Context()
-	updated, err := svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "Renamed", Status: biz.StatusInactive})
+	updated, err := svc.UpdateProduct(ctx, &UpdateProductInput{ID: 1, Name: "Renamed", Status: biz.StatusInactive})
 	require.NoError(t, err)
-	p := updated.Product
-	assert.Equal(t, "Renamed", p.Name)
-	got, err := svc.GetProduct(ctx, &GetProductRequest{ID: 1})
+	assert.Equal(t, "Renamed", updated.Name)
+	got, err := svc.GetProduct(ctx, 1)
 	require.NoError(t, err)
-	p = got.Product
-	assert.Equal(t, biz.StatusInactive, p.Status)
+	assert.Equal(t, biz.StatusInactive, got.Status)
 
-	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 99, Name: "x"})
+	_, err = svc.UpdateProduct(ctx, &UpdateProductInput{ID: 99, Name: "x"})
 	require.ErrorIs(t, err, biz.ErrNotFound)
-	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1})
-	assert.Equal(t, []string{"name:required"}, fieldErrors(t, err))
+	_, err = svc.UpdateProduct(ctx, &UpdateProductInput{ID: 1})
+	var ve *mvalid.Error
+	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
 
-	_, err = svc.DeleteProduct(ctx, &DeleteProductRequest{ID: 1})
-	require.NoError(t, err)
-	_, err = svc.GetProduct(ctx, &GetProductRequest{ID: 1})
+	require.NoError(t, svc.DeleteProduct(ctx, 1))
+	_, err = svc.GetProduct(ctx, 1)
 	require.ErrorIs(t, err, biz.ErrNotFound)
-	_, err = svc.DeleteProduct(ctx, &DeleteProductRequest{ID: 1})
-	require.ErrorIs(t, err, biz.ErrNotFound)
+	require.ErrorIs(t, svc.DeleteProduct(ctx, 1), biz.ErrNotFound)
 }
 
 // TestStorageErrors 检查数据库故障原样返回。
@@ -123,15 +96,15 @@ func TestStorageErrors(t *testing.T) {
 		var err error
 		switch op {
 		case "save":
-			_, err = svc.CreateProduct(ctx, &CreateProductRequest{Name: "x"})
+			_, err = svc.CreateProduct(ctx, &CreateProductInput{Name: "x"})
 		case "update":
-			_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "x"})
+			_, err = svc.UpdateProduct(ctx, &UpdateProductInput{ID: 1, Name: "x"})
 		case "delete":
-			_, err = svc.DeleteProduct(ctx, &DeleteProductRequest{ID: 1})
+			err = svc.DeleteProduct(ctx, 1)
 		case "find":
-			_, err = svc.GetProduct(ctx, &GetProductRequest{ID: 1})
+			_, err = svc.GetProduct(ctx, 1)
 		case "list":
-			_, err = svc.ListProduct(ctx, &ListProductRequest{})
+			_, err = svc.ListProduct(ctx, &ListProductInput{})
 		}
 		assert.ErrorIs(t, err, biztest.ErrStorage, op)
 	}
@@ -143,16 +116,16 @@ func TestStorageErrors(t *testing.T) {
 func TestPurgeInactiveProducts(t *testing.T) {
 	svc, repo := newService(t)
 	ctx := t.Context()
-	_, err := svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 1, Name: "First", Status: biz.StatusInactive})
+	_, err := svc.UpdateProduct(ctx, &UpdateProductInput{ID: 1, Name: "First", Status: biz.StatusInactive})
 	require.NoError(t, err)
 	repo.SetUpdatedAt(1, time.Now().Add(-31*24*time.Hour))
-	_, err = svc.UpdateProduct(ctx, &UpdateProductRequest{ID: 2, Name: "Second", Status: biz.StatusInactive})
+	_, err = svc.UpdateProduct(ctx, &UpdateProductInput{ID: 2, Name: "Second", Status: biz.StatusInactive})
 	require.NoError(t, err)
 
-	reply, err := svc.PurgeInactiveProducts(ctx, &PurgeInactiveProductsRequest{})
+	out, err := svc.PurgeInactiveProducts(ctx)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, reply.Deleted, "only the record inactive for more than 30 days")
-	_, err = svc.GetProduct(ctx, &GetProductRequest{ID: 1})
+	assert.EqualValues(t, 1, out.Deleted, "only the record inactive for more than 30 days")
+	_, err = svc.GetProduct(ctx, 1)
 	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 

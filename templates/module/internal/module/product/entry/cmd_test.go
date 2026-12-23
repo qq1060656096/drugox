@@ -53,7 +53,7 @@ func TestCommand(t *testing.T) {
 
 	out, err := runCommand(t, repo, "create", "--name", " Pen ", "--description", "blue")
 	require.NoError(t, err)
-	var created service.Product
+	var created service.ProductOutput
 	require.NoError(t, json.Unmarshal([]byte(out), &created), out)
 	assert.Equal(t, "Pen", created.Name)
 	assert.Equal(t, uint64(4), created.ID)
@@ -64,7 +64,7 @@ func TestCommand(t *testing.T) {
 
 	out, err = runCommand(t, repo, "list", "--size", "2")
 	require.NoError(t, err)
-	var page service.ListProductReply
+	var page service.ListProductOutput
 	require.NoError(t, json.Unmarshal([]byte(out), &page), out)
 	assert.Equal(t, int64(4), page.Total)
 	assert.Len(t, page.Items, 2)

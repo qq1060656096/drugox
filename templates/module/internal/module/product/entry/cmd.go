@@ -25,7 +25,7 @@ import (
 //	product list [--page 1] [--size 20]                                              打印一页记录（JSON）
 //
 // 构造命令时应用还没有 Boot、ProductService 还没创建，所以传入取 service 的函数 svc，执行命令时再调用。
-// 请求走和 HTTP 接口相同的 service 方法，校验规则也相同。出错时返回给 app.Main 打印到标准错误、退出码 1，
+// 命令走和 HTTP 接口相同的 service 方法，校验规则（在 biz）也相同。出错时返回给 app.Main 打印到标准错误、退出码 1，
 // 提示语按 lang.default_language 翻译（app 执行模块命令时把翻译器放进了 cmd.Context()）。
 // 帮助文字用 lctx 翻译，和应用自带命令的帮助同一种语言（见 app.Module 的 Commands），lang extract 会提取它们。
 func Command(lctx context.Context, svc func() *service.ProductService) *cobra.Command {
@@ -37,27 +37,27 @@ func Command(lctx context.Context, svc func() *service.ProductService) *cobra.Co
 	return cmd
 }
 
-// createCommand 返回 create 子命令：用 flag 新建记录，打印新记录。--name 必填由 service 校验，
+// createCommand 返回 create 子命令：用 flag 新建记录，打印新记录。--name 必填由 biz 校验，
 // 不用 cobra 的 MarkFlagRequired，和 HTTP 接口得到同样的提示语。
 func createCommand(lctx context.Context, svc func() *service.ProductService) *cobra.Command {
-	var req service.CreateProductRequest
+	var in service.CreateProductInput
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: mlang.T(lctx, "Create a record and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			reply, err := svc().CreateProduct(ctx, &req)
+			out, err := svc().CreateProduct(ctx, &in)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
-			return printJSON(cmd, reply)
+			return printJSON(cmd, out)
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&req.Name, "name", "", mlang.T(lctx, "name, required, at most 100 characters"))
-	f.StringVar(&req.Description, "description", "", mlang.T(lctx, "description, at most 2000 characters"))
-	f.StringVar(&req.Status, "status", "", mlang.T(lctx, "status: active or inactive (default active)"))
+	f.StringVar(&in.Name, "name", "", mlang.T(lctx, "name, required, at most 100 characters"))
+	f.StringVar(&in.Description, "description", "", mlang.T(lctx, "description, at most 2000 characters"))
+	f.StringVar(&in.Status, "status", "", mlang.T(lctx, "status: active or inactive (default active)"))
 	return cmd
 }
 
@@ -74,33 +74,33 @@ func getCommand(lctx context.Context, svc func() *service.ProductService) *cobra
 			if err != nil || id == 0 {
 				return errors.New(mlang.T(ctx, "Invalid ID"))
 			}
-			reply, err := svc().GetProduct(ctx, &service.GetProductRequest{ID: id})
+			out, err := svc().GetProduct(ctx, id)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
-			return printJSON(cmd, reply)
+			return printJSON(cmd, out)
 		},
 	}
 }
 
 // listCommand 返回 list 子命令：按 ID 倒序打印一页记录。
 func listCommand(lctx context.Context, svc func() *service.ProductService) *cobra.Command {
-	var req service.ListProductRequest
+	var in service.ListProductInput
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: mlang.T(lctx, "Print a page of records as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			reply, err := svc().ListProduct(ctx, &req)
+			out, err := svc().ListProduct(ctx, &in)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
-			return printJSON(cmd, reply)
+			return printJSON(cmd, out)
 		},
 	}
-	cmd.Flags().IntVar(&req.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; 0 or unset means 1"))
-	cmd.Flags().IntVar(&req.Size, "size", 0, mlang.T(lctx, "records per page, 1 to 100; 0 or unset means 20"))
+	cmd.Flags().IntVar(&in.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; 0 or unset means 1"))
+	cmd.Flags().IntVar(&in.Size, "size", 0, mlang.T(lctx, "records per page, 1 to 100; 0 or unset means 20"))
 	return cmd
 }
 

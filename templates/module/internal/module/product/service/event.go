@@ -38,7 +38,7 @@ type Producer interface {
 }
 
 // ProductCreatedEvent 是新建事件：新建记录后以 JSON 发到队列，本模块的消费组处理它。
-// 它是队列里消息的格式，和接口返回的 Product 分开定义：改接口的返回时，不会悄悄改掉队列里的消息格式。
+// 它是队列里消息的格式，和接口返回的 ProductOutput 分开定义：改接口的返回时，不会悄悄改掉队列里的消息格式。
 // json 标签名也是校验错误里的字段名。
 type ProductCreatedEvent struct {
 	// ID 是新记录的 ID，也是消息的 key。
@@ -54,7 +54,7 @@ type ProductCreatedEvent struct {
 //
 // 事件在记录保存之后才发：发送失败时记录已经保存，调用方却收到错误。要保证写库和发事件都不丢，
 // 改成在同一个事务里把事件写进本地的发件箱表，再由任务转发到队列，见 profile standard-queue 里的 notice 模块（drugox new --profile standard-queue）。
-func (s *ProductService) publishCreated(ctx context.Context, p Product) error {
+func (s *ProductService) publishCreated(ctx context.Context, p ProductOutput) error {
 	if s.producer == nil {
 		return nil
 	}

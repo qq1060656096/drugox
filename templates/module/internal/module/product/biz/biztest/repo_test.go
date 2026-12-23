@@ -45,7 +45,9 @@ func TestRepoFailures(t *testing.T) {
 	ctx := t.Context()
 	r := NewRepo()
 	r.FailOn = "save"
-	_, err := r.Save(ctx, &biz.Product{})
+	p, err := biz.NewProduct(ctx, biz.CreateProductParams{Name: "x"})
+	require.NoError(t, err)
+	_, err = r.Save(ctx, p)
 	require.ErrorIs(t, err, ErrStorage)
 	r.FailOn = "update"
 	_, err = r.Update(ctx, &biz.Product{})

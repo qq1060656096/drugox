@@ -4,11 +4,13 @@
 //
 // 模块内参考 Kratos 分层，依赖方向是 entry → service → biz ← data：
 //
-//	entry    入口层：HTTP 接口、命令行子命令等（见 entry 包），把调用方的输入转成 service 的请求，按调用方的方式输出
-//	service  应用层：ProductService，方法如 CreateProduct 收 *CreateProductRequest、返回 *CreateProductReply；
-//	         校验请求，转成 biz.Product 调用 ProductUsecase；不知道是谁在调用
-//	biz      领域对象 Product、存取接口 ProductRepo、业务规则 ProductUsecase；不依赖 HTTP 和数据库
-//	data     Data（数据库）和 ProductRepo 的实现 productRepo：用 gorm 读写表 products
+//	entry    入口层：HTTP 接口、命令行子命令等（见 entry 包），把调用方的输入转成 service 的 Input，按调用方的方式输出
+//	service  应用层：ProductService，方法如 CreateProduct 收 *CreateProductInput、返回 *ProductOutput；
+//	         把 Input 转成 biz 的 Params 调用 ProductUsecase，把结果转成 Output；不校验，不知道是谁在调用
+//	biz      业务对象 Product 和造它的工厂 NewProduct、参数 CreateProductParams 等、存取接口 ProductRepo、
+//	         业务规则 ProductUsecase：校验、整理、默认值都在这里；不依赖 HTTP 和数据库
+//	data     Data（数据库）和 ProductRepo 的实现 productRepo：用 gorm 读写表 products，收发 biz.Product，
+//	         表的一行 record 只在 data 里
 //
 // 各层的类型和构造函数照 Kratos 命名：NewData、NewProductRepo、NewProductUsecase、NewProductService。
 // 本包只负责组装：Boot 里按 data → biz → service 创建，app.Module 的其他字段注册各个入口。
@@ -165,11 +167,11 @@ func Module() app.Module {
 				Name:        "purge_inactive",
 				Description: "Delete the records that have been inactive for more than 30 days, in batches",
 				Run: func(ctx context.Context) error {
-					reply, err := svc.PurgeInactiveProducts(ctx, &service.PurgeInactiveProductsRequest{})
+					out, err := svc.PurgeInactiveProducts(ctx)
 					if err != nil {
 						return err
 					}
-					a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", reply.Deleted)
+					a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", out.Deleted)
 					return nil
 				},
 			}}

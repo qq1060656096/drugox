@@ -15,17 +15,25 @@ import (
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 )
 
+// newProduct 用工厂 biz.NewProduct 造一条还没保存的记录，和正式代码里交给 Save 的一样。
+func newProduct(t *testing.T, p biz.CreateProductParams) *biz.Product {
+	t.Helper()
+	item, err := biz.NewProduct(t.Context(), p)
+	require.NoError(t, err)
+	return item
+}
+
 // TestRepo 在临时库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
 func TestRepo(t *testing.T) {
 	_, db := idbtest.Open(t)
 	repo := NewProductRepo(NewData(db))
 	ctx := t.Context()
 
-	first, err := repo.Save(ctx, &biz.Product{Name: "First", Description: "one", Status: biz.StatusActive})
+	first, err := repo.Save(ctx, newProduct(t, biz.CreateProductParams{Name: "First", Description: "one", Status: biz.StatusActive}))
 	require.NoError(t, err)
 	require.NotZero(t, first.ID)
 	assert.True(t, first.CreatedAt.Equal(first.UpdatedAt))
-	second, err := repo.Save(ctx, &biz.Product{Name: "Second", Status: biz.StatusInactive})
+	second, err := repo.Save(ctx, newProduct(t, biz.CreateProductParams{Name: "Second", Status: biz.StatusInactive}))
 	require.NoError(t, err)
 
 	items, total, err := repo.List(ctx, 1, 1)
@@ -65,14 +73,14 @@ func TestRepoPurgeInactive(t *testing.T) {
 
 	old := now().Add(-48 * time.Hour)
 	var ids []uint64
-	for _, p := range []biz.Product{
+	for _, p := range []biz.CreateProductParams{
 		{Name: "old inactive 1", Status: biz.StatusInactive},
 		{Name: "old inactive 2", Status: biz.StatusInactive},
 		{Name: "old inactive 3", Status: biz.StatusInactive},
 		{Name: "old active", Status: biz.StatusActive},
 		{Name: "new inactive", Status: biz.StatusInactive},
 	} {
-		saved, err := repo.Save(ctx, &p)
+		saved, err := repo.Save(ctx, newProduct(t, p))
 		require.NoError(t, err)
 		ids = append(ids, saved.ID)
 	}
@@ -94,7 +102,7 @@ func TestRepoPurgeInactive(t *testing.T) {
 	assert.EqualValues(t, 1, n)
 
 	// before 不是 UTC 时按同一时刻比较：一小时前停用的记录不早于东八区的“两小时前”
-	_, err = repo.Save(ctx, &biz.Product{Name: "recent inactive", Status: biz.StatusInactive})
+	_, err = repo.Save(ctx, newProduct(t, biz.CreateProductParams{Name: "recent inactive", Status: biz.StatusInactive}))
 	require.NoError(t, err)
 	east := time.FixedZone("UTC+8", 8*60*60)
 	n, err = repo.PurgeInactive(ctx, now().Add(-2*time.Hour).In(east), 2)

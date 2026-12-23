@@ -48,7 +48,7 @@ func (p *fakeProducer) Send(_ context.Context, topic string, msgs ...mqueue.Mess
 func TestCreatePublishesEvent(t *testing.T) {
 	p := &fakeProducer{}
 	svc := NewProductService(biz.NewProductUsecase(biztest.NewRepo()), WithEvents(p, "product.created"))
-	reply, err := svc.CreateProduct(t.Context(), &CreateProductRequest{Name: "Pen"})
+	out, err := svc.CreateProduct(t.Context(), &CreateProductInput{Name: "Pen"})
 	require.NoError(t, err)
 
 	require.Len(t, p.sent, 1)
@@ -56,10 +56,10 @@ func TestCreatePublishesEvent(t *testing.T) {
 	assert.Equal(t, "1", p.sent[0].Key)
 	var got ProductCreatedEvent
 	require.NoError(t, json.Unmarshal(p.sent[0].Value, &got))
-	assert.Equal(t, ProductCreatedEvent{ID: reply.ID, Name: "Pen", Status: reply.Status}, got)
+	assert.Equal(t, ProductCreatedEvent{ID: out.ID, Name: "Pen", Status: out.Status}, got)
 	require.NoError(t, svc.HandleProductCreated(t.Context(), &got), "the sent event is valid")
 
-	_, err = svc.CreateProduct(t.Context(), &CreateProductRequest{})
+	_, err = svc.CreateProduct(t.Context(), &CreateProductInput{})
 	require.Error(t, err)
 	assert.Len(t, p.sent, 1, "an invalid input sends nothing")
 }
@@ -68,10 +68,10 @@ func TestCreatePublishesEvent(t *testing.T) {
 func TestCreateSendFails(t *testing.T) {
 	repo := biztest.NewRepo()
 	svc := NewProductService(biz.NewProductUsecase(repo), WithEvents(&fakeProducer{err: errors.New("queue down")}, "product.created"))
-	_, err := svc.CreateProduct(t.Context(), &CreateProductRequest{Name: "Pen"})
+	_, err := svc.CreateProduct(t.Context(), &CreateProductInput{Name: "Pen"})
 	require.ErrorContains(t, err, "queue down")
 
-	saved, err := svc.GetProduct(t.Context(), &GetProductRequest{ID: 1})
+	saved, err := svc.GetProduct(t.Context(), 1)
 	require.NoError(t, err, "the record is saved before the event is sent")
 	assert.Equal(t, "Pen", saved.Name)
 }

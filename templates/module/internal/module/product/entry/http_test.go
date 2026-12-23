@@ -70,7 +70,7 @@ func TestHTTP(t *testing.T) {
 	}{
 		{name: "list", method: http.MethodGet, target: "/products?size=2", status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				out := decode[service.ListProductReply](t, rec)
+				out := decode[service.ListProductOutput](t, rec)
 				assert.Equal(t, int64(3), out.Total)
 				require.Len(t, out.Items, 2)
 				assert.Equal(t, uint64(3), out.Items[0].ID, "newest first")
@@ -81,14 +81,14 @@ func TestHTTP(t *testing.T) {
 		{name: "list page too large", method: http.MethodGet, target: "/products?page=461168601842738793&size=20", status: http.StatusUnprocessableEntity},
 		{name: "get", method: http.MethodGet, target: "/products/2", status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				assert.Equal(t, "Second", decode[service.Product](t, rec).Name)
+				assert.Equal(t, "Second", decode[service.ProductOutput](t, rec).Name)
 			}},
 		{name: "get missing", method: http.MethodGet, target: "/products/9", status: http.StatusNotFound, detail: "记录不存在"},
 		{name: "get bad id", method: http.MethodGet, target: "/products/abc", status: http.StatusBadRequest, detail: "ID 不合法"},
 		{name: "get id over int64", method: http.MethodGet, target: "/products/9223372036854775808", status: http.StatusBadRequest, detail: "ID 不合法"},
 		{name: "create", method: http.MethodPost, target: "/products", body: `{"name":"Pen"}`, status: http.StatusCreated,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				out := decode[service.Product](t, rec)
+				out := decode[service.ProductOutput](t, rec)
 				assert.Equal(t, uint64(4), out.ID)
 				assert.Equal(t, biz.StatusActive, out.Status)
 				assert.Equal(t, "/products/4", rec.Header().Get("Location"))
@@ -100,7 +100,7 @@ func TestHTTP(t *testing.T) {
 		{name: "create unknown field", method: http.MethodPost, target: "/products", body: `{"title":"x"}`, status: http.StatusBadRequest},
 		{name: "update", method: http.MethodPut, target: "/products/1", body: `{"name":"Renamed","status":"inactive"}`, status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
-				out := decode[service.Product](t, rec)
+				out := decode[service.ProductOutput](t, rec)
 				assert.Equal(t, "Renamed", out.Name)
 				assert.Equal(t, biz.StatusInactive, out.Status)
 			}},
