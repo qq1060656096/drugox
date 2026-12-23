@@ -39,7 +39,7 @@ func TestResolveCommands(t *testing.T) {
 		{name: "unknown", names: []string{"job", "help"}, set: true, wantErr: `unknown built-in command "help" in --commands; choose from serve, lang, config, module, route, job, migrate, queue, version, completion`},
 		{name: "twice", names: []string{"job", "job"}, set: true, wantErr: `--commands lists "job" twice`},
 		{name: "with a profile that has modules", names: []string{"job"}, set: true, profile: "lite", wantErr: "--profile lite cannot be used with --commands or --no-commands"},
-		{name: "with the empty profile", names: []string{"job"}, set: true, profile: "hello", want: []string{"job"}},
+		{name: "with the empty profile", names: []string{"job"}, set: true, profile: "empty", want: []string{"job"}},
 		{name: "profile without the flags", profile: "lite", want: nil},
 	}
 	for _, tt := range tests {

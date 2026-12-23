@@ -23,8 +23,8 @@ import (
 	"github.com/qq1060656096/drugox/mmigrate"
 	"github.com/qq1060656096/drugox/mtenant"
 
-	"github.com/qq1060656096/drugox/templates/profiles/hello/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/hello/migrations"
+	"github.com/qq1060656096/drugox/templates/profiles/empty/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/empty/migrations"
 )
 
 // Tenants 是测试用的租户：TenantDBs 每个租户一个库，Context 用第一个。

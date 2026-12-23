@@ -56,7 +56,7 @@ func (faultEntry) Info() (fs.FileInfo, error) { return nil, errFault }
 
 func TestFileMaker(t *testing.T) {
 	src := fstest.MapFS{
-		"cmd/app/main.go":            {Data: []byte("package main\n\nimport \"github.com/qq1060656096/drugox/templates/profiles/hello/internal/x\"\n\nvar _ = x.Name // drugox-project\n")},
+		"cmd/app/main.go":            {Data: []byte("package main\n\nimport \"github.com/qq1060656096/drugox/templates/profiles/empty/internal/x\"\n\nvar _ = x.Name // drugox-project\n")},
 		"sqlite.go":                  {Data: []byte("//go:build !drugox_mysql\n\n// Package b 用 SQLite。\npackage b\n")},
 		"mysql.go":                   {Data: []byte("//go:build drugox_mysql\n\npackage b\n")},
 		"queue.go":                   {Data: []byte("//drugox:file queue\n\npackage b\n")},
@@ -72,7 +72,7 @@ func TestFileMaker(t *testing.T) {
 	}
 	m := fileMaker{
 		src:      src,
-		r:        strings.NewReplacer("github.com/qq1060656096/drugox/templates/profiles/hello", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
+		r:        strings.NewReplacer("github.com/qq1060656096/drugox/templates/profiles/empty", "example.com/demo", "drugox-project", "demo", "drugox_project", "demo_lib"),
 		tags:     map[string]bool{"drugox_mysql": false},
 		features: newFeatureSet(),
 		data:     map[string]any{"Name": "demo", "Compose": false},

@@ -4,7 +4,7 @@ package main
 import (
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/hello/migrations"
+	"github.com/qq1060656096/drugox/templates/profiles/empty/migrations"
 )
 
 // main 执行应用的命令行，注册的模块和迁移见 options。

@@ -17,15 +17,15 @@ import (
 var errUnknownProfile = errors.New("unknown profile")
 
 // defaultProfile 是没写 --profile 时用的 profile：没有业务模块的空项目。
-const defaultProfile = "hello"
+const defaultProfile = "empty"
 
-// profile 是 drugox new --profile 能选的一种项目：一个可以直接运行的起点。hello 是空项目，
+// profile 是 drugox new --profile 能选的一种项目：一个可以直接运行的起点。empty 是空项目，
 // 其他的带图书示例的模块，每个讲一个学习主题。drugox 只提供这几种起点，业务怎么做由项目自己决定。
 // 每个 profile 是 templates 包 profiles/<Name>/ 下的一份完整项目，生成时整个复制；这里只记命令行要用的几项。
 type profile struct {
 	// Name 是 --profile 用的名字，也是 templates 包里的目录名。
 	Name string
-	// Modules 是项目带的模块（internal/module/ 下的目录），按注册顺序，给 profile list 显示。hello 没有模块。
+	// Modules 是项目带的模块（internal/module/ 下的目录），按注册顺序，给 profile list 显示。empty 没有模块。
 	Modules []string
 	// NeedsQueue 表示模块要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
@@ -112,7 +112,7 @@ func profileCommand(ctx context.Context) *cobra.Command {
 		Use:   "profile",
 		Short: list.Short,
 		Long: mlang.T(ctx, `List the profiles that drugox new --profile can start a project from. A profile is a complete project
-that runs from an empty directory: hello has no business modules, and each of the others is a book example
+that runs from an empty directory: empty has no business modules, and each of the others is a book example
 on one topic, from the basics to multi-tenancy, and picks the capabilities it needs.
 Running drugox profile without a subcommand is equivalent to drugox profile list.`),
 		Args: clilang.NoArgs(ctx),

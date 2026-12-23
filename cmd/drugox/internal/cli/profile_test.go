@@ -45,15 +45,15 @@ func TestProfiles(t *testing.T) {
 	assert.Equal(t, defaultProfile, p.Name, "no --profile means the default profile")
 	_, err = findProfile(t.Context(), "nope")
 	require.ErrorIs(t, err, errUnknownProfile)
-	assert.ErrorContains(t, err, `unknown profile "nope", available: hello, lite, queue, standard, standard-queue, saas`)
+	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, lite, queue, standard, standard-queue, saas`)
 }
 
 func TestProfileCommand(t *testing.T) {
 	for _, args := range [][]string{{"profile"}, {"profile", "list"}} {
 		out, err := run(t, "v0.1.0", args...)
 		require.NoError(t, err)
-		assert.Contains(t, out, "Profiles (drugox new <dir> --profile <name>; the default is hello):\n")
-		assert.Contains(t, out, "  hello           An empty project: no business modules\n                  add your modules with go tool drugox module new\n                  no modules\n")
+		assert.Contains(t, out, "Profiles (drugox new <dir> --profile <name>; the default is empty):\n")
+		assert.Contains(t, out, "  empty           An empty project: no business modules\n                  add your modules with go tool drugox module new\n                  no modules\n")
 		assert.Contains(t, out, "  lite            Basics: book management\n                  HTTP, CLI, CRUD and input validation\n                  modules: book\n")
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "  standard-queue  Reliable events: book management, lending and availability notices\n")
@@ -64,7 +64,7 @@ func TestProfileCommand(t *testing.T) {
 
 	out, err := run(t, "v0.1.0", "new", "--help")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Profiles (drugox new <dir> --profile <name>; the default is hello):", "new --help lists the profiles")
+	assert.Contains(t, out, "Profiles (drugox new <dir> --profile <name>; the default is empty):", "new --help lists the profiles")
 }
 
 func TestResolveStack(t *testing.T) {
@@ -75,8 +75,8 @@ func TestResolveStack(t *testing.T) {
 		want    stack
 		wantErr string
 	}{
-		{name: "defaults", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "hello"}},
-		{name: "flags", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"}, want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "hello"}},
+		{name: "defaults", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "empty"}},
+		{name: "flags", opts: newOptions{DB: "mysql", Cache: "redis", Queue: "kafka"}, want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "empty"}},
 		{name: "invalid flag", opts: newOptions{Queue: "rabbitmq"}, wantErr: `invalid --queue "rabbitmq"`},
 		{name: "lite", profile: "lite", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "lite"}},
 		{name: "queue", profile: "queue", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "queue"}},

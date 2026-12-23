@@ -1,4 +1,4 @@
-// Command drugox 是 drugox 脚手架的命令行：drugox new 按选择的 profile（--profile，默认是空项目 hello，
+// Command drugox 是 drugox 脚手架的命令行：drugox new 按选择的 profile（--profile，默认是空项目 empty，
 // drugox profile [list] 列出全部）和运行能力（--db、--cache、--queue）生成新项目；drugox module new 在项目里按样板
 // product 生成模块（--with-queue、--with-job 加功能）并注册，drugox migrate new 在项目的迁移目录里生成迁移文件，drugox lang 查看或设置 drugox 的语言，
 // drugox version 打印版本。各个 profile（完整的项目）和模块样板在 templates 包里。

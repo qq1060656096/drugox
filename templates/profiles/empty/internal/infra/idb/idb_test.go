@@ -15,8 +15,8 @@ import (
 	"github.com/qq1060656096/drugox/mcache"
 	"github.com/qq1060656096/drugox/mtenant"
 
-	"github.com/qq1060656096/drugox/templates/profiles/hello/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/hello/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/empty/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/empty/internal/infra/idb/idbtest"
 )
 
 // TestTenancy 检查每种方式的分组和缓存 bin。

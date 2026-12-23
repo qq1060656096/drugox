@@ -116,7 +116,7 @@ func TestNew(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
 	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Generated project demo from profile hello: "+dir+" (module example.com/demo, drugox v0.1.0)\n")
+	assert.Contains(t, out, "Generated project demo from profile empty: "+dir+" (module example.com/demo, drugox v0.1.0)\n")
 	assert.Contains(t, out, "  capabilities: --db sqlite --cache none --queue none\n")
 	assert.Contains(t, out, "  make init    # apply migrations; safe to repeat\n")
 	assert.Contains(t, out, "  make module name=product   # add your first module\n")
@@ -138,7 +138,7 @@ func TestNew(t *testing.T) {
 		assert.NotContains(t, files, f)
 	}
 	for _, f := range files {
-		assert.NotContains(t, f, "internal/module/", "the hello profile has no modules")
+		assert.NotContains(t, f, "internal/module/", "the empty profile has no modules")
 		assert.False(t, strings.HasSuffix(f, ".tmpl"), f)
 		if isText(f) {
 			text := readText(t, dir, f)
@@ -156,7 +156,7 @@ func TestNew(t *testing.T) {
 	assert.Contains(t, gomod, "tool github.com/qq1060656096/drugox/cmd/drugox\n")
 	s, err := readStack(t.Context(), dir)
 	require.NoError(t, err)
-	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "hello"}, s)
+	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "empty"}, s)
 
 	config := readText(t, dir, "config/config.yaml")
 	assert.Contains(t, config, "  name: demo")
@@ -310,7 +310,7 @@ func TestNewCommands(t *testing.T) {
 	assert.Contains(t, agents, "| HTTP 接口 | 不能加：发布的程序没有 `serve` |")
 	s, err := readStack(t.Context(), dir)
 	require.NoError(t, err)
-	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "hello"}, s, "the list lives in main.go only")
+	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "empty"}, s, "the list lives in main.go only")
 
 	t.Run("with serve", func(t *testing.T) {
 		dir := newProject(t, "--commands", "serve,migrate")

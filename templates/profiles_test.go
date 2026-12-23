@@ -14,7 +14,7 @@ import (
 )
 
 // allProfiles 是所有 profile，给 different 里“每个 profile 都不一样”的文件用。
-var allProfiles = []string{"hello", "lite", "queue", "saas", "standard", "standard-queue"}
+var allProfiles = []string{"empty", "lite", "queue", "saas", "standard", "standard-queue"}
 
 // different 是故意不一样的文件：路径 → 内容和别处不同的 profile。没列在这里的 profile（和模块样板）里，
 // 同一个路径的文件必须一字不差，见 TestProfilesInSync。改公共文件时所有 profile 一起改；
@@ -25,7 +25,7 @@ var different = map[string][]string{
 	"README.en.md.tmpl": allProfiles,
 	// 注册的模块
 	"cmd/app/main.go": allProfiles,
-	// 模块的 topic、生产者、消费组和配置段，saas 还有 database.tenant；hello 和 lite 没有这些，两份一样
+	// 模块的 topic、生产者、消费组和配置段，saas 还有 database.tenant；empty 和 lite 没有这些，两份一样
 	"config/config.yaml.tmpl": {"queue", "standard", "standard-queue", "saas"},
 	// 租户库：环境变量、给 AI 的说明、开发环境的服务和建库脚本
 	".env.example.tmpl":                      {"saas"},

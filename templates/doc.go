@@ -1,7 +1,7 @@
 // Package templates 内嵌 drugox new 和 drugox module new 使用的 profile 和模块样板。
 //
 // profiles/ 下每个子目录是一个 profile：一份完整的项目，drugox new --profile <名字> 把它整个复制成新项目。
-// hello 是空项目（不写 --profile 时就是它），lite、queue、standard、standard-queue、saas 带着图书示例的模块。
+// empty 是空项目（不写 --profile 时就是它），lite、queue、standard、standard-queue、saas 带着图书示例的模块。
 // drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里：
 // 带哪些模块、main.go 里怎么注册、配置里的 topic 和消费组、README 的“示例”一节，saas 还有租户库。
 // 公共的文件每个 profile 各有一份，要一起改，见下面的“修改 profile 或样板”。

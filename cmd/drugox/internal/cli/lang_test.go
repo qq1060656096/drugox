@@ -85,7 +85,7 @@ func TestExecuteLanguage(t *testing.T) {
 		env := testLangEnv(t, nil)
 		zh, errOut, code := execCLI(t, env, "profile", "--lang", "zh-CN")
 		require.Equal(t, 0, code, errOut)
-		assert.Contains(t, zh, "profile（drugox new <目录> --profile <名字>，默认是 hello）：")
+		assert.Contains(t, zh, "profile（drugox new <目录> --profile <名字>，默认是 empty）：")
 		assert.Contains(t, zh, "  lite            基础入门：图书管理\n                  HTTP、CLI、CRUD、参数校验\n                  模块：book\n")
 		en, errOut, code := execCLI(t, env, "profile", "list", "--lang", "en")
 		require.Equal(t, 0, code, errOut)

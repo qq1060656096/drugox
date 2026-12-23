@@ -44,8 +44,8 @@ func TestModuleLayout(t *testing.T) {
 	for _, src := range slices.Sorted(maps.Keys(sources)) {
 		project := sources[src]
 		modules, err := fs.ReadDir(project, ModuleRoot)
-		if src == ProfilesDir+"/hello" {
-			require.ErrorIs(t, err, fs.ErrNotExist, "the hello profile has no modules")
+		if src == ProfilesDir+"/empty" {
+			require.ErrorIs(t, err, fs.ErrNotExist, "the empty profile has no modules")
 			continue
 		}
 		require.NoError(t, err)

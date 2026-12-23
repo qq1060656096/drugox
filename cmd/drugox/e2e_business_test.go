@@ -21,7 +21,7 @@ type product struct {
 	Status      string `json:"status"`
 }
 
-// TestE2EBusiness 是“开始自己的项目”：用空项目 hello 生成项目，先加 product、改它，再加 order_item，
+// TestE2EBusiness 是“开始自己的项目”：用空项目 empty 生成项目，先加 product、改它，再加 order_item，
 // 两个模块都要能注册、迁移、编译、测试和运行，且不影响已有的手写代码、配置和迁移。
 // 生成的模块不分租户；分租户的两个子测试照生成项目 idb 包文档“把模块改成分租户”的步骤手工改。
 func TestE2EBusiness(t *testing.T) {
@@ -29,7 +29,7 @@ func TestE2EBusiness(t *testing.T) {
 		t.Parallel()
 		p := newProject(t)
 		assert.NotContains(t, p.read("README.md"), "## 示例")
-		assert.Empty(t, p.files("internal/module"), "the hello profile has no modules")
+		assert.Empty(t, p.files("internal/module"), "the empty profile has no modules")
 		assert.Empty(t, p.files("migrations/business"), "no module migrations")
 		p.addProductAndOrderItem()
 		p.check()
