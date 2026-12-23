@@ -27,8 +27,8 @@ The [tutorial](docs/tutorial/README.en.md) follows a library from your first pro
 - [Chapter 5 Availability notices: the outbox and background jobs](docs/tutorial/05-outbox.en.md): the outbox, the relay job, per-reader deduplication, `--with-job`.
 - [Chapter 6 Running several branches: multi-tenancy](docs/tutorial/06-multitenancy.en.md): resolving tenants, choosing the database by tenant, opening a new branch, splitting a module by tenant.
 - [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.
-- [Chapter 8 Connecting a legacy system: consuming an existing Kafka](docs/tutorial/08-existing-kafka.en.md): generating a module that only consumes messages in an empty project, calling an internal API, retries, dead letters and replays.
-- [Profiles](cmd/drugox/README.md#创建项目): the six projects `drugox new --profile` can start from. `hello` is an empty project and the other five are book examples, in order from the basics to multi-tenancy; the run steps are in the generated project's `README.en.md`.
+- [Chapter 8 Connecting a legacy system: consuming an existing Kafka](docs/tutorial/08-existing-kafka.en.md): generating a module that only consumes messages in an empty project (the `empty` profile), calling an internal API, retries, dead letters and replays.
+- [Profiles](cmd/drugox/README.md#创建项目): the seven projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
 
 ## Component reference
 

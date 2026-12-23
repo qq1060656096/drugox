@@ -2,7 +2,7 @@
 
 这篇讲怎么把一个已经生成的项目升级到新版本的 drugox。先记住两点：
 
-- **升级只换框架，不换生成的代码。** `app` 和各组件包随 `go.mod` 里的版本变；项目里生成出来的文件（`Makefile`、`Dockerfile`、配置、`internal/infra/idb`、各个模块）属于项目，不会跟着变，要不要照新版本改由你决定。
+- **升级只换框架，不换生成的代码。** `app` 和各组件包随 `go.mod` 里的版本变；项目里生成出来的文件（`Makefile`、`Dockerfile`、配置、`internal/infra/` 下的基础库、各个模块）属于项目，不会跟着变，要不要照新版本改由你决定。
 - **0.x 不保证兼容。** drugox 还在 0.x，版本之间（包括同一个 0.y.x 里的版本）配置项、命令和 API 都可能改名或删掉，升级前先看改了什么。
 
 命令在生成项目的根目录运行。
@@ -64,9 +64,9 @@ go run ./cmd/app version          # drugox 一行是新版本
 **4. 对照新版本生成的文件（按需）。** 生成的文件不会自动更新。想用新版本的 profile 里的改进（`Makefile` 的新目标、`Dockerfile` 的改动、新的配置写法）时，用新版本的命令行、同样的参数生成一个参照项目，再对比。profile 内嵌在命令行里，所以要运行新版本的 `drugox`，不能只改 `--drugox-version`：
 
 ```bash
-go run github.com/qq1060656096/drugox/cmd/drugox@v0.3.1 new /tmp/ref --mod-path <本项目的模块路径> --name <本项目的名字> [和本项目相同的 --db、--cache、--queue、--commands]
+go run github.com/qq1060656096/drugox/cmd/drugox@v0.3.1 new /tmp/ref --mod-path <本项目的模块路径> --name <本项目的名字> [和本项目相同的 --profile、--db、--cache、--queue、--commands]
 diff -ru /tmp/ref/Makefile Makefile
-diff -ru /tmp/ref/internal/infra/idb internal/infra/idb
+diff -ru /tmp/ref/internal/infra internal/infra
 ```
 
 不带 `--name` 时项目名取目录名 `ref`，应用名、库名都会不同，对比时满是无关的差别。用到的参数见项目的 `.drugox.yaml`；`--commands` 的列表在 `cmd/app/main.go` 的 `BuiltinCommands` 里。要看新版本生成的模块和旧模块有什么不同，在参照项目里用 `go tool drugox module new` 生成一个同名的模块再对比。只挑需要的改过来，不用整份覆盖。
@@ -83,23 +83,24 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 
 ## 从 v0.3.0 及更早的版本升级
 
-v0.3.0 及更早的项目按当时的 profile（`lite`、`standard` 这样的档位）生成，之后运行能力改用 `--db`、`--cache`、`--queue` 选，现在的 profile 只决定项目带哪些模块。结构变化大，只换版本编译不过。建议按上面第 4 步用新版本、同样的能力生成一个参照项目，把模块搬过去，再对照下表逐项检查：
+v0.3.0 及更早的项目按当时的 profile（`lite`、`standard` 这样的档位）生成，之后运行能力改用 `--db`、`--cache`、`--queue` 选，现在的 profile 是一份完整的项目，决定带哪些模块（另外 `hello` 没有数据库，`saas` 带多租户）。结构变化大，只换版本编译不过。建议按上面第 4 步用新版本、同样的能力生成一个参照项目，把模块搬过去，再对照下表逐项检查。v0.3.1 和 0.4.x 分支上更早的版本生成的项目不用搬，但表里这几行要看：分组 `business`、`internal/infra/idb`（`bizdb`）、`--example` 和 `profile: hello`。
 
 | 改了什么 | 怎么改 |
 | --- | --- |
 | `go.mod` 没有 `tool` 指令 | `go get -tool github.com/qq1060656096/drugox/cmd/drugox@<新版本>` |
 | `.drugox.yaml` 只记了 `profile`，`module new` 报错说项目是 drugox v0.3.0 或更早的版本生成的 | 照参照项目写上 `db`、`cache`、`queue` |
-| 共享业务库的分组叫 `default`，迁移在 `migrations/default/` | 配置里的分组改名 `business`，迁移目录跟着改；迁移记录表在各自的库里、不记分组名，已执行的迁移不会重跑 |
-| 独立库多租户用 `internal/infra/tenantdb` | 换成参照项目的 `internal/infra/idb`，每个模块在 `data` 包声明 `Tenancy` |
-| 业务库的入口叫 `internal/infra/bizdb`，`module new` 报错说项目里没有 `internal/infra/idb` | 把目录改名为 `internal/infra/idb`（测试包 `bizdbtest` 改成 `idbtest`），包名和各处的导入路径、`bizdb.` 跟着改；连数据库的测试用的环境变量 `BIZDB_TEST_<数据库>_DSN` 改成 `IDB_TEST_<数据库>_DSN` |
+| 共享业务库的分组叫 `business`（v0.3.1 和 0.4.x 分支上更早的版本生成的项目）：配置是 `database.business`，迁移在 `migrations/business/` | 分组改回 `default`（v0.3.0 及更早的项目本来就是它，不用改）：配置里的 `database.business` 改成 `database.default`，目录 `migrations/business/` 改名 `migrations/default/`，项目 `internal/infra/idb`（v0.3.1 是 `bizdb`）里的常量 `Group` 和测试里写的 `"business"` 改成 `"default"`，部署脚本里的 `migrate up --group business` 跟着改。不改时已有的代码照常运行，但新版本的 `module new` 会报 `config/config.yaml has no connections in database.default`：它生成的模块用应用的默认库 `a.DB.MustDefault()`，即 `database.default.default`，迁移放在 `migrations/default/`。已经执行过的迁移不用处理：记录表 `mmigrate_history` 在各自的库里，只记序号，不记分组名（见 [mmigrate：记录表](../../mmigrate/README.md#记录表)），库没换、迁移文件的序号没变，就不会重跑。改完用 `go run ./cmd/app migrate status` 核对：每个库执行到的序号和改名前一样，没有待执行的迁移 |
+| 独立库多租户用 `internal/infra/tenantdb` | 换成用 `--profile saas` 生成的参照项目的 `internal/infra/idb`，分租户的模块在 `data` 包声明 `Tenancy` |
+| 每个项目都有业务库的入口 `internal/infra/idb`（v0.3.1 叫 `internal/infra/bizdb`），模块的数据层都经过它，`module new` 要求项目里有它 | 现在只有 `--profile saas` 的项目有 `internal/infra/idb`；别的项目和 `module new` 生成的模块不分租户，直接用 `a.DB.MustDefault()`，仓储收 `*gorm.DB`。老项目的这个包和经过它的模块可以留着不动，`bizdb` 也不用改名：`module new` 不再要求项目里有它。新生成的模块的数据层测试用 `<项目>/internal/infra/idbtest`（不分租户，和老项目的 `internal/infra/idb/idbtest` 是两个包），老项目里没有，从参照项目把 `internal/infra/idbtest/` 复制过来；它连数据库用的环境变量是 `IDB_TEST_<数据库>_DSN` |
 | 队列配置是 `queue: {connections, topics, consumers}`，失败后转到重试 topic | 照参照项目改成连接列表，每个连接下写 topic、生产者和消费组；次数用完后由 `on_exhausted` 决定进死信还是丢弃，没有重试 topic 了 |
 | 数据库队列的表改了列名（`seq` → `msg_offset`、`next_seq` → `next_offset`），消费组 ID 最长 128 | 见上面第 5 步 |
 | `queue consumer run`、`queue topic create` 不写名字时处理全部 | 要写名字或者 `--all`，部署脚本、`Makefile` 里的命令跟着改 |
 | `app.Module` 的 `Consumers` 返回 `[]mqueue.Consumer`：`Name` 兼作消费组 ID，`Topics` 写订阅的 topic | 改成返回 `[]app.Consumer`，每项写 `Connection`、`GroupID`、`Handler`；订阅的 topic、失败后怎么办写在配置里这个消费组下 |
 | `app.Module` 的 `Commands` 是 `func(a *app.App) []*cobra.Command`，模块命令的帮助是英文 | 改成 `func(lctx context.Context, a *app.App) []*cobra.Command`，帮助文字用 `mlang.T(lctx, ...)` 翻译，和自带命令的帮助同一种语言；`idb.Flags` 第一个参数也是 `lctx` |
 | `module new` 用 `--profile` 选模板模块、`--dir` 指定目录 | 这两个参数没有了：模块按 `.drugox.yaml` 里的能力生成，总在 `internal/module` 下；要发消息、加清理任务时加 `--with-queue`、`--with-job` |
-| v0.3.1 的 `drugox new --example`、`drugox example list` | 改成 `--profile`、`drugox profile list`；示例 `plus` 改名 `standard-queue`，不带示例的空项目是 profile `hello`（不写 `--profile` 时就是它）。已有项目把 `.drugox.yaml` 里的 `example:` 改成 `profile:`，没有这一行的写上 `profile: hello`；这一项只是记录，不改也不影响 `module new` |
-| `drugox new --tenant-dbs`、`module new --with-tenant-rows`、`--with-tenant-dbs` | 这三个参数没有了，`.drugox.yaml` 里的 `tenant_dbs` 也不再读，可以删掉。已有的分租户模块照常用；新模块生成出来不分租户，要分时手工改，要租户库的新项目从 `--profile saas` 开始，见[教程第 6 章](../tutorial/06-multitenancy.md) |
+| v0.3.1 的 `drugox new --example`、`drugox example list` | 改成 `--profile`、`drugox profile list`；示例 `plus` 改名 `standard-queue`，不带示例的空项目是 profile `empty`（不写 `--profile` 时就是它）。已有项目把 `.drugox.yaml` 里的 `example:` 改成 `profile:`，没有这一行的写上 `profile: empty`；这一项只是记录，不改也不影响 `module new` |
+| 空项目的 profile 叫 `hello`（0.4.x 分支上更早的版本），项目的 `.drugox.yaml` 里记着 `profile: hello` | 空项目改叫 `empty`，把 `.drugox.yaml` 里的这一行改成 `profile: empty`；命令和脚本里的 `--profile hello` 改成 `--profile empty` 或者去掉。现在的 `hello` 是另一个 profile：只有 HTTP、配置、日志和多语言，没有数据库，不接受 `--db`、`--cache`、`--queue`、`--commands`。`.drugox.yaml` 的这一项只是记录，`module new` 只看 `db` 和 `queue`，不改也能用 |
+| `drugox new --tenant-dbs`、`module new --with-tenant-rows`、`--with-tenant-dbs` | 这三个参数没有了，`.drugox.yaml` 里的 `tenant_dbs` 也不再读，可以删掉。已有的分租户模块照常用；新模块生成出来不分租户、不经过 `idb`，要分时手工改，要租户库的新项目从 `--profile saas` 开始，见[教程第 6 章](../tutorial/06-multitenancy.md) |
 | 用 `mtenant.IDFromContext` 取租户，用 `mtenant.Credential`、`mtenant.Host` 识别租户 | 这三个没有了：取租户用 `mtenant.ID`（整数 ID 用 `mtenant.IDInt64`），没有租户时返回 `mtenant.ErrNotFound`；登录凭证、自定义域名里的租户由自己的中间件用 `mtenant.WithID` 放进 ctx，写法见 [mtenant：业务自己确定的租户](../../mtenant/README.md#业务自己确定的租户) |
 | 租户识别失败时 HTTP 400 的 `detail` 都是 `Invalid or missing tenant` | 拆成没有租户时的 `Missing tenant` 和 ID 不合法时的 `Invalid tenant ID`，按这段文字判断的客户端跟着改 |
 | `app.New` 把 `slog` 的默认 logger 设成 `app` 通道，`mhttpx.WriteError` 记的 5xx 在 `app` 通道 | `New` 不再改默认 logger，5xx 记在 `http` 通道；代码里 `slog.Info` 这类全局调用要写进配置的输出时，自己调用 `slog.SetDefault(a.Log.Slog())` |

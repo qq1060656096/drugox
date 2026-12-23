@@ -14,7 +14,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 ## Prerequisites
 
 - Chapter 5 (the outbox): `saas` has the same modules as `standard-queue`.
-- The profile adds `--cache memory --queue database` and brings the tenant databases: only a project of this profile has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
+- The profile adds `--cache memory --queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant: only a project of this profile has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
 
 ## Steps
 
@@ -44,7 +44,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    The tenant ID rule is in `TenantID` in `idb/tenant.go`: only lowercase letters, digits and `_`. The rule belongs to the project, and you can change it.
 
-5. Read the code: the cache and jobs are per tenant too. Tenant-aware modules use the cache bin `tenant`, whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese). The job `notice:relay` runs branch by branch with `idb.Each`.
+5. Read the code: the cache and jobs are per tenant too. Tenant-aware modules use the cache bin `tenant`, whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese). The job `notice:relay` runs branch by branch with `Each` of `idb.DB`.
 
 6. Open a new branch `c`. With SQLite each tenant is a connection in the tenant group `database.tenant`; add one like `tenant_b`:
 
@@ -65,35 +65,51 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    A running `serve` and running consumers must be restarted to load the new configuration.
 
-7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: a module says where its data is with the constant `Tenancy` in its `data` package, and you change it by hand. The three modes can be mixed in one project:
+7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: the table is in the shared business database (`database.default`), and the module reads and writes it directly with `a.DB.MustDefault()`, without `idb`. To split one by tenant, change it by hand to go through `idb` and declare where its data is with the constant `Tenancy` in its `data` package, the way the book module of this project does. The three modes can be mixed in one project:
 
-   | `data.Tenancy` | Where the data is | What to change |
+   | The module's `data.Tenancy` | Where the data is | What to change |
    | --- | --- | --- |
-   | `idb.NoTenant` (generated modules) | the shared business database; all tenants see the same data | — |
-   | `idb.TenantRows` | the shared business database; the table has an extra `tenant_id` column, and every read and write is filtered by the current tenant | the constant; a column and an index in the table; filter reads and writes by tenant, fill in the tenant on create |
-   | `idb.TenantDBs` | the current tenant's own database; the table has no `tenant_id` | the constant; move the migration to `migrations/tenant/` |
+   | none (generated modules, which do not use `idb`) | the shared business database; all tenants see the same data | — |
+   | `idb.TenantRows` | the shared business database; the table has an extra `tenant_id` column, and every read and write is filtered by the current tenant | make the data layer, the wiring, the entry points and the tests go through `idb`; a column and an index in the table; filter reads and writes by tenant, fill in the tenant on create |
+   | `idb.TenantDBs` | the current tenant's own database; the table has no `tenant_id` | make the data layer, the wiring, the entry points and the tests go through `idb`; move the migration to `migrations/tenant/` |
 
    Generate an invoice module and give it a database per branch, like the books:
 
    ```bash
-   go tool drugox module new invoice      # the table is in the shared business database, the migration in migrations/business/
+   go tool drugox module new invoice      # the table is in the shared business database, the migration in migrations/default/
+   go doc ./internal/infra/idb            # the section “把模块改成分租户”: which lines each step changes
    ```
 
-   In `internal/module/invoice/data/data.go` change `const Tenancy = idb.NoTenant` to `idb.TenantDBs`, then move the migration, which has not been applied yet, to the group of the tenant databases, numbered after the three that are there:
+   Changing to `idb.TenantDBs` takes 6 steps. Which lines each step changes, and to what, is in the section “把模块改成分租户” of the package documentation of `internal/infra/idb`; follow it. Here is only what each step does:
+
+   1. `data/data.go`: add the constant `Tenancy` (`idb.TenantDBs`) and the interface `DB`, and change the database in `Data` from `*gorm.DB` to `DB`.
+   2. `data/invoice.go`: put the reads and writes of every method inside the callback of `r.data.db.Use`, and use only `tx` in the callback.
+   3. `module.go`: the database becomes `idb.New(a.DB, data.Tenancy)`, the cache bin becomes `data.Tenancy.CacheBin()`, and `idb.Flags` adds `--tenant-id` to the command.
+   4. `entry`: the commands put the tenant into ctx with `idb.CommandContext`; the command line and HTTP turn `idb.ErrUnknownTenant` into their own errors, 400 for HTTP.
+   5. The migration: move it from `migrations/default/` to `migrations/tenant/`, numbered after the ones that are there.
+   6. The tests: the tests of the `data` package switch to `internal/infra/idb/idbtest`, which creates the databases for the `Tenancy` and gives a ctx with a tenant.
+
+   In this project step 5 puts the migration, which has not been applied yet, after the three of the tenant databases:
 
    ```bash
-   f=$(ls migrations/business/*.invoice.sqlite.sql)
+   f=$(ls migrations/default/*.invoice.sqlite.sql)
    mv "$f" "migrations/tenant/000004${f#*000001}"   # 000001_… becomes 000004_…
-   rmdir migrations/business                        # it is empty in this project; an empty group directory does not compile
+   rmdir migrations/default                         # it is empty in this project; an empty group directory does not compile
+   ```
+
+   When all 6 steps are done, check, create the tables and try it:
+
+   ```bash
+   make check                                       # format, vet, lint and unit tests
    make init                                        # create the table in every branch's database
    go run ./cmd/app invoice create --tenant-id a --name Desk
    go run ./cmd/app invoice list --tenant-id b      # "total": 0: tenant b cannot see tenant a's data
    go run ./cmd/app invoice list                    # error: missing tenant, pass --tenant-id
    ```
 
-   The `--tenant-id` flag, the cache bin and the HTTP 400 follow `Tenancy` and need no change. The migrations of a group must be numbered without gaps, so it is easiest to move the migration right after generating the module; do not move one that has already been applied to the shared business database.
+   The migrations of a group must be numbered without gaps, so it is easiest to make the change right after generating the module; do not move a migration that has already been applied to the shared business database.
 
-   Changing to `idb.TenantRows` touches the table and the queries; the steps are in the section “把模块改成分租户” of the package documentation of `internal/infra/idb` in the generated project (`go doc ./internal/infra/idb`). In such a module every read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add later must start from `rows()` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
+   When changing to `idb.TenantRows` the migration stays in `migrations/default/`, and the table and the queries change as well; the steps are in the same section of the package documentation. In such a module every read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add later must start from `rows()` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
 
 ## Expand your understanding
 

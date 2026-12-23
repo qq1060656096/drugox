@@ -48,9 +48,9 @@ drugox new myshop --mod-path example.com/myshop
 | `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多个实例共享 | `none` |
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。每个项目都有一个共享业务库（`database.business`），`module new` 生成的模块的表在里面；项目没有租户的参数，租户库只有 profile `saas` 带。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。除了 profile `hello` 的，每个项目都有一个业务库（`database.default.default`，应用的默认库），`module new` 生成的模块的表在里面；项目没有租户的参数，租户库和按租户选库的 `internal/infra/idb` 只有 profile `saas` 带。
 
-用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `hello`：没有业务模块的空项目，用 `module new` 加自己的模块。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
+用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `empty`：没有业务模块的空项目，用 `module new` 加自己的模块。`hello` 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口 `GET /hello`，没有数据库、缓存和消息队列。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
 
 ```bash
 drugox profile
@@ -64,7 +64,8 @@ profile 缺的能力会自动补上，指定了的以命令行为准，和 profi
 
 | profile | 主题 | 业务模块 | 核心能力 | 补上的能力 |
 | --- | --- | --- | --- | --- |
-| `hello` | 空项目 | 无 | 用 `module new` 加自己的模块 | 无 |
+| `empty` | 空项目 | 无 | 用 `module new` 加自己的模块 | 无 |
+| `hello` | 最小的项目 | 问候（`hello`） | HTTP、配置、日志、多语言，不用数据库 | 无，也不接受 `--db`、`--cache`、`--queue` |
 | `lite` | 基础入门 | 图书管理（`book`） | HTTP、CLI、CRUD、参数校验 | 无 |
 | `queue` | 异步任务 | 图书管理（`book`）<br>批量导入（`bookimport`） | 异步消费、幂等、重试、死信 | `--queue database` |
 | `standard` | 事务与并发 | 图书管理（`book`）<br>借阅管理（`lending`） | 数据库事务、并发控制、缓存一致性 | `--cache memory` |
@@ -72,6 +73,8 @@ profile 缺的能力会自动补上，指定了的以命令行为准，和 profi
 | `saas` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--cache memory --queue database`，并带上租户库（每个租户一个库） |
 
 图书示例的操作步骤写在生成项目的 `README.md` 里。带队列的 profile 把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。`.drugox.yaml` 的 `profile` 只记录项目是用哪个 profile 生成的，以后 `module new` 只按 `db` 和 `queue` 检查能用哪些功能。
+
+`hello` 没有数据库、缓存和消息队列，和别的 profile 有几处不同：`--db`、`--cache`、`--queue` 一个都不能写，`.drugox.yaml` 里记的是 `db: none`；项目的 `go.mod` 没有 `tool` 指令，项目里没有 `go tool drugox`，`module new`、`migrate new` 也不能用（见[添加模块和迁移](#添加模块和迁移)）。它的模块照 `internal/module/hello` 手写；要用数据库时从 `empty` 或别的 profile 开始。
 
 ### 只要部分自带命令
 
@@ -82,7 +85,7 @@ drugox new report --mod-path example.com/report --commands job,version
 drugox new agent --mod-path example.com/agent --no-commands
 ```
 
-- `--commands` 只接受真实的自带命令名：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`，用逗号分隔；`help` 总是有。列表写进 `cmd/app/main.go` 的 `BuiltinCommands`（见 [app](../../app/README.md#只挂需要的自带命令)），只记在这一个地方。两个参数不能一起用，也不能和 `--example` 一起用。
+- `--commands` 只接受真实的自带命令名：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`，用逗号分隔；`help` 总是有。列表写进 `cmd/app/main.go` 的 `BuiltinCommands`（见 [app](../../app/README.md#只挂需要的自带命令)），只记在这一个地方。两个参数不能一起用，而且只能配 `empty`：带模块的 profile（`hello` 和图书示例）用到全部自带命令，和它们一起用会报错。
 - 发布的程序（`make build`、`make docker-build`）只有列出的自带命令，模块的命令都在。`make init`、`make lang`、`make consumer` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有；`make build-ops` 编译这样的程序 `bin/<项目名>-ops`，部署时执行迁移等用。
 - 没有 `serve` 时项目没有 HTTP 服务：没有 `make run`、`.air.toml`、`http` 配置段，Dockerfile 没有默认命令，`module new` 也不生成 HTTP 接口。
 
@@ -94,7 +97,7 @@ go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 
 ## 添加模块和迁移
 
-以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录：
+以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录。项目要有数据库：profile `hello` 的项目没有（`.drugox.yaml` 里 `db: none`），`module new`、`migrate new` 都会拒绝，并提示用 `--profile empty` 或别的带数据库的 profile 生成项目。
 
 ```bash
 go tool drugox module new order_item
@@ -108,7 +111,7 @@ go tool drugox module new order --with-queue --with-job
 | `--with-queue` | 消息队列 | 新建后把事件发到 topic `<名字>.created`（生产者），消费组 `<名字>.audit` 处理它（消费者），失败时重试，次数用完进死信 `<名字>.audit.dlq` | 消息队列（`--queue database` 或 `kafka`） |
 | `--with-job` | 后台任务 | 注册任务 `<名字>:purge_inactive`，用 `job run` 执行，每批 500 条删除停用超过 30 天的记录，并删掉它们的缓存 | 无 |
 
-生成的模块不分租户：表在共享业务库里，缓存在 `cache.bins.default`。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--profile saas` 开始；要把模块改成分租户（表里加 `tenant_id` 列，或者每个租户一个库）时手工改，步骤见[教程第 6 章](../../docs/tutorial/06-multitenancy.md)和生成项目 `internal/infra/idb` 的包文档。
+生成的模块不分租户：表在应用的默认库里（`database.default.default`），`Boot` 把 `a.DB.MustDefault()` 交给数据层，缓存在 `cache.bins.default`；数据层的测试用项目的 `internal/infra/idbtest` 建临时库、执行迁移。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--profile saas` 开始，只有它带着按租户选库的 `internal/infra/idb`。在 `saas` 的项目里生成的模块也在共享业务库里，要改成分租户（表里加 `tenant_id` 列，或者每个租户一个库）时手工改，步骤见[教程第 6 章](../../docs/tutorial/06-multitenancy.md)和项目 `internal/infra/idb` 的包文档。
 
 只要一个消费者时用 `--consume`，后面是要消费的 topic，如老系统写在已有 Kafka 里的，或者同一个项目里别的模块发的：
 
@@ -122,7 +125,7 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 
 生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 profile `lite` 里图书的 ISBN。
 
-它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份，文件名如 `000001_<日期>_create_order_items.order_item.mysql.sql`）接在 `migrations/business/` 已有的迁移后面；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组 `business` 和缓存 bin `default`；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job` 要求列表里有 `job`，`--with-queue`、`--consume` 要求有 `queue`。
+它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份，文件名如 `000001_<日期>_create_order_items.order_item.mysql.sql`）接在 `migrations/default/` 已有的迁移后面；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组 `default` 和缓存 bin `default`；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job` 要求列表里有 `job`，`--with-queue`、`--consume` 要求有 `queue`。
 
 `--with-queue`、`--consume` 把 topic、生产者和消费组加进 `config/config.yaml` 的队列连接 `main`（`--consume` 没有生产者，topic 已经在配置里时不再加）：已有的列表接在后面，没有的键加在连接的最后，原有的内容和注释不动。和已有的名字重名时报错；配置的写法没法自动加时（如列表写成 `[...]`）照常生成模块，打印要手工加的内容。应用实际用的配置不在 `config/config.yaml` 时（如按环境分了几份、放在配置中心），加 `--no-save-config`：不改也不检查这个文件，改为打印要加的内容；`.drugox.yaml` 照样检查。除此之外它不改配置，也从不改其他模块和已有迁移。名字只能用小写字母、数字和下划线，不能和已有模块、应用自带的命令或配置段重名。文件先写进 `.drugox/tmp/`，最后一起放到位；中途被打断时，下次运行会先清掉上次留下的模块目录、迁移和对 `main.go`、`config/config.yaml` 的改动，再重新生成。
 
@@ -142,7 +145,7 @@ go tool drugox module new order --with-queue --dry-run          # 什么都不�
 go tool drugox migrate new order_item add_status
 ```
 
-这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/business/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
+这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/default/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
 
 ## 预演
 

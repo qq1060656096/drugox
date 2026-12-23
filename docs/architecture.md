@@ -18,11 +18,13 @@
 cmd/app/main.go            入口：调用 app.Main，在 Modules 里逐个注册模块
 config/config.yaml         配置：组件的段和模块的段
 internal/module/<模块>/     业务模块，一个模块一个目录
-internal/infra/idb/      业务库：模块按自己的租户方式读写业务数据，都经过它
+internal/infra/idbtest/    给模块的测试准备数据库和缓存
 migrations/<分组>/          项目级的数据库迁移，每个数据库分组一条序号线
 translations/              项目级翻译，可以覆盖框架和模块的译文
 docs/agent/                给 AI 编程助手看的说明，AGENTS.md 是索引
 ```
+
+这是带数据库的项目。profile `saas` 的项目多一个按租户选库的 `internal/infra/idb/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello` 的项目没有数据库，也就没有 `internal/infra/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。
 
 `main.go` 只做一件事：
 
@@ -61,7 +63,7 @@ func main() {
 
 ## 模块内的分层
 
-`module new` 生成的模块参考 Kratos 分成四个包，依赖方向是：
+`module new` 生成的模块参考 Kratos 分成四个包，图书示例的模块也一样（profile `hello` 的 hello 模块只有一个处理器，不分层），依赖方向是：
 
 ```text
 entry → service → biz ← data
@@ -72,7 +74,7 @@ entry → service → biz ← data
 | `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的请求，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
 | `service` | `XxxService`：校验请求，转成领域对象调用 usecase，再转成返回类型；方法如 `CreateOrder` 收 `*CreateOrderRequest`、返回 `*CreateOrderReply` | 不知道是谁在调用，不引用 HTTP 和命令行的包 |
 | `biz` | 领域对象、存取接口 `XxxRepo`、业务规则 `XxxUsecase` | 不依赖 HTTP、数据库和缓存 |
-| `data` | `Data`（业务库和缓存）、`XxxRepo` 的实现；通过 `idb` 读写表、读写缓存 | 不写业务规则 |
+| `data` | `Data`（业务库和缓存）、`XxxRepo` 的实现；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表，读写缓存。profile `saas` 里分租户的模块改成经过 `idb` 读写 | 不写业务规则 |
 
 模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
 
@@ -88,33 +90,38 @@ entry → service → biz ← data
 
 ## 数据和迁移
 
-数据库按“分组 → 连接 → 库”组织（[mdb](../mdb/README.md)）。生成的项目用两个分组：
+数据库按“分组 → 连接 → 库”组织（[mdb](../mdb/README.md)）。生成的项目最多用三个分组：
 
 | 分组 | 是什么 | 迁移 |
 | --- | --- | --- |
-| `business` | 共享业务库，它的 `default` 连接 | `migrations/business/` |
-| `tenant` | 租户库，每个租户一个 `tenant_<租户 ID>`；只有 `drugox new --profile saas` 的项目有，别的项目要用时照它加配置 | `migrations/tenant/`，对每个租户库各执行一遍 |
+| `default` | 业务库：它的 `default` 连接（配置里的 `database.default.default`）就是应用的默认库 `a.DB.MustDefault()`，不分租户的模块的表都在这里。多租户的项目里叫它共享业务库 | `migrations/default/` |
+| `tenant` | 租户库，每个租户一个 `tenant_<租户 ID>`；只有 `drugox new --profile saas` 的项目有 | `migrations/tenant/`，对每个租户库各执行一遍 |
+| `queue` | 数据库队列的消息和消费进度，和业务库分开；只有 `--queue database` 的项目有 | `migrations/queue/` |
+
+profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁移。
 
 迁移是项目级的，不属于某个模块：每个分组一条序号线，文件名里带着模块名和数据库驱动，如 `000002_20261214_create_orders.order.mysql.sql`，`migrate up` 按序号执行。见 [mmigrate：迁移文件](../mmigrate/README.md#迁移文件)、[app：数据库迁移](../app/README.md#数据库迁移)。
 
 ## 租户从请求走到库
 
-每个模块在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开，同一个项目里可以混用：
+多租户只在 `drugox new --profile saas` 的项目里：只有它带着租户库、按租户选库的 `internal/infra/idb`、配置的 `tenant` 段和缓存 bin `tenant`。别的项目和 `module new` 生成的模块不分租户，直接读写应用的默认库，这一节讲的它们都用不上。生成器没有租户的参数：框架只负责把租户带到每一层、安全地切库，数据怎么按租户分开是项目的代码。
 
-| `Tenancy` | 哪些模块 | 数据在哪 |
+`saas` 的项目里，分租户的模块经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开；同一个项目里几种可以混用：
+
+| 模块的 `Tenancy` | 哪些模块 | 数据在哪 |
 | --- | --- | --- |
-| `NoTenant` | `module new` 生成的模块 | 共享业务库，所有请求看到同一份 |
-| `TenantRows` | 手工改的模块 | 共享业务库，表有 `tenant_id` 列，模块的仓储按当前租户过滤（见下面第 3 步） |
-| `TenantDBs` | profile `saas` 的图书模块，手工改的模块 | 当前租户自己的库，表里不用 `tenant_id` |
+| 没有，不经过 `idb` | `module new` 生成的模块 | 共享业务库（`database.default`），所有请求看到同一份 |
+| `idb.TenantRows` | 手工改的模块 | 共享业务库，表有 `tenant_id` 列，模块的仓储按当前租户过滤（见下面第 3 步） |
+| `idb.TenantDBs` | profile `saas` 的图书模块，手工改的模块 | 当前租户自己的库，表里不用 `tenant_id` |
 
-生成器没有租户的参数：框架只负责把租户带到每一层、安全地切库，数据怎么按租户分开是项目的代码。把生成的模块改成分租户的步骤见[教程第 6 章](tutorial/06-multitenancy.md)。
+把生成的模块改成分租户要手工改数据层、组装、入口、迁移和测试，概述见[教程第 6 章](tutorial/06-multitenancy.md)，每一步怎么改在项目 `internal/infra/idb` 的包文档里。
 
 当前租户放在 ctx 里，一路往下传：
 
-1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；命令行用 `--tenant-id`；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：生成的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
-2. **经过**：entry、service、biz 都不碰租户，只把 ctx 传下去。
-3. **落库**：data 层通过 `idb` 读写，`idb` 按 `Tenancy` 选库：不分租户的和 `TenantRows` 用共享业务库；`TenantDBs` 用 mdb 切到 `tenant_<租户 ID>` 库。`idb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，生成的仓储的读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `idb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
-4. **缓存和日志**：分租户的模块用按租户隔离的缓存 bin，key 里自动带上租户 ID；请求和消息的日志都带着 `x-tenant-id`。
+1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；分租户的模块的命令用 `--tenant-id`（`idb.Flags` 加的参数）；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：`saas` 的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
+2. **经过**：service、biz 不碰租户，只把 ctx 传下去；entry 把认不出租户的错误 `idb.ErrUnknownTenant` 转成自己的输出（HTTP 400、命令行的错误）。
+3. **落库**：分租户的模块的 data 层通过 `idb` 读写，`idb` 按 `Tenancy` 选库：`TenantRows` 用共享业务库；`TenantDBs` 用 mdb 切到 `tenant_<租户 ID>` 库。`idb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，照 `idb` 包文档改出来的仓储，读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `idb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
+4. **缓存和日志**：分租户的模块用按租户隔离的缓存 bin `tenant`，key 里自动带上租户 ID；请求和消息的日志都带着 `x-tenant-id`。
 
 发消息时 ctx 里的租户 ID 随消息带走，所以消费者处理时还在同一个租户下。
 
@@ -122,8 +129,8 @@ entry → service → biz ← data
 
 | 命令 | 从哪里来 | 做什么 |
 | --- | --- | --- |
-| `drugox new` | `--profile` 选的那份完整项目 `templates/profiles/<名字>`，默认是空项目 `hello` | 整个复制：按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件和迁移，把选择记在 `.drugox.yaml` |
-| `drugox module new` | 模块样板 `templates/module/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移 |
-| `drugox migrate new` | — | 在模块所在分组的序号线末尾加一个空的迁移文件 |
+| `drugox new` | `--profile` 选的那份完整项目 `templates/profiles/<名字>`，默认是空项目 `empty` | 整个复制：按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件和迁移，把选择记在 `.drugox.yaml`。`hello` 没有数据库、缓存和队列，不接受这三个参数，记的是 `db: none` |
+| `drugox module new` | 模块样板 `templates/module/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移。项目没有数据库（`db: none`）时拒绝 |
+| `drugox migrate new` | — | 在模块所在分组的序号线末尾加一个空的迁移文件，模块还没有迁移时放在 `default` 分组。项目没有数据库时拒绝 |
 
 profile 和样板本身是能编译、能测试的 Go 代码。drugox 只提供这几种 profile 当起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里，公共的文件各有一份。生成规则见 [templates：生成规则](../templates/README.md#生成规则)。生成只做一次，不会再合并：项目改过的代码，drugox 升级后也不会覆盖，见[升级 drugox](guides/upgrade.md)。

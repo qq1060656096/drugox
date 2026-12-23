@@ -14,7 +14,7 @@
 ## 前提
 
 - 第 5 章（发件箱）：`saas` 的模块和 `standard-queue` 相同。
-- 这个 profile 会补上 `--cache memory --queue database`，并带上租户库：只有这个 profile 的项目有租户库，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
+- 这个 profile 会补上 `--cache memory --queue database`，并带上租户库和按租户选库的 `internal/infra/idb`：只有这个 profile 的项目有它们，`drugox new` 没有租户的参数。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
 
 ## 步骤
 
@@ -44,7 +44,7 @@
 
    租户 ID 的规则写在 `idb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
 
-5. 读代码：缓存和任务也按租户分开。分租户的模块用缓存 bin `tenant`，key 里自动带上租户 ID，所以两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。任务 `notice:relay` 用 `idb.Each` 逐个馆执行。
+5. 读代码：缓存和任务也按租户分开。分租户的模块用缓存 bin `tenant`，key 里自动带上租户 ID，所以两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。任务 `notice:relay` 用 `idb.DB` 的 `Each` 逐个馆执行。
 
 6. 开一个新馆 `c`。SQLite 每个租户是租户分组 `database.tenant` 里的一个连接，照着 `tenant_b` 加一个：
 
@@ -65,35 +65,51 @@
 
    正在运行的 `serve` 和消费者要重启，才会加载新配置。
 
-7. 给自己的模块分租户。`module new` 生成的模块不分租户，没有分租户的参数：模块在 `data` 包里用常量 `Tenancy` 声明数据在哪，要分租户时手工改。同一个项目里三种可以混用：
+7. 给自己的模块分租户。`module new` 生成的模块不分租户，也没有分租户的参数：表在共享业务库（`database.default`）里，直接用 `a.DB.MustDefault()` 读写，不经过 `idb`。要分租户时手工改成经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据在哪，写法照本项目的 book 模块。同一个项目里三种可以混用：
 
-   | `data.Tenancy` | 数据在哪 | 要改的 |
+   | 模块的 `data.Tenancy` | 数据在哪 | 要改的 |
    | --- | --- | --- |
-   | `idb.NoTenant`（生成的模块） | 共享业务库，所有租户看到同一份 | — |
-   | `idb.TenantRows` | 共享业务库，表多一列 `tenant_id`，读写都按当前租户过滤 | 常量；表加列和索引；读写按租户过滤，新建时填上租户 |
-   | `idb.TenantDBs` | 当前租户自己的库，表里没有 `tenant_id` | 常量；迁移放到 `migrations/tenant/` |
+   | 没有（生成的模块，不经过 `idb`） | 共享业务库，所有租户看到同一份 | — |
+   | `idb.TenantRows` | 共享业务库，表多一列 `tenant_id`，读写都按当前租户过滤 | 数据层、组装、入口和测试改成经过 `idb`；表加列和索引；读写按租户过滤，新建时填上租户 |
+   | `idb.TenantDBs` | 当前租户自己的库，表里没有 `tenant_id` | 数据层、组装、入口和测试改成经过 `idb`；迁移移到 `migrations/tenant/` |
 
    生成一个发票模块，改成和图书一样每个馆一个库：
 
    ```bash
-   go tool drugox module new invoice      # 表在共享业务库，迁移在 migrations/business/
+   go tool drugox module new invoice      # 表在共享业务库，迁移在 migrations/default/
+   go doc ./internal/infra/idb            # “把模块改成分租户”一节：每一步改哪几行
    ```
 
-   把 `internal/module/invoice/data/data.go` 里的 `const Tenancy = idb.NoTenant` 改成 `idb.TenantDBs`，再把还没执行的迁移移到租户库的分组，序号接在已有的三个后面：
+   改成 `idb.TenantDBs` 一共 6 步。每一步改哪几行、换成什么，写在 `internal/infra/idb` 包文档的“把模块改成分租户”一节，照着它改；这里只列每一步做什么：
+
+   1. `data/data.go`：加上常量 `Tenancy`（`idb.TenantDBs`）和接口 `DB`，`Data` 里的库从 `*gorm.DB` 换成 `DB`。
+   2. `data/invoice.go`：每个方法的读写放进 `r.data.db.Use` 的回调，回调里只用 `tx`。
+   3. `module.go`：库换成 `idb.New(a.DB, data.Tenancy)`，缓存的 bin 换成 `data.Tenancy.CacheBin()`，用 `idb.Flags` 给命令加上 `--tenant-id`。
+   4. `entry`：命令用 `idb.CommandContext` 把租户放进 ctx；命令行和 HTTP 把 `idb.ErrUnknownTenant` 转成自己的错误，HTTP 是 400。
+   5. 迁移：从 `migrations/default/` 移到 `migrations/tenant/`，序号接在已有的后面。
+   6. 测试：`data` 包的测试换成用 `internal/infra/idb/idbtest`，它按 `Tenancy` 建库、给出带租户的 ctx。
+
+   第 5 步在这个项目里是把还没执行的迁移接在租户库已有的三个后面：
 
    ```bash
-   f=$(ls migrations/business/*.invoice.sqlite.sql)
+   f=$(ls migrations/default/*.invoice.sqlite.sql)
    mv "$f" "migrations/tenant/000004${f#*000001}"   # 000001_… 改成 000004_…
-   rmdir migrations/business                        # 这个项目里它空了；空的分组目录编译不过
+   rmdir migrations/default                         # 这个项目里它空了；空的分组目录编译不过
+   ```
+
+   6 步都改完后检查、建表，试一下：
+
+   ```bash
+   make check                                       # 格式、vet、lint、单元测试
    make init                                        # 在每个馆的库里建表
    go run ./cmd/app invoice create --tenant-id a --name Desk
    go run ./cmd/app invoice list --tenant-id b      # "total": 0：租户 b 看不到租户 a 的数据
    go run ./cmd/app invoice list                    # 错误：缺少租户，用 --tenant-id 指定
    ```
 
-   命令行的 `--tenant-id`、缓存的 bin、HTTP 的 400 都跟着 `Tenancy` 变，不用改。每个分组的迁移序号要连续，所以模块一生成就移最省事；已经在共享业务库执行过的迁移不要移。
+   每个分组的迁移序号要连续，所以模块一生成就改最省事；已经在共享业务库执行过的迁移不要移。
 
-   改成 `idb.TenantRows` 要动表结构和查询，步骤在生成项目 `internal/infra/idb` 包文档的“把模块改成分租户”一节（`go doc ./internal/infra/idb`）。这种模块的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`；后来加的查询也要从 `rows()` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
+   改成 `idb.TenantRows` 时迁移留在 `migrations/default/`，另外要动表结构和查询，步骤在包文档的同一节。这种模块的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`；后来加的查询也要从 `rows()` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
 
 ## 进一步了解
 

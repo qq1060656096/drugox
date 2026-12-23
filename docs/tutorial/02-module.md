@@ -25,7 +25,7 @@
 
    输出列出它做了三件事：
    - 生成 `internal/module/review/`；
-   - 在 `migrations/business/` 加一个建表迁移 `000002_<日期>_create_reviews.review.sqlite.sql`，序号接在 book 的迁移后面；
+   - 在 `migrations/default/` 加一个建表迁移 `000002_<日期>_create_reviews.review.sqlite.sql`，序号接在 book 的迁移后面；
    - 在 `cmd/app/main.go` 的 `Modules` 里注册 `review.Module()`，排在 `book.Module()` 后面。
 
 2. 看一下模块的结构：
@@ -36,7 +36,7 @@
      entry/          入口：http.go 是 HTTP 接口，cmd.go 是命令行
      service/        ReviewService：校验请求，调用 biz，转成返回给调用方的类型
      biz/            领域对象 Review、存取接口 ReviewRepo、业务规则 ReviewUsecase
-     data/           ReviewRepo 的实现：经 idb 读写 reviews 表，读详情时先读缓存
+     data/           ReviewRepo 的实现：用 gorm 读写默认库里的 reviews 表，读详情时先读缓存
      translations/   模块的提示语译文
    ```
 
@@ -58,7 +58,7 @@
    go tool drugox migrate new review add_book_id
    ```
 
-   它生成一个空文件 `migrations/business/000003_<日期>_add_book_id.review._.sql`，文件名里的 `_` 表示适用于所有数据库。在文件里写：
+   它生成一个空文件 `migrations/default/000003_<日期>_add_book_id.review._.sql`，文件名里的 `_` 表示适用于所有数据库。在文件里写：
 
    ```sql
    ALTER TABLE reviews ADD COLUMN book_id INTEGER NOT NULL DEFAULT 0;

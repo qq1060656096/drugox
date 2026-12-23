@@ -29,7 +29,7 @@ This chapter does not continue the library and can be read on its own. Skip it i
    make up
    ```
 
-   With `--commands`, the built program has only these commands. There is no `serve`, so it has no HTTP port: it is just a consumer.
+   Without `--profile` this uses the default profile, `empty`: an empty project with no business modules and one business database. With `--commands`, the built program has only these commands. There is no `serve`, so it has no HTTP port: it is just a consumer.
 
    Then create a topic, in place of the one the mall has had all along:
 

@@ -96,7 +96,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 2. 把它写进配置里租户分组 `database.tenant` 的 `db_names`；SQLite 每个租户是一个连接，照已有的加一个。
 3. 只给它执行迁移：`app migrate up --group tenant --database tenant_<租户 ID>`；SQLite 用 `--conn tenant_<租户 ID>`。
 4. 滚动重启所有常驻进程，让它们加载新配置：`serve` 的各个实例，以及每个 `queue consumer run`。`job run` 每次执行都重新读配置，不用重启，但要在配置更新后才执行。
-5. 以上都完成后，才放开这个租户的请求和消息。还没加载新配置的进程不认识这个租户：HTTP 请求返回 400；消息处理返回 `idb.ErrUnknownTenant`，被当作不会成功的错误，不重试，按消费组的 `on_exhausted` 直接进死信（`drop` 时丢弃）。进了死信的消息在重启后可以用 `queue dead-letter replay` 重新处理，见 [mqueue：死信](../../mqueue/README.md#死信)。
+5. 以上都完成后，才放开这个租户的请求和消息。还没加载新配置的进程不认识这个租户：HTTP 请求返回 400；消息处理返回项目 `internal/infra/idb` 的 `idb.ErrUnknownTenant`，被当作不会成功的错误，不重试，按消费组的 `on_exhausted` 直接进死信（`drop` 时丢弃）。进了死信的消息在重启后可以用 `queue dead-letter replay` 重新处理，见 [mqueue：死信](../../mqueue/README.md#死信)。
 
 不想重启时，业务可以在运行时用 mdb 的 `AddDatabase` 登记新库，但它只改当前进程，每个实例都要登记，见 [mdb：登记新库](../../mdb/README.md#登记新库)。
 

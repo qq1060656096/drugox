@@ -25,7 +25,7 @@ In this chapter you add a review module `review` to the library: generate it wit
 
    The output lists the three things it did:
    - generated `internal/module/review/`;
-   - added a migration that creates the table, `000002_<date>_create_reviews.review.sqlite.sql`, in `migrations/business/`, numbered after the book migration;
+   - added a migration that creates the table, `000002_<date>_create_reviews.review.sqlite.sql`, in `migrations/default/`, numbered after the book migration;
    - registered `review.Module()` in `Modules` in `cmd/app/main.go`, after `book.Module()`.
 
 2. Look at the structure of the module:
@@ -36,7 +36,7 @@ In this chapter you add a review module `review` to the library: generate it wit
      entry/          entry points: http.go is the HTTP API, cmd.go is the command line
      service/        ReviewService: validates requests, calls biz, converts the result for the caller
      biz/            the domain object Review, the storage interface ReviewRepo, the business rules ReviewUsecase
-     data/           the ReviewRepo implementation: reads and writes the reviews table through idb, reads details from the cache first
+     data/           the ReviewRepo implementation: reads and writes the reviews table in the default database with gorm, reads details from the cache first
      translations/   translations of the module's messages
    ```
 
@@ -58,7 +58,7 @@ In this chapter you add a review module `review` to the library: generate it wit
    go tool drugox migrate new review add_book_id
    ```
 
-   It creates an empty file `migrations/business/000003_<date>_add_book_id.review._.sql`; the `_` in the name means the file applies to every database. Write in it:
+   It creates an empty file `migrations/default/000003_<date>_add_book_id.review._.sql`; the `_` in the name means the file applies to every database. Write in it:
 
    ```sql
    ALTER TABLE reviews ADD COLUMN book_id INTEGER NOT NULL DEFAULT 0;

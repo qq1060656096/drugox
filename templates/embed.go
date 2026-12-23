@@ -34,7 +34,7 @@ func Profiles() []string {
 }
 
 // Module 返回模块样板所在的目录 module/，布局和项目一样：internal/module/product 是样板，
-// migrations/default/ 是它的建表迁移；internal/infra/idb 只为了让样板在本仓库里能编译、能测试，不复制到项目。
+// migrations/default/ 是它的建表迁移；internal/infra/idbtest 给样板的数据层测试连库，只为了让样板在本仓库里能编译、能测试，不复制到项目。
 func Module() fs.FS {
 	// 目录名是合法的常量，fs.Sub 不会出错
 	sub, _ := fs.Sub(files, ModuleDir)

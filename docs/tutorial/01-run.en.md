@@ -105,8 +105,8 @@ The "Example" section of the generated project's `README.en.md` also shows how t
   cmd/app/main.go          entry point: calls app.Main and registers the modules in Modules
   config/config.yaml       configuration: sections for the components and for the modules
   internal/module/book/    the book module: module.go wires it up; the code has four layers, entry, service, biz and data
-  internal/infra/idb/    the business database: modules read and write business data through it
-  migrations/business/     migrations of the business database
+  internal/infra/idbtest/  prepares the database and the cache for the modules' tests
+  migrations/default/      migrations of the business database
   translations/            project translations, which can override those of the framework and the modules
   docs/agent/              instructions for AI coding assistants
   .drugox.yaml             the capabilities chosen at generation; module new reads it

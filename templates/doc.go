@@ -1,13 +1,16 @@
 // Package templates 内嵌 drugox new 和 drugox module new 使用的 profile 和模块样板。
 //
 // profiles/ 下每个子目录是一个 profile：一份完整的项目，drugox new --profile <名字> 把它整个复制成新项目。
-// empty 是空项目（不写 --profile 时就是它），lite、queue、standard、standard-queue、saas 带着图书示例的模块。
+// empty 是空项目（不写 --profile 时就是它）；hello 是最小的项目，只有 HTTP、配置、日志、多语言和一个不分层的
+// hello 模块，没有数据库、缓存和队列；lite、queue、standard、standard-queue、saas 带着图书示例的模块。
 // drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里：
-// 带哪些模块、main.go 里怎么注册、配置里的 topic 和消费组、README 的“示例”一节，saas 还有租户库。
+// 带哪些模块、main.go 里怎么注册、配置里的 topic 和消费组、README 的“示例”一节，saas 还有租户库和
+// 按租户选库的 internal/infra/idb。
 // 公共的文件每个 profile 各有一份，要一起改，见下面的“修改 profile 或样板”。
 //
 // module/ 是 drugox module new 的样板，布局和项目一样：internal/module/product 是样板模块（SampleModule），
-// migrations/default/ 是它的建表迁移，internal/infra/idb 只为了让样板在本仓库里能编译、能测试。
+// migrations/default/ 是它的建表迁移；internal/infra/idbtest 给它的数据层测试连库，只为了让样板在本仓库里
+// 能编译、能测试，不复制到项目。
 //
 // 每个 profile 和 module/ 都是 drugox module 里能编译、能测试的真代码，导入路径前缀是 ProfileImportPath、
 // ModuleImportPath。生成时按运行能力（数据库、缓存、队列）和自带命令取舍内容，规则如下，生成器据此工作：
@@ -28,6 +31,8 @@
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组，
 //     先处理功能标记再渲染，把结果插进项目的 config/config.yaml。profile 里的模块没有 _templates/，
 //     它们的配置直接写在 profile 的 config/config.yaml.tmpl 里。
+//   - hello 没有数据库、缓存和队列：drugox new 不接受 --db、--cache、--queue 和 --commands、--no-commands，
+//     它的模板不按这几项取舍内容，.drugox.yaml 里记 db: none；项目里 module new、migrate new 看到它就拒绝。
 //
 // # 功能标记
 //
@@ -54,15 +59,23 @@
 //
 // # 租户
 //
-// 模块的数据层只通过 internal/infra/idb 读写业务库，按 data 包里的常量 Tenancy 选库：样板和大部分 profile 的模块
-// 不分租户，用共享业务库；saas 的模块是多库多租户，用 ctx 里租户的库 tenant_<id>，认不出租户时返回
-// idb.ErrUnknownTenant，不回退到别的租户的数据。生成器没有租户参数：模块要分租户时照 idb 的包文档手工改。
+// 样板和 saas 以外的 profile 的模块不分租户：Boot 把应用的默认库 a.DB.MustDefault()（配置里的
+// database.default.default）交给 data.NewData，仓储收 *gorm.DB，每次读写从 db.WithContext(ctx) 开始，
+// 数据层的测试用 internal/infra/idbtest 连库。
+//
+// 只有 saas 有 internal/infra/idb（连同分租户的测试辅助 idb/idbtest）：它的模块是多库多租户，在 data 包里用常量
+// Tenancy 声明，通过 idb 用 ctx 里租户的库 tenant_<id>，认不出租户时返回 idb.ErrUnknownTenant，不回退到别的租户的数据。
+// 命令的 --tenant-id、配置里的 tenant 段和缓存 bin tenant 也只有它有。
+//
+// 生成器没有租户参数：module new 在 saas 的项目里生成的模块也不分租户，表在共享业务库里；要分租户时照 saas 的
+// idb 包文档“把模块改成分租户”一节手工改。
 //
 // # 修改 profile 或样板
 //
-//  1. 改 profiles/<名字>/ 或 module/ 里的代码。公共的文件（idb、Makefile、Dockerfile、同一个模块的代码等）
+//  1. 改 profiles/<名字>/ 或 module/ 里的代码。公共的文件（idbtest、Makefile、Dockerfile、同一个模块的代码等）
 //     每个 profile 各有一份，改一处时把别处一起改；TestProfilesInSync 检查同一个路径的文件在各处一字不差，
-//     漏改的它会指出来。故意要不同的文件写进 profiles_test.go 的 different，只有部分 profile 有的文件写进 only。
+//     漏改的它会指出来。故意要不同的文件写进 profiles_test.go 的 different，只有部分 profile 有的文件写进 only；
+//     两份名单的键以 / 结尾时是整个目录。模块的文件组织由 TestModuleLayout 检查，hello 模块不分层，是它的例外。
 //  2. 运行 go test ./templates/...，再分别加 -tags drugox_mysql、drugox_postgres、drugox_sqlserver、drugox_oracle
 //     跑一遍（连数据库的数据层测试要设置 IDB_TEST_<数据库>_DSN，见 idbtest 包）。
 //  3. 改了界面文字时更新模块的 translations/zh-CN.toml：生成的项目里用 make lang（go run ./cmd/app lang extract）提取，
@@ -71,7 +84,8 @@
 //     编译、测试、运行。
 //
 // 加一个 profile：复制最接近的目录，把里面的导入路径前缀换成新目录的，改成要的样子，在 drugox 命令行 cli 包的
-// profiles 里加上它（名字、模块、要补上的能力和说明文字），再把和别处不同的文件写进 different。
+// profiles 里加上它（名字、模块、要补上的能力和说明文字），再把它加进 profiles_test.go 的 allProfiles，
+// 把和别处不同的文件写进 different。
 package templates
 
 // profile 和模块样板的约定，生成器和测试共用。

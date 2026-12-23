@@ -3,14 +3,15 @@
 ## profile 和模块样板
 
 - `templates/profiles/<名字>/` 每个目录是一个 profile：一份完整的项目，`drugox new --profile <名字>` 整个复制。drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里，不写成模板条件（模板里只有数据库、缓存、队列和自带命令的条件），也不加生成器参数。
-- 公共的文件每个 profile 各有一份（`internal/infra/idb`、`Makefile.tmpl`、同一个模块的代码等），改一处时所有 profile 一起改，`templates/module/` 里有的也一起改。`templates` 包的 `TestProfilesInSync` 检查同一个路径的文件在各处一字不差；故意要不同的文件写进 `templates/profiles_test.go` 的 `different`，只有部分 profile 有的文件写进 `only`。
+- 公共的文件每个 profile 各有一份（`internal/infra/idbtest`、`Makefile.tmpl`、同一个模块的代码等），改一处时所有 profile 一起改，`templates/module/` 里有的也一起改。`templates` 包的 `TestProfilesInSync` 检查同一个路径的文件在各处一字不差；故意要不同的文件写进 `templates/profiles_test.go` 的 `different`，只有部分 profile 有的文件写进 `only`，两份名单的键以 `/` 结尾时是整个目录。
+- 多租户只在 `saas` 里：按租户选库的 `internal/infra/idb`、模块 `data` 包的 `Tenancy`、命令的 `--tenant-id`、配置的 `tenant` 段和缓存 bin `tenant` 只有它有。别的 profile 和模块样板的模块不分租户：直接用应用的默认库 `a.DB.MustDefault()`，仓储收 `*gorm.DB`，测试用 `internal/infra/idbtest` 连库。`hello` 没有数据库、缓存和队列，公共文件里它自己写死的那几份（`Makefile.tmpl`、`Dockerfile.tmpl` 等）也列在 `different` 里。
 - `templates/module/` 是 `drugox module new` 的样板，样板模块是 `internal/module/product`。
-- profile 里的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点：
+- profile 里的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点（`hello` 的 hello 模块只有一个处理器，不分 `entry`、`service`、`biz`、`data`，是测试里 `flatModules` 列出的例外）：
   - `entry`、`service`、`biz`、`data` 每个包的包文档只写在 `doc.go`。
   - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
-  - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`、`Tenancy`，`service/event.go` 放发消息、处理消息的选项和方法。
+  - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`（`saas` 的模块还有 `Tenancy` 和接口 `DB`），`service/event.go` 放发消息、处理消息的选项和方法。
 - 改样板的文件组织或写法时，示例模块一起改；新加示例模块照样板写。
-- 包名的前缀：drugox 的组件包以 `m` 开头（`app` 除外）；生成的项目里，自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，如 `idb`）；业务模块不带前缀。
+- 包名的前缀：drugox 的组件包以 `m` 开头（`app` 除外）；生成的项目里，自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，如 `idbtest`，`saas` 还有 `idb`）；业务模块不带前缀。
 
 ## 语言
 

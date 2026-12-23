@@ -16,6 +16,14 @@
 
 全局装的 `drugox` 和项目依赖的版本不同。在项目里用 `go tool drugox module new ...`，它的版本由 `go.mod` 固定，见[升级 drugox](upgrade.md)。
 
+### `this project has no database (.drugox.yaml says db: none)`
+
+项目是用 `drugox new --profile hello` 生成的：它只有 HTTP、配置、日志和多语言，没有数据库，而 `module new` 生成的模块和 `migrate new` 生成的迁移都要数据库，所以这两个命令拒绝执行。不用数据库的模块照 `internal/module/hello` 手写；要带数据库的模块时，用 `drugox new --profile empty`（不写 `--profile` 也是它）或别的带数据库的 profile 生成项目。
+
+### `profile "hello" has no database, cache or message queue, so it cannot be used with --db`
+
+`--profile hello` 不接受 `--db`、`--cache`、`--queue`。要用数据库、缓存或队列时从 `--profile empty` 开始，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。
+
 ## 编译
 
 ### `cgo: C compiler "..." not found`
@@ -76,10 +84,10 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 ### `Missing tenant`、`Invalid tenant ID`、`Unknown tenant`（HTTP 400）
 
-三种都是分租户的模块用不了当前租户，不分租户的模块不看租户。提示语按 `lang.default_language` 翻译，生成的项目是 `zh-CN`，看到的是“缺少租户”“租户 ID 不合法”“租户不存在”：
+只有多租户的项目（`drugox new --profile saas`）会遇到：三种都是分租户的模块用不了当前租户，不分租户的模块不看租户。提示语按 `lang.default_language` 翻译，生成的项目是 `zh-CN`，看到的是“缺少租户”“租户 ID 不合法”“租户不存在”：
 
 - `Missing tenant`（命令行是 `Missing tenant; pass it with --tenant-id`）：没有指定租户。HTTP 请求带上请求头 `x-tenant-id`，命令行加 `--tenant-id <租户>`。
-- `Invalid tenant ID`：租户 ID 不合规。框架只接受 1~64 个字母、数字或 `_` `.` `@` `+` `-`，第一个是字母或数字；生成的项目在 `internal/infra/idb` 的 `TenantID` 里再要求只用小写字母、数字和 `_`（这样才能做库名 `tenant_<id>`），项目可以改这条规则。
+- `Invalid tenant ID`：租户 ID 不合规。框架只接受 1~64 个字母、数字或 `_` `.` `@` `+` `-`，第一个是字母或数字；`saas` 的项目在 `internal/infra/idb` 的 `TenantID` 里再要求只用小写字母、数字和 `_`（这样才能做库名 `tenant_<id>`），项目可以改这条规则。
 - `Unknown tenant`：独立库多租户时，这个租户在配置里没有库，见[部署和运维：新租户的库](deploy.md#新租户的库)。
 
 ## 消息队列

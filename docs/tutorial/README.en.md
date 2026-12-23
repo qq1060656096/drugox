@@ -10,7 +10,7 @@ People who write Go and want to build backend services with drugox. You do not n
 
 ## How to read it
 
-Read the chapters in order. In chapters 1 and 2 you generate a project and write a module yourself. From chapter 3 on, each chapter uses one book example: run the example by following the generated project's README, read its code, then apply what you learned to your own module. Chapter 8 starts from an empty project instead of the previous chapters and can be read on its own.
+Read the chapters in order. In chapters 1 and 2 you generate a project and write a module yourself. From chapter 3 on, each chapter uses one book example: run the example by following the generated project's README, read its code, then apply what you learned to your own module. Chapter 8 starts from an empty project (the `empty` profile) instead of the previous chapters and can be read on its own.
 
 Every chapter has the same sections:
 
@@ -40,4 +40,4 @@ Apart from the tutorial and the root README, the documentation, including the co
 | [Chapter 5 Availability notices: the outbox and background jobs](05-outbox.en.md) | `standard-queue` | Transactional outbox, background jobs, recovering from failures |
 | [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) | `saas` | Identifying tenants, a database per tenant, isolation by tenant |
 | [Chapter 7 Going live](07-ship.en.md) | `lite` | Building the image, running the deployment steps in order |
-| [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) | `hello` (an empty project) | `module new --consume`, consuming messages written by another system, calling an internal API, losing nothing while it is down; skip it if you do not need it |
+| [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) | `empty` (an empty project) | `module new --consume`, consuming messages written by another system, calling an internal API, losing nothing while it is down; skip it if you do not need it |
