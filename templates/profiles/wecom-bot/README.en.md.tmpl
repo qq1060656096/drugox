@@ -166,6 +166,8 @@ Running the whole bot as a separate user is not enough: as long as the CLI and t
 
    After 290 seconds the user gets "Timed out, please try again" as well. When the CLI has to be killed, the user gets "Unable to answer right now, please try again later", and the log says `exit_code=-1`.
 
+   `sudo` drops the environment variables of the bot. When the CLI needs a proxy, put it in the command: `[sudo, -u, botagent, env, "HTTPS_PROXY=http://127.0.0.1:7890", timeout, …]`. Do not pass keys this way, since anyone on the server can see them with `ps`; log in as in step 2 instead.
+
 5. Check two things as `bot`:
 
    ```bash
