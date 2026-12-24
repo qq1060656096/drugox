@@ -86,7 +86,7 @@
 
 6. 换成别的 CLI，看看出错时是什么样。CLI 要满足什么条件，见生成项目 `README.md` 的“换 agent CLI”一节；`config/config.yaml` 的注释里有 Claude Code 的写法。换了以后先用 `make ask` 问一次，通了再启动 `make run`。
 
-   再把 `bot.agent.command` 临时换成 `[false]`，这个命令什么都不输出，只以退出码 1 结束。同一个错误，两处看到的不一样：
+   再把 `bot.agent.command` 临时换成 `["false"]`，这个命令什么都不输出，只以退出码 1 结束。引号不能省：不加引号的 `false` 在 YAML 里是布尔值，不是命令的名字。同一个错误，两处看到的不一样：
 
    | 在哪 | 看到什么 |
    | --- | --- |

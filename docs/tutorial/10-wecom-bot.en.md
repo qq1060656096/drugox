@@ -86,7 +86,7 @@ First you get an answer in the terminal, then you connect the bot to WeCom, and 
 
 6. Switch to another CLI, and see what a failure looks like. What the CLI must do is in "Use another agent CLI" in the generated project's `README.en.md`; a comment in `config/config.yaml` has the command for Claude Code. After switching, ask one question with `make ask` first, and start `make run` only when that works.
 
-   Then change `bot.agent.command` to `[false]` for a moment: this command prints nothing and exits with code 1. The same failure looks different in different places:
+   Then change `bot.agent.command` to `["false"]` for a moment: this command prints nothing and exits with code 1. Keep the quotes: without them, `false` is a boolean in YAML, not the name of a command. The same failure looks different in different places:
 
    | Where | What you see |
    | --- | --- |
