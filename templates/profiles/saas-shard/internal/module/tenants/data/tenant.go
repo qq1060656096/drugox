@@ -11,16 +11,19 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/tenants/biz"
 )
 
-// record 是表 tenant 的一行里查租户要用的列，每一列的意思见 migrations/default/ 里模块是 tenants 的迁移。
+// record 是表 tenant 的一行，每一列的意思见 migrations/default/ 里模块是 tenants 的迁移。
+// RegistrantContact、DBName 只在注册时写，查租户的不用，不转进 biz.Tenant；is_test 不在这里，插入时用列的默认值 0。
 type record struct {
-	ID        uint64     `gorm:"column:tenant_id;primaryKey"`
-	Code      string     `gorm:"column:tenant_code"`
-	Name      string     `gorm:"column:name"`
-	Status    int8       `gorm:"column:status"`
-	ExpiresAt *time.Time `gorm:"column:expires_at"`
-	TimeZone  string     `gorm:"column:time_zone"`
-	CreatedAt time.Time  `gorm:"column:created_at"`
-	UpdatedAt time.Time  `gorm:"column:updated_at"`
+	ID                uint64     `gorm:"column:tenant_id;primaryKey"` // 自增，插入后 gorm 填上
+	Code              string     `gorm:"column:tenant_code"`
+	Name              string     `gorm:"column:name"`
+	RegistrantContact *string    `gorm:"column:registrant_contact"` // nil 写成 NULL，下面的指针也是
+	Status            int8       `gorm:"column:status"`
+	ExpiresAt         *time.Time `gorm:"column:expires_at"`
+	DBName            *string    `gorm:"column:db_name"`
+	TimeZone          string     `gorm:"column:time_zone"`
+	CreatedAt         time.Time  `gorm:"column:created_at"`
+	UpdatedAt         time.Time  `gorm:"column:updated_at"`
 }
 
 // TableName 返回表名 tenant。
