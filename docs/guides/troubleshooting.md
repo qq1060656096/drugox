@@ -104,6 +104,20 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 消费者不在 `serve` 里，`make run` 不消费消息。另开终端运行 `make consumer`（即 `queue consumer run --all`）；部署时单独运行消费者进程。
 
+先用 `queue status` 看一眼：一个消费组一行，`LAG` 是积压，`DEAD_LETTERS` 是待处理的死信。`LAG` 不为 0 而且不降，就是这个消费组没有在运行或者处理得慢；要看各分区时用 `queue consumer lag`。
+
+### 消费者进程被杀掉后，消息过了四十多秒才接着处理
+
+现象：消费者进程异常退出（`kill -9`、内存不够被杀、机器断电）之后，别的消费者进程、或者马上重新启动的进程，要过四十多秒才开始处理它原来那几个分区上的消息；这期间 `queue status` 的 `LAG` 不降。用 Ctrl-C、`docker stop` 正常停止时没有这段等待。
+
+原因：异常退出的进程来不及退出消费组，别的进程要等满消费组的 `session_timeout`（生成的配置是 `45s`）没收到它的心跳，才认定它挂了、接手它的分区。消息没有丢，过了时间自己恢复。
+
+怎么调：把 `config/config.yaml` 里这个消费组的 `session_timeout` 调小，如 `15s`，重启消费者生效。调得太小，进程只是卡一下也会被当成挂了，手上的消息会被处理两遍；Kafka 上还要在 broker 允许的范围内。见 [mqueue：进程退出后谁接手](../../mqueue/README.md#进程退出后谁接手)。
+
+### 同一条消息被处理了两次
+
+队列的投递是至少一次：处理完还没提交位置时进程退出、分区被别的进程接手、处理函数重试、重放死信，都会让同一条消息再处理一遍。这不是故障，处理函数要自己保证处理几次结果都一样：按业务键或事件 ID 加唯一索引去重，做法和示例见 [mqueue：重复和幂等](../../mqueue/README.md#重复和幂等)。
+
 ### `mqueue: topic not found in the backend: topic ... on connection ..., create it with queue topic create`
 
 消费者运行前检查订阅的 topic 和死信 topic 都存在。执行 `queue topic create --all`（`make init` 里有），再执行 `queue consumer create --all`。
@@ -116,4 +130,4 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 ### 处理失败的消息去哪了
 
-处理函数返回错误时原地重试，一共处理 `attempts` 次；用完后按消费组的 `on_exhausted`：`dead_letter` 进死信，用 `queue dead-letter list`、`show`、`replay`、`skip` 处理；`drop` 记日志后丢弃。见 [mqueue：失败处理](../../mqueue/README.md#失败处理)。
+处理函数返回错误时原地重试，一共处理 `attempts` 次；用完后按消费组的 `on_exhausted`：`dead_letter` 进死信，`queue status` 的 `DEAD_LETTERS` 一列是各消费组待处理的死信条数，用 `queue dead-letter list`、`show`、`replay`、`skip` 查看和处理；`drop` 记日志后丢弃。见 [mqueue：失败处理](../../mqueue/README.md#失败处理)。

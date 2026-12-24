@@ -60,7 +60,7 @@
 
 ## 进一步了解
 
-- **要加缓存时**：项目里的模块都直接读库。某个查询确实要缓存时，只在这个模块的 `data` 包里做：读的时候用 `mcache.Remember`，自己的修改、删除提交之后删掉对应的 key。别的模块会在它们的事务里改的列（如这里的可借册数）不要放进缓存，这样别的模块不用知道有缓存。用法见 [mcache：Remember](../../mcache/README.md#remember)；开多个实例时缓存要用 Redis，见[部署和运维：多实例](../guides/deploy.md#多实例)。
+- **要加缓存时**：项目里的模块都直接读库。某个查询确实要缓存时，先用 `go tool drugox cache add memory`（或 `redis`）给项目加上缓存，再只在这个模块的 `data` 包里做：读的时候用 `mcache.Remember`，自己的修改、删除提交之后删掉对应的 key。别的模块会在它们的事务里改的列（如这里的可借册数）不要放进缓存，这样别的模块不用知道有缓存。用法见 [mcache：Remember](../../mcache/README.md#remember)；开多个实例时缓存要用 Redis，见[部署和运维：多实例](../guides/deploy.md#多实例)。
 - **按租户切库时的事务**：第 6 章的项目里，分租户的模块不直接拿连接池，读写和事务都写在 `Use`、`Transaction` 的回调里；回调里为什么只能用 `tx`、不能嵌套，见 [mdb：回调里的规矩](../../mdb/README.md#回调里的规矩)、[mdb：不要嵌套 Use](../../mdb/README.md#不要嵌套-use)。
 
 ## 相关概念

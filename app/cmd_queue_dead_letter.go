@@ -72,18 +72,7 @@ func deadLetterListCommand(lctx context.Context, opts *Options) *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups with a dead letter topic"))
 					return nil
 				}
-				var rows []groupPending
-				var errs []error
-				for _, g := range groups {
-					pending, err := g.conn.DeadLetterPending(cmd.Context(), g.item.GroupID)
-					if err != nil {
-						errs = append(errs, err)
-						continue
-					}
-					for _, p := range pending {
-						rows = append(rows, groupPending{g.item, p})
-					}
-				}
+				rows, errs := pendingOf(cmd.Context(), groups)
 				return errors.Join(append([]error{writeDeadLetterPending(cmd.OutOrStdout(), rows)}, errs...)...)
 			})
 		},
@@ -367,6 +356,21 @@ func previewAdvance(lctx context.Context, cmd *cobra.Command, c *mqueue.Connecti
 type groupPending struct {
 	group mqueue.GroupInfo
 	mqueue.DeadLetterPending
+}
+
+// pendingOf 取各消费组在死信 topic 的各分区上待处理的死信；取不到的消费组跳过，错误一起返回。
+func pendingOf(ctx context.Context, groups []queueTarget[mqueue.GroupInfo]) (rows []groupPending, errs []error) {
+	for _, g := range groups {
+		pending, err := g.conn.DeadLetterPending(ctx, g.item.GroupID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, p := range pending {
+			rows = append(rows, groupPending{g.item, p})
+		}
+	}
+	return rows, errs
 }
 
 // writeDeadLetterPending 把各消费组待处理的死信写成对齐的表格：group_id、连接、死信 topic、分区、待处理的条数、

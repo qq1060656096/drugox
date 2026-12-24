@@ -99,20 +99,27 @@ go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 
 ### 给已有的项目加缓存
 
-项目生成时没选缓存（`--cache none`）也带着缓存的配置：`config/config.yaml` 里 bin `default` 的驱动是 `"null"`，什么都不存。后来要缓存时不用重新生成项目，分两步做。
+项目生成时没选缓存（`.drugox.yaml` 里是 `cache: none`）也带着缓存的配置：`config/config.yaml` 里 bin `default` 的驱动是 `"null"`，什么都不存。后来有模块要缓存时，不用重新生成项目，在项目根目录执行：
 
-第一步，换驱动。只有一个进程读写被缓存的数据时用进程内的 `memory`：
-
-```yaml
-cache:
-  bins:
-    default:
-      driver: memory
-      max_entries: 10000        # 最多保存的条数，0 表示不限
-      ttl: 10m
+```bash
+go tool drugox cache add memory
 ```
 
-多个实例，或者 HTTP 服务之外还有消费者、任务在改同样的数据时，用 `redis`：
+`memory` 是进程内缓存，只有一个进程读写被缓存的数据时用；多个实例，或者 HTTP 服务之外还有消费者、任务在改同样的数据时写 `redis`。它把项目补成 `drugox new` 带 `--cache` 时会生成的样子：
+
+| 文件 | 改什么 |
+| --- | --- |
+| `config/config.yaml` | `cache.bins` 里 bin 的驱动：`"null"` 换成 `memory` 或 `redis`；`redis` 还加上 `redis:` 段（客户端 `default`） |
+| `.env.example` | 只有 `redis`：`REDIS_ADDR`、`REDIS_PASSWORD` 和开发用的端口 |
+| `docker-compose.yml`、`Makefile` | 只有 `redis`：开发环境的 Redis 服务；项目原来不用别的服务时，新建 `docker-compose.yml`，`Makefile` 加上 `up`、`down` 目标 |
+| `AGENTS.md`、`README.md` | 讲缓存和启动步骤的几行 |
+| `.drugox.yaml` | `cache: none` 改成 `cache: memory` 或 `cache: redis` |
+
+它只让缓存能用，不改任何模块：生成的模块和示例模块都直接读库，哪个模块要缓存，就在它的 `data` 包里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读缓存，并在修改和删除后删掉对应的 key；别的层和别的模块不知道有缓存。读写的写法见 [mcache](../../mcache/README.md)。
+
+改过的文件怎么处理和 `queue add` 一样（你的修改都留着，定不了位置的打印出来由你手工做，可以重复执行），见下一节；先看会改什么用 `--dry-run`。执行完照它打印的下一步做：`.env.example` 加了变量时把它们抄进 `.env`，用 Redis 时先 `make up`。
+
+它只给没有缓存的项目加：有没有缓存看 `.drugox.yaml` 的 `cache`，是 `none`（或者没写这一行）才加；项目没有数据库（profile `hello`）时也不能用。已经用 `memory` 的项目要换成 Redis 时手工改：把 bin 的驱动改成下面这样，`REDIS_ADDR` 写在 `.env` 里，开发环境要的 `docker-compose.yml`、`Makefile` 的 `up`、`down` 目标和 `.env.example` 里 Redis 的几行，从用同样的参数加上 `--cache redis` 生成的参照项目里搬过来，最后把 `.drugox.yaml` 的 `cache` 改成 `redis`：
 
 ```yaml
 redis:
@@ -127,12 +134,6 @@ cache:
       connection: default       # 用哪个 redis 客户端
       ttl: 10m
 ```
-
-`REDIS_ADDR` 写在 `.env` 里。开发环境要一个 Redis 时，用同样的参数加上 `--cache redis` 生成一个参照项目，把它的 `docker-compose.yml`、`Makefile` 里的 `up`、`down` 目标和 `.env.example` 里 Redis 的几行搬过来。
-
-第二步，在模块里用。换驱动只是让缓存能用：生成的模块和示例模块都直接读库，哪个模块要缓存，就在它的 `data` 包里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读缓存，并在修改和删除后删掉对应的 key；别的层和别的模块不知道有缓存。读写的写法见 [mcache](../../mcache/README.md)。
-
-`.drugox.yaml` 的 `cache` 只是生成时的记录，`module new` 不看它；改成实际用的值，方便以后看。
 
 ### 给已有的项目加消息队列
 
@@ -194,6 +195,8 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 
 `--with-queue` 的模块，收到事件后要做的事写在 `service/event.go` 里，如 `HandleOrderCreated`。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两件事都要成功时用发件箱，做法见 profile `standard-queue`。`--with-job` 的任务用 `job run` 执行一次，定时执行交给 crontab 或 K8s CronJob，见 [mjob](../../mjob/README.md)。
 
+模块已经有了、后来要再发一种事件或再加一个消费组时，没有命令，照下一节手工加，见[给已有的模块加事件](#给已有的模块加事件)。
+
 生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 profile `lite` 里图书的 ISBN。
 
 它把建表迁移（按 `.drugox.yaml` 的 `db` 选 SQLite、MySQL、PostgreSQL、SQL Server 或 Oracle 的那份，文件名如 `000001_<日期>_create_order_items.order_item.mysql.sql`）接在 `migrations/default/` 已有的迁移后面；并在 `cmd/app/main.go` 的 `Modules` 中注册模块（`--no-register` 不注册）。它需要的信息都从项目里读：`go.mod` 的模块路径、`.drugox.yaml`，以及 `config/config.yaml` 的数据库分组 `default` 和缓存 bin `default`；缺了哪一项会说明怎么补。项目用 `drugox new --commands` 只留了部分自带命令时，它按 `cmd/app/main.go` 的 `BuiltinCommands` 生成：没有 `serve` 时不生成 HTTP 接口（`entry/http.go` 和模块的 `Routes`），`--with-job` 要求列表里有 `job`，`--with-queue`、`--consume` 要求有 `queue`。
@@ -218,9 +221,39 @@ go tool drugox migrate new order_item add_status
 
 这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/default/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
 
+### 给已有的模块加事件
+
+模块已经在用了，后来要在某件事发生后再发一条消息，比如订单模块原来只发 `order.created`，现在付款后还要发 `order.paid`，由一个新的消费组 `order.points` 给买家加积分。`module new` 只在生成模块时加队列，已有的模块手工加，要动的就是 `--with-queue` 生成的那几处。项目要有消息队列，没有时先[给已有的项目加消息队列](#给已有的项目加消息队列)。
+
+下面的名字照 `--with-queue` 生成的代码写；模块原来没有队列时，文件和函数还没有，先生成一个参照模块（`go tool drugox module new order_ref --no-register --with-queue --no-save-config`，不注册、不改配置，要加的配置打印出来），把对应的文件抄过来再改名，用完删掉 `internal/module/order_ref` 和它的迁移文件。
+
+1. **配置**，`config/config.yaml` 队列连接 `main` 下面各加一项，写法照已有的那几项：
+
+   | 加在哪 | 加什么 | 什么时候不用加 |
+   | --- | --- | --- |
+   | `topics` | 新事件的 topic `order.paid`；消费组要进死信时还有它的死信 topic `order.points.dlq` | — |
+   | `producers` | 生产者 `order` | 模块已经有生产者：一个生产者可以发到这个连接上的任何 topic |
+   | `consumers` | 消费组 `order.points`，`topics: [order.paid]`，死信写 `dead_letter_topic: order.points.dlq`、`dead_letter_group_id: order.points.dead-letter` | 只是让已有的消费组多处理一种事件时：在它的 `topics` 里加上新 topic，处理函数里按 `msg.Topic` 分开 |
+
+   名字的规则：topic 是 `<模块>.<事件>`（过去式），消费组是 `<模块>.<用途>`，死信 topic 是 `<消费组>.dlq`，读死信的消费组是 `<消费组>.dead-letter`。处理逻辑属于别的模块时，消费组和下面第 4、5 步的消费者放在那个模块里，名字用它的模块名。
+
+2. **事件和发送**，`service/event.go`：加事件类型 `OrderPaidEvent`（消息的格式，字段带 `json` 和 `validate` 标签）和发送它的 `publishPaid`，照 `OrderCreatedEvent`、`publishCreated` 写，key 用记录 ID；再加处理它的 `HandleOrderPaid`，收到事件后要做的事写在这里，要能重复执行，见 [mqueue：重复和幂等](../../mqueue/README.md#重复和幂等)。发到哪个 topic 由 `WithEvents` 传进来：新事件要多传一个 topic，给 `WithEvents` 加一个参数、`OrderService` 加一个字段。
+
+3. **在哪发**：在发生这件事的那个 service 方法里（这里是付款的方法），保存成功之后调用 `publishPaid`。
+
+4. **消费者**，`entry/consumer.go`：给 `Consumer` 加方法 `OrderPaid`，照 `OrderCreated` 写：解码成 `service.OrderPaidEvent`，调用 `HandleOrderPaid`，用 `consumeError` 转换错误。一个消费组一个方法。
+
+5. **注册**，`module.go`：常量里加 `topicPaid = "order.paid"`、`groupPoints = "order.points"`，值和配置里的一样；`Boot` 里把新 topic 交给 `service.WithEvents`；`Consumers` 返回的列表里加一项 `{Connection: connection, GroupID: groupPoints, Handler: c.OrderPaid}`。配置里的消费组没有在代码里注册处理函数，或者反过来，应用启动时报错。
+
+6. **建出来**：`make init`（即 `queue topic create --all`、`queue consumer create --all`）建出新的 topic，给新消费组定下起始位置，已有的不动；部署时也是先执行这两条再启动。测试照 `service/event_test.go`、`entry/consumer_test.go` 各加一个。
+
+新消费组订阅的是早就有消息的 topic 时（比如给 `order.created` 再加一个消费组），想清楚要不要处理以前的消息：`auto_offset_reset: earliest` 把还保留着的历史消息都处理一遍，`latest` 只处理建消费组之后的。位置在 `queue consumer create` 时定下，之后再改这一项不起作用。
+
+生成的项目里 `docs/agent/module-queue.md` 是给 AI 编程助手看的同一件事，列了从参照模块逐项搬什么；交给助手做时让它照那份做。
+
 ## 预演
 
-会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`migrate new` 打印会建的文件名；`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
+会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`migrate new` 打印会建的文件名；`cache add`、`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
 
 ## 退出码
 

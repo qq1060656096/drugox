@@ -30,7 +30,7 @@ func queueNotConfigured(lctx context.Context) error {
 	return clilang.WrapError(mlang.T(lctx, "app: the queue section is not configured"), errQueueNotConfigured)
 }
 
-// queueCommand 返回 queue 命令及其子命令：topic list、topic create 查看和建 topic，consumer list、consumer create、
+// queueCommand 返回 queue 命令及其子命令：status 一个消费组一行，看积压和待处理的死信，topic list、topic create 查看和建 topic，consumer list、consumer create、
 // consumer lag 查看消费组、给消费组定下起始位置、查看积压，consumer run 运行消费者，dead-letter 查看、处理死信
 // （见 deadLetterCommand）。
 //
@@ -45,6 +45,7 @@ func queueCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
 		Short: mlang.T(lctx, "Run the consumers and manage the topics and consumer groups of the queue"),
 		Long: mlang.T(lctx, "Work with the queue section (see the mqueue package): list and create its topics and\n"+
 			"consumer groups, show the lag, run the consumers that modules register, and handle dead letters.\n"+
+			"queue status shows the lag and the pending dead letters of every consumer group on one line.\n"+
 			"Topics and consumer groups are given by name; add --connection when a name is on several\n"+
 			"connections. To deploy: migrate up, queue topic create --all, queue consumer create --all,\n"+
 			"then start serve and queue consumer run."),
@@ -61,7 +62,7 @@ func queueCommand(lctx context.Context, opts *Options, a *App) *cobra.Command {
 	}
 	consumer.AddCommand(consumerListCommand(lctx, opts), consumerCreateCommand(lctx, opts),
 		consumerLagCommand(lctx, opts), consumerRunCommand(lctx, opts, a))
-	cmd.AddCommand(topic, consumer, deadLetterCommand(lctx, opts, a))
+	cmd.AddCommand(queueStatusCommand(lctx, opts), topic, consumer, deadLetterCommand(lctx, opts, a))
 	return cmd
 }
 
@@ -266,18 +267,7 @@ func consumerLagCommand(lctx context.Context, opts *Options) *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
 					return nil
 				}
-				var rows []groupLag
-				var errs []error
-				for _, g := range groups {
-					lags, err := g.conn.Lag(cmd.Context(), g.item.GroupID)
-					if err != nil {
-						errs = append(errs, err)
-						continue
-					}
-					for _, l := range lags {
-						rows = append(rows, groupLag{g.item, l})
-					}
-				}
+				rows, errs := lagsOf(cmd.Context(), groups)
 				return errors.Join(append([]error{writeLags(cmd.OutOrStdout(), rows)}, errs...)...)
 			})
 		},
@@ -934,6 +924,21 @@ func writeGroups(w io.Writer, groups []queueTarget[mqueue.GroupInfo]) error {
 type groupLag struct {
 	group mqueue.GroupInfo
 	mqueue.PartitionLag
+}
+
+// lagsOf 取各消费组在各分区上的积压；取不到的消费组跳过，错误一起返回。
+func lagsOf(ctx context.Context, groups []queueTarget[mqueue.GroupInfo]) (rows []groupLag, errs []error) {
+	for _, g := range groups {
+		lags, err := g.conn.Lag(ctx, g.item.GroupID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, l := range lags {
+			rows = append(rows, groupLag{g.item, l})
+		}
+	}
+	return rows, errs
 }
 
 // writeLags 把积压写成对齐的表格：group_id、连接、topic、分区、已提交的位置（下一条要读的 offset）和积压条数。

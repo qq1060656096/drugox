@@ -43,6 +43,9 @@ other = "对每个有死信 topic 的消费组（默认所有），列出死信 
 ["For each consumer group, all of them by default, show on every partition of the topics it\nsubscribes to the committed offset, the next message to read, and the lag, the messages not\nhandled yet. Pending dead letters are in queue dead-letter list.\nThe application is created but not booted."]
 other = "对每个消费组（默认所有），列出它订阅的 topic 每个分区上已提交的位置（下一条要读的消息）\n和积压（还没处理的消息条数）。待处理的死信用 queue dead-letter list 查看。\n只创建应用，不 Boot。"
 
+["For each consumer group, all of them by default, show the lag summed over the partitions of\nthe topics it subscribes to, how many dead letters it has pending and when the oldest of them\nwas written. A consumer group without a dead letter topic shows - for the dead letters.\nThe numbers of each partition are in queue consumer lag and queue dead-letter list.\nThe application is created but not booted."]
+other = "对每个消费组（默认所有），列出它订阅的 topic 各分区加在一起的积压、待处理的死信条数\n和最早一条待处理的死信写进去的时间。没有死信 topic 的消费组，死信两项写 -。\n各分区的数用 queue consumer lag 和 queue dead-letter list 查看。\n只创建应用，不 Boot。"
+
 ["For each target database, show the number of the last applied migration (VERSION),\nthe largest number in the files (LATEST) and the pending numbers. It only reads the databases."]
 other = "列出每个目标库最后执行的迁移的序号（VERSION）、迁移文件里最大的序号（LATEST）和待执行的序号。\n只读数据库，不做改动。"
 
@@ -145,6 +148,9 @@ other = "给还没有起始位置的消费组定下起始位置"
 ["Show how many dead letters each consumer group has pending"]
 other = "列出每个消费组待处理的死信条数"
 
+["Show the lag and the pending dead letters of each consumer group on one line"]
+other = "一个消费组一行，列出积压和待处理的死信"
+
 ["Show the lag of the consumer groups on each partition"]
 other = "列出消费组在各分区上的积压"
 
@@ -163,8 +169,8 @@ other = "查看、重新处理、跳过消费组的死信"
 ["Start the HTTP server"]
 other = "启动 HTTP 服务"
 
-["Work with the queue section (see the mqueue package): list and create its topics and\nconsumer groups, show the lag, run the consumers that modules register, and handle dead letters.\nTopics and consumer groups are given by name; add --connection when a name is on several\nconnections. To deploy: migrate up, queue topic create --all, queue consumer create --all,\nthen start serve and queue consumer run."]
-other = "使用 queue 段（见 mqueue 包）：列出和建 topic、消费组，查看积压，运行模块注册的消费者，处理死信。\ntopic 和消费组按名字给；名字在几个连接上都有时加 --connection。\n部署的顺序：migrate up、queue topic create --all、queue consumer create --all，\n然后启动 serve 和 queue consumer run。"
+["Work with the queue section (see the mqueue package): list and create its topics and\nconsumer groups, show the lag, run the consumers that modules register, and handle dead letters.\nqueue status shows the lag and the pending dead letters of every consumer group on one line.\nTopics and consumer groups are given by name; add --connection when a name is on several\nconnections. To deploy: migrate up, queue topic create --all, queue consumer create --all,\nthen start serve and queue consumer run."]
+other = "使用 queue 段（见 mqueue 包）：列出和建 topic、消费组，查看积压，运行模块注册的消费者，处理死信。\nqueue status 一个消费组一行，列出积压和待处理的死信。\ntopic 和消费组按名字给；名字在几个连接上都有时加 --connection。\n部署的顺序：migrate up、queue topic create --all、queue consumer create --all，\n然后启动 serve 和 queue consumer run。"
 
 ["add the topics that are not declared to the config file"]
 other = "把没有声明的 topic 加进配置文件"

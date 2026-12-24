@@ -28,7 +28,7 @@ The library registers books in batches. The HTTP endpoint only sends each book t
    Capabilities a profile needs are added automatically: the `queue` profile adds `--queue database`.
 
 2. Follow the steps in the "Example" section of the generated project's `README.en.md`:
-   - first run only `make run`, without a consumer, submit three books, and see the messages wait in the queue with `queue consumer lag`;
+   - first run only `make run`, without a consumer, submit three books, and see the messages wait in the queue with `queue status`;
    - then run `make consumer` in another terminal: two spellings of the same book register one book, and the invalid one goes to the dead letter queue;
    - finally handle the dead letters with `queue dead-letter show`, `skip` and `replay`.
 
@@ -38,7 +38,7 @@ The library registers books in batches. The HTTP endpoint only sends each book t
    - a message that cannot be decoded, or an invalid book: wrapped in `mqueue.Permanent`, not retried, sent straight to the dead letter queue;
    - other errors (such as a failed database write) are returned as they are and retried in place according to the group's `attempts` and `backoff`; when attempts run out, the message goes to the dead letter queue.
 
-5. Read the code: idempotency. The same message may be delivered more than once, for example when the process exits after handling a message but before committing the offset. `HandleBookImport` builds the book module's `biz.RegisterBookParams` from the book and calls its `RegisterBookIfAbsent`, which validates the book first and does nothing when the ISBN is already registered. So redelivery and dead letter replay never register a book twice or overwrite a registered book.
+5. Read the code: idempotency. The same message may be delivered more than once, for example when the process exits after handling a message but before committing the offset. `HandleBookImport` builds the book module's `biz.RegisterBookParams` from the book and calls its `RegisterBookIfAbsent`, which validates the book first and does nothing when the ISBN is already registered. So redelivery and dead letter replay never register a book twice or overwrite a registered book. For when messages repeat and the other way to deduplicate, see [mqueue: duplicates and idempotency](../../mqueue/README.md#重复和幂等) (in Chinese).
 
 6. Read the configuration. The `queue` section of `config/config.yaml` declares under the connection `main`:
    - the topic `book.import` (3 partitions) and the dead letter topic `book.importer.dlq`;
@@ -65,9 +65,9 @@ The library registers books in batches. The HTTP endpoint only sends each book t
 ## Expand your understanding
 
 - **The event is sent after the record is saved**: if sending fails, the record is already saved but the request reports an error. When both the write and the message must succeed, use the outbox from chapter 5.
-- **Adding a queue to a module that already exists**: add what `--with-queue` adds above. Declare the topic, producer and consumer group in the configuration; get the producer in `Boot` and send after saving; register a handler for the group in `Consumers`; then run `make init`. The easiest way to do this is to hand it to an AI coding assistant, see [Chapter 2: Expand your understanding](02-module.en.md#expand-your-understanding).
+- **Adding a queue, or one more event, to a module that already exists**: add what `--with-queue` adds above. For the files to change and what to add to the configuration, see [drugox CLI: add an event to an existing module](../../cmd/drugox/README.md#给已有的模块加事件) (in Chinese). The easiest way to do this is to hand it to an AI coding assistant, see [Chapter 2: Expand your understanding](02-module.en.md#expand-your-understanding).
 - **Failure handling and dead letters**: `attempts`, `backoff`, `on_exhausted`, and how to show, replay and skip dead letters, see [mqueue: failure handling](../../mqueue/README.md#失败处理), [mqueue: dead letters](../../mqueue/README.md#死信) and [app: queue commands](../../app/README.md#queue-命令) (in Chinese).
-- **The consumer is a separate process**: `serve` does not consume messages. Run consumers separately with `queue consumer run`, and scale them apart from the HTTP service. Within one consumer group, no more processes work at once than there are partitions, see [Deployment: processes](../guides/deploy.md#进程) (in Chinese).
+- **The consumer is a separate process**: `serve` does not consume messages. Run consumers separately with `queue consumer run`, and scale them apart from the HTTP service. Within one consumer group, no more processes work at once than there are partitions, see [Deployment: processes](../guides/deploy.md#进程) (in Chinese). When a process is killed, another one takes over its partitions only after `session_timeout` (45 seconds), see [mqueue: who takes over when a process exits](../../mqueue/README.md#进程退出后谁接手) (in Chinese).
 - **Switching to Kafka**: generate the project with `--queue kafka`; the code does not change, see [mqueue: drivers](../../mqueue/README.md#驱动) (in Chinese). To consume a topic written by another system, see [chapter 8](08-existing-kafka.en.md).
 - **The tenant travels with the message**: the project in this chapter is not split by tenant. In a multi-tenant project (chapter 6), when sending, the tenant ID in ctx is written to the message's `x-tenant-id` header; when handling, it is put back into ctx.
 

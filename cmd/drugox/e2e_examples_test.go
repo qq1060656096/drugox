@@ -136,6 +136,16 @@ func TestE2ELite(t *testing.T) {
 	}
 	all = decode[list[book]](t, expect(t, http.StatusOK, http.MethodGet, s2.url+"/books?size=1", nil))
 	assert.EqualValues(t, 1+clients*each, all.Total)
+
+	// 后来要缓存：cache add 只补项目的缓存能力，不改模块；改完项目照样通过检查，应用用新的驱动运行
+	s.stop()
+	s2.stop()
+	run(t, p.dir, "go", "tool", "drugox", "cache", "add", "memory")
+	assert.Contains(t, p.read(".drugox.yaml"), "\ncache: memory\n")
+	assert.Contains(t, p.read("config/config.yaml"), "driver: memory")
+	p.check()
+	p.build()
+	assert.EqualValues(t, 1+clients*each, decode[list[book]](t, p.app("book", "list", "--size", "1")).Total)
 }
 
 // isbn13 返回以 978 开头、后面是 n 的合法 ISBN-13：最后一位是校验位。
@@ -170,6 +180,7 @@ func TestE2EQueue(t *testing.T) {
 	assert.JSONEq(t, `{"accepted":3}`, body)
 	assert.Zero(t, decode[list[book]](t, p.app("book", "list")).Total)
 	assert.Equal(t, 3, tableSum(t, p.app("queue", "consumer", "lag"), "book.importer", "LAG"))
+	assert.Equal(t, 3, tableSum(t, p.app("queue", "status"), "book.importer", "LAG"), "one line with the partitions added up")
 
 	c := p.consume()
 	waitFor(t, time.Minute, func() (bool, string) {
@@ -181,6 +192,9 @@ func TestE2EQueue(t *testing.T) {
 	require.Len(t, books.Items, 1)
 	assert.Equal(t, "Clean Code", books.Items[0].Title, "the other spelling does not overwrite it")
 	assert.Contains(t, p.app("queue", "dead-letter", "show", "book.importer"), `"isbn":"invalid"`)
+	status := p.app("queue", "status")
+	assert.Zero(t, tableSum(t, status, "book.importer", "LAG"), status)
+	assert.Equal(t, 1, tableSum(t, status, "book.importer", "DEAD_LETTERS"), status)
 
 	// 改正后重新提交，跳过原来的死信
 	expect(t, http.StatusAccepted, http.MethodPost, s.url+"/books/import", []map[string]any{{"isbn": "9780134494166", "title": "Clean Architecture"}})

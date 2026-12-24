@@ -7,7 +7,7 @@
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
 | 业务库 | {{.DBName}} | 业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
-| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default` |
+| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default`{{if eq .Cache "none"}}：先执行 `go tool drugox cache add memory`（多个实例共享时写 `redis`）{{end}} |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时执行 `go tool drugox queue add database`（或 `kafka`）{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
 | 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
@@ -172,7 +172,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 ## 消息队列
 
 - 生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，每个消费组都要有模块在代码里注册处理函数。
-- `make consumer` 运行所有消费组（另开终端）；`go run{{.Tags}} ./cmd/app queue consumer lag` 查看积压，`queue dead-letter list` 查看死信。
+- `make consumer` 运行所有消费组（另开终端）；`go run{{.Tags}} ./cmd/app queue status` 一个消费组一行，看积压和待处理的死信；各分区的数用 `queue consumer lag`、`queue dead-letter list` 看。
 - 数据错误的死信用 `queue dead-letter skip` 跳过，修好临时故障后用 `queue dead-letter replay` 重放。
 {{- end}}
 {{- if .Filtered}}

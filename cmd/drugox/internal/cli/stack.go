@@ -47,7 +47,7 @@ type stack struct {
 	Cache string `mapstructure:"cache"`
 	// Queue 是消息队列：none、database（消息存在数据库里）或 kafka。
 	Queue string `mapstructure:"queue"`
-	// Profile 是生成时用的 profile 的名字，只做记录。
+	// Profile 是生成时用的 profile 的名字，cache add、queue add 按它把项目再生成一遍，算出要补什么。
 	Profile string `mapstructure:"profile"`
 }
 
@@ -128,7 +128,8 @@ func (s stack) marshal() []byte {
 		b.WriteString("# drugox new 生成项目时写入，go tool drugox module new 读取，随项目提交。\n")
 		b.WriteString("# db 决定新模块的迁移文件：改了 config/config.yaml 里业务库的数据库种类时同步修改。\n")
 		b.WriteString("# queue 是 none 时 module new 的 --with-queue、--consume 不能用：要加消息队列时执行 go tool drugox queue add database（或 kafka），它会改这里。\n")
-		b.WriteString("# cache、profile 只是生成时的记录，以后改配置不用改这里。\n")
+		b.WriteString("# cache 是 none 时要加缓存：执行 go tool drugox cache add memory（或 redis），它会改这里；别的命令不看 cache。\n")
+		b.WriteString("# profile 记的是项目从哪个 profile 生成，cache add、queue add 按它补文件，不要改。\n")
 	} else {
 		b.WriteString("# drugox new 生成项目时写入，随项目提交。\n")
 		b.WriteString("# db: none 表示这个项目没有数据库，也没有缓存和队列：drugox module new、drugox migrate new 不能在这里用。\n")

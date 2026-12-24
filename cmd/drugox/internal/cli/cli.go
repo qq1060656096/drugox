@@ -106,6 +106,8 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
   drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)
   drugox migrate new <module> <name>
                                 create migration files in a project's migrations directory
+  drugox cache add <memory|redis>
+                                add a cache to a project generated without one
   drugox queue add <database|kafka>
                                 add a message queue to a project generated without one
   drugox lang                   show or set the language of drugox
@@ -133,6 +135,7 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
 		profileCommand(ctx),
 		moduleCommand(ctx, version),
 		migrateCommand(ctx),
+		cacheCommand(ctx, version),
 		queueCommand(ctx, version),
 		langCommand(ctx, sel, env),
 		versionCommand(ctx, version),

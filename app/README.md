@@ -1,6 +1,6 @@
 # app
 
-`app` 包是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），装配路由和中间件，按顺序启动、关闭模块，并提供命令行（`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`queue dead-letter show`、`queue dead-letter replay`、`queue dead-letter skip`、`version`）。
+`app` 包是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），装配路由和中间件，按顺序启动、关闭模块，并提供命令行（`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue status`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`queue dead-letter show`、`queue dead-letter replay`、`queue dead-letter skip`、`version`）。
 
 ```go
 import "github.com/qq1060656096/drugox/app"
@@ -643,6 +643,7 @@ Flags:
 | `job run <模块名>:<任务名>` | 执行一次任务，给系统定时任务调用 | 是，不启动 HTTP |
 | `migrate status` | 列出每个目标库的迁移状态 | 是，不 `Boot` |
 | `migrate up` | 执行还没执行的迁移 | 是，不 `Boot` |
+| `queue status` | 一个消费组一行，列出积压和待处理的死信 | 是，不 `Boot` |
 | `queue topic list` | 列出声明的 topic，对照配置和后端里的实际值 | 是，不 `Boot` |
 | `queue topic create` | 建出写了名字的 topic（没声明的照命令行建，可以加进配置文件），或者用 `--all` 建出所有声明了、还不存在的 topic | 是，不 `Boot` |
 | `queue consumer list` | 列出配置里的消费组 | 是，不 `Boot` |
@@ -962,6 +963,17 @@ order.inventory  main        order.created  0          1523       0
 order.inventory  main        order.created  1          -          12
 ```
 
+`queue status [group_id...]` 把上面的积压和下面 `queue dead-letter list` 的数按消费组加在一起，一个消费组一行，用来先看一眼哪里有事，再用那两个命令看各分区。`LAG` 是各分区积压之和；`DEAD_LETTERS` 是待处理的死信条数，`OLDEST_DEAD_LETTER` 是其中最早一条写进死信 topic 的时间，没有时写 `-`；没有死信 topic 的消费组这两项都写 `-`：
+
+```text
+$ go run ./cmd/shop queue status
+GROUP_ID          CONNECTION  LAG  DEAD_LETTERS  OLDEST_DEAD_LETTER
+order.inventory   main        12   3             2026-05-12T10:30:00.123+08:00
+order.statistics  main        0    -             -
+```
+
+有一个消费组的数取不到时（比如 topic 还没建），它没有这一行，命令非零退出，其余的照常列出。
+
 `queue consumer run (--all | group_id...)` 运行写了名字的消费组的消费者，`--all` 运行全部，一直运行到收到 SIGINT、SIGTERM，日志写进 `queue` 通道：
 
 ```text
@@ -1140,7 +1152,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | 名称 | 说明 |
 | --- | --- |
 | `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
-| `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
+| `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue status`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
 | `New(opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
 | `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Migrations`、`BuiltinCommands`、`LookupEnv` |
 | `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |

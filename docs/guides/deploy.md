@@ -83,7 +83,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 | 要注意的 | 做法 |
 | --- | --- |
 | SQLite | 只能在一台机器上运行：把同一个持久卷挂到 `/app/runtime`，备份整个目录（包括 WAL 文件），不要放在网络文件系统上。同一台机器上可以有几个进程一起写，连接串里的 `_txlock=immediate` 让它们排队；写入多时换 MySQL 或 PostgreSQL |
-| 进程内缓存（`memory` 驱动） | 只在一个进程里修改数据时才一致；多实例前把 `cache.bins` 里的 bin 改成 Redis，见 [mcache](../../mcache/README.md) |
+| 进程内缓存（`memory` 驱动） | 只在一个进程里修改数据时才一致；多实例前把 `cache.bins` 里的 bin 改成 Redis，见[给已有的项目加缓存](../../cmd/drugox/README.md#给已有的项目加缓存)和 [mcache](../../mcache/README.md) |
 | 消费者 | 并行度由 topic 的分区数决定，消费者进程比分区多没用；Kafka 和数据库后端规则相同 |
 | 迁移 | 只从一个地方执行，见上 |
 | 定时任务 | 一条定时规则只在一处启动；不能同时跑两份的任务自己加锁，K8s CronJob 可以设 `concurrencyPolicy: Forbid` |
@@ -105,7 +105,8 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 | 要做什么 | 命令 |
 | --- | --- |
 | 看迁移执行到哪了 | `migrate status` |
-| 看消息积压 | `queue consumer lag` |
+| 看各消费组有没有积压和死信 | `queue status`，一个消费组一行 |
+| 看各分区的消息积压 | `queue consumer lag` |
 | 看、重放、跳过死信 | `queue dead-letter list`、`show`、`replay`、`skip`，见 [mqueue：死信](../../mqueue/README.md#死信) |
 | 手工执行一次任务 | `job run <模块>:<任务>`，`job list` 列出所有任务 |
 | 看注册了哪些模块和路由 | `module list`、`route list` |

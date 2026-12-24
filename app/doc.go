@@ -1,6 +1,6 @@
 // Package app 是 drugox 的应用内核：按配置按需创建组件（日志、翻译、数据库、Redis、缓存、消息队列），
 // 装配路由和中间件，按顺序启动、关闭模块，并提供命令行（serve、lang extract、config check、module list、route list、
-// job list、job run、migrate status、migrate up、queue topic list、queue topic create、queue consumer list、queue consumer create、
+// job list、job run、migrate status、migrate up、queue status、queue topic list、queue topic create、queue consumer list、queue consumer create、
 // queue consumer lag、queue consumer run、queue dead-letter list、queue dead-letter show、queue dead-letter replay、queue dead-letter skip、version）。
 //
 // 项目的 main.go 只调用 Main，模块显式传入，不做自动发现；项目的数据库迁移用 Migrations 传入：
@@ -140,6 +140,8 @@
 //	                                          按配置建出给了名字的 topic，--all 建出所有声明了的，两者必须写一个；已有的不动，
 //	                                          可以重复执行。没有声明的名字按 --partitions、--retention 建，--save-config
 //	                                          再把它加进配置文件。--dry-run 什么都不改，只打印数据库连接上要执行的 SQL
+//	queue status [group_id...] [--connection]
+//	                                          一个消费组（默认所有）一行，列出各分区加在一起的积压、待处理的死信条数和最早一条的时间
 //	queue consumer list [group_id...] [--connection]
 //	                                          列出消费组（group_id、连接、订阅的 topic、次数用完后怎么办、死信 topic、死信消费组）；不读后端
 //	queue consumer create (--all | group_id...) [--connection] [--topic] [--auto-offset-reset] [--dry-run]

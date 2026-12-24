@@ -17,6 +17,7 @@ func TestQueueNotConfigured(t *testing.T) {
 	cfg, env := writeConfig(t, baseConfig(t))
 	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
 	for _, args := range [][]string{
+		{"queue", "status"},
 		{"queue", "topic", "list"},
 		{"queue", "topic", "create", "--all"},
 		{"queue", "consumer", "list"},

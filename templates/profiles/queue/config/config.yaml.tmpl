@@ -93,7 +93,7 @@ cache:
   bins:
     default:
 {{- if eq .Cache "none"}}
-      driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时改成 memory（单进程）或 redis（多实例共享）
+      driver: "null"            # 不缓存：什么都不存，每次都查库。要缓存时执行 go tool drugox cache add memory（单进程）或 redis（多实例共享）
 {{- else if eq .Cache "memory"}}
       # 进程内缓存，每个进程一份。只在 serve 里修改被缓存的数据时才一致；多实例部署或多个进程修改数据时改成 redis
       driver: memory
