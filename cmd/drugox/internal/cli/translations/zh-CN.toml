@@ -13,8 +13,8 @@ other = "--commands 至少要写一个自带命令；一个都不要时用 --no-
 ["--consume generates only a consumer, without a table; it cannot be used with {{.Flags}}"]
 other = "--consume 只生成消费者，没有表，不能和 {{.Flags}} 一起用"
 
-["--profile {{.Name}} cannot be used with --commands or --no-commands: its modules use all the built-in commands"]
-other = "--profile {{.Name}} 不能和 --commands、--no-commands 一起用：它的模块要用全部自带命令"
+["--profile {{.Name}} cannot be used with --commands or --no-commands: only the empty profile can choose its built-in commands"]
+other = "--profile {{.Name}} 不能和 --commands、--no-commands 一起用：只有空项目 empty 能选自带命令"
 
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
@@ -566,8 +566,8 @@ other = "请求或命令没有指定语言时，应用用中文回复；要用�
 ["the app has no built-in commands, only the modules' commands"]
 other = "应用没有自带命令，只有模块的命令"
 
-["the project to start from (see drugox profile list; default empty); the profiles with modules use all the built-in commands, so only empty goes with --commands or --no-commands"]
-other = "项目从哪个 profile 开始（见 drugox profile list，默认 empty）；带模块的 profile 要用全部自带命令，只有 empty 能和 --commands、--no-commands 一起用"
+["the project to start from (see drugox profile list; default empty); only empty goes with --commands or --no-commands"]
+other = "项目从哪个 profile 开始（见 drugox profile list，默认 empty）；只有 empty 能和 --commands、--no-commands 一起用"
 
 ["the routes use the plural: /{{.Plural}}"]
 other = "路由用复数：/{{.Plural}}"

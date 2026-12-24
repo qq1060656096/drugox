@@ -99,7 +99,7 @@ files it would generate.`) + "\n\n" + profileListing(ctx),
 	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"))
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
-	f.StringVar(&opts.Profile, "profile", "", mlang.T(ctx, "the project to start from (see drugox profile list; default empty); the profiles with modules use all the built-in commands, so only empty goes with --commands or --no-commands"))
+	f.StringVar(&opts.Profile, "profile", "", mlang.T(ctx, "the project to start from (see drugox profile list; default empty); only empty goes with --commands or --no-commands"))
 	f.StringSliceVar(&opts.Commands, "commands", nil, mlang.T(ctx, "built-in commands of the app, comma-separated: serve, lang, config, module, route, job, migrate, queue, version, completion (default all)"))
 	f.BoolVar(&opts.NoCommands, "no-commands", false, mlang.T(ctx, "the app has no built-in commands, only the modules' commands"))
 	f.StringVarP(&opts.ModulePath, "mod-path", "m", "", mlang.T(ctx, "module path of the new project (default: <dir>)"))
