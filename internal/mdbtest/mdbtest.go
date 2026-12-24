@@ -1,9 +1,9 @@
 //go:build integration
 
-// Package mdbtest 是 mdb 各驱动共用的切库集成测试。
+// Package mdbtest 是 mdb 各驱动共用的集成测试。
 //
 // 同一套用例验证 Use 切到正确的库、白名单、切库失败、先写后读、事务、并发不串库、嵌套检测、
-// AddDatabase、Targets、TargetDSN、Ping 和 Close。各驱动的集成测试提供一个 Backend 后调用 Run：
+// AddDatabase、Targets、TargetDSN、Ping 和 Close，还有各数据库上“已经有就不插入”的结果一样。各驱动的集成测试提供一个 Backend 后调用 Run：
 //
 //	func TestIntegrationUse(t *testing.T) {
 //		mdbtest.Run(t, mdbtest.Backend{Driver: "mysql", DSN: dsn, NewDatabase: ..., CurrentDatabase: "SELECT DATABASE()", ConnID: "SELECT CONNECTION_ID()"})
@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/qq1060656096/drugox/mdb"
 )
@@ -67,6 +68,7 @@ func Run(t *testing.T, b Backend) {
 	t.Run("Concurrent", func(t *testing.T) { testConcurrent(t, b) })
 	t.Run("Nested", func(t *testing.T) { testNested(t, b) })
 	t.Run("AddDatabaseTargets", func(t *testing.T) { testAddDatabaseTargets(t, b) })
+	t.Run("InsertIfAbsent", func(t *testing.T) { testInsertIfAbsent(t, b) })
 	t.Run("PingClose", func(t *testing.T) { testPingClose(t, b) })
 }
 
@@ -497,6 +499,71 @@ func testAddDatabaseTargets(t *testing.T, b Backend) {
 		require.NoError(t, err)
 		assertAt(t, b, single.MustConn("target", "default").WithContext(ctx), tg.Database)
 		require.NoError(t, single.Close())
+	}
+}
+
+// testInsertIfAbsent 验证 OnConflict 写了 Columns 和 DoNothing 时，已经有相同值的行就什么都不做、不返回错误；
+// 几个事务同时插入同一个值时只有一个插进去。
+func testInsertIfAbsent(t *testing.T, b Backend) {
+	names := newDatabases(t, b, 1)
+	m := open(t, b, 8, names...)
+	ctx := timeoutCtx(t, time.Minute)
+	insert := func(tx *gorm.DB, item *Item) (created bool, err error) {
+		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "owner"}}, DoNothing: true}).Create(item)
+		return res.RowsAffected > 0, res.Error
+	}
+	require.NoError(t, m.Use(ctx, group, names[0], func(tx *gorm.DB) error {
+		return tx.Exec("CREATE UNIQUE INDEX uk_items_owner ON items (owner)").Error
+	}))
+
+	require.NoError(t, m.Use(ctx, group, names[0], func(tx *gorm.DB) error {
+		return tx.Transaction(func(tx *gorm.DB) error {
+			created, err := insert(tx, &Item{Owner: names[0]}) // 建库时已经插入
+			require.NoError(t, err)
+			assert.False(t, created, "existing owner")
+
+			// 撞上之后同一个事务还能继续用
+			item := Item{Owner: "absent"}
+			created, err = insert(tx, &item)
+			require.NoError(t, err)
+			assert.True(t, created, "new owner")
+			assert.NotZero(t, item.ID)
+			return nil
+		})
+	}))
+
+	// 第一个事务插入后先不提交，等其他事务都来插同一个值了再提交，这样一定会撞上
+	const others = 7
+	var created atomic.Int64
+	errs := make(chan error, others)
+	require.NoError(t, m.Use(ctx, group, names[0], func(tx *gorm.DB) error {
+		return tx.Transaction(func(tx *gorm.DB) error {
+			ok, err := insert(tx, &Item{Owner: "contended"})
+			require.NoError(t, err)
+			assert.True(t, ok, "first transaction")
+			for range others {
+				go func() {
+					errs <- m.Use(ctx, group, names[0], func(tx *gorm.DB) error {
+						return tx.Transaction(func(tx *gorm.DB) error {
+							ok, err := insert(tx, &Item{Owner: "contended"})
+							if ok {
+								created.Add(1)
+							}
+							return err
+						})
+					})
+				}()
+			}
+			time.Sleep(500 * time.Millisecond)
+			return nil
+		})
+	}))
+	for range others {
+		assert.NoError(t, <-errs)
+	}
+	assert.Zero(t, created.Load(), "other transactions")
+	for _, o := range []string{names[0], "absent", "contended"} {
+		assert.EqualValues(t, 1, countOwner(t, b, m, names[0], o), o)
 	}
 }
 

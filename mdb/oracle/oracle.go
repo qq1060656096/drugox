@@ -15,6 +15,8 @@
 //
 // 底层用 github.com/oracle-samples/gorm-oracle（gorm 文档推荐的 Oracle 驱动，基于 godror）打开连接池，
 // 用 godror 解析 DSN。godror 需要 cgo，运行的机器上要装 Oracle Instant Client。
+//
+// clause.OnConflict 写了 DoNothing 的插入，几个事务同时插入同一个值时也不返回错误，和其他数据库一样；gorm-oracle 自己会返回 ORA-00001。
 package oracle
 
 import (
@@ -48,7 +50,7 @@ var _ mdb.Driver = Driver{}
 // Dialector 用 gorm-oracle 创建 Dialector，dsn 是 godror 的格式，
 // 如 user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"。表名、列名不加引号，见包文档。
 func (Driver) Dialector(dsn string) gorm.Dialector {
-	return gormoracle.New(gormoracle.Config{DataSourceName: dsn, SkipQuoteIdentifiers: true})
+	return dialector{&gormoracle.Dialector{Config: &gormoracle.Config{DataSourceName: dsn, SkipQuoteIdentifiers: true}}}
 }
 
 // DSNWithDatabase 在 dsn 上加 alterSession="CURRENT_SCHEMA=..."，连上时把当前 schema 设成 database，

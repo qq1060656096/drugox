@@ -6,6 +6,8 @@
 //
 // Use 用 USE [库名] 切库；TargetDSN 设置 DSN 的 database 参数。
 // 底层用 gorm.io/driver/sqlserver 打开连接池，用 github.com/microsoft/go-mssqldb 解析 DSN。
+//
+// 插入时 clause.OnConflict 按 Columns 里的列判断冲突，和其他数据库一样；gorm.io/driver/sqlserver 自己只按主键判断。
 package sqlserver
 
 import (
@@ -36,9 +38,9 @@ type Driver struct{}
 
 var _ mdb.Driver = Driver{}
 
-// Dialector 用 gorm.io/driver/sqlserver 创建 Dialector。
+// Dialector 用 gorm.io/driver/sqlserver 创建 Dialector，插入时按 clause.OnConflict 的 Columns 判断冲突，见包文档。
 func (Driver) Dialector(dsn string) gorm.Dialector {
-	return gormsqlserver.Open(dsn)
+	return dialector{&gormsqlserver.Dialector{Config: &gormsqlserver.Config{DSN: dsn}}}
 }
 
 // DSNWithDatabase 把 dsn 的库名换成 database，其他参数保持不变。

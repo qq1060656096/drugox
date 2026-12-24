@@ -40,8 +40,11 @@ func TestTenancy(t *testing.T) {
 func mark(t *testing.T, db *idb.DB, ctx context.Context, v string) {
 	t.Helper()
 	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-		if err := tx.Exec("CREATE TABLE IF NOT EXISTS marks (v TEXT)").Error; err != nil {
-			return err
+		// 不用 IF NOT EXISTS：SQL Server、Oracle 不支持
+		if tx.Exec("SELECT v FROM marks WHERE 1 = 0").Error != nil {
+			if err := tx.Exec("CREATE TABLE marks (v VARCHAR(64))").Error; err != nil {
+				return err
+			}
 		}
 		return tx.Exec("INSERT INTO marks (v) VALUES (?)", v).Error
 	}))

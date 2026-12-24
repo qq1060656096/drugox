@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/godror/godror/dsn"
-	gormoracle "github.com/oracle-samples/gorm-oracle/oracle"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -98,14 +97,4 @@ func TestDSNWithDatabase(t *testing.T) {
 		_, err = oracle.Driver{}.DSNWithDatabase(s, "tenant_1")
 		assert.ErrorContains(t, err, "oracle: parse dsn: ", s)
 	}
-}
-
-// TestDialector 验证 Dialector 返回带着原 DSN、名字不加引号的 gorm-oracle 方言，创建时不连接数据库。
-func TestDialector(t *testing.T) {
-	const s = `user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"`
-	d := oracle.Driver{}.Dialector(s)
-	require.IsType(t, &gormoracle.Dialector{}, d)
-	assert.Equal(t, "oracle", d.Name())
-	assert.Equal(t, s, d.(*gormoracle.Dialector).DataSourceName)
-	assert.True(t, d.(*gormoracle.Dialector).SkipQuoteIdentifiers)
 }

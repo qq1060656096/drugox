@@ -124,8 +124,8 @@
 //   - 正确使用（不嵌套）时，max_open_conns=1 也不会卡死、不会串库，只是排队。
 //   - max_idle_conns 建议接近 max_open_conns，否则高并发下归还的连接会被关掉再重建。
 //
-// 切库方案用集成测试在 MySQL 9.7 + go-sql-driver/mysql、PostgreSQL 18 + pgx、SQL Server 2022 + go-mssqldb
-// 上验证过；Oracle 的集成测试没有在真实数据库上跑过。MariaDB、其他版本，以及 ProxySQL、PgBouncer 等
+// 切库方案用集成测试在 MySQL 9.7 + go-sql-driver/mysql、PostgreSQL 18 + pgx、SQL Server 2022 + go-mssqldb、
+// Oracle Free 23 + godror 上验证过。MariaDB、其他版本，以及 ProxySQL、PgBouncer 等
 // 会复用或多路复用后端连接的中间件下没有验证。
 //
 // # 迁移

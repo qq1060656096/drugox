@@ -289,7 +289,7 @@ err := m.Use(ctx, "business", "tenant_1", func(tx *gorm.DB) error {
 | `mysql` | MySQL 9.7 + go-sql-driver/mysql v1.11.0 |
 | `postgres` | PostgreSQL 18 + pgx v5.10.0 |
 | `sqlserver` | SQL Server 2022 + go-mssqldb v1.9.6 |
-| `oracle` | 只跑过单元测试，集成测试写好了但没有在真实 Oracle 上跑过 |
+| `oracle` | Oracle Free（镜像 `gvenzl/oracle-free:23`）+ gorm-oracle v1.1.3、godror v0.51.0 |
 
 MariaDB、其他版本，以及 ProxySQL、PgBouncer 等会复用或多路复用后端连接的中间件下没有验证。PgBouncer 的 transaction、statement 池模式不保留会话状态，`Use` 设的 `search_path` 会丢，不能用。
 
@@ -412,6 +412,7 @@ import _ "github.com/qq1060656096/drugox/mdb/sqlserver"
 - 切库语句是 `USE [库名]`，库名里的 `]` 写成两个；库名最长 128 个字符。
 - `TargetDSN` 设置 DSN 的 `database` 参数，其他参数保持不变。DSN 里有没闭合的引号、设置的库名没有生效时返回错误，不会悄悄连到别的库。
 - go-mssqldb 复用连接时会重置会话（`sp_reset_connection`），归还后的连接回到默认库，不会停在租户库上。
+- 插入时按 `clause.OnConflict` 的 `Columns` 判断冲突，和其他数据库一样；`gorm.io/driver/sqlserver` 自己只按主键判断，撞上别的唯一索引时返回错误。要写上 `Columns`：不写时还是只看主键。一次插入多行时，不把自增 ID 写回结构体。
 
 ### oracle
 
@@ -438,7 +439,7 @@ database:
 - `TargetDSN` 在 DSN 上加 `alterSession="CURRENT_SCHEMA=..."`，godror 连上时设置当前 schema；DSN 里原有的 `CURRENT_SCHEMA` 设置被替换。
 - 表名、列名不加双引号（gorm-oracle 的 `SkipQuoteIdentifiers`），Oracle 按大写匹配，和其他数据库一样不区分大小写：建表时名字不加引号，gorm 的模型和 `Where("status = ?")` 这样手写的条件、SQL 在各种数据库上写法相同。名字不能是 Oracle 的保留字（如 `level`、`size`、`comment`、`date`、`user`）。
 - godror 默认每个连接单独建会话（`standaloneConnection=1`），和其他驱动一样。如果在 DSN 里打开 OCI 会话池（`standaloneConnection=0`），用户名、connectString 相同的所有连接池共用会话，`Use` 设的 `CURRENT_SCHEMA` 可能带到另一个连接池，多租户连接不要这样配。
-- 切库方案在真实 Oracle 上没有验证过，见[验证范围](#验证范围)。
+- 几个事务同时插入同一个值时，gorm-oracle 会返回 `ORA-00001`，`clause.OnConflict` 写了 `DoNothing` 也一样。本驱动遇到它时把同一条插入再执行一次，结果和其他数据库相同：已经有就什么都不做。
 
 ### sqlite
 
@@ -577,7 +578,7 @@ go test ./mdb/...
 - 各驱动包的单元测试检查切库语句的转义，以及各种 DSN 格式换库之后其他参数不变；sqlite 的单元测试会真的建一个临时数据库文件。
 - `mdb/sqlite`、`mdb/oracle` 需要 cgo，`CGO_ENABLED=0` 时 oracle 编译不了，sqlite 的测试会失败。
 
-`Use` 切库、事务、并发不串库、嵌套检测这些行为要在真实的数据库上验证。各驱动的集成测试都用 `internal/mdbtest` 里的同一套用例，没有设置对应的环境变量时跳过：
+`Use` 切库、事务、并发不串库、嵌套检测和插入去重这些行为要在真实的数据库上验证。各驱动的集成测试都用 `internal/mdbtest` 里的同一套用例，没有设置对应的环境变量时跳过：
 
 | 驱动 | 环境变量 | DSN 示例 | 账号权限 |
 | --- | --- | --- | --- |
@@ -594,5 +595,6 @@ go test -race -tags integration ./mdb/...
 
 - DSN 不带库名。每个测试建自己的库（或 schema、用户），名字形如 `drugox_mdb_1a2b3c4d`，测试结束后删除。
 - 并发用例用 50 个 goroutine 在 1 个、2 个连接的连接池上各随机切库 500 次，配合 `-race` 检查不串库、连接都归还。
+- 共用套件还检查“已经有就不插入”（`clause.OnConflict` 写 `Columns` 和 `DoNothing`）：几个事务同时插入同一个值时，各数据库都只插进去一行，也都不返回错误。
 - `mdb` 包自己的 `integration_test.go` 是 MySQL 专用的，比共用套件多检查 MySQL 的错误号和服务端连接数。
 - 新写的驱动在自己的 `integration_test.go` 里提供一个 `mdbtest.Backend`（驱动名、DSN、建库函数、查当前库和连接 ID 的 SQL），调用 `mdbtest.Run` 即可。

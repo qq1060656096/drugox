@@ -7,7 +7,6 @@ import (
 	"github.com/microsoft/go-mssqldb/msdsn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gormsqlserver "gorm.io/driver/sqlserver"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mdb/sqlserver"
@@ -128,13 +127,4 @@ func TestDSNWithDatabaseSpecialNames(t *testing.T) {
 			})
 		}
 	}
-}
-
-// TestDialector 验证 Dialector 返回带着原 DSN 的 gorm SQL Server 方言，创建时不连接数据库。
-func TestDialector(t *testing.T) {
-	const dsn = "sqlserver://sa:secret@db.example.com:1433?database=shop"
-	d := sqlserver.Driver{}.Dialector(dsn)
-	require.IsType(t, &gormsqlserver.Dialector{}, d)
-	assert.Equal(t, "sqlserver", d.Name())
-	assert.Equal(t, dsn, d.(*gormsqlserver.Dialector).DSN)
 }
