@@ -105,14 +105,15 @@ func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) 
 			return res.Error
 		}
 		created = res.RowsAffected > 0
-		// 刚建的和原来就在等的都从库里读出来：没插入时 rec 里没有 ID
-		var waiting subscriptionRecord
-		if err := tx.Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID).First(&waiting).Error; err != nil {
-			return err
-		}
-		sub = waiting.toBiz()
 		return nil
 	})
+	if err == nil {
+		// 刚建的和原来就在等的都从库里读出来（没插入时 rec 里没有 ID），而且在事务提交之后读：MySQL 的事务从第一次
+		// 查询起看到的是那一刻的数据，别的请求刚提交的订阅挡住了这次插入，在这个事务里却读不到。
+		var waiting subscriptionRecord
+		err = r.data.db.WithContext(ctx).Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID).First(&waiting).Error
+		sub = waiting.toBiz()
+	}
 	if err != nil {
 		if !errors.Is(err, biz.ErrReaderNotFound) && !errors.Is(err, biz.ErrBookNotFound) {
 			err = fmt.Errorf("notice: subscribe: %w", err)
