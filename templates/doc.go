@@ -74,7 +74,7 @@
 // tenant.db_name，它自己的 internal/infra/idb 按它选库。租户只从登录后的 token 来，不读请求头，所以没有 tenant 段。
 //
 // 生成器没有租户参数：module new 在 saas、saas-shard 的项目里生成的模块也不分租户，表在共享业务库（saas-shard 叫公共库）里；
-// saas 的项目要分租户时照它的 idb 包文档“把模块改成分租户”一节手工改。
+// 要分租户时照项目自己的 idb 包文档手工改：saas 是“把模块改成分租户”一节，saas-shard 是“把模块改成放在业务库里”一节。
 //
 // # 修改 profile 或样板
 //

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | English
 
-drugox is a framework and scaffolding tool for modular Go backend services. When you generate a project, you choose the business database, cache, message queue, and whether each tenant gets its own database. The default combination needs no external services. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
+drugox is a framework and scaffolding tool for modular Go backend services. When you generate a project, you choose the business database, cache, message queue, and whether it is multi-tenant. The default combination needs no external services. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
 
 Apart from this README and the tutorial, the documentation is in Chinese.
 
@@ -28,7 +28,8 @@ The [tutorial](docs/tutorial/README.en.md) follows a library from your first pro
 - [Chapter 6 Running several branches: multi-tenancy](docs/tutorial/06-multitenancy.en.md): resolving tenants, choosing the database by tenant, opening a new branch, splitting a module by tenant.
 - [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.
 - [Chapter 8 Connecting a legacy system: consuming an existing Kafka](docs/tutorial/08-existing-kafka.en.md): generating a module that only consumes messages in an empty project (the `empty` profile), calling an internal API, retries, dead letters and replays.
-- [Profiles](cmd/drugox/README.md#创建项目): the seven projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
+- [Chapter 9 A SaaS starter: sign-up, login and several business databases](docs/tutorial/09-saas-shard.en.md): a shared database and business databases, assigning a database at sign-up, from the token to the business database, adding a business database, moving a module into the business databases.
+- [Profiles](cmd/drugox/README.md#创建项目): the eight projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; `saas-shard` is a starter for a SaaS, with tenant sign-up, login and goods; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
 
 ## Component reference
 

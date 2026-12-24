@@ -14,9 +14,10 @@
 | `queue` | [profiles/queue](profiles/queue/README.md.tmpl) | [`book`](profiles/queue/internal/module/book/module.go)、[`bookimport`](profiles/queue/internal/module/bookimport/module.go) | 配置里有 `book.import` 的 topic、生产者和消费组 |
 | `standard` | [profiles/standard](profiles/standard/README.md.tmpl) | [`book`](profiles/standard/internal/module/book/module.go)、[`lending`](profiles/standard/internal/module/lending/module.go) | 配置里有 `lending` 段 |
 | `standard-queue` | [profiles/standard-queue](profiles/standard-queue/README.md.tmpl) | [`book`](profiles/standard-queue/internal/module/book/module.go)、[`lending`](profiles/standard-queue/internal/module/lending/module.go)、[`notice`](profiles/standard-queue/internal/module/notice/module.go) | 配置里有 `notice` 的 topic、生产者、消费组和 `lending`、`notice` 段 |
-| `saas` | [profiles/saas](profiles/saas/README.md.tmpl) | 同 `standard-queue` | 多租户：只有它有按租户选库的 `internal/infra/idb`。三个模块每个租户一个库（`Tenancy` 是 `idb.TenantDBs`），迁移在 `migrations/tenant/`，命令有 `--tenant-id`，配置里有 `database.tenant`、`tenant` 段和缓存 bin `tenant`，开发环境有建租户库的脚本 |
+| `saas` | [profiles/saas](profiles/saas/README.md.tmpl) | 同 `standard-queue` | 多租户，每个租户一个库：按请求里的租户 ID 选库的 `internal/infra/idb`。三个模块都这样分（`Tenancy` 是 `idb.TenantDBs`），迁移在 `migrations/tenant/`，命令有 `--tenant-id`，配置里有 `database.tenant`、`tenant` 段和缓存 bin `tenant`，开发环境有建租户库的脚本 |
+| `saas-shard` | [profiles/saas-shard](profiles/saas-shard/README.md.tmpl) | [`verification`](profiles/saas-shard/internal/module/verification/module.go)、[`account`](profiles/saas-shard/internal/module/account/module.go)、[`tenants`](profiles/saas-shard/internal/module/tenants/module.go)、[`oauth`](profiles/saas-shard/internal/module/oauth/module.go)、[`goods`](profiles/saas-shard/internal/module/goods/module.go) | SaaS 项目的起点，不是图书示例。多租户，一个公共库加几个结构一样的业务库，一个业务库放好几家租户，表里用 `tenant_id` 分开；`internal/infra/idb` 和 `saas` 的同名、写法不同，查租户表的 `db_name` 选库。另有 `iauth`（密码和 token）、`icontact`（整理手机号）、`isequence`（发号）。租户只从登录后的 token 来，没有 `tenant` 段和 `--tenant-id`；业务库的迁移在 `migrations/business/`，配置里有 `database.business` 和 `verification`、`tenants`、`oauth` 段，开发环境有建业务库的脚本；环境变量 `OAUTH_SIGNING_SECRET` 必填 |
 
-除了 `saas`，各个 profile 的模块和 `module/` 的样板都不分租户：`Boot` 把应用的默认库 `a.DB.MustDefault()`（`database.default.default`）交给 `data.NewData`，仓储收 `*gorm.DB`，迁移在 `migrations/default/`，数据层的测试用 `internal/infra/idbtest` 连库。
+除了 `saas`、`saas-shard`，各个 profile 的模块和 `module/` 的样板都不分租户：`Boot` 把应用的默认库 `a.DB.MustDefault()`（`database.default.default`）交给 `data.NewData`，仓储收 `*gorm.DB`，迁移在 `migrations/default/`，数据层的测试用 `internal/infra/idbtest` 连库。
 
 每个 profile 的运行步骤写在它的 `README.md.tmpl`、`README.en.md.tmpl` 的“示例”一节，生成后就是项目的 README。
 profile 的名字、带哪些模块、要补上的运行能力，命令行还记了一份，在 [profile.go](../cmd/drugox/internal/cli/profile.go)，给 `drugox profile list` 和参数检查用。
@@ -32,8 +33,8 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 
 两份名单的键都可以是以 `/` 结尾的目录：
 
-- `different` 里的目录条目：列出的 profile 里这个目录整个不对照，目录下的文件内容可以不同，也可以比别处多或者少。现在名单里没有这种条目：整个目录放宽后，目录下本该一样的文件也不再对照，所以 `saas` 的模块是按文件列的（如 `"internal/module/book/data/data.go": {"saas"}`）。
-- `only` 里的目录条目，如 `"internal/infra/idb/": {"saas"}`、`"docker/": except("hello")`：目录下的所有文件都只有列出的 profile 有，而且它们每个都有。
+- `different` 里的目录条目：列出的 profile 里这个目录整个不对照，目录下的文件内容可以不同，也可以比别处多或者少。只给整个另写的目录用，现在只有 `"internal/infra/idb/": {"saas-shard"}` 一条：两个 profile 的 `idb` 同名，选库的办法不同，各写各的。整个目录放宽后，目录下本该一样的文件也不再对照，所以 `saas` 的模块是按文件列的（如 `"internal/module/book/data/data.go": {"saas"}`）。
+- `only` 里的目录条目，如 `"internal/infra/idb/": {"saas", "saas-shard"}`、`"docker/": except("hello")`：目录下的所有文件都只有列出的 profile 有，而且它们每个都有。
 - 一个文件同时有几条管着时只看最具体的一条：先找文件自己的条目，再从里到外找包含它的目录条目，几条之间不合并。如 `docker/` 除了 `hello` 都有，其中 `docker/mysql/01-tenants.sql.tmpl` 另有一条，只有 `saas` 有。
 
 `hello` 没有数据库、缓存和队列，名单里它的条目最多：`Makefile.tmpl`、`Dockerfile.tmpl`、`go.mod.tmpl` 等是它自己写死的一份，驱动文件、`docker/`、`docs/agent/`、`internal/infra/idbtest/`、`migrations/` 它都没有。给别的 profile 改这些公共文件时，看一下 `hello` 的那份要不要跟着改。
@@ -61,7 +62,7 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 - 每个 profile 和 `module/` 都是本仓库里能编译、能测试的真代码，导入路径前缀是 `github.com/qq1060656096/drugox/templates/profiles/<名字>` 和 `github.com/qq1060656096/drugox/templates/module`，生成时换成项目的 module 路径。
 - 以 `.tmpl` 结尾的文件用 `text/template` 渲染后去掉 `.tmpl`；渲染结果只有空白时不生成。模板里只有项目的名字、运行能力（`--db`、`--cache`、`--queue`）和自带命令（`--commands`）这几种条件，没有 profile 的条件：`TestProfilesHaveNoBusinessConditions` 检查这一点。
 - Go 文件开头的 `//go:build` 只用选数据库的标签 `drugox_mysql`、`drugox_postgres`、`drugox_sqlserver`、`drugox_oracle` 时，生成器按项目的数据库求值：为假时不复制，为真时复制并去掉这一行。都不带这些标签时是 SQLite，所以 SQLite 的文件写成 `!drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle`。
-- 迁移每种数据库一份，生成时只取项目数据库的那份，序号照旧，日期换成当天；模块的迁移在 `migrations/default/`（`saas` 的在 `migrations/tenant/`），`migrations/queue/` 是数据库队列的表，只有用数据库队列的项目要。
+- 迁移每种数据库一份，生成时只取项目数据库的那份，序号照旧，日期换成当天；模块的迁移在 `migrations/default/`（`saas` 的在 `migrations/tenant/`，`saas-shard` 的 `goods` 在 `migrations/business/`），`migrations/queue/` 是数据库队列的表，只有用数据库队列的项目要。
 - `hello` 没有数据库：它的模板不按数据库、缓存、队列和自带命令取舍，生成时 `.drugox.yaml` 里记 `db: none`，`module new`、`migrate new` 看到它就拒绝。
 - 样板里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 时只打开 `consume`。源码是这些功能都打开时的样子，条件为假的那段（如 `drugox:else` 后面的）是注释掉的，生成时选中就去掉一层注释。profile 里不用功能标记。
 - 占位词 `drugox-project`、`drugox_project` 换成项目名和库名。

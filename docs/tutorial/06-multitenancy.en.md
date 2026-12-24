@@ -14,7 +14,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 ## Prerequisites
 
 - Chapter 5 (the outbox): `saas` has the same modules as `standard-queue`.
-- The profile adds `--queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant: only a project of this profile has them, and `drugox new` has no tenant flag. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
+- The profile adds `--queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant. `drugox new` has no tenant flag: start from this profile when you want a database per tenant. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
 
 ## Steps
 
@@ -116,6 +116,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 - **The tenant in a request is only what the client chose**: it only selects the database and is not an authorization. An authentication middleware must check that the current user belongs to the tenant and return 403 if not, see [mtenant: tenants decided by the business](../../mtenant/README.md#业务自己确定的租户) (in Chinese).
 - **Other ways to resolve the tenant**: subdomain, query parameter and path, see [mtenant: resolvers](../../mtenant/README.md#识别方式) (in Chinese).
 - **Adding a tenant in production**: how to create the database on MySQL, PostgreSQL, SQL Server and Oracle, how to migrate only the new database, and when it can be used, see [Deployment: databases for new tenants](../guides/deploy.md#新租户的库) (in Chinese).
+- **Many tenants sharing a few business databases**: shops sign themselves up and use a token after signing in, see [Chapter 9 A SaaS starter: sign-up, login and several business databases](09-saas-shard.en.md).
 - **Details of switching databases by tenant**: how several tenant databases share one connection pool, see [mdb: multi-tenancy](../../mdb/README.md#多租户) (in Chinese).
 
 ## Related concepts

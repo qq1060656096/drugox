@@ -53,18 +53,210 @@ curl -s localhost:8080/healthz
 
 ## 示例
 
-本项目是一个 SaaS 的起点：商家注册成租户时分到一个业务库，登录后拿 token 管自己的商品。
-数据放在一个公共库和多个结构一样的业务库里，加业务库的步骤见 `config/config.yaml` 里 `database.business` 的说明。
+本项目是一个 SaaS 的起点：商家注册成租户，注册时分到一个业务库，登录后用 token 管自己的商品，看不到别家的。
 
-| 模块 | 管什么 | 数据在哪 |
-| --- | --- | --- |
-| `verification` | 验证码 | 公共库 |
-| `account` | 账号，没有自己的接口 | 公共库 |
-| `tenants` | 租户、业务库的登记、注册 | 公共库 |
-| `oauth` | 登录、续期、退出、鉴权 | 公共库 |
-| `goods` | 商品 | 业务库 |
+| 模块 | 管什么 | 接口和命令 | 数据在哪 |
+| --- | --- | --- | --- |
+| `verification` | 验证码 | `POST /public/sms/send-code` | 公共库 |
+| `account` | 账号 | 没有自己的接口 | 公共库 |
+| `tenants` | 租户、业务库的登记、注册 | `POST /public/tenant/register`，命令 `tenants database` | 公共库 |
+| `oauth` | 登录、续期、退出、鉴权 | `POST /oauth/token`、`POST /oauth/revoke` | 公共库 |
+| `goods` | 商品 | `/goods` 的增删改查，都要登录 | 业务库 |
 
-这几个模块现在只有架子（`internal/module/` 下的目录和包文档），还没有接口和命令。
+下面注册三个商家：A、B 放在同一个业务库，C 放在另一个，再看它们互相看不到。
+`make init` 之后，在一个终端执行 `make run`，一直开着，验证码会打在它的日志里。其余的命令在另一个终端里按顺序执行，后面的命令会用到前面设的变量。
+
+### 登记业务库
+
+`make init` 只在两个业务库里建好了表。库要登记过、并且收新租户，注册时才会分到它；一个都没有时注册返回 503。
+
+```bash
+go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
+# {
+#   "name": "shop_biz_01",
+#   "configured": true,
+#   "accept_new_tenant": true,
+#   "tenant_count": 0
+# }
+go run ./cmd/app tenants database add shop_biz_02
+# 不加 --accept-new-tenant 时只登记，先不收新租户："accept_new_tenant": false
+```
+
+注册时从收新租户的业务库里随机挑一个。这里每次只开一个，就知道商家分到了哪个库。
+
+### 注册三个商家
+
+给商家 A 的手机号发验证码，`purpose` 是用途，1 是注册：
+
+```bash
+curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000001","purpose":1}'
+# {}
+```
+
+项目还没有接短信服务，验证码打在 `make run` 的日志里，是 `code=` 后面的 6 位数字：
+
+```text
+time=... level=INFO msg="verification code" channel=verification contact_type=1 contact=13800000001 purpose=1 code=123456 ...
+```
+
+把下面的 `123456` 换成日志里的验证码再执行。验证码 10 分钟内有效，填错 5 次作废；同一个手机号 60 秒才能再发一次，太快时返回 429。
+
+```bash
+curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000001","code":"123456","tenant_name":"商家 A","password":"password-of-a"}'
+# {"tenant_code":"GS000001"}
+```
+
+`tenant_code` 是租户编号，登录时要填。商家 B 也这样注册，同样换上日志里的验证码：
+
+```bash
+curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000002","purpose":1}'
+curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000002","code":"123456","tenant_name":"商家 B","password":"password-of-b"}'
+# {"tenant_code":"GS000002"}
+```
+
+A、B 都在 `shop_biz_01`。关上它，打开 `shop_biz_02`，再注册商家 C。`open`、`close` 马上生效，不用重启服务，已经分好的租户不受影响：
+
+```bash
+go run ./cmd/app tenants database close shop_biz_01
+go run ./cmd/app tenants database open shop_biz_02
+curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000003","purpose":1}'
+curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000003","code":"123456","tenant_name":"商家 C","password":"password-of-c"}'
+# {"tenant_code":"GS000003"}
+go run ./cmd/app tenants database list
+# {
+#   "items": [
+#     {
+#       "name": "shop_biz_01",
+#       "configured": true,
+#       "accept_new_tenant": false,
+#       "tenant_count": 2
+#     },
+#     {
+#       "name": "shop_biz_02",
+#       "configured": true,
+#       "accept_new_tenant": true,
+#       "tenant_count": 1
+#     }
+#   ]
+# }
+```
+
+一个手机号只能注册一家，再注册一次返回 409，`"detail":"这个手机号已经注册过租户"`。
+
+### 登录
+
+注册不会自动登录。第一个账号的登录名就是注册的手机号。登录、续期、退出这几个请求的请求体是表单，不是 JSON：
+
+```bash
+curl -s localhost:8080/oauth/token -d grant_type=password -d tenant_code=GS000001 -d username=13800000001 -d password=password-of-a
+# {"access_token":"eyJ...","token_type":"Bearer","expires_in":3600,"refresh_token":"..."}
+```
+
+`access_token` 用来调接口，1 小时后过期；`refresh_token` 用来换新的一对，30 天后过期。密码不对时返回 400，`"code":"INVALID_CREDENTIALS"`。
+
+后面要多次用到登录和续期，写成三个函数，再把三家的 access token 存进变量：
+
+```bash
+signin() { curl -s localhost:8080/oauth/token -d grant_type=password -d "tenant_code=$1" -d "username=$2" -d "password=$3"; }
+renew() { curl -s localhost:8080/oauth/token -d grant_type=refresh_token -d "refresh_token=$1"; }
+field() { sed "s/.*\"$1\":\"\([^\"]*\)\".*/\1/"; }
+A=$(signin GS000001 13800000001 password-of-a | field access_token)
+B=$(signin GS000002 13800000002 password-of-b | field access_token)
+C=$(signin GS000003 13800000003 password-of-c | field access_token)
+```
+
+### 管商品
+
+三家各建一个商品，`price` 的单位是分：
+
+```bash
+curl -s localhost:8080/goods -H "Authorization: Bearer $A" --json '{"name":"A 的钢笔","price":1990}'
+# {"goods_id":1,"name":"A 的钢笔","price":1990,"status":1,"created_at":"...","updated_at":"..."}
+curl -s localhost:8080/goods -H "Authorization: Bearer $B" --json '{"name":"B 的茶杯","price":2990}'
+# {"goods_id":2,"name":"B 的茶杯",...}
+curl -s localhost:8080/goods -H "Authorization: Bearer $C" --json '{"name":"C 的雨伞","price":3990}'
+# {"goods_id":1,"name":"C 的雨伞",...}
+```
+
+A、B 的商品在同一张表里，ID 接着编；C 在另一个业务库，ID 又从 1 开始。
+
+`PUT` 整体替换，`status` 是 1 上架、2 下架：
+
+```bash
+curl -s -X PUT localhost:8080/goods/1 -H "Authorization: Bearer $A" --json '{"name":"A 的钢笔","price":1790,"status":2}'
+# {"goods_id":1,"name":"A 的钢笔","price":1790,"status":2,...}
+```
+
+### 互相看不到
+
+同一个业务库里的 A 看不到 B 的商品，查、改、删都当它不存在：
+
+```bash
+curl -s localhost:8080/goods -H "Authorization: Bearer $A"
+# {"items":[{"goods_id":1,"name":"A 的钢笔",...}],"total":1,"page":1,"size":20}
+curl -s localhost:8080/goods/2 -H "Authorization: Bearer $A"
+# 404，"detail":"商品不存在"
+curl -s -X DELETE localhost:8080/goods/2 -H "Authorization: Bearer $A"
+# 404，"detail":"商品不存在"
+```
+
+两个业务库里各有一个 1 号商品，同一个地址，A 和 C 各看各的：
+
+```bash
+curl -s localhost:8080/goods/1 -H "Authorization: Bearer $A"
+# "name":"A 的钢笔"
+curl -s localhost:8080/goods/1 -H "Authorization: Bearer $C"
+# "name":"C 的雨伞"
+```
+
+租户只从 token 来。没有 token 进不来，请求头里写别家的租户 ID 也不算：
+
+```bash
+curl -s localhost:8080/goods
+# 401，"detail":"需要身份认证"
+curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
+# 还是 A 的那一个商品
+```
+
+### 续期
+
+一个 refresh token 只能用一次，续期后换成新的一对：
+
+```bash
+R1=$(signin GS000001 13800000001 password-of-a | field refresh_token)
+R2=$(renew "$R1" | field refresh_token)
+```
+
+用过的 `R1` 又拿来续期，会当成 token 被偷了：这次登录换出来的 refresh token 全部作废，`R2` 也不能再用。
+
+```bash
+renew "$R1"
+# {"error":"invalid_grant","error_description":"登录已失效，请重新登录","code":"REFRESH_TOKEN_INVALID","request_id":"..."}
+renew "$R2"
+# 也是 "code":"REFRESH_TOKEN_INVALID"
+```
+
+`make run` 的日志里会有一条警告 `msg="used refresh token presented again, revoking its chain"`。只作废这一次登录，同一个账号在别处的登录不受影响。
+
+**前端不要并发续期**：几个请求同时发现 access token 过期时，只让其中一个去续期，别的等它的结果。各续各的，后到的那个用的是已经换掉的 refresh token，用户就要重新登录。
+
+### 退出
+
+退出时交回 refresh token，之后不能再续期：
+
+```bash
+T=$(signin GS000001 13800000001 password-of-a)
+A=$(printf '%s' "$T" | field access_token)
+R=$(printf '%s' "$T" | field refresh_token)
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/oauth/revoke -d "token=$R"
+# 200
+renew "$R"
+# "code":"REFRESH_TOKEN_INVALID"
+curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/goods -H "Authorization: Bearer $A"
+# 200：退出不影响已经发出的 access token，它到过期前还能用，最多 1 小时
+```
+
+前端退出时要把两个 token 都删掉。
 
 ## 新增模块
 
@@ -99,7 +291,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 | `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有：先执行 `go tool drugox queue add database`）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
 | `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob{{if not (.Has "job")}}（发布的程序要有 `job` 命令，本项目没有）{{end}} |
 
-生成的模块不分租户，表在公共库里。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
+生成的模块不分租户：表在公共库里，接口不用登录就能调。要放进业务库见下面的“租户”。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
 生成后的代码属于项目，可以随意修改；以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
 
 `module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
@@ -137,6 +329,36 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
 {{- end}}
 {{- end}}
+
+## 租户
+
+- 公共库是 `config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`；业务库是 `database.business`，有好几个，结构都一样，迁移在 `migrations/business/`，对每个业务库各执行一遍。一个业务库里放好几家租户。
+- 租户在哪个业务库，注册时定下来，记在公共库的表 `tenant` 的 `db_name` 列。每个请求由鉴权中间件从 token 里取出租户，`internal/infra/idb` 再按它找到业务库。
+- 两种库里分租户的表都有 `tenant_id` 列。`idb` 只选库，不替查询加条件：`data` 包的每条读写都从 `rows()` 开始，它带着 `tenant_id` 的条件。以后加的查询、Join 和原生 SQL 也要从它开始，漏了就会读到别家的数据。
+- 停用一家租户、给它设到期时间，现在没有命令，直接改公共库的表 `tenant`：`status` 改成 2 是停用，`expires_at` 是到期时间（UTC）。下一次请求就进不来，返回 403。
+
+一个模块的数据怎么分租户，由它的 `data` 包里的常量 `Tenancy` 声明：
+
+| `Tenancy` | 表在哪 | 什么时候用 | 例子 |
+| --- | --- | --- | --- |
+| `idb.TenantRows` | 公共库 | 登录前后都要用、要跨业务库查的数据 | `account` |
+| `idb.TenantShards` | 每个业务库各一张 | 会随租户变多、变大的业务数据，一个业务库放不下时再加一个 | `goods` |
+
+`go tool drugox module new` 生成的模块不分租户，表在公共库里，接口不用登录就能调。要把它放进业务库，照 `internal/infra/idb` 包文档的“把模块改成放在业务库里”一节逐个文件改（`go doc ./internal/infra/idb`）。
+
+### 加一个业务库
+
+现有的业务库快满了，就加一个，新注册的租户分到新库里。以 `shop_biz_03` 为例，**顺序不能换**：
+
+1. 建库：{{if eq .DB "sqlite"}}SQLite 不用单独建，执行迁移时自动建出文件。{{else if eq .DB "postgres"}}在 `DB_CLUSTER1_DSN` 连的库里执行 `CREATE SCHEMA shop_biz_03`。{{else if eq .DB "oracle"}}在 `DB_CLUSTER1_DSN` 连的库里执行 `CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`。{{else if eq .DB "mysql"}}在 `DB_CLUSTER1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`。{{else}}在 `DB_CLUSTER1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03`。{{end}}
+2. 写配置：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.business` 下照 `shop_biz_02` 加一个连接，连接名和 `dsn` 里的文件名都换成 `shop_biz_03`。{{else}}把 `shop_biz_03` 加进 `config/config.yaml` 的 `database.business.cluster_1.db_names`。{{end}}
+3. 建表：执行 `make init`。生产环境只迁新库：`migrate up --group business {{if eq .DB "sqlite"}}--conn{{else}}--database{{end}} shop_biz_03`。
+4. 重启全部进程，让它们都认识新库。`make run` 看到配置改了会自己重启。
+5. 登记：`go run ./cmd/app tenants database add shop_biz_03 --accept-new-tenant`。从这时起，新注册的租户才会分到它。
+
+先登记、后重启的话，租户可能已经分到新库，而没重启的进程不认识它，这家的请求会返回 500，日志里有 `idb: business database not configured` 和库名。
+
+老库不想再放新租户时执行 `go run ./cmd/app tenants database close shop_biz_01`。已有的租户留在原来的库里，项目不带把租户搬到另一个库的工具。
 {{- if ne .Queue "none"}}
 
 ## 消息队列
@@ -186,9 +408,22 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 `go run ./cmd/app` 没法用 shell 补全（shell 补全的是 `go` 命令）。要按 Tab 补全应用的子命令时，先 `make build`，再加载编译出的可执行文件的补全脚本，如 zsh 的 `source <(./bin/{{.Name}} completion zsh)`，之后用 `./bin/{{.Name}}` 执行命令。
 {{- end}}
 
+## 上线前要补的
+
+下面几样本项目没有做，上线前要自己补：
+
+- **接短信服务**：现在验证码只打在日志里，用户收不到，能看日志的人却都看得到。在 `internal/module/verification/sms` 里加一个调用短信服务商的 `biz.Sender`，再到 `internal/module/verification/module.go` 的 `NewUsecase` 里用它换掉 `sms.NewLog`。
+- **换签名密钥**：`OAUTH_SIGNING_SECRET` 换成自己随机生成的，至少 32 个字节，如 `openssl rand -base64 48` 的输出。`.env.example` 里那个写在仓库里，谁都能拿它签出别人的 token；`APP_ENV=prod` 时用它，应用启动失败。以后换密钥，已经发出的 access token 都失效，用 refresh token 续期就能拿到新的。
+- **输错密码锁定**：现在密码可以一直试。要记下一个账号连续错了几次，到了次数先锁一段时间。
+- **按 IP 限次**：`/public/sms/send-code`、`/public/tenant/register`、`/oauth/token` 不用登录就能调。验证码只限制了同一个手机号 60 秒一次，换着号码发拦不住。在网关或中间件里按 IP 限次。
+- **清理过期的数据**：公共库的表 `verification_code`、`tenant_refresh_token` 只增不减。加一个后台任务，定期删掉过期的行。
+
+另外要知道：退出后，已经发出的 access token 最多还能用 1 小时。嫌长就把 `config/config.yaml` 的 `oauth.access_ttl` 改短，续期会更频繁。要让一家租户马上进不来，停用它。
+
 ## 部署
 
-先设好环境变量（`.env.example` 里的都要有，`OAUTH_SIGNING_SECRET` 换成自己随机生成的），再对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}{{if .Filtered}}（发布的程序只有部分自带命令，用 `make build-ops` 编译的 `bin/{{.Name}}-ops` 执行）{{end}}{{if .Has "serve"}}，再启动 `serve`{{if and (ne .Queue "none") (.Has "queue")}}和 `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}，再启动 `queue consumer run --all`{{end}}。
+先设好环境变量：`.env.example` 里的都要有，`OAUTH_SIGNING_SECRET` 换成自己随机生成的。没有它所有命令都会失败，`migrate up` 也是。再对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}{{if .Filtered}}（发布的程序只有部分自带命令，用 `make build-ops` 编译的 `bin/{{.Name}}-ops` 执行）{{end}}{{if .Has "serve"}}，再启动 `serve`{{if and (ne .Queue "none") (.Has "queue")}}和 `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}，再启动 `queue consumer run --all`{{end}}。
+第一次部署后用 `tenants database add <库名> --accept-new-tenant` 登记业务库，不然商家注册不了。
 {{- if not (.Has "serve")}}
 镜像没有默认命令，运行时写上子命令，如 `docker run {{.Name}} <命令>`。
 {{- end}}
