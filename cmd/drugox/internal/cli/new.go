@@ -60,11 +60,13 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 		Long: mlang.T(ctx, `Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.
 The default profile, empty, has no business modules; add them with go tool drugox module new <name> in the project.
 hello is the smallest project: HTTP, configuration, logging and translations, with one example endpoint.
-saas is a starter for a SaaS, and the other profiles are the book examples; all are listed below.
+saas is a starter for a SaaS, wecom-bot answers questions in WeCom with an agent CLI, and the other
+profiles are the book examples; all are listed below.
 drugox only provides these starting points: how the business works is up to the project.
 Choose what the project runs on with --db, --cache and --queue; the defaults need no external services
-(SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello has no database,
-cache or queue, so it takes none of the three, and module new and migrate new do not work in it.
+(SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello and wecom-bot
+have no database, cache or queue, so they take none of the three, and module new and migrate new do not
+work in them.
 The data of a project is not split by tenant; for a database per tenant, start from --profile tenant-db.
 For many tenants sharing a few business databases, with sign-up and login, start from --profile saas.
 
@@ -115,7 +117,7 @@ type projectData struct {
 	Lib           string   // 库名：项目名里的连字符换成下划线
 	ModulePath    string   // module 路径
 	DrugoxVersion string   // go.mod 里 drugox 的版本
-	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle；没有数据库的 profile（hello）是 none，它的模板不用这几项
+	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle；没有数据库的 profile（hello、wecom-bot）是 none，它们的模板不用这几项
 	DBName        string   // 数据库给人看的名字，如 PostgreSQL
 	TestDSNEnv    string   // 数据层测试连数据库用的环境变量名，SQLite 时为空
 	TenantSchemas bool     // 租户库、业务库是 schema（PostgreSQL、Oracle），只有 profile tenant-db、saas 用到
@@ -221,7 +223,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 	default:
 		fmt.Fprintf(out, "  make init    # %s\n", mlang.T(ctx, "apply migrations, create topics and consumer groups; safe to repeat"))
 	}
-	if data.Has("serve") {
+	if data.Has("serve") && !pf.NoHTTP {
 		fmt.Fprintf(out, "  make run     # %s\n", mlang.T(ctx, "start the HTTP server on :8080"))
 	} else {
 		fmt.Fprintf(out, "  go run ./cmd/app --help   # %s\n", mlang.T(ctx, "list the commands of the app"))

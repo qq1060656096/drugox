@@ -1,0 +1,63 @@
+.PHONY: help run ask build test lint fmt fmt-check vet check tidy lang
+
+# 应用名：编译出的可执行文件名
+APP_NAME := {{.Name}}
+
+# 开发工具固定版本，装到项目的 ./bin，不依赖全局环境
+BIN := $(CURDIR)/bin
+GOLANGCI_LINT_VERSION := v2.16.0
+GOLANGCI_LINT := $(BIN)/golangci-lint
+
+.DEFAULT_GOAL := help
+
+## help: Show help
+help:
+	@echo "Usage: make <target>"
+	@echo ""
+	@sed -n 's/^## //p' $(MAKEFILE_LIST) | column -t -s ':'
+
+## run: Connect to WeCom and answer questions until Ctrl-C (needs WECOM_BOT_ID and WECOM_BOT_SECRET in .env)
+run:
+	go run ./cmd/app bot run
+
+# 命令行里给的 q 会放进环境变量，用 $$q 取：问题里有引号、空格等字符时也原样传进去
+## ask: Ask a question in the terminal, without WeCom, e.g. make ask q="How many books can I borrow?"
+ask:
+	@test -n "$$q" || (echo 'usage: make ask q="<question>"'; exit 1)
+	@go run ./cmd/app bot ask -- "$$q"
+
+## build: Build the executable into ./bin
+build:
+	go build -trimpath -o bin/$(APP_NAME) ./cmd/app
+
+## test: Run unit tests
+test:
+	go test -race -count=1 ./...
+
+## lint: Run golangci-lint (installs it into ./bin on first run)
+lint:
+	@test -x $(GOLANGCI_LINT) || GOBIN=$(BIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	$(GOLANGCI_LINT) run ./...
+
+## fmt: Format code
+fmt:
+	gofmt -w .
+
+## fmt-check: Check code formatting
+fmt-check:
+	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "These files need gofmt:"; echo "$$out"; exit 1; fi
+
+## vet: Run static checks
+vet:
+	go vet ./...
+
+## check: Pre-commit checks (format + vet + lint + unit tests)
+check: fmt-check vet lint test
+
+## tidy: Tidy go.mod and go.sum
+tidy:
+	go mod tidy
+
+## lang: Extract translatable text from the source and update the translation files
+lang:
+	go run ./cmd/app lang extract

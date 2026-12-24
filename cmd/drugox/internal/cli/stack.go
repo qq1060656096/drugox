@@ -28,7 +28,7 @@ var (
 	queueChoices = []string{"none", "database", "kafka"}
 )
 
-// noDB 是没有数据库的项目在 .drugox.yaml 里 db 的值，只有不带数据库的 profile（hello）会写它；--db 不能选它。
+// noDB 是没有数据库的项目在 .drugox.yaml 里 db 的值，只有不带数据库的 profile（hello、wecom-bot）会写它；--db 不能选它。
 const noDB = "none"
 
 var (
@@ -51,7 +51,7 @@ type stack struct {
 	Profile string `mapstructure:"profile"`
 }
 
-// hasDB 报告项目有没有数据库：用不带数据库的 profile（hello）生成的项目没有，
+// hasDB 报告项目有没有数据库：用不带数据库的 profile（hello、wecom-bot）生成的项目没有，
 // 它也没有缓存、队列和迁移，module new、migrate new 不能在里面用。
 func (s stack) hasDB() bool { return s.DB != noDB }
 

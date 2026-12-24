@@ -25,7 +25,7 @@ const defaultProfile = "empty"
 
 // profile 是 drugox new --profile 能选的一种项目：一个可以直接运行的起点。empty 是空项目，
 // hello 是最小的项目（只有 HTTP、配置、日志、多语言），saas 是 SaaS 项目的起点（注册、登录和商品），
-// 其他的带图书示例的模块，每个讲一个学习主题。
+// wecom-bot 是企业微信机器人（用本机的 agent CLI 回答），其他的带图书示例的模块，每个讲一个学习主题。
 // drugox 只提供这几种起点，业务怎么做由项目自己决定。
 // 每个 profile 是 templates 包 profiles/<Name>/ 下的一份完整项目，生成时整个复制；这里只记命令行要用的几项。
 type profile struct {
@@ -36,6 +36,9 @@ type profile struct {
 	// NoStack 表示项目没有数据库、缓存和消息队列：--db、--cache、--queue 都不能写，
 	// .drugox.yaml 里三项都记成 none，项目里不能用 module new、migrate new。
 	NoStack bool
+	// NoHTTP 表示项目没有 serve 命令，不启动 HTTP 服务：生成后的“下一步”不提示 make run 监听 :8080，
+	// 而是列出应用的命令。
+	NoHTTP bool
 	// NeedsQueue 表示模块要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
 	// Queue 是没指定 --queue 时用的值。示例模块都不用缓存，没指定 --cache 时是 none。
@@ -45,7 +48,8 @@ type profile struct {
 	NeedsEnv bool
 }
 
-// profiles 是所有 profile：先是空项目，再是最小的 hello，然后是图书示例，按学习顺序从基础入门到多租户，最后是 SaaS 项目的起点 saas。
+// profiles 是所有 profile：先是空项目，再是最小的 hello，然后是图书示例，按学习顺序从基础入门到多租户，最后是
+// SaaS 项目的起点 saas 和企业微信机器人 wecom-bot。
 var profiles = []profile{
 	{Name: defaultProfile, Queue: "none"},
 	{Name: "hello", Modules: []string{"hello"}, NoStack: true, Queue: "none"},
@@ -55,9 +59,10 @@ var profiles = []profile{
 	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 	{Name: "tenant-db", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 	{Name: "saas", Modules: []string{"verification", "account", "tenants", "oauth", "goods"}, Queue: "none", NeedsEnv: true},
+	{Name: "wecom-bot", Modules: []string{"bot"}, NoStack: true, NoHTTP: true, Queue: "none"},
 }
 
-// title 返回 profile 是什么项目：空项目、最小的项目、SaaS 项目的起点，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
+// title 返回 profile 是什么项目：空项目、最小的项目、SaaS 项目的起点、企业微信机器人，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
 func (p profile) title(ctx context.Context) string {
 	switch p.Name {
 	case defaultProfile:
@@ -76,6 +81,8 @@ func (p profile) title(ctx context.Context) string {
 		return mlang.T(ctx, "Multi-tenancy: running several libraries")
 	case "saas":
 		return mlang.T(ctx, "SaaS starter: tenant sign-up, login and goods")
+	case "wecom-bot":
+		return mlang.T(ctx, "WeCom bot: answers questions with an agent CLI on this machine")
 	}
 	return p.Name
 }
@@ -99,6 +106,8 @@ func (p profile) covers(ctx context.Context) string {
 		return mlang.T(ctx, "a database per tenant, tenant resolution and resource isolation")
 	case "saas":
 		return mlang.T(ctx, "a shared database plus several business databases, sign-up, tokens and tenant isolation")
+	case "wecom-bot":
+		return mlang.T(ctx, "a WebSocket connection to WeCom, running a CLI, streaming replies; no HTTP and no database")
 	}
 	return ""
 }
@@ -136,8 +145,9 @@ func profileCommand(ctx context.Context) *cobra.Command {
 		Long: mlang.T(ctx, `List the profiles that drugox new --profile can start a project from. A profile is a complete project
 that runs from an empty directory: empty has no business modules, hello is the smallest project, with no
 database, cache or message queue, saas is a starter for a SaaS, with tenant sign-up, login and goods,
-and each of the others is a book example on one topic, from the basics to multi-tenancy. Each profile
-picks the capabilities it needs.
+wecom-bot answers questions in WeCom with an agent CLI, also without a database, cache or queue, and
+each of the others is a book example on one topic, from the basics to multi-tenancy. Each profile picks
+the capabilities it needs.
 Running drugox profile without a subcommand is equivalent to drugox profile list.`),
 		Args: clilang.NoArgs(ctx),
 		RunE: list.RunE,

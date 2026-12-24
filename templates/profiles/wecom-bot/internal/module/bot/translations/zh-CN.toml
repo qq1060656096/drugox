@@ -1,0 +1,11 @@
+["Answer questions with an agent CLI, in the terminal or in WeCom"]
+other = "用 agent CLI 回答问题，在终端里或在企业微信里"
+
+["Ask a question in the terminal and print the answer, without WeCom"]
+other = "在终端里问一个问题，打印回答，不需要企业微信"
+
+["Connect to WeCom and answer questions until stopped"]
+other = "连上企业微信，回答用户的问题，一直运行"
+
+["Connect to WeCom over a WebSocket and answer the questions sent to the bot, in single and\ngroup chats, until SIGINT or SIGTERM; a second signal exits at once.\nIt needs WECOM_BOT_ID and WECOM_BOT_SECRET, set in .env or in the environment, and the agent\nCLI in bot.agent.command of config/config.yaml.\nA bot has only one connection at a time: when another process connects with the same bot, this\none stops."]
+other = "用长连接连上企业微信，在单聊和群里回答发给机器人的问题，收到 SIGINT 或 SIGTERM 后停止，\n再收到一次信号时直接退出。\n要先在 .env 或环境变量里设置 WECOM_BOT_ID 和 WECOM_BOT_SECRET，并装好 config/config.yaml 里\nbot.agent.command 用的 agent CLI。\n一个机器人同时只能有一条连接：别的进程用同一个机器人连上时，这个进程就停止。"

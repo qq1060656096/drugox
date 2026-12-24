@@ -465,7 +465,7 @@ func today() string { return time.Now().UTC().Format("20060102") }
 func TestNewProfiles(t *testing.T) {
 	for _, ex := range profiles[1:] {
 		if ex.NoStack || ex.Name == "saas" {
-			continue // 这两个不是图书示例：hello 见 TestNewHello，saas 见 TestNewSaaS
+			continue // 这几个不是图书示例：hello 见 TestNewHello，wecom-bot 见 TestNewWeComBot，saas 见 TestNewSaaS
 		}
 		t.Run(ex.Name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
@@ -826,6 +826,97 @@ func TestNewHelloDryRun(t *testing.T) {
 	require.NoError(t, err)
 	files := listFiles(t, dir)
 	assert.Contains(t, out, fmt.Sprintf("Would create %d files:\n  %s\n", len(files), strings.Join(files, "\n  ")))
+}
+
+// TestNewWeComBot 检查 profile wecom-bot：只有配置、日志、多语言、bot 模块和两个基础库，没有数据库、缓存、队列和迁移，
+// 也没有 HTTP 服务，所以没有 serve、Dockerfile，“下一步”里不提 make run 和 :8080。
+func TestNewWeComBot(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "wecom-bot", "--no-tidy")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Generated project demo from profile wecom-bot: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
+		"  capabilities: no database, cache or message queue\n")
+	assert.Contains(t, out, "\n  cd "+dir+"\n  cp .env.example .env\n  go run ./cmd/app --help   # list the commands of the app\n")
+	for _, s := range []string{"make run", ":8080", "make init", "make up", "make module", "--db"} {
+		assert.NotContains(t, out, s)
+	}
+
+	// 两个基础库只看在不在，它们里面有哪些文件不在这里管；其他文件逐个核对
+	infra := []string{"internal/infra/iagent/", "internal/infra/iwecom/"}
+	for _, pkg := range infra {
+		assert.FileExists(t, filepath.Join(dir, filepath.FromSlash(pkg), "doc.go"))
+	}
+	files := slices.DeleteFunc(listFiles(t, dir), func(f string) bool {
+		return slices.ContainsFunc(infra, func(pkg string) bool { return strings.HasPrefix(f, pkg) })
+	})
+	assert.ElementsMatch(t, []string{
+		".drugox.yaml", ".env.example", ".gitignore", "AGENTS.md", "CLAUDE.md", "Makefile", "README.en.md", "README.md",
+		"cmd/app/main.go", "cmd/app/main_test.go", "config/config.yaml", "go.mod",
+		"internal/module/bot/bot.go", "internal/module/bot/bot_test.go", "internal/module/bot/cmd.go", "internal/module/bot/cmd_test.go",
+		"internal/module/bot/module.go", "internal/module/bot/run.go", "internal/module/bot/run_test.go", "internal/module/bot/texts.go",
+		"internal/module/bot/translations/zh-CN.toml", "knowledge/library.md", "knowledge/opening-hours.md",
+		"runtime/.gitkeep", "translations/zh-CN.toml",
+	}, files, "no Dockerfile, no air config, no migrations")
+	for _, f := range listFiles(t, dir) {
+		if !isText(f) {
+			continue
+		}
+		text := readText(t, dir, f)
+		for _, s := range []string{"drugox-project", "drugox_project", "drugox/templates", "//go:build drugox_", "placeholder", "drugox:if", "租户"} {
+			assert.NotContains(t, text, s, "%s contains %q", f, s)
+		}
+		assert.NotContains(t, strings.ToLower(text), "tenan", "%s mentions tenants", f)
+	}
+
+	s, err := readStack(t.Context(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, stack{DB: "none", Cache: "none", Queue: "none", Profile: "wecom-bot"}, s)
+	assert.Contains(t, readText(t, dir, ".drugox.yaml"), "\ndb: none\ncache: none\nqueue: none\nprofile: wecom-bot\n")
+	assert.Equal(t, "module example.com/demo\n\ngo 1.27.0\n\ntoolchain go1.27.5\n\nrequire github.com/qq1060656096/drugox v0.1.0\n", readText(t, dir, "go.mod"),
+		"no database driver and no drugox tool: module new does not work in this project")
+
+	config := readText(t, dir, "config/config.yaml")
+	assert.Contains(t, config, "  name: demo\n")
+	for _, section := range []string{"app", "bot", "log", "lang"} {
+		assert.Contains(t, config, "\n"+section+":\n")
+	}
+	for _, section := range []string{"http", "database", "redis", "cache", "queue"} {
+		assert.NotContains(t, config, "\n"+section+":", "no %s section", section)
+	}
+	env := readText(t, dir, ".env.example")
+	assert.Contains(t, env, "\nWECOM_BOT_ID=\nWECOM_BOT_SECRET=\n", "the values are left for the user to fill in")
+	assert.NotContains(t, env, "HTTP_ADDR")
+
+	main := readText(t, dir, "cmd/app/main.go")
+	assert.Contains(t, main, "\t\"example.com/demo/internal/module/bot\"\n")
+	assert.Contains(t, main, "\t\t\tbot.Module(),\n")
+	assert.NotContains(t, main, "Migrations")
+	commands, filtered := projectCommands(dir)
+	assert.True(t, filtered)
+	assert.Equal(t, []string{"lang", "config", "module", "version", "completion"}, commands)
+
+	makefile := readText(t, dir, "Makefile")
+	assert.Contains(t, makefile, "APP_NAME := demo\n")
+	assert.Contains(t, makefile, "\nrun:\n\tgo run ./cmd/app bot run\n")
+	assert.Contains(t, makefile, "\nask:\n")
+	for _, target := range []string{"init", "migrate-status", "consumer", "up", "down", "module", "build-ops", "docker-build"} {
+		assert.NotContains(t, makefile, "\n"+target+":", "make %s", target)
+	}
+
+	readme, readmeEn := readText(t, dir, "README.md"), readText(t, dir, "README.en.md")
+	assert.Contains(t, readme, "# demo\n\n简体中文 | [English](README.en.md)\n")
+	assert.Contains(t, readme, "profile `wecom-bot`")
+	assert.Contains(t, readme, "## 示例\n")
+	assert.Contains(t, readmeEn, "# demo\n\n[简体中文](README.md) | English\n")
+	assert.Contains(t, readmeEn, "the profile `wecom-bot`")
+	assert.Contains(t, readmeEn, "## Example\n")
+	for _, text := range []string{readme, readmeEn} {
+		assert.NotContains(t, text, "{{")
+	}
+	assert.Contains(t, readText(t, dir, "AGENTS.md"), "# demo 开发约定\n")
+
+	_, err = moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
+	require.ErrorIs(t, err, errNoDatabase)
 }
 
 func TestNewModulePath(t *testing.T) {

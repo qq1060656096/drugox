@@ -14,7 +14,7 @@ import (
 )
 
 // allProfiles 是所有 profile，给 different 里“每个 profile 都不一样”的文件用。
-var allProfiles = []string{"empty", "hello", "lite", "queue", "saas", "standard", "standard-queue", "tenant-db"}
+var allProfiles = []string{"empty", "hello", "lite", "queue", "saas", "standard", "standard-queue", "tenant-db", "wecom-bot"}
 
 // except 返回 allProfiles 里除 names 以外的 profile，给 only 里“除了某个 profile 都有”的文件用。
 func except(names ...string) []string {
@@ -32,22 +32,24 @@ var different = map[string][]string{
 	// 项目说明：第一行的 profile 名、“示例”一节，tenant-db 还有租户库和“租户”一节
 	"README.md.tmpl":    allProfiles,
 	"README.en.md.tmpl": allProfiles,
-	// 注册的模块；hello 没有迁移，不传 Migrations
+	// 注册的模块；hello 和 wecom-bot 没有迁移，不传 Migrations；wecom-bot 只挂几个自带命令
 	"cmd/app/main.go": allProfiles,
 	// 模块的 topic、生产者、消费组和配置段，tenant-db 还有 database.tenant、tenant 段和缓存 bin tenant；
 	// saas 有 database.business 和 verification、tenants、oauth 三段；empty 和 lite 没有这些，两份一样。
-	// hello 只有 app、http、log、lang 四段
-	"config/config.yaml.tmpl": {"hello", "queue", "standard", "standard-queue", "tenant-db", "saas"},
-	// hello 没有数据库、缓存、队列，也不能选自带命令，这几个文件是写死的：没有按数据库、缓存、队列和自带命令取舍的条件，
-	// 没有迁移、消费者、module 这些 make 目标，go.mod 里没有 drugox 的 tool 指令，冒烟测试不提连库
+	// hello 只有 app、http、log、lang 四段，wecom-bot 只有 app、bot、log、lang 四段
+	"config/config.yaml.tmpl": {"hello", "queue", "standard", "standard-queue", "tenant-db", "saas", "wecom-bot"},
+	// hello 和 wecom-bot 没有数据库、缓存、队列，也不能选自带命令，这几个文件是写死的：没有按数据库、缓存、队列和自带命令
+	// 取舍的条件，没有迁移、消费者、module 这些 make 目标，go.mod 里没有 drugox 的 tool 指令，冒烟测试不提连库。
+	// wecom-bot 的 make run 是 bot run，另有 make ask；它没有 Dockerfile，见 only
 	"Dockerfile.tmpl":      {"hello"},
-	"Makefile.tmpl":        {"hello"},
-	"go.mod.tmpl":          {"hello"},
-	"cmd/app/main_test.go": {"hello"},
+	"Makefile.tmpl":        {"hello", "wecom-bot"},
+	"go.mod.tmpl":          {"hello", "wecom-bot"},
+	"cmd/app/main_test.go": {"hello", "wecom-bot"},
 	// tenant-db 的租户库、saas 的业务库：环境变量（saas 还有签名密钥）、给 AI 的说明、开发环境的服务和建库脚本；
-	// hello 的环境变量只有 APP_ENV、HTTP_ADDR，给 AI 的说明讲怎么照 hello 模块手写
-	".env.example.tmpl":                      {"hello", "tenant-db", "saas"},
-	"AGENTS.md.tmpl":                         {"hello", "tenant-db", "saas"},
+	// hello 的环境变量只有 APP_ENV、HTTP_ADDR，给 AI 的说明讲怎么照 hello 模块手写；
+	// wecom-bot 的环境变量是 APP_ENV 和机器人的 BotID、Secret，给 AI 的说明讲 bot 模块和两个基础包
+	".env.example.tmpl":                      {"hello", "tenant-db", "saas", "wecom-bot"},
+	"AGENTS.md.tmpl":                         {"hello", "tenant-db", "saas", "wecom-bot"},
 	"docker-compose.yml.tmpl":                {"tenant-db", "saas"},
 	"docker/sqlserver/01-databases.sql.tmpl": {"tenant-db", "saas"},
 	// 两个 profile 的 idb 同名，选库的办法不同，各写各的：tenant-db 按请求里的租户 ID 找库 tenant_<id>，
@@ -114,18 +116,26 @@ var only = map[string][]string{
 	// book 模块给借阅模块用的库存操作：没有借阅模块的 lite、queue 不带。它们的 book 因此有两处不同（见 different）：
 	// 包文档不提 stock，数据层的测试直接改可借册数来模拟借出、还回
 	"internal/module/book/stock/": {"standard", "standard-queue", "tenant-db"},
-	// hello 没有数据库、缓存、队列，下面这些它都没有：选数据库驱动的文件、开发环境的服务（docker/ 里
+	// wecom-bot 的两个基础库（执行 agent CLI、企业微信长连接的客户端）和给 CLI 看的示例资料
+	"internal/infra/iagent/": {"wecom-bot"},
+	"internal/infra/iwecom/": {"wecom-bot"},
+	"knowledge/":             {"wecom-bot"},
+	// wecom-bot 没有 HTTP 服务，不用 air 热重载，也不带镜像：它要执行本机装好、登录过的 CLI
+	".air.toml.tmpl":  except("wecom-bot"),
+	"Dockerfile.tmpl": except("wecom-bot"),
+	".dockerignore":   except("wecom-bot"),
+	// hello 和 wecom-bot 没有数据库、缓存、队列，下面这些它们都没有：选数据库驱动的文件、开发环境的服务（docker/ 里
 	// tenant-db 的建租户库脚本、saas 的建业务库脚本另有上面更具体的条目）、module new 用的说明、测试连库的包、迁移目录。
 	// 后两个模块样板里也有一份（样板的名字是 ModuleDir）
-	"cmd/app/driver.go":           except("hello"),
-	"cmd/app/driver_oracle.go":    except("hello"),
-	"cmd/app/driver_postgres.go":  except("hello"),
-	"cmd/app/driver_sqlserver.go": except("hello"),
-	"docker-compose.yml.tmpl":     except("hello"),
-	"docker/":                     except("hello"),
-	"docs/agent/":                 except("hello"),
-	"internal/infra/idbtest/":     append(except("hello"), ModuleDir),
-	"migrations/":                 append(except("hello"), ModuleDir),
+	"cmd/app/driver.go":           except("hello", "wecom-bot"),
+	"cmd/app/driver_oracle.go":    except("hello", "wecom-bot"),
+	"cmd/app/driver_postgres.go":  except("hello", "wecom-bot"),
+	"cmd/app/driver_sqlserver.go": except("hello", "wecom-bot"),
+	"docker-compose.yml.tmpl":     except("hello", "wecom-bot"),
+	"docker/":                     except("hello", "wecom-bot"),
+	"docs/agent/":                 except("hello", "wecom-bot"),
+	"internal/infra/idbtest/":     append(except("hello", "wecom-bot"), ModuleDir),
+	"migrations/":                 append(except("hello", "wecom-bot"), ModuleDir),
 }
 
 // listed 返回名单 list（different 或 only）里管着对照路径 key（见 syncKey）的那一条：它的键和列出的 profile。
