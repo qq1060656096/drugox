@@ -351,7 +351,7 @@ r.Use(mhttpx.Timeout(30 * time.Second))
 
 - `AccessLog`、`Recoverer` 要放在 `RequestID` 之后，日志才带 `request_id`；并且要用 mlog 包创建的 logger，它才会读 ctx 里的字段。
 - `AccessLog` 放在 `Recoverer` 之前，才能记录到 panic 后返回的 500。
-- 鉴权和租户中间件放在这些之后，见[鉴权](#鉴权)。
+- 鉴权和租户中间件放在这些之后，见[鉴权](#鉴权)；它们认出的租户、用户用 [`WithLogAttrs`](#withlogattrs) 加进日志。
 
 ### RequestID
 
@@ -361,19 +361,39 @@ r.Use(mhttpx.Timeout(30 * time.Second))
 
 ### AccessLog
 
-`AccessLog(l)` 在每个请求处理完后用 `l` 记录一条 Info 日志，消息是 `http request`，字段有 `method`、`path`、`status`、`bytes`、`duration`。处理器什么都没写时 `status` 是 200。`l` 为 nil 时用 `slog.Default()`。
+`AccessLog(l)` 在每个请求处理完后用 `l` 记录一条 Info 日志，消息是 `http request`，字段有 `method`、`path`、`status`、`bytes`、`duration`，还有处理请求时用 [`WithLogAttrs`](#withlogattrs) 加的字段。处理器什么都没写时 `status` 是 200。`l` 为 nil 时用 `slog.Default()`。
 
 ### Recoverer
 
 `Recoverer(l)` 捕获处理器的 panic：
 
-- 用 `l` 记录一条 Error 日志，消息是 `http handler panic`，`panic` 字段（`mlog.Recovered`）里有 panic 值、类型和调用栈；
+- 用 `l` 记录一条 Error 日志，消息是 `http handler panic`，`panic` 字段（`mlog.Recovered`）里有 panic 值、类型和调用栈，同样带上用 [`WithLogAttrs`](#withlogattrs) 加的字段；
 - 还没写响应时写 500 Problem；已经开始写响应时不再写任何东西，客户端收到的是不完整的响应；
 - `http.ErrAbortHandler`（包括包装过的）是标准库中止请求的约定，不记录，继续往上抛。
 
 `l` 为 nil 时用 `slog.Default()`。
 
 `AccessLog` 和 `Recoverer` 包装了 `http.ResponseWriter`，包装后仍然支持 `http.Flusher`、`http.Hijacker` 和 `http.ResponseController`，SSE、WebSocket 不受影响。
+
+### WithLogAttrs
+
+租户、用户这类字段要到里层的中间件才知道。用 `mlog.WithAttrs` 加的话，只有里层的日志带上，因为里层换的 ctx 传不回外层的 `AccessLog` 和 `Recoverer`。改用 `WithLogAttrs`，这次请求之后的日志和外层的这两种日志都带上：
+
+```go
+func requireLogin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, err := verify(r) // 业务自己的鉴权
+		if err != nil {
+			mhttpx.WriteError(w, r, err)
+			return
+		}
+		ctx := mhttpx.WithLogAttrs(r.Context(), slog.String("user_id", u.ID))
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+```
+
+多次调用是追加，同名字段会重复出现。外面没有 `AccessLog`、`Recoverer` 时和 `mlog.WithAttrs` 相同。
 
 ### ErrorLog
 
@@ -532,6 +552,7 @@ if errors.As(err, &ve) {
 | `RequestID`、`RequestIDFromContext(ctx)` | 请求 ID 中间件，取 ctx 里的请求 ID |
 | `AccessLog(l)` | 访问日志中间件 |
 | `Recoverer(l)` | panic 恢复中间件 |
+| `WithLogAttrs(ctx, attrs...) context.Context` | 给这次请求的日志加字段，外层的访问日志和 panic 日志也带上 |
 | `ErrorLog(l)` | 把 `WriteError` 记日志用的 logger 放进 ctx 的中间件 |
 | `Timeout(d)` | 设置 ctx 截止时间的中间件 |
 | `Health(checks) http.Handler`、`Check` | 健康检查处理器和检查函数 |

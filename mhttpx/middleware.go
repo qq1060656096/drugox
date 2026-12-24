@@ -63,7 +63,7 @@ func validRequestID(id string) bool {
 }
 
 // AccessLog 返回访问日志中间件：每个请求处理完后用 l 记录一条 Info 日志，
-// 字段有 method、path、status、bytes、duration。
+// 字段有 method、path、status、bytes、duration，还有处理请求时用 WithLogAttrs 加的字段。
 //
 // request_id 等请求字段从 ctx 里取（见 RequestID 和 mlog.WithAttrs），
 // l 要用 mlog 包创建的 logger 才会带上；AccessLog 要放在 RequestID 之后。
@@ -73,25 +73,27 @@ func AccessLog(l *slog.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			rw := &responseWriter{ResponseWriter: w}
+			r, added := collectLogAttrs(r)
 			next.ServeHTTP(rw, r)
-			logger(l).LogAttrs(r.Context(), slog.LevelInfo, "http request",
+			logger(l).LogAttrs(r.Context(), slog.LevelInfo, "http request", append([]slog.Attr{
 				slog.String("method", r.Method),
 				slog.String("path", r.URL.Path),
 				slog.Int("status", rw.statusCode()),
 				slog.Int64("bytes", rw.bytes),
 				slog.Duration("duration", time.Since(start)),
-			)
+			}, added()...)...)
 		})
 	}
 }
 
 // Recoverer 返回 panic 恢复中间件：捕获 panic，用 l 记录 panic 值、类型和堆栈（mlog.Recovered），
-// 还没写响应时写 500 Problem。http.ErrAbortHandler 是中止请求的约定，继续往上抛。
+// 带上处理请求时用 WithLogAttrs 加的字段，还没写响应时写 500 Problem。http.ErrAbortHandler 是中止请求的约定，继续往上抛。
 // l 为 nil 时用 slog.Default()。
 func Recoverer(l *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rw := &responseWriter{ResponseWriter: w}
+			r, added := collectLogAttrs(r)
 			defer func() {
 				v := recover()
 				if v == nil {
@@ -100,11 +102,11 @@ func Recoverer(l *slog.Logger) func(http.Handler) http.Handler {
 				if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 					panic(v)
 				}
-				logger(l).LogAttrs(r.Context(), slog.LevelError, "http handler panic",
+				logger(l).LogAttrs(r.Context(), slog.LevelError, "http handler panic", append([]slog.Attr{
 					mlog.Recovered(v),
 					slog.String("method", r.Method),
 					slog.String("path", r.URL.Path),
-				)
+				}, added()...)...)
 				if !rw.wroteHeader {
 					WriteProblem(rw, r, Problem{Status: http.StatusInternalServerError})
 				}

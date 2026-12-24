@@ -113,7 +113,8 @@ func TestRequireLogin(t *testing.T) {
 	}
 }
 
-// TestRequireLoginLogsTenant 检查登录后处理请求时记的日志带着租户：是 token 里的那一家，不是请求头写的，而且只带一次。
+// TestRequireLoginLogsTenant 检查登录后的日志带着租户：处理请求时记的错误日志、外层记的访问日志都有，
+// 是 token 里的那一家，不是请求头写的，每条只带一次。
 func TestRequireLoginLogsTenant(t *testing.T) {
 	f := newFixture(t)
 	tenantID := f.addTenant(t, gsCode)
@@ -125,7 +126,7 @@ func TestRequireLoginLogsTenant(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, logger.Close()) })
 
 	r := newMux(t)
-	r.With(mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
+	r.With(mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
 		Get(whoPath, mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("boom") }))
 	req := httptest.NewRequest(http.MethodGet, whoPath, nil)
 	req.Header.Set("Authorization", "Bearer "+f.accessToken(tenantID, zhang, time.Now()))
@@ -135,11 +136,16 @@ func TestRequireLoginLogsTenant(t *testing.T) {
 
 	logged, err := os.ReadFile(file)
 	require.NoError(t, err)
-	var line map[string]any
-	require.NoError(t, json.Unmarshal(logged, &line), string(logged)) // 只有一行：错误日志
-	assert.Equal(t, strconv.FormatUint(tenantID, 10), line[mtenant.Key])
-	assert.Equal(t, 1, strings.Count(string(logged), `"`+mtenant.Key+`"`), string(logged))
-	assert.Equal(t, rec.Header().Get("X-Request-ID"), line["request_id"])
+	var messages []any
+	for text := range strings.Lines(string(logged)) {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(text), &line), text)
+		messages = append(messages, line["msg"])
+		assert.Equal(t, strconv.FormatUint(tenantID, 10), line[mtenant.Key], text)
+		assert.Equal(t, 1, strings.Count(text, `"`+mtenant.Key+`"`), text)
+		assert.Equal(t, rec.Header().Get("X-Request-ID"), line["request_id"], text)
+	}
+	assert.Equal(t, []any{"http request failed", "http request"}, messages)
 }
 
 // TestRequireLoginRejected 检查每一种进不来的情况：状态码、业务错误码、翻译后的说明和 WWW-Authenticate，

@@ -158,6 +158,13 @@ func TestE2ESaaSShard(t *testing.T) {
 	expect(t, http.StatusUnauthorized, http.MethodGet, s.url+"/goods", nil, tenantC...)
 	assertOwnGoods(t, s.url, a, tenantC...)
 	expect(t, http.StatusNotFound, http.MethodGet, c.goodsURL(s.url), nil, a.auth(tenantC...)...)
+	// 访问日志里的租户也是 token 里的 A，不是请求头写的 C
+	accessLog := `msg="http request" .*\bpath=/goods/` + itoa(c.goods.ID) + ` status=404 .*\bx-tenant-id=`
+	waitFor(t, 10*time.Second, func() (bool, string) {
+		out := s.output()
+		return regexp.MustCompile(accessLog + itoa(tenantID(t, appDB, a)) + `\b`).MatchString(out), "no access log with the tenant:\n" + out
+	})
+	assert.NotRegexp(t, accessLog+itoa(tenantID(t, appDB, c))+`\b`, s.output())
 
 	// 续期：新的一对都能用。旧的 refresh token 再用一次当成被偷了，这次登录换出来的都不能再续
 	first := login(t, s.url, b)

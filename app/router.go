@@ -11,7 +11,6 @@ import (
 
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
-	"github.com/qq1060656096/drugox/mlog"
 	"github.com/qq1060656096/drugox/mtenant"
 )
 
@@ -62,7 +61,7 @@ func (a *App) newRouter(tc *mtenant.Config) error {
 		mtenant.Required(tc.Required),
 		mtenant.OnError(tenantError),
 		mtenant.OnResolved(func(ctx context.Context, id string) context.Context {
-			return mlog.WithAttrs(ctx, slog.String(mtenant.Key, id))
+			return mhttpx.WithLogAttrs(ctx, slog.String(mtenant.Key, id))
 		}),
 	))
 	return nil

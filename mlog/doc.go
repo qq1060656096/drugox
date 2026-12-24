@@ -77,6 +77,8 @@
 //		return mlog.WithAttrs(ctx, slog.String(mtenant.Key, id))
 //	}))
 //
+// 外面有 mhttpx.AccessLog 时改用 mhttpx.WithLogAttrs，访问日志才带上：里层换的 ctx 传不回外层。
+//
 // # 记录错误和 panic
 //
 // Err 和 Recovered 返回记录错误、panic 用的字段：

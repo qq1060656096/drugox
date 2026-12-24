@@ -119,6 +119,8 @@
 // RequestID 用 mlog.WithAttrs 把 request_id 放进 ctx，mlog 包创建的 logger 记录日志时会自动带上，
 // 所以 AccessLog 和 Recoverer 要放在 RequestID 之后，并且使用 mlog 包的 logger。
 // AccessLog 放在 Recoverer 之前，才能记录到 panic 后返回的 500。
+// 处理请求的过程中才知道的字段（如鉴权后得到的租户、用户）用 WithLogAttrs 加，外层的 AccessLog、Recoverer 也会带上；
+// 用 mlog.WithAttrs 加的只有里层的日志有。
 // Timeout 只设置 ctx 的截止时间，不中断处理器，数据库、Redis 等调用要传 ctx 才会超时返回。
 //
 // # 健康检查

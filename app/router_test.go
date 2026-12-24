@@ -235,3 +235,53 @@ func TestRouterErrorLog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"msg":"http request failed","channel":"http"`)
 }
+
+// TestRouterTenantLog 检查识别出租户后，这次请求的每条日志都带着它，而且只带一次：
+// 处理器出错的日志，和租户中间件外面记的 panic 日志、访问日志。没有租户的请求不带。
+func TestRouterTenantLog(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "app.log")
+	cfg := strings.Replace(baseConfig(t), "    - driver: console\n      stream: stderr\n",
+		fmt.Sprintf("    - driver: file\n      path: %q\n", logFile), 1)
+	cfg = strings.Replace(cfg, "level: error", "level: info", 1) // 访问日志是 Info
+	file, env := writeConfig(t, cfg+"tenant:\n  resolvers: [header]\n")
+	a, err := New(Options{ConfigFile: file, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
+		Name: "demo",
+		Routes: func(r chi.Router, _ *App) {
+			r.Get("/fail", mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("db down") }))
+			r.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
+		},
+	}}})
+	require.NoError(t, err)
+	cleanupShutdown(t, a)
+	require.NoError(t, a.Boot(t.Context()))
+
+	tests := []struct {
+		path   string
+		header map[string]string
+		want   []string // 按先后顺序的日志消息
+		tenant int      // 每条日志里租户字段出现的次数
+	}{
+		{path: "/fail", header: map[string]string{mtenant.Key: "acme"}, want: []string{"http request failed", "http request"}, tenant: 1},
+		{path: "/panic", header: map[string]string{mtenant.Key: "acme"}, want: []string{"http handler panic", "http request"}, tenant: 1},
+		{path: "/fail", want: []string{"http request failed", "http request"}},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s with %d tenant", tt.path, tt.tenant), func(t *testing.T) {
+			require.NoError(t, os.WriteFile(logFile, nil, 0o600)) // 清空上一个用例的日志
+			rec := serve(a.Handler(), http.MethodGet, tt.path, tt.header)
+			require.Equal(t, http.StatusInternalServerError, rec.Code)
+			b, err := os.ReadFile(logFile)
+			require.NoError(t, err)
+			var got []string
+			for line := range strings.Lines(string(b)) {
+				var record struct {
+					Msg string `json:"msg"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(line), &record), line)
+				got = append(got, record.Msg)
+				assert.Equal(t, tt.tenant, strings.Count(line, `"x-tenant-id":"acme"`), line)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}

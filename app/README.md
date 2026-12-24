@@ -546,7 +546,7 @@ tenant:
   base_domain: example.com         # 用了 subdomain 时必填
 ```
 
-- 识别出的租户 ID 放进请求的 ctx（用 `mtenant.ID` 取），同时加到这次请求的所有日志里（`x-tenant-id`）。
+- 识别出的租户 ID 放进请求的 ctx（用 `mtenant.ID` 取），同时加到这次请求的日志里（`x-tenant-id`），包括访问日志。
 - 面向公网时用 `subdomain` 或 `path` 一种；网关之后、服务之间用 `header`。不要几种混着用：客户端可以用排在前面的方式随意指定租户。
 - `required: true` 时识别不出租户返回 400，`detail` 是 `Missing tenant`（中文是“缺少租户”）；识别出的租户 ID 不合法返回 400，`detail` 是 `Invalid tenant ID`（中文是“租户 ID 不合法”）。具体原因只写日志：
 
