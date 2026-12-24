@@ -73,8 +73,13 @@ Change only `bot.agent.command`; no code changes. The CLI must do the following:
 - never stop to ask for confirmation;
 - exit with a code other than 0 on failure. Exiting with 0 and an empty standard output counts as a failure too.
 
-The command is run directly, without a shell, so pipes, `~` and `$variables` do not work. A comment in `config/config.yaml` has the command for Claude Code; see its own documentation for what the flags mean.
-After switching, ask one question with `make ask` first, and start `bot run` only when that works.
+The command is run directly, without a shell, so pipes, `~` and `$variables` do not work. After switching, ask one question with `make ask` first, and start `bot run` only when that works.
+
+A comment in `config/config.yaml` has the command for Claude Code; see its own documentation for what the flags mean. Version 2.1.355 accepts these flags, but a normal answer has not been verified yet. It prints its errors to standard output, so when there is no answer, run the same command by hand to see them (see [When something goes wrong](#when-something-goes-wrong)):
+
+- `Not logged in`: you are not logged in; or the login or the address of the model service is in your personal `~/.claude/settings.json`, which `--restricted` makes it ignore. In that case, also add `--settings` with the absolute path of this file.
+- `401`: `make ask` was run inside a Claude Code session, so the CLI inherited environment variables of the session such as `ANTHROPIC_AUTH_TOKEN`, which do not work for it. Run it in an ordinary terminal.
+- No output until it times out: it keeps retrying when it cannot reach the model service. Add `--output-format stream-json --verbose` when you run it by hand to see the error code of each retry.
 
 ### Configuration
 

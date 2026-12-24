@@ -84,7 +84,7 @@ First you get an answer in the terminal, then you connect the bot to WeCom, and 
 
    Whoever can send messages to the bot can get the content of `knowledge/` out, so put only documents there that these people may see.
 
-6. Switch to another CLI, and see what a failure looks like. What the CLI must do is in "Use another agent CLI" in the generated project's `README.en.md`; a comment in `config/config.yaml` has the command for Claude Code. After switching, ask one question with `make ask` first, and start `make run` only when that works.
+6. Switch to another CLI, and see what a failure looks like. What the CLI must do is in "Use another agent CLI" in the generated project's `README.en.md`; a comment in `config/config.yaml` has the command for Claude Code. A normal answer with it has not been verified yet; when it does not work, see the same section. After switching, ask one question with `make ask` first, and start `make run` only when that works.
 
    Then change `bot.agent.command` to `["false"]` for a moment: this command prints nothing and exits with code 1. Keep the quotes: without them, `false` is a boolean in YAML, not the name of a command. The same failure looks different in different places:
 

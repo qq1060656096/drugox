@@ -24,7 +24,8 @@ bot:
   agent:
     # 命令和参数，直接执行，不经过 shell。问题走标准输入，标准输出就是回答，所以换 CLI 只改这里。
     # 默认是 Codex。Codex 用了自定义的模型服务时，去掉 --ignore-user-config，不然它不读你个人的配置。
-    # 换成 Claude Code 时写：
+    # 换成 Claude Code 时照下面写，参数在 2.1.355 上能用，还没有验证过正常回答。--restricted 让它不读你个人的 settings.json，
+    # 登录信息写在那里时要再加 --settings 和这个文件的绝对路径，见 README.md 的“换 agent CLI”。
     # command: [claude, -p, --restricted, --strict-mcp-config, --tools, "Read,Grep,Glob", --no-session-persistence]
     command: [codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
     timeout: 5m                 # 执行一次最多用多久，超过就结束进程；最多 9m：企业微信要求 10 分钟内答完
