@@ -377,11 +377,11 @@ func TestE2EStandardQueue(t *testing.T) {
 	waitNotices(t, s.url, nil, c, 4, 4, 0)
 }
 
-// TestE2ESaaS 验证多图书馆运营：两馆 ID 相同，存储、配置、去重、异步处理和死信重放都按馆隔离；
+// TestE2ETenantDB 验证多图书馆运营：两馆 ID 相同，存储、配置、去重、异步处理和死信重放都按馆隔离；
 // 再在同一个项目里加 product，照项目 idb 包文档的步骤手工改成每个馆一个库（tenantDBsByHand），它也按馆分库。
-func TestE2ESaaS(t *testing.T) {
+func TestE2ETenantDB(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "--profile", "saas")
+	p := newProject(t, "--profile", "tenant-db")
 	p.moduleNew("product")
 	p.tenantDBsByHand("product")
 	p.check()

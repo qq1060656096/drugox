@@ -1,0 +1,142 @@
+package data
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+)
+
+// record 是表 tenant_refresh_token 的一行，每一列的意思见 migrations/default/ 里模块是 oauth 的迁移。
+// 不直接用 biz.RefreshToken：表结构和业务对象可以各自变化。
+type record struct {
+	ID        uint64 `gorm:"column:refresh_token_id;primaryKey"` // 自增，插入后 gorm 填上
+	TokenHash string
+	TenantID  uint64
+	AccountID uint64
+	ChainID   string
+	ExpiresAt time.Time
+	UsedAt    *time.Time // nil 写成 NULL，下面的指针也是
+	RevokedAt *time.Time
+	// 时间由 biz 给，关掉 gorm 的自动填：不然忘了给时，gorm 会悄悄填上它自己取的当前时间
+	CreatedAt time.Time `gorm:"autoCreateTime:false"`
+}
+
+// TableName 返回表名 tenant_refresh_token，告诉 gorm 不要按结构体名推断。
+func (record) TableName() string { return "tenant_refresh_token" }
+
+// toBiz 把 record 转成 biz.RefreshToken。
+func (rec record) toBiz() *biz.RefreshToken {
+	return &biz.RefreshToken{
+		ID:        rec.ID,
+		TokenHash: rec.TokenHash,
+		TenantID:  rec.TenantID,
+		AccountID: rec.AccountID,
+		ChainID:   rec.ChainID,
+		ExpiresAt: rec.ExpiresAt,
+		UsedAt:    rec.UsedAt,
+		RevokedAt: rec.RevokedAt,
+		CreatedAt: rec.CreatedAt,
+	}
+}
+
+// toRecord 把 biz.RefreshToken 转成 record。
+func toRecord(t *biz.RefreshToken) record {
+	return record{
+		ID:        t.ID,
+		TokenHash: t.TokenHash,
+		TenantID:  t.TenantID,
+		AccountID: t.AccountID,
+		ChainID:   t.ChainID,
+		ExpiresAt: t.ExpiresAt,
+		UsedAt:    t.UsedAt,
+		RevokedAt: t.RevokedAt,
+		CreatedAt: t.CreatedAt,
+	}
+}
+
+// refreshTokenRepo 是 biz.RefreshTokenRepo 的实现：用 gorm 读写表 tenant_refresh_token，不用缓存。
+// 本包加的错误文字里不带 refresh token 的哈希。
+type refreshTokenRepo struct {
+	data *Data
+}
+
+// NewRefreshTokenRepo 返回在 data 的公共库上存取的 biz.RefreshTokenRepo。
+func NewRefreshTokenRepo(data *Data) biz.RefreshTokenRepo {
+	return &refreshTokenRepo{data: data}
+}
+
+// Save 插入 refresh token t，返回填上 ID 的整条记录，不修改 t。
+func (r *refreshTokenRepo) Save(ctx context.Context, t *biz.RefreshToken) (*biz.RefreshToken, error) {
+	return create(r.data.db.WithContext(ctx), t)
+}
+
+// FindByHash 按哈希找一张 refresh token；找不到返回 biz.ErrNotFound。哈希有唯一键，最多一行。
+func (r *refreshTokenRepo) FindByHash(ctx context.Context, hash string) (*biz.RefreshToken, error) {
+	var rec record
+	err := r.data.db.WithContext(ctx).Where("token_hash = ?", hash).Take(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, biz.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("oauth: find refresh token: %w", err)
+	}
+	return rec.toBiz(), nil
+}
+
+// Rotate 在一个事务里把 oldID 这张标成在 usedAt 用过，再插入 next，返回 next 填上 ID 的整条记录。
+//
+// 标的那条 UPDATE 带着条件“没用过、没作废”，没改到行就返回 biz.ErrStale，事务回滚，next 没有存。
+// 两个请求同时拿同一张续期时，后到的 UPDATE 等前一个事务结束，那时条件已经不成立，所以只有一个成功。
+func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, usedAt time.Time, next *biz.RefreshToken) (*biz.RefreshToken, error) {
+	var saved *biz.RefreshToken
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Exec(
+			"UPDATE tenant_refresh_token SET used_at = ? WHERE refresh_token_id = ? AND used_at IS NULL AND revoked_at IS NULL",
+			usedAt, oldID)
+		if res.Error != nil {
+			return fmt.Errorf("oauth: mark refresh token %d used: %w", oldID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return biz.ErrStale
+		}
+		var err error
+		saved, err = create(tx, next)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+// RevokeChain 把链 chainID 上还没作废的都标成在 now 作废，用过的、没用过的一起；
+// 已经作废的不动，原来的作废时间留着。链上一张都没有也不算错。
+//
+// 改到没有行可改为止：正好有别的请求在这条链上续期时，第一条 UPDATE 会等它的事务结束，
+// 但是在 PostgreSQL 这样的数据库上看不到它刚插入的那一张，要再执行一次才改得到。
+func (r *refreshTokenRepo) RevokeChain(ctx context.Context, chainID string, now time.Time) error {
+	for {
+		res := r.data.db.WithContext(ctx).Exec(
+			"UPDATE tenant_refresh_token SET revoked_at = ? WHERE chain_id = ? AND revoked_at IS NULL", now, chainID)
+		if res.Error != nil {
+			return fmt.Errorf("oauth: revoke chain %s: %w", chainID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+	}
+}
+
+// create 在 db 上插入 t，返回填上 ID 的整条记录，不修改 t。db 带着 ctx，可以是事务。
+func create(db *gorm.DB, t *biz.RefreshToken) (*biz.RefreshToken, error) {
+	rec := toRecord(t)
+	if err := db.Create(&rec).Error; err != nil {
+		return nil, fmt.Errorf("oauth: create refresh token: %w", err)
+	}
+	return rec.toBiz(), nil
+}

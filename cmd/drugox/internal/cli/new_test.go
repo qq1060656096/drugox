@@ -139,14 +139,14 @@ func TestNew(t *testing.T) {
 	}
 	for _, f := range files {
 		assert.NotContains(t, f, "internal/module/", "the empty profile has no modules")
-		assert.NotContains(t, f, "internal/infra/idb/", "only the saas profile chooses databases by tenant")
+		assert.NotContains(t, f, "internal/infra/idb/", "only the tenant-db profile chooses databases by tenant")
 		assert.False(t, strings.HasSuffix(f, ".tmpl"), f)
 		if isText(f) {
 			text := readText(t, dir, f)
 			for _, s := range []string{"drugox-project", "drugox_project", "drugox/templates", "//go:build drugox_", "{{", "placeholder"} {
 				assert.NotContains(t, text, s, "%s contains %q", f, s)
 			}
-			// 只有 saas 分租户
+			// 只有 tenant-db 分租户
 			assert.NotContains(t, strings.ToLower(text), "tenan", "%s mentions tenants", f)
 			assert.NotContains(t, text, "租户", "%s mentions tenants", f)
 		}
@@ -193,8 +193,8 @@ func TestNewCapabilities(t *testing.T) {
 		out      []string          // 输出要包含的内容
 	}{
 		{
-			name: "tenant databases come with the saas profile",
-			args: []string{"--profile", "saas"},
+			name: "tenant databases come with the tenant-db profile",
+			args: []string{"--profile", "tenant-db"},
 			files: []string{
 				"internal/infra/idb/doc.go", "internal/infra/idb/db.go", "internal/infra/idb/tenant.go",
 				"internal/infra/idb/idbtest/idbtest.go", "internal/infra/idbtest/sqlite.go",
@@ -204,7 +204,7 @@ func TestNewCapabilities(t *testing.T) {
 				"config/config.yaml":       "\n  tenant:\n",
 				"README.md":                "tenant_<id>",
 				"README.en.md":             "tenant_<id>",
-				".drugox.yaml":             "profile: saas",
+				".drugox.yaml":             "profile: tenant-db",
 				"internal/infra/idb/db.go": "package idb",
 				"translations/zh-CN.toml":  "[\"Unknown tenant\"]",
 			},
@@ -234,7 +234,7 @@ func TestNewCapabilities(t *testing.T) {
 		},
 		{
 			name:     "mysql tenant databases",
-			args:     []string{"--db", "mysql", "--profile", "saas"},
+			args:     []string{"--db", "mysql", "--profile", "tenant-db"},
 			files:    []string{"docker/mysql/01-tenants.sql"},
 			contains: map[string]string{"config/config.yaml": "db_names: [tenant_a, tenant_b]", "docker/mysql/01-tenants.sql": "tenant_b", ".env.example": "DB_CLUSTER1_DSN"},
 		},
@@ -348,7 +348,7 @@ func TestNewCommands(t *testing.T) {
 	})
 }
 
-// TestNewDatabases 对每种数据库生成带 saas 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
+// TestNewDatabases 对每种数据库生成带 tenant-db 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
 // 开发用的服务和迁移都是这种数据库的，再在项目里生成一个模块，迁移也是这种数据库的。
 func TestNewDatabases(t *testing.T) {
 	drivers := []string{"cmd/app/driver.go", "cmd/app/driver_postgres.go", "cmd/app/driver_sqlserver.go", "cmd/app/driver_oracle.go"}
@@ -392,7 +392,7 @@ func TestNewDatabases(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.db, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
-			out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas", "--db", tt.db, "--no-tidy")
+			out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "tenant-db", "--db", tt.db, "--no-tidy")
 			require.NoError(t, err)
 			assert.Contains(t, out, "--db "+tt.db+" ")
 			s, err := readStack(t.Context(), dir)
@@ -464,8 +464,8 @@ func today() string { return time.Now().UTC().Format("20060102") }
 
 func TestNewProfiles(t *testing.T) {
 	for _, ex := range profiles[1:] {
-		if ex.NoStack || ex.Name == "saas-shard" {
-			continue // 这两个不是图书示例：hello 见 TestNewHello，saas-shard 见 TestNewSaaSShard
+		if ex.NoStack || ex.Name == "saas" {
+			continue // 这两个不是图书示例：hello 见 TestNewHello，saas 见 TestNewSaaS
 		}
 		t.Run(ex.Name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
@@ -488,8 +488,8 @@ func TestNewProfiles(t *testing.T) {
 				assert.Contains(t, main, "\t\t\t"+mod+".Module(")
 			}
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
-			// 只有 saas 分租户：模块每个租户一个库，经过 idb 选库；别的 profile 的模块直接用应用的默认库，整个项目不提租户
-			tenantDBs := ex.Name == "saas"
+			// 只有 tenant-db 分租户：模块每个租户一个库，经过 idb 选库；别的 profile 的模块直接用应用的默认库，整个项目不提租户
+			tenantDBs := ex.Name == "tenant-db"
 			bookData := "\nfunc NewData(db *gorm.DB) *Data {\n"
 			if tenantDBs {
 				bookData = "\nconst Tenancy = idb.TenantDBs\n"
@@ -579,13 +579,13 @@ func TestNewProfiles(t *testing.T) {
 	}
 }
 
-// TestNewSaaSShard 检查 profile saas-shard：五个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
+// TestNewSaaS 检查 profile saas：五个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
 // 签名密钥是必填的环境变量，所以用 SQLite 时也提示复制 .env。
-func TestNewSaaSShard(t *testing.T) {
+func TestNewSaaS(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
-	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas-shard", "--no-tidy")
+	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas", "--no-tidy")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Generated project demo from profile saas-shard: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
+	assert.Contains(t, out, "Generated project demo from profile saas: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
 		"  capabilities: --db sqlite --cache none --queue none\n")
 	assert.Contains(t, out, "\n  cd "+dir+"\n  cp .env.example .env\n  make init    # apply migrations; safe to repeat\n", "the signing secret is required")
 	assert.NotContains(t, out, "make up", "SQLite needs no services")
@@ -593,7 +593,7 @@ func TestNewSaaSShard(t *testing.T) {
 
 	s, err := readStack(t.Context(), dir)
 	require.NoError(t, err)
-	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "saas-shard"}, s)
+	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "saas"}, s)
 
 	files := listFiles(t, dir)
 	main := readText(t, dir, "cmd/app/main.go")
@@ -635,7 +635,7 @@ func TestNewSaaSShard(t *testing.T) {
 	assert.Contains(t, files, "migrations/schema_test.go")
 
 	for _, f := range files {
-		assert.NotContains(t, f, "internal/module/book", "saas-shard is not a book example")
+		assert.NotContains(t, f, "internal/module/book", "saas is not a book example")
 		assert.False(t, strings.HasPrefix(f, "docker"), "%s: SQLite needs no services", f)
 		if !isText(f) {
 			continue
@@ -665,9 +665,9 @@ func TestNewSaaSShard(t *testing.T) {
 	assert.Regexp(t, `(?m)^OAUTH_SIGNING_SECRET=.{32,}$`, readText(t, dir, ".env.example"), "the signing secret has at least 32 bytes")
 
 	readme, readmeEn := readText(t, dir, "README.md"), readText(t, dir, "README.en.md")
-	assert.Contains(t, readme, "profile `saas-shard`")
+	assert.Contains(t, readme, "profile `saas`")
 	assert.Contains(t, readme, "## 示例\n")
-	assert.Contains(t, readmeEn, "the profile `saas-shard`")
+	assert.Contains(t, readmeEn, "the profile `saas`")
 	assert.Contains(t, readmeEn, "## Example\n")
 	for _, text := range []string{readme, readmeEn} {
 		assert.Contains(t, text, "```bash\ncp .env.example .env ")
@@ -675,7 +675,7 @@ func TestNewSaaSShard(t *testing.T) {
 
 	t.Run("mysql", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "demo")
-		out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas-shard", "--db", "mysql", "--no-tidy")
+		out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas", "--db", "mysql", "--no-tidy")
 		require.NoError(t, err)
 		assert.Equal(t, 1, strings.Count(out, "cp .env.example .env"))
 		assert.Contains(t, out, "make up      # start MySQL")

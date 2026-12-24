@@ -22,7 +22,7 @@ func cacheAdd(t *testing.T, dir string, opts cacheAddOptions) (string, error) {
 
 // TestCacheAdd 检查没改过的项目加了缓存之后，和生成时就带缓存的项目一字不差。
 func TestCacheAdd(t *testing.T) {
-	for _, profile := range []string{"empty", "lite", "standard", "saas"} {
+	for _, profile := range []string{"empty", "lite", "standard", "tenant-db"} {
 		for _, db := range []string{"sqlite", "mysql"} {
 			for _, kind := range []string{"memory", "redis"} {
 				t.Run(profile+"/"+db+"/"+kind, func(t *testing.T) {

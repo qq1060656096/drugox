@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 手工把 module new 生成的模块改成分租户：照生成的 saas 项目 internal/infra/idb 包文档“把模块改成分租户”一节做
-// （源文件是 templates/profiles/saas/internal/infra/idb/doc.go），下面每个 stepN、rowsStepN 就是文档的一步，
+// 手工把 module new 生成的模块改成分租户：照生成的 tenant-db 项目 internal/infra/idb 包文档“把模块改成分租户”一节做
+// （源文件是 templates/profiles/tenant-db/internal/infra/idb/doc.go），下面每个 stepN、rowsStepN 就是文档的一步，
 // 文档改了步骤这里跟着改。文档以模块 product 为例，这里的原文和新文也照 product 写，由 moduleEditor 换成模块自己的名字。
 
 // idbImport、bizImport 是项目里 idb 包和（照 product 写的）模块 biz 包的导入行。
@@ -22,7 +22,7 @@ const (
 	bizImport = "\t\"" + demoModule + "/internal/module/product/biz\"\n"
 )
 
-// tenantDBsByHand 把 saas 项目里刚生成、迁移还没执行的模块 name 手工改成多库多租户（idb.TenantDBs）：
+// tenantDBsByHand 把 tenant-db 项目里刚生成、迁移还没执行的模块 name 手工改成多库多租户（idb.TenantDBs）：
 // 文档“改成 TenantDBs”的 6 步。模块的迁移要是 default 分组的最后一个：每个分组的序号要连续。
 func (p *project) tenantDBsByHand(name string) {
 	p.t.Helper()
@@ -36,7 +36,7 @@ func (p *project) tenantDBsByHand(name string) {
 	m.formatted()
 }
 
-// tenantRowsByHand 把 saas 项目（SQLite）里刚生成、迁移还没执行的模块 name 手工改成单库多租户（idb.TenantRows）：
+// tenantRowsByHand 把 tenant-db 项目（SQLite）里刚生成、迁移还没执行的模块 name 手工改成单库多租户（idb.TenantRows）：
 // 文档“改成 TenantRows”一段，先做“改成 TenantDBs”的第 1、2、3、4、6 步（迁移留在 default 分组），再做另外 4 步。
 func (p *project) tenantRowsByHand(name string) {
 	p.t.Helper()

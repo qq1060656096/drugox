@@ -77,7 +77,7 @@ func TestMigrateNewCommand(t *testing.T) {
 }
 
 func TestMigrateNewDefaultGroup(t *testing.T) {
-	dir := newProject(t, "--profile", "saas")
+	dir := newProject(t, "--profile", "tenant-db")
 	now := time.Date(2026, 12, 20, 1, 0, 0, 0, time.UTC)
 	create := func(module string) string {
 		var out bytes.Buffer

@@ -2,7 +2,7 @@
 
 简体中文 | [English](06-multitenancy.en.md)
 
-图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用profile `saas` 看租户怎么从请求一路走到数据库，开一个新馆，再把自己的模块改成分租户。
+图书馆开了分馆，每个馆是一个租户：图书、读者、借阅规则各馆独立，互相看不到。这一章用 profile `tenant-db` 看租户怎么从请求一路走到数据库，开一个新馆，再把自己的模块改成分租户。
 
 ## 目标
 
@@ -13,7 +13,7 @@
 
 ## 前提
 
-- 第 5 章（发件箱）：`saas` 的模块和 `standard-queue` 相同。
+- 第 5 章（发件箱）：`tenant-db` 的模块和 `standard-queue` 相同。
 - 这个 profile 会补上 `--queue database`，并带上租户库和按租户选库的 `internal/infra/idb`。`drugox new` 没有租户的参数，要每个租户一个库时就从这个 profile 开始。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
 
 ## 步骤
@@ -21,8 +21,8 @@
 1. 生成项目并初始化：
 
    ```bash
-   drugox new library-saas --profile saas --mod-path example.com/library
-   cd library-saas
+   drugox new library-tenant-db --profile tenant-db --mod-path example.com/library
+   cd library-tenant-db
    make init      # 在每个馆的库里建表
    ```
 
@@ -116,7 +116,7 @@
 - **请求里的租户只是客户端选的**：它只用来选库，不是访问授权。鉴权中间件要核对当前用户是不是属于这个租户，不属于时返回 403，见 [mtenant：业务自己确定的租户](../../mtenant/README.md#业务自己确定的租户)。
 - **别的识别方式**：子域名、查询参数、路径，见 [mtenant：识别方式](../../mtenant/README.md#识别方式)。
 - **部署时开新租户**：MySQL、PostgreSQL、SQL Server、Oracle 上怎么建库，只给新库执行迁移，以及新库什么时候能用，见[部署和运维：新租户的库](../guides/deploy.md#新租户的库)。
-- **多个租户合用几个业务库**：商家自己注册、登录后用 token 访问，见[第 9 章 SaaS 起点：注册、登录和多个业务库](09-saas-shard.md)。
+- **多个租户合用几个业务库**：商家自己注册、登录后用 token 访问，见[第 9 章 SaaS 起点：注册、登录和多个业务库](09-saas.md)。
 - **按租户切库的细节**：几个租户库怎么共用一个连接池，见 [mdb：多租户](../../mdb/README.md#多租户)。
 
 ## 相关概念

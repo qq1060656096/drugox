@@ -2,133 +2,180 @@ package idb_test
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"strings"
+	"slices"
+	"strconv"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mmigrate"
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest" // 和上面的同名，起个别名
+	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
-// TestTenancy 检查每种方式的分组和缓存 bin。
+// TestTenancy 检查每种方式的名字和分组。
 func TestTenancy(t *testing.T) {
 	for _, tc := range []struct {
-		tenancy          idb.Tenancy
-		name, group, bin string
+		tenancy     idb.Tenancy
+		name, group string
 	}{
-		{idb.NoTenant, "NoTenant", "default", "default"},
-		{idb.TenantRows, "TenantRows", "default", "tenant"},
-		{idb.TenantDBs, "TenantDBs", "tenant", "tenant"},
+		{idb.NoTenant, "NoTenant", "default"},
+		{idb.TenantRows, "TenantRows", "default"},
+		{idb.TenantShards, "TenantShards", "business"},
 	} {
 		assert.Equal(t, tc.name, tc.tenancy.String())
 		assert.Equal(t, tc.group, tc.tenancy.Group(), tc.name)
-		assert.Equal(t, tc.bin, tc.tenancy.CacheBin(), tc.name)
+		assert.Equal(t, tc.tenancy, idb.New(nil, tc.tenancy).Tenancy(), tc.name)
 	}
 	assert.Equal(t, "Tenancy(9)", idb.Tenancy(9).String())
 }
 
-// mark 在 tx 的库里建表 marks 并写入一行 v，用来分辨 Use 用的是哪个库。
-func mark(t *testing.T, db *idb.DB, ctx context.Context, v string) {
+// insertGoods 在 tx 上给 ctx 的租户插入一个商品 name。
+func insertGoods(ctx context.Context, tx *gorm.DB, name string) error {
+	id, err := idb.TenantID(ctx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	return tx.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", id, name, now, now).Error
+}
+
+// addGoods 在 ctx 对应的业务库里插入一个商品 name，用来分辨 Use 用的是哪个库。
+func addGoods(t *testing.T, db *idb.DB, ctx context.Context, name string) {
 	t.Helper()
+	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error { return insertGoods(ctx, tx, name) }))
+}
+
+// goodsNames 返回 ctx 对应的业务库里所有商品的名字，不分租户。
+func goodsNames(t *testing.T, db *idb.DB, ctx context.Context) []string {
+	t.Helper()
+	var names []string
 	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-		// 不用 IF NOT EXISTS：SQL Server、Oracle 不支持
-		if tx.Exec("SELECT v FROM marks WHERE 1 = 0").Error != nil {
-			if err := tx.Exec("CREATE TABLE marks (v VARCHAR(64))").Error; err != nil {
-				return err
-			}
-		}
-		return tx.Exec("INSERT INTO marks (v) VALUES (?)", v).Error
+		return tx.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error
 	}))
+	return names
 }
 
-// marks 返回 ctx 对应的库里表 marks 的所有值。
-func marks(t *testing.T, db *idb.DB, ctx context.Context) []string {
+// setDatabase 把租户 id 的 db_name 改成 name，nil 是 NULL。
+func setDatabase(t *testing.T, dbs *mdb.Manager, id uint64, name any) {
 	t.Helper()
-	var vs []string
-	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error { return tx.Raw("SELECT v FROM marks ORDER BY v").Scan(&vs).Error }))
-	return vs
+	res := dbs.MustDefault().WithContext(t.Context()).Exec("UPDATE tenant SET db_name = ? WHERE tenant_id = ?", name, id)
+	require.NoError(t, res.Error)
+	require.EqualValues(t, 1, res.RowsAffected)
 }
 
-// TestShared 检查 NoTenant、TenantRows 都用共享业务库，不看 ctx 里的租户，Each 只调用一次。
+// useError 返回 TenantShards 的 Use 在 ctx 上的错误，并检查没有调用回调。
+func useError(t *testing.T, dbs *mdb.Manager, ctx context.Context) error {
+	t.Helper()
+	called := false
+	err := idb.New(dbs, idb.TenantShards).Use(ctx, func(*gorm.DB) error {
+		called = true
+		return nil
+	})
+	assert.False(t, called, "fn is not called without a database")
+	return err
+}
+
+// TestShared 检查 NoTenant、TenantRows 都用公共库，不看 ctx 里的租户。
 func TestShared(t *testing.T) {
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
 	for _, tenancy := range []idb.Tenancy{idb.NoTenant, idb.TenantRows} {
 		t.Run(tenancy.String(), func(t *testing.T) {
-			_, db := idbtest.Open(t, tenancy)
-			assert.Equal(t, tenancy, db.Tenancy())
-			mark(t, db, t.Context(), "none")
-			mark(t, db, mtenant.WithID(t.Context(), "a"), "a")
-			assert.Equal(t, []string{"a", "none"}, marks(t, db, mtenant.WithID(t.Context(), "b")))
-
-			calls := 0
-			require.NoError(t, db.Each(t.Context(), func(ctx context.Context) error {
-				calls++
-				_, err := mtenant.ID(ctx)
-				assert.ErrorIs(t, err, mtenant.ErrNotFound, "the ctx is passed as it is")
-				return nil
-			}))
-			assert.Equal(t, 1, calls)
+			db := idb.New(dbs, tenancy)
+			for name, ctx := range map[string]context.Context{
+				"no tenant":      t.Context(),
+				"tenant 3":       idbtest.Context(t, 3),
+				"unknown tenant": idbtest.Context(t, 99),
+			} {
+				var n int64
+				require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
+					return tx.Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error
+				}), name)
+				assert.EqualValues(t, 3, n, name)
+			}
 		})
 	}
 }
 
-// TestTenantDBs 检查每个租户用自己的库，认不出租户时不落到别的库，Each 对每个租户调用一次。
-func TestTenantDBs(t *testing.T) {
-	dbs, db := idbtest.Open(t, idb.TenantDBs)
-	a := mtenant.WithID(t.Context(), "a")
-	b := mtenant.WithID(t.Context(), "b")
-	mark(t, db, a, "a")
-	mark(t, db, b, "b")
-	assert.Equal(t, []string{"a"}, marks(t, db, a))
-	assert.Equal(t, []string{"b"}, marks(t, db, b))
+// TestShards 检查租户 1、2 用同一个业务库，3 用另一个；idb 不过滤 tenant_id，同一个库里的行都看得到。
+func TestShards(t *testing.T) {
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	db := idb.New(dbs, idb.TenantShards)
+	addGoods(t, db, idbtest.Context(t, 1), "apple")
+	addGoods(t, db, idbtest.Context(t, 2), "banana")
+	addGoods(t, db, idbtest.Context(t, 3), "cherry")
 
-	for name, ctx := range map[string]context.Context{
-		"no tenant":      t.Context(),
-		"unknown tenant": mtenant.WithID(t.Context(), "zzz"),
-		"invalid tenant": mtenant.WithID(t.Context(), "A-1"),
-	} {
-		err := db.Use(ctx, func(*gorm.DB) error { return nil })
-		assert.ErrorIs(t, err, idb.ErrUnknownTenant, name)
+	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 1)))
+	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 2)))
+	assert.Equal(t, []string{"cherry"}, goodsNames(t, db, idbtest.Context(t, 3)))
+
+	// 直接看两个业务库的连接，确认行在 db_name 记的那个库里
+	for name, want := range map[string]int64{"shop_biz_01": 2, "shop_biz_02": 1} {
+		var n int64
+		require.NoError(t, dbs.MustConn(idb.BusinessGroup, name).Raw("SELECT COUNT(*) FROM goods").Scan(&n).Error)
+		assert.Equal(t, want, n, name)
 	}
+}
 
-	ids, err := idb.Tenants(dbs)
-	require.NoError(t, err)
-	assert.Equal(t, idbtest.Tenants, ids)
-	var seen []string
-	err = db.Each(t.Context(), func(ctx context.Context) error {
-		id, _ := mtenant.ID(ctx)
-		seen = append(seen, id)
-		if id == "a" {
-			return assert.AnError
-		}
-		return nil
+// TestUnknownTenant 检查认不出租户的几种情形都返回 ErrUnknownTenant，不调用回调，也不和 ErrDatabaseNotConfigured 混在一起。
+func TestUnknownTenant(t *testing.T) {
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	setDatabase(t, dbs, 1, nil)
+	setDatabase(t, dbs, 2, "")
+	for name, ctx := range map[string]context.Context{
+		"no tenant":         t.Context(),
+		"not an integer":    mtenant.WithID(t.Context(), "shop"),
+		"not in the table":  idbtest.Context(t, 99),
+		"database is null":  idbtest.Context(t, 1),
+		"database is empty": idbtest.Context(t, 2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := useError(t, dbs, ctx)
+			require.ErrorIs(t, err, idb.ErrUnknownTenant)
+			assert.NotErrorIs(t, err, idb.ErrDatabaseNotConfigured)
+		})
+	}
+}
+
+// TestDatabaseNotConfigured 检查租户记的库不在配置里时返回 ErrDatabaseNotConfigured，带着库名，不和 ErrUnknownTenant 混在一起。
+func TestDatabaseNotConfigured(t *testing.T) {
+	check := func(t *testing.T, err error, database string) {
+		t.Helper()
+		require.ErrorIs(t, err, idb.ErrDatabaseNotConfigured)
+		assert.NotErrorIs(t, err, idb.ErrUnknownTenant)
+		assert.Contains(t, err.Error(), database)
+	}
+	t.Run("missing database", func(t *testing.T) {
+		dbs := idbtest.Open(t)
+		idbtest.Seed(t, dbs)
+		setDatabase(t, dbs, 1, "shop_biz_99")
+		check(t, useError(t, dbs, idbtest.Context(t, 1)), "shop_biz_99")
 	})
-	require.ErrorIs(t, err, assert.AnError)
-	assert.Contains(t, err.Error(), "tenant a: ")
-	assert.Equal(t, []string{"a", "b"}, seen, "a failing tenant does not stop the others")
+	t.Run("missing group", func(t *testing.T) {
+		dbs, _ := plain.Open(t)
+		idbtest.Seed(t, dbs)
+		err := useError(t, dbs, idbtest.Context(t, 1))
+		check(t, err, "shop_biz_01")
+		assert.ErrorIs(t, err, mdb.ErrGroupNotFound)
+	})
 }
 
-// TestTenantsWithoutGroup 检查没配 tenant 分组时 Tenants 和 TenantDBs 的 Each 返回错误。
-func TestTenantsWithoutGroup(t *testing.T) {
-	dbs, _ := idbtest.Open(t, idb.NoTenant)
-	_, err := idb.Tenants(dbs)
-	require.Error(t, err)
-	err = idb.New(dbs, idb.TenantDBs).Each(t.Context(), func(context.Context) error { return nil })
-	require.Error(t, err)
-}
-
-// TestTenantID 检查 TenantID 只接受合项目规则的租户 ID：小写字母、数字、下划线，库名不超过 63 个字符。
+// TestTenantID 检查 TenantID 只认大于 0 的整数。
 func TestTenantID(t *testing.T) {
-	for _, id := range []string{"a", "shop_1", "1024", strings.Repeat("a", 56)} {
-		got, err := idb.TenantID(mtenant.WithID(t.Context(), id))
+	for _, id := range []uint64{1, 1024, 1<<63 - 1} {
+		got, err := idb.TenantID(idbtest.Context(t, id))
 		require.NoError(t, err, id)
 		assert.Equal(t, id, got)
 	}
@@ -137,93 +184,186 @@ func TestTenantID(t *testing.T) {
 	require.ErrorIs(t, err, idb.ErrUnknownTenant)
 	require.ErrorIs(t, err, mtenant.ErrNotFound)
 
-	// "a b" 是 mtenant 认为不合法的，其余是 mtenant 接受、项目的规则不接受的
-	for _, id := range []string{"a b", "Shop", "a-b", "a.b", "ops@acme.com", strings.Repeat("a", 57)} {
+	for _, id := range []string{"0", "-1", "007", "1.5", "1a", "shop", "9223372036854775808"} {
 		_, err := idb.TenantID(mtenant.WithID(t.Context(), id))
 		require.ErrorIs(t, err, idb.ErrUnknownTenant, id)
 		require.ErrorIs(t, err, mtenant.ErrInvalidID, id)
 	}
 }
 
-// TestTenantMessage 检查三种租户错误的提示语。
-func TestTenantMessage(t *testing.T) {
-	_, missing := idb.TenantID(t.Context())
-	_, invalid := idb.TenantID(mtenant.WithID(t.Context(), "Shop"))
-	_, dbs := idbtest.Open(t, idb.TenantDBs)
-	unknown := dbs.Use(mtenant.WithID(t.Context(), "zzz"), func(*gorm.DB) error { return nil })
-	tests := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{name: "missing", err: missing, want: "Missing tenant"},
-		{name: "missing in cache", err: idb.CacheError(mcache.ErrNoTenant), want: "Missing tenant"},
-		{name: "invalid", err: invalid, want: "Invalid tenant ID"},
-		{name: "no database", err: unknown, want: "Unknown tenant"},
+// TestDatabases 检查列出的是配置里的业务库，没配 business 分组时返回错误。
+func TestDatabases(t *testing.T) {
+	names, err := idb.Databases(idbtest.Open(t))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"shop_biz_01", "shop_biz_02"}, names)
+
+	dbs, _ := plain.Open(t)
+	_, err = idb.Databases(dbs)
+	require.ErrorIs(t, err, mdb.ErrGroupNotFound)
+}
+
+// TestTransaction 检查公共库、业务库上的事务都是出错回滚、成功提交，回调的错误原样返回。
+func TestTransaction(t *testing.T) {
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	ctx := idbtest.Context(t, 1)
+
+	t.Run("TenantShards", func(t *testing.T) {
+		db := idb.New(dbs, idb.TenantShards)
+		add := func(name string, result error) error {
+			return db.Transaction(ctx, func(tx *gorm.DB) error {
+				if err := insertGoods(ctx, tx, name); err != nil {
+					return err
+				}
+				return result
+			})
+		}
+		require.Equal(t, assert.AnError, add("apple", assert.AnError))
+		assert.Empty(t, goodsNames(t, db, ctx), "rolled back")
+		require.NoError(t, add("banana", nil))
+		assert.Equal(t, []string{"banana"}, goodsNames(t, db, ctx), "committed")
+	})
+	t.Run("TenantRows", func(t *testing.T) {
+		db := idb.New(dbs, idb.TenantRows)
+		rename := func(name string, result error) error {
+			return db.Transaction(ctx, func(tx *gorm.DB) error {
+				if err := tx.Exec("UPDATE tenant SET name = ? WHERE tenant_id = ?", name, 1).Error; err != nil {
+					return err
+				}
+				return result
+			})
+		}
+		name := func() string {
+			var s string
+			require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
+				return tx.Raw("SELECT name FROM tenant WHERE tenant_id = ?", 1).Scan(&s).Error
+			}))
+			return s
+		}
+		require.Equal(t, assert.AnError, rename("changed", assert.AnError))
+		assert.Equal(t, "Shop 1", name(), "rolled back")
+		require.NoError(t, rename("changed", nil))
+		assert.Equal(t, "changed", name(), "committed")
+	})
+}
+
+// limitConns 让 dbs 的每个库最多只开一个连接，和 SQLite 项目的配置一样。
+func limitConns(t *testing.T, dbs *mdb.Manager) {
+	t.Helper()
+	for _, group := range dbs.Groups() {
+		conns, err := dbs.Conns(group)
+		require.NoError(t, err)
+		for _, name := range conns {
+			sqlDB, err := dbs.MustConn(group, name).DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.ErrorIs(t, tt.err, idb.ErrUnknownTenant)
-			assert.Equal(t, tt.want, idb.TenantMessage(t.Context(), tt.err))
+}
+
+// TestUseWithOneConnection 检查每个库只有一个连接时，几个租户同时读写不会互相等待：
+// 占着业务库的连接时公共库的连接是空的，说明查完租户就还回去了。
+func TestUseWithOneConnection(t *testing.T) {
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	limitConns(t, dbs)
+	shards, shared := idb.New(dbs, idb.TenantShards), idb.New(dbs, idb.NoTenant)
+
+	timeout, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	errs := make([]error, 12)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() {
+			ctx := mtenant.WithID(timeout, strconv.Itoa(i%3+1))
+			errs[i] = shards.Transaction(ctx, func(tx *gorm.DB) error {
+				if err := insertGoods(ctx, tx, "goods "+strconv.Itoa(i)); err != nil {
+					return err
+				}
+				return shared.Use(ctx, func(tx *gorm.DB) error {
+					var n int64
+					return tx.Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error
+				})
+			})
 		})
 	}
+	wg.Wait()
+	for i, err := range errs {
+		assert.NoError(t, err, "goroutine %d", i)
+	}
+	assert.Len(t, goodsNames(t, shards, idbtest.Context(t, 1)), 8)
+	assert.Len(t, goodsNames(t, shards, idbtest.Context(t, 3)), 4)
 }
 
-// TestCacheError 检查缓存因为租户返回的错误换成 ErrUnknownTenant，其他错误原样返回。
-func TestCacheError(t *testing.T) {
-	err := idb.CacheError(fmt.Errorf("get: %w", mcache.ErrNoTenant))
-	require.ErrorIs(t, err, idb.ErrUnknownTenant)
-	require.ErrorIs(t, err, mcache.ErrNoTenant)
-	err = idb.CacheError(fmt.Errorf("mcache: %w", mtenant.ErrInvalidID))
-	require.ErrorIs(t, err, idb.ErrUnknownTenant)
-	require.ErrorIs(t, err, mtenant.ErrInvalidID)
-	other := errors.New("redis down")
-	assert.Equal(t, other, idb.CacheError(other))
-	assert.NoError(t, idb.CacheError(nil))
-}
-
-// TestDatabase 检查租户 ID 到库名的映射只接受小写字母、数字和下划线。
-func TestDatabase(t *testing.T) {
-	name, err := idb.Database("shop_1")
+// currentDatabase 返回连接 cfg 连上后所在的库名（PostgreSQL、Oracle 是 schema 名）。
+func currentDatabase(t *testing.T, cfg mdb.ConnConfig) string {
+	t.Helper()
+	query, ok := map[string]string{
+		"mysql":     "SELECT DATABASE()",
+		"postgres":  "SELECT current_schema()::text",
+		"sqlserver": "SELECT DB_NAME()",
+		"oracle":    "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL",
+	}[cfg.Driver]
+	require.True(t, ok, "unexpected driver %s", cfg.Driver)
+	dbs, err := mdb.New(mdb.Config{"probe": {"default": cfg}})
 	require.NoError(t, err)
-	assert.Equal(t, "tenant_shop_1", name)
-	for _, id := range []string{"", "A", "a-b", strings.Repeat("a", 57)} {
-		_, err := idb.Database(id)
-		assert.ErrorIs(t, err, idb.ErrUnknownTenant, id)
-		assert.ErrorIs(t, err, mtenant.ErrInvalidID, id)
-	}
+	defer func() { require.NoError(t, dbs.Close()) }()
+	var name string
+	require.NoError(t, dbs.MustConn("probe", "default").WithContext(t.Context()).Raw(query).Scan(&name).Error)
+	require.NotEmpty(t, name)
+	return name
 }
 
-// TestCommandContext 检查分租户的命令要用 --tenant-id 指定租户，NoTenant 的命令没有这个参数。
-func TestCommandContext(t *testing.T) {
-	run := func(tenancy idb.Tenancy, args ...string) (string, error) {
-		var got string
-		root := &cobra.Command{Use: "m"}
-		idb.Flags(t.Context(), root, tenancy)
-		root.AddCommand(&cobra.Command{Use: "x", RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
-			if err != nil {
-				return err
-			}
-			got, _ = mtenant.ID(ctx)
-			return nil
-		}})
-		root.SilenceErrors, root.SilenceUsage = true, true
-		root.SetArgs(append([]string{"x"}, args...))
-		return got, root.ExecuteContext(t.Context())
+// TestSwitchDatabases 检查几个业务库在一个连接上（db_names）时按库名切过去，SQLite 以外的项目默认是这样配的。
+// 这个连接最多开一个，每次都要从上一个租户的库切走。
+func TestSwitchDatabases(t *testing.T) {
+	first := plain.Conn(t, "shop_biz_01")
+	if first.Driver == "sqlite" {
+		t.Skip("SQLite cannot switch databases, every business database has its own connection")
 	}
-	for _, tenancy := range []idb.Tenancy{idb.TenantRows, idb.TenantDBs} {
-		got, err := run(tenancy, "--tenant-id", "a")
-		require.NoError(t, err, tenancy)
-		assert.Equal(t, "a", got, tenancy)
-		_, err = run(tenancy)
-		require.EqualError(t, err, "Missing tenant; pass it with --tenant-id", tenancy)
-		_, err = run(tenancy, "--tenant-id", "Shop")
-		require.EqualError(t, err, "Invalid tenant ID; use lowercase letters, digits and _", tenancy)
-	}
-	got, err := run(idb.NoTenant)
+	// 临时库的名字是随机的，建好后问数据库
+	one, two := currentDatabase(t, first), currentDatabase(t, plain.Conn(t, "shop_biz_02"))
+	dbs, err := mdb.New(mdb.Config{
+		idb.Group: {"default": plain.Conn(t, "default")},
+		idb.BusinessGroup: {
+			"cluster_1": {Driver: first.Driver, DSN: first.DSN, MaxOpenConns: 10, DBNames: []string{one, two}},
+		},
+	})
 	require.NoError(t, err)
-	assert.Empty(t, got)
-	_, err = run(idb.NoTenant, "--tenant-id", "a")
-	require.Error(t, err, "no --tenant-id flag without tenants")
+	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
+	for _, group := range []string{idb.Group, idb.BusinessGroup} {
+		require.NoError(t, mmigrate.New(dbs, migrations.FS).Up(t.Context(), mmigrate.Filter{Group: group}))
+	}
+	idbtest.Seed(t, dbs)
+	setDatabase(t, dbs, 1, one)
+	setDatabase(t, dbs, 2, one)
+	setDatabase(t, dbs, 3, two)
+	limitConns(t, dbs)
+
+	names, err := idb.Databases(dbs)
+	require.NoError(t, err)
+	assert.Equal(t, slices.Sorted(slices.Values([]string{one, two})), names)
+
+	db := idb.New(dbs, idb.TenantShards)
+	addGoods(t, db, idbtest.Context(t, 1), "apple")
+	addGoods(t, db, idbtest.Context(t, 3), "cherry")
+	addGoods(t, db, idbtest.Context(t, 2), "banana")
+	for range 2 {
+		assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 1)))
+		assert.Equal(t, []string{"cherry"}, goodsNames(t, db, idbtest.Context(t, 3)))
+		assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 2)))
+	}
+
+	ctx := idbtest.Context(t, 3)
+	require.Equal(t, assert.AnError, db.Transaction(ctx, func(tx *gorm.DB) error {
+		if err := insertGoods(ctx, tx, "durian"); err != nil {
+			return err
+		}
+		return assert.AnError
+	}))
+	assert.Equal(t, []string{"cherry"}, goodsNames(t, db, ctx), "rolled back")
+
+	// 登记了库的连接本身不是业务库：按连接名找到它会读写到上一次切到的库
+	setDatabase(t, dbs, 1, "cluster_1")
+	require.ErrorIs(t, useError(t, dbs, idbtest.Context(t, 1)), idb.ErrDatabaseNotConfigured)
 }

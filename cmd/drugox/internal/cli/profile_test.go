@@ -39,7 +39,7 @@ func TestProfiles(t *testing.T) {
 		}
 		assert.NotEqual(t, p.Name, p.title(t.Context()), p.Name)
 		assert.NotEmpty(t, p.covers(t.Context()), p.Name)
-		assert.Equal(t, p.Name == "saas-shard", p.NeedsEnv, "%s: only saas-shard has a required environment variable with every database", p.Name)
+		assert.Equal(t, p.Name == "saas", p.NeedsEnv, "%s: only saas has a required environment variable with every database", p.Name)
 	}
 	var names []string
 	for _, p := range profiles {
@@ -55,7 +55,7 @@ func TestProfiles(t *testing.T) {
 	assert.Equal(t, defaultProfile, p.Name, "no --profile means the default profile")
 	_, err = findProfile(t.Context(), "nope")
 	require.ErrorIs(t, err, errUnknownProfile)
-	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, hello, lite, queue, standard, standard-queue, saas, saas-shard`)
+	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, hello, lite, queue, standard, standard-queue, tenant-db, saas`)
 	assert.Len(t, profiles, 8)
 	hello, err := findProfile(t.Context(), "hello")
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestProfileCommand(t *testing.T) {
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "  standard-queue  Reliable events: book management, lending and availability notices\n")
 		assert.Contains(t, out, "modules: book, lending, notice; --queue database (a queue is required)")
-		assert.Contains(t, out, "  saas-shard      SaaS starter: tenant sign-up, login and goods\n"+
+		assert.Contains(t, out, "  saas            SaaS starter: tenant sign-up, login and goods\n"+
 			"                  a shared database plus several business databases, sign-up, tokens and tenant isolation\n"+
 			"                  modules: verification, account, tenants, oauth, goods\n")
 	}
@@ -110,10 +110,10 @@ func TestResolveStack(t *testing.T) {
 			want: stack{DB: "mysql", Cache: "redis", Queue: "kafka", Profile: "standard-queue"}},
 		{name: "a profile without a queue may get one", profile: "standard", opts: newOptions{Queue: "database"},
 			want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "standard"}},
-		{name: "saas is per tenant", profile: "saas", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "saas"}},
-		{name: "saas with flags", profile: "saas", opts: newOptions{DB: "postgres", Queue: "kafka"},
-			want: stack{DB: "postgres", Cache: "none", Queue: "kafka", Profile: "saas"}},
-		{name: "saas-shard needs no services", profile: "saas-shard", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "saas-shard"}},
+		{name: "tenant-db is per tenant", profile: "tenant-db", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "tenant-db"}},
+		{name: "tenant-db with flags", profile: "tenant-db", opts: newOptions{DB: "postgres", Queue: "kafka"},
+			want: stack{DB: "postgres", Cache: "none", Queue: "kafka", Profile: "tenant-db"}},
+		{name: "saas needs no services", profile: "saas", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "saas"}},
 		{name: "queue without a queue", profile: "queue", opts: newOptions{Queue: "none"}, wantErr: `profile "queue" needs a message queue; use --queue database or --queue kafka`},
 		{name: "hello has no capabilities", profile: "hello", want: stack{DB: "none", Cache: "none", Queue: "none", Profile: "hello"}},
 		{name: "hello with a database", profile: "hello", opts: newOptions{DB: "sqlite"}, target: errNoStack,

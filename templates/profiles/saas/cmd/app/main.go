@@ -4,9 +4,11 @@ package main
 import (
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/book"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/lending"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/notice"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
@@ -20,9 +22,11 @@ func main() { app.Main(options()) }
 func options() app.Options {
 	return app.Options{
 		Modules: []app.Module{
-			book.Module(),
-			lending.Module(notice.ReturnHook),
-			notice.Module(),
+			verification.Module(),
+			account.Module(),
+			tenants.Module(),
+			oauth.Module(),
+			goods.Module(),
 		},
 		Migrations: migrations.FS,
 	}

@@ -148,9 +148,9 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.Contains(t, out, "go run ./cmd/app product create --name test")
 		assert.Contains(t, out, "curl 'localhost:8080/products?page=1&size=20'")
 	})
-	t.Run("in the saas profile", func(t *testing.T) {
+	t.Run("in the tenant-db profile", func(t *testing.T) {
 		// 示例的模块每个租户一个库；新生成的模块不分租户，表在默认库
-		dir := newProject(t, "--profile", "saas")
+		dir := newProject(t, "--profile", "tenant-db")
 		before := migrationFiles(t, dir, "tenant")
 		require.Len(t, before, 3)
 		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
@@ -167,7 +167,7 @@ func TestModuleNewVariants(t *testing.T) {
 		assert.NotContains(t, out, "--tenant-id")
 	})
 	t.Run("without idb in the project", func(t *testing.T) {
-		// 只有 saas 的项目有按租户选库的 idb；生成的模块不经过它
+		// 只有 tenant-db 的项目有按租户选库的 idb；生成的模块不经过它
 		dir := newProject(t)
 		require.NoDirExists(t, filepath.Join(dir, "internal/infra/idb"))
 		_, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
@@ -703,7 +703,7 @@ func TestModuleNewFeatures(t *testing.T) {
 		{name: "no serve queue", project: []string{"--queue", "database", "--commands", "queue,migrate"}, opts: moduleNewOptions{Queue: true}, noHTTP: true},
 		{name: "queue job", project: []string{"--queue", "database"}, opts: moduleNewOptions{Queue: true, Job: true}},
 		{name: "kafka queue job", project: []string{"--queue", "kafka"}, opts: moduleNewOptions{Queue: true, Job: true}},
-		{name: "in the saas profile", project: []string{"--profile", "saas"}, opts: moduleNewOptions{Queue: true, Job: true}},
+		{name: "in the tenant-db profile", project: []string{"--profile", "tenant-db"}, opts: moduleNewOptions{Queue: true, Job: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

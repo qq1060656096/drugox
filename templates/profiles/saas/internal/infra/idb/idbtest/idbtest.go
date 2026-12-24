@@ -1,19 +1,25 @@
-// Package idbtest 给分租户的模块的测试准备业务库和缓存：按模块的 idb.Tenancy 建临时库、执行项目 migrations 里
-// 对应分组的迁移，给出带租户的 ctx 和隔离范围相同的缓存。经过 idb 读写的模块的测试用本包，传入自己 data 包的 Tenancy；
-// 不经过 idb 的模块（go tool drugox module new 生成的）用 internal/infra/idbtest。
+// Package idbtest 给分租户的模块的测试准备数据库：Open 建一个公共库、两个业务库并建好表，Seed 放三个租户，
+// Context 给出带租户的 ctx。经过 idb 读写的模块的测试用本包；不经过 idb 的模块（go tool drugox module new 生成的、
+// 直接用公共库的）用 internal/infra/idbtest。
 //
-// 临时库用 internal/infra/idbtest 的 Conn 建，每个连接一个：SQLite 项目用临时文件，不需要外部服务；
+// 临时库用 internal/infra/idbtest 的 Conn 建，每个库一个连接：SQLite 项目用临时文件，不需要外部服务；
 // 其他数据库的项目要设置测试用的 DSN，没设置时跳过用到数据库的测试，环境变量见那个包的文档。
+//
+//	dbs := idbtest.Open(t)
+//	idbtest.Seed(t, dbs)
+//	repo := NewGoodsRepo(NewData(idb.New(dbs, Tenancy)))
+//	ctx := idbtest.Context(t, 1)
 package idbtest
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/mcache"
-	_ "github.com/qq1060656096/drugox/mcache/memory" // 注册 memory 缓存驱动
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mmigrate"
 	"github.com/qq1060656096/drugox/mtenant"
@@ -23,59 +29,51 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
-// Tenants 是测试用的租户：TenantDBs 每个租户一个库，Context 用第一个。
-var Tenants = []string{"a", "b"}
+// 两个业务库的名字，和项目配置 database.business 里的一样。
+const (
+	database1 = "shop_biz_01"
+	database2 = "shop_biz_02"
+)
 
-// Config 返回 tenancy 的模块测试用的数据库配置（database 段的一个分组），库已经建好、还没有表：
-// NoTenant、TenantRows 是 default 分组的连接 default；TenantDBs 是 tenant 分组里每个租户（Tenants）一个连接 tenant_<id>。
+// Open 建一个公共库和两个业务库 shop_biz_01、shop_biz_02，执行两个分组的迁移，返回库管理器；测试结束时关闭。
+// 除了迁移自己插入的行，库里没有数据，要租户时用 Seed。业务库的名字也是它的连接名。
 // SQLite 以外的项目没设置测试用的 DSN（见包文档）时跳过测试。
-func Config(tb testing.TB, tenancy idb.Tenancy) mdb.Config {
+func Open(tb testing.TB) *mdb.Manager {
 	tb.Helper()
-	if tenancy != idb.TenantDBs {
-		return mdb.Config{idb.Group: {"default": plain.Conn(tb, "default")}}
-	}
-	conns := make(map[string]mdb.ConnConfig)
-	for _, id := range Tenants {
-		name := "tenant_" + id
-		conns[name] = plain.Conn(tb, name)
-	}
-	return mdb.Config{idb.TenantGroup: conns}
-}
-
-// Open 用 Config 建库、执行项目里 tenancy 的分组（tenancy.Group）的迁移，返回库管理器和模块用的业务库；
-// 测试结束时关闭。
-func Open(tb testing.TB, tenancy idb.Tenancy) (*mdb.Manager, *idb.DB) {
-	tb.Helper()
-	dbs, err := mdb.New(Config(tb, tenancy))
+	dbs, err := mdb.New(mdb.Config{
+		idb.Group: {"default": plain.Conn(tb, "default")},
+		idb.BusinessGroup: {
+			database1: plain.Conn(tb, database1),
+			database2: plain.Conn(tb, database2),
+		},
+	})
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
-	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: tenancy.Group()}))
-	return dbs, idb.New(dbs, tenancy)
-}
-
-// Context 返回 tenancy 的模块测试用的 ctx：分租户时带着第一个租户 a，NoTenant 不带租户。
-func Context(tb testing.TB, tenancy idb.Tenancy) context.Context {
-	if tenancy == idb.NoTenant {
-		return tb.Context()
+	m := mmigrate.New(dbs, migrations.FS)
+	for _, group := range []string{idb.Group, idb.BusinessGroup} {
+		require.NoError(tb, m.Up(tb.Context(), mmigrate.Filter{Group: group}))
 	}
-	return WithTenant(tb.Context(), Tenants[0])
+	return dbs
 }
 
-// WithTenant 把租户 id 放进 ctx。
-func WithTenant(ctx context.Context, id string) context.Context {
-	return mtenant.WithID(ctx, id)
-}
-
-// Cache 返回 tenancy 的模块测试用的进程内缓存，隔离范围和项目里的 bin（tenancy.CacheBin）一致：分租户时按租户隔离。
-func Cache(tb testing.TB, tenancy idb.Tenancy) mcache.Cache {
+// Seed 往 dbs 的公共库放三个启用、不到期的租户：1、2 在 shop_biz_01，3 在 shop_biz_02，编号是 SHOP1、SHOP2、SHOP3，
+// 没有注册人。表 tenant 要是空的：租户 ID 由数据库自增，这样之后再建的租户从 4 开始，不会撞上这三个。
+func Seed(tb testing.TB, dbs *mdb.Manager) {
 	tb.Helper()
-	bin := mcache.BinConfig{Driver: "memory"}
-	if tenancy != idb.NoTenant {
-		bin.Scope = mcache.ScopeTenant
+	db := dbs.MustDefault().WithContext(tb.Context())
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for i, database := range []string{database1, database1, database2} {
+		id := uint64(i + 1)
+		code := fmt.Sprintf("SHOP%d", id)
+		require.NoError(tb, db.Exec("INSERT INTO tenant (tenant_code, name, db_name, time_zone, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			code, fmt.Sprintf("Shop %d", id), database, "Asia/Shanghai", now, now).Error)
+		var got uint64
+		require.NoError(tb, db.Raw("SELECT tenant_id FROM tenant WHERE tenant_code = ?", code).Scan(&got).Error)
+		require.Equal(tb, id, got, "Seed needs an empty tenant table")
 	}
-	name := tenancy.CacheBin()
-	m, err := mcache.New(mcache.Config{Bins: map[string]mcache.BinConfig{name: bin}}, mcache.Env{})
-	require.NoError(tb, err)
-	tb.Cleanup(func() { require.NoError(tb, m.Close()) })
-	return m.MustBin(name)
+}
+
+// Context 返回带着租户 tenantID 的 ctx，和鉴权中间件放进去的一样；不检查这个租户存不存在。
+func Context(tb testing.TB, tenantID uint64) context.Context {
+	return mtenant.WithID(tb.Context(), strconv.FormatUint(tenantID, 10))
 }

@@ -1,0 +1,40 @@
+package service
+
+import (
+	"context"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+)
+
+// IdentityOutput 是鉴权认出来的人。它只交给入口的中间件，不写进响应，所以没有 json 标签。
+type IdentityOutput struct {
+	// AccountID 是账号 ID。
+	AccountID uint64
+	// TenantID 是账号所在的租户的 ID。
+	TenantID uint64
+	// LoginName 是登录名。
+	LoginName string
+	// AccountCode 是账号的编号，如 00000001。
+	AccountCode string
+}
+
+// AuthService 是鉴权的应用层，由模块的 RequireLogin 创建，交给 entry 包的中间件使用。
+type AuthService struct {
+	uc *biz.AuthUsecase
+}
+
+// NewAuthService 创建 AuthService。
+func NewAuthService(uc *biz.AuthUsecase) *AuthService {
+	return &AuthService{uc: uc}
+}
+
+// Authenticate 验 accessToken，返回它是谁的。token 不能认返回包着 biz.ErrAccessTokenInvalid 的错误，
+// 租户、账号不能用返回 biz.ErrTenantDisabled、biz.ErrTenantExpired、biz.ErrAccountDisabled。
+func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (*IdentityOutput, error) {
+	id, err := s.uc.Authenticate(ctx, accessToken)
+	if err != nil {
+		return nil, err
+	}
+	out := IdentityOutput(*id) // 两者字段相同，可以直接转换
+	return &out, nil
+}

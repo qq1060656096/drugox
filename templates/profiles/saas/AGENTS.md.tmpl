@@ -1,6 +1,6 @@
 # {{.Name}} 开发约定
 
-本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}（另有每个租户一个的租户库），缓存 {{.Cache}}，队列 {{.Queue}}。这份文件定的是模块怎么分层、入口怎么写，改代码时照它做。
+本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：数据库 {{.DB}}（一个公共库，加多个结构一样的业务库），缓存 {{.Cache}}，队列 {{.Queue}}。这份文件定的是模块怎么分层、入口怎么写，改代码时照它做。
 {{- if .Filtered}}
 发布的程序只有 `cmd/app/main.go` 里 `BuiltinCommands` 列出的自带命令（{{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}}）；`make init` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有，要用别的自带命令时也加上这个标签。模块的命令不能用自带命令的名字。
 {{- end}}
@@ -17,14 +17,14 @@ internal/module/<模块>/   业务模块，一个模块一个目录
   biz/                    业务层
   data/                   数据层
   translations/           模块的译文
-internal/infra/           项目自己的基础库：按租户选库的 idb，测试连库用的 idbtest
-migrations/default/       共享业务库的迁移
-migrations/tenant/        租户库的迁移，每个租户的库各执行一遍
+internal/infra/           项目自己的基础库：按租户选库的 idb、密码和 token 的 iauth、整理手机号的 icontact、发号的 isequence，测试连库用的 idbtest
+migrations/default/       公共库的迁移
+migrations/business/      业务库的迁移，对每个业务库各执行一遍
 translations/             项目级的译文
 docs/agent/               给已有模块加功能的分步说明
 ```
 
-包名的前缀：`m` 开头的是 drugox 的组件包（`mdb`、`mtenant` 等），不要改；项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，不是接口），如 `idb`；业务模块不带前缀。
+包名的前缀：`m` 开头的是 drugox 的组件包（`mdb`、`mcache` 等），不要改；项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，不是接口），如 `idb`、`iauth`、`idbtest`；业务模块不带前缀。
 
 ## 分层和依赖
 
@@ -59,7 +59,8 @@ HTTP 请求   ─ entry/http.go ─────┐
   - 要做几件事，合不进一个事务（如建读者，再调外部系统发卡）：`service` 先把几个 Params 都校验完，再开始做，免得做完第一件才发现第二件的参数不对。这时在 `biz` 给这些 Params 加上 `Validate(ctx) error` 方法，整理和校验都写在里面，usecase 也改成调它，规则仍然只写一处。
 - **业务对象**：不带标签，新的用工厂 `biz.NewXxx(ctx, p)` 造：它整理、填默认值、校验 Params，返回的对象还没有 ID 和时间，由仓储的 `Save` 填上。测试里要一条已有的记录时也用它造，再交给仓储的 `Save`，不手写 `&biz.Xxx{...}`。
 - **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo(d *Data) biz.XxxRepo`；方法收发业务对象。`record` 只在 `data` 里面，和业务对象之间用 `toBiz`、`toRecord` 转换：只换形状，业务上的值（如默认状态）由 `biz` 算好。要对着库里的数据才能判断的规则（如查重）留在这里的事务里。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
-- **读写库**：不分租户的模块（`module new` 生成的）的表在共享业务库里（`config/config.yaml` 的 `database.default.default`）；`Boot` 把 `a.DB.MustDefault()` 交给 `data.NewData`，仓储只从 `Data` 取，不自己建连接。每次读写从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，不在里面调用别的服务。分租户的模块不这样写，见下面的“分租户的模块”。
+- **读写库**：不分租户的模块（`module new` 生成的）的表在公共库里（`config/config.yaml` 的 `database.default.default`）；`Boot` 把 `a.DB.MustDefault()` 交给 `data.NewData`，仓储只从 `Data` 取，不自己建连接。每次读写从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，不在里面调用别的服务。
+- **分租户的模块**：业务库在 `database.business`，有好几个，一个库里放好几家租户，表里都有 `tenant_id`。模块在 `data` 包里用常量 `Tenancy` 声明数据怎么分：`idb.TenantShards` 在业务库（如 `goods`），`idb.TenantRows` 在公共库（如 `account`）；`Boot` 把 `idb.New(a.DB, data.Tenancy)` 交给 `data.NewData`，读写放进它的 `Use`、`Transaction` 的回调。`idb` 只选库，不替查询加条件：每条读写都从 `rows(tx)` 开始，新建时填上 `tenant_id`，Join 和原生 SQL 也要带上它的条件，漏了就会读到、改到别家的数据。公共库和业务库不在同一个事务里。
 - **缓存**：模块默认不用缓存，直接读库。确实要缓存时只在 `data` 里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读、自己在修改和删除后删掉对应的 key，别的层和别的模块不知道有缓存。{{if eq .Cache "none"}}项目现在没有缓存（`config/config.yaml` 里 bin 的驱动是 `"null"`，什么都不存）：先执行 `go tool drugox cache add memory`，多个实例共享时写 `redis`。{{end}}
 
 ### 入口
@@ -78,6 +79,8 @@ HTTP 请求   ─ entry/http.go ─────┐
 {{- end}}
 
 - 加一种入口只动 `entry` 和 `module.go`；`service` 缺方法时先在 `service` 加，再让入口调用它。
+- 接口默认不用登录就能调。要登录时挂 `oauth.RequireLogin`：`module.go` 的 `Requires` 写上 `oauth`，`Boot` 里取中间件，`Routes` 里先 `r.Use` 再注册路由，照 `internal/module/goods/module.go`。当前租户只从 token 来，由这个中间件放进 ctx，不要从请求头、路径或请求体里取；命令行{{if .Has "job"}}和后台任务{{end}}的 ctx 里没有租户。
+- `internal/module/goods/module_test.go` 的 `TestRoutesRequireLogin` 检查接口有没有漏挂登录：新模块加进那里 `newFixture` 的 `modules`，不用登录的接口写进 `publicRoutes`。
 - `Commands`{{if and (ne .Queue "none") (.Has "queue")}}、`Consumers`{{end}} 在 `Boot` 之前调用，那时 `service` 还没创建：交给入口的是取它的函数，如 `func() *service.XxxService { return svc }`，不要直接传 `svc`。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 - 消费者用的 topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，名字和 `module.go` 里的常量一致。
@@ -85,27 +88,26 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 ## 新增模块
 
-1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}生成的模块不分租户：表在共享业务库里（`config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`），直接用 `a.DB.MustDefault()` 读写，不经过 `internal/infra/idb`；要分租户时照 `internal/infra/idb` 包文档里“把模块改成分租户”一节手工改（`go doc ./internal/infra/idb`）。{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
+1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
 2. 按 `biz → data → service → entry` 的顺序改生成的代码：先在 `biz` 定业务对象、Params、存取接口和规则，再在 `data` 实现接口，在 `service` 加 Input 和 Output，最后改各个入口。
-3. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，`migrations/default/` 或 `migrations/tenant/`），已经执行过的迁移不要改。
+3. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，`migrations/default/` 或 `migrations/business/`），已经执行过的迁移不要改。
 4. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。
 5. 执行 `make check`。
 
-## 分租户的模块
+生成的模块不分租户，表在公共库里，接口不用登录。随租户变多、变大的业务数据要放进业务库，趁迁移还没执行时改，样子是 `goods` 模块，每个文件的写法见 `internal/infra/idb` 包文档的“把模块改成放在业务库里”（`go doc ./internal/infra/idb`）：
 
-本项目的 `book`、`lending`、`notice` 分租户，每个租户一个库 `tenant_<租户 ID>`。它们和上面的写法只在这几处不同：
-
-- **选库**：数据层只通过 `internal/infra/idb` 访问业务库，不要绕过它直接用 `a.DB`。模块在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开（`idb.TenantDBs`、`idb.TenantRows`），库、迁移的分组都随它；要用缓存时 bin 也随它（`Tenancy.CacheBin()`，按租户隔离）。
-- **读写**：放进 `r.data.db.Use(ctx, ...)` 的回调，事务用 `r.data.db.Transaction(ctx, ...)`，回调里只用 `tx`。
-- **单库多租户**（`idb.TenantRows`）：每条读写都从 `data` 包的 `rows()` 开始（它按 `tenant_id` 过滤），新建记录时填上 `tenant_id`。`idb` 只选库，不替查询加条件，Join、原生 SQL 也一样。
-- **入口**：命令用 `idb.CommandContext` 从 `--tenant-id` 取租户。认不出租户时读写返回 `idb.ErrUnknownTenant`，一路传到入口，各入口用 `idb.TenantMessage` 取提示语。租户 ID 的规则只写在 `idb.TenantID`。
-{{- if .Has "serve"}}
-- **鉴权**：请求头里的租户只用来选租户，不是访问授权：分租户的路由要有鉴权中间件核对登录用户所属的租户，见 README 的“租户”一节。
-{{- end}}
+| 文件 | 改什么 |
+| --- | --- |
+| 迁移 | 从 `migrations/default/` 移到 `migrations/business/`，序号接在那里已有的后面；加 `tenant_id` 列，索引以它开头 |
+| `data/data.go` | 加常量 `Tenancy = idb.TenantShards` 和接口 `DB`，`Data` 里放它，不再放 `*gorm.DB` |
+| `data/<资源>.go` | `record` 加 `TenantID`，加函数 `rows()`；读写放进 `Use`、`Transaction` 的回调，都从 `rows(tx)` 开始；新建时用 `idb.TenantID` 填上 `tenant_id` |
+| `module.go` | `Requires` 加 `oauth`；`Boot` 里换成 `idb.New(a.DB, data.Tenancy)`，取 `oauth.RequireLogin(a)`；`Routes` 里先挂它 |
+| `entry/cmd.go` | 命令行里没有租户，连同测试和 `module.go` 的 `Commands` 一起删掉 |
+| `data/<资源>_test.go` | `idbtest` 换成 `internal/infra/idb/idbtest`，用 `Seed`、`Context` 准备租户；照 `goods` 补 `TestTenantIsolation`、`TestUnknownTenant` |
 
 ## 给已有模块加功能
 
-不要凭记忆写：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，再删掉参照。公共步骤（看清目标模块、生成参照、改名、清理、检查）见 `docs/agent/module-reference.md`，每项功能另有一份说明。这些说明和参照模块都是不分租户的写法；给分租户的模块（`book`、`lending`、`notice`，或者手工改成分租户的模块）加功能时，移进目标模块的代码要改成分租户的写法（读写放进 `r.data.db.Use`、命令用 `idb.CommandContext`、各入口处理 `idb.ErrUnknownTenant`、测试用 `internal/infra/idb/idbtest`），照 `internal/module/book` 和 `go doc ./internal/infra/idb` 的“把模块改成分租户”一节。
+不要凭记忆写：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，再删掉参照。公共步骤（看清目标模块、生成参照、改名、清理、检查）见 `docs/agent/module-reference.md`，每项功能另有一份说明：
 
 | 要加的 | 说明 |
 | --- | --- |
@@ -120,7 +122,8 @@ HTTP 请求   ─ entry/http.go ─────┐
 测试和代码放在一起，是同名的 `_test.go`，每层单独测：
 
 - `entry`、`service`、`biz` 的测试用 `biz/biztest` 里的内存仓储，不连库。
-- `data` 的测试用 `internal/infra/idbtest` 建临时库（分租户的模块用 `internal/infra/idb/idbtest`，两个包同名），不要读写开发库。
+- `data` 的测试建临时库，不要读写开发库：不分租户的模块用 `internal/infra/idbtest`；经过 `idb` 读写的用 `internal/infra/idb/idbtest`，它建一个公共库和两个业务库，并准备好三个租户。
+- 分租户的模块要有一个测试，检查别的租户读不到、改不了、删不掉这家的行，同一个业务库的和别的业务库的都要试。
 
 ## 命名
 
@@ -133,6 +136,6 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 ## 开发与验证
 
-- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
+- 在项目根目录执行命令。第一次：`cp .env.example .env`（里面有必填的签名密钥）、{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
 - 提交前执行 `make check`：格式、vet、lint、测试。
 - 密码等敏感值不写进 `config/config.yaml`：配置里写成 `${VAR}`，值放在 `.env`，`.env` 不提交。

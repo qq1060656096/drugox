@@ -2,8 +2,8 @@
 
 // 端到端测试：用编译出的 drugox 在临时目录生成项目（--replace 到本仓库，第一次运行要下载依赖），
 // 在项目里 build、vet、test，再编译应用，按项目 README 的步骤走一遍业务，检查需求文档每个场景的结果。
-// 不写 --profile 的项目是空项目 empty；只有 saas 和 saas-shard 的项目分租户（有 internal/infra/idb）：
-// saas 按 --tenant-id、x-tenant-id 认租户，saas-shard 要先注册、登录，按 access token 认。
+// 不写 --profile 的项目是空项目 empty；只有 tenant-db 和 saas 的项目分租户（有 internal/infra/idb）：
+// tenant-db 按 --tenant-id、x-tenant-id 认租户，saas 要先注册、登录，按 access token 认。
 // 只用 SQLite 和数据库队列，要 Kafka 的 TestE2EExistingKafka 用测试进程里的 kfake，不需要外部服务；
 // MySQL、Redis、Kafka 的组合只编译和跑单元测试（TestE2EMatrix）。
 //
@@ -409,18 +409,18 @@ func TestE2EMatrix(t *testing.T) {
 		{[]string{"--cache", "redis", "--queue", "kafka"}, [][]string{{"product", "--with-queue"}}},
 		{[]string{"--profile", "queue", "--queue", "kafka"}, [][]string{{"product", "--with-queue"}}},
 		{[]string{"--profile", "standard-queue", "--db", "mysql", "--cache", "redis", "--queue", "kafka"}, [][]string{{"product", "--with-job"}}},
-		{[]string{"--profile", "saas", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
+		{[]string{"--profile", "tenant-db", "--db", "mysql", "--cache", "redis", "--queue", "kafka"},
 			[][]string{{"product", "--with-queue", "--with-job"}}},
 		{[]string{"--db", "postgres", "--cache", "memory", "--queue", "kafka"},
 			[][]string{{"product"}, {"order", "--with-queue", "--with-job"}, {"receipt", "--consume", "mall.order.confirm_due"}}},
-		{[]string{"--profile", "saas", "--db", "postgres"}, [][]string{{"product", "--with-queue", "--with-job"}}},
+		{[]string{"--profile", "tenant-db", "--db", "postgres"}, [][]string{{"product", "--with-queue", "--with-job"}}},
 		{[]string{"--profile", "standard-queue", "--db", "sqlserver", "--cache", "redis", "--queue", "database"}, [][]string{{"product", "--with-job"}}},
-		{[]string{"--profile", "saas", "--db", "sqlserver"}, [][]string{{"product", "--with-queue"}}},
-		{[]string{"--profile", "saas", "--db", "oracle"}, [][]string{{"product", "--with-queue", "--with-job"}}},
-		{[]string{"--profile", "saas-shard", "--db", "mysql", "--cache", "redis", "--queue", "kafka"}, [][]string{{"product"}}},
-		{[]string{"--profile", "saas-shard", "--db", "postgres"}, [][]string{{"product"}}},
-		{[]string{"--profile", "saas-shard", "--db", "sqlserver"}, [][]string{{"product"}}},
-		{[]string{"--profile", "saas-shard", "--db", "oracle"}, [][]string{{"product"}}},
+		{[]string{"--profile", "tenant-db", "--db", "sqlserver"}, [][]string{{"product", "--with-queue"}}},
+		{[]string{"--profile", "tenant-db", "--db", "oracle"}, [][]string{{"product", "--with-queue", "--with-job"}}},
+		{[]string{"--profile", "saas", "--db", "mysql", "--cache", "redis", "--queue", "kafka"}, [][]string{{"product"}}},
+		{[]string{"--profile", "saas", "--db", "postgres"}, [][]string{{"product"}}},
+		{[]string{"--profile", "saas", "--db", "sqlserver"}, [][]string{{"product"}}},
+		{[]string{"--profile", "saas", "--db", "oracle"}, [][]string{{"product"}}},
 		{[]string{"--profile", "standard", "--db", "oracle", "--cache", "redis", "--queue", "kafka"},
 			[][]string{{"product", "--with-queue", "--with-job"}}},
 	}

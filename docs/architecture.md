@@ -24,7 +24,7 @@ translations/              项目级翻译，可以覆盖框架和模块的译�
 docs/agent/                给 AI 编程助手看的说明，AGENTS.md 是索引
 ```
 
-这是带数据库的项目。多租户的 profile `saas`、`saas-shard` 的项目多一个按租户选库的 `internal/infra/idb/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello` 的项目没有数据库，也就没有 `internal/infra/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。
+这是带数据库的项目。多租户的 profile `tenant-db`、`saas` 的项目多一个按租户选库的 `internal/infra/idb/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello` 的项目没有数据库，也就没有 `internal/infra/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。
 
 `main.go` 只做一件事：
 
@@ -74,7 +74,7 @@ entry → service → biz ← data
 | `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的 Input，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
 | `service` | `XxxService`：把 Input 转成 biz 的 Params 调用 usecase，再把返回的业务对象转成 Output；方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`，只要一个 ID 的方法直接收 id | 不校验，不填默认值；不知道是谁在调用，不引用 HTTP 和命令行的包 |
 | `biz` | 业务对象（如 `Order`）和造它的工厂 `NewOrder`、各方法的参数（如 `CreateOrderParams`）、存取接口 `XxxRepo`、业务规则 `XxxUsecase`；校验、整理、默认值都在这里，usecase 的方法收 Params、返回业务对象 | 不依赖 HTTP 和数据库；业务对象不带标签 |
-| `data` | `Data`（业务库）、`XxxRepo` 的实现：方法收发业务对象，表的一行是私有的 `record`；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。profile `saas`、`saas-shard` 里分租户的模块改成经过 `idb` 读写 | 不写业务规则，只留要对着库里的数据才能判断的（如查重），放在事务里；`record` 不出现在别的层 |
+| `data` | `Data`（业务库）、`XxxRepo` 的实现：方法收发业务对象，表的一行是私有的 `record`；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。profile `tenant-db`、`saas` 里分租户的模块改成经过 `idb` 读写 | 不写业务规则，只留要对着库里的数据才能判断的（如查重），放在事务里；`record` 不出现在别的层 |
 
 模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
 
@@ -94,9 +94,9 @@ entry → service → biz ← data
 
 | 分组 | 是什么 | 迁移 |
 | --- | --- | --- |
-| `default` | 业务库：它的 `default` 连接（配置里的 `database.default.default`）就是应用的默认库 `a.DB.MustDefault()`，不分租户的模块的表都在这里。`saas` 的项目里叫它共享业务库；`saas-shard` 的项目里叫它公共库，放租户、账号、登录这些 | `migrations/default/` |
-| `tenant` | 租户库，每个租户一个 `tenant_<租户 ID>`；只有 `drugox new --profile saas` 的项目有 | `migrations/tenant/`，对每个租户库各执行一遍 |
-| `business` | 业务库，有好几个，结构都一样，一个库里放好几家租户；只有 `drugox new --profile saas-shard` 的项目有 | `migrations/business/`，对每个业务库各执行一遍 |
+| `default` | 业务库：它的 `default` 连接（配置里的 `database.default.default`）就是应用的默认库 `a.DB.MustDefault()`，不分租户的模块的表都在这里。`tenant-db` 的项目里叫它共享业务库；`saas` 的项目里叫它公共库，放租户、账号、登录这些 | `migrations/default/` |
+| `tenant` | 租户库，每个租户一个 `tenant_<租户 ID>`；只有 `drugox new --profile tenant-db` 的项目有 | `migrations/tenant/`，对每个租户库各执行一遍 |
+| `business` | 业务库，有好几个，结构都一样，一个库里放好几家租户；只有 `drugox new --profile saas` 的项目有 | `migrations/business/`，对每个业务库各执行一遍 |
 | `queue` | 数据库队列的消息和消费进度，和业务库分开；只有 `--queue database` 的项目有 | `migrations/queue/` |
 
 profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁移。
@@ -107,7 +107,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 
 多租户只在两种 profile 的项目里，做法不同：
 
-| | `--profile saas` | `--profile saas-shard` |
+| | `--profile tenant-db` | `--profile saas` |
 | --- | --- | --- |
 | 数据怎么分 | 每个租户一个库 `tenant_<租户 ID>` | 几个结构一样的业务库，一个库放好几家租户，每张表有 `tenant_id` |
 | 租户从哪来 | 请求头 `x-tenant-id`、命令的 `--tenant-id`；鉴权要项目自己加 | 登录后的 token；请求头里的租户不看 |
@@ -117,28 +117,28 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 
 两种项目都有 `internal/infra/idb`，名字一样，代码不同。别的项目和 `module new` 生成的模块不分租户，直接读写应用的默认库，这一节讲的它们都用不上。生成器没有租户的参数：框架只负责把租户带到每一层、安全地切库，数据怎么按租户分开是项目的代码。
 
-### 每个租户一个库：saas
+### 每个租户一个库：tenant-db
 
-`saas` 的项目另有配置的 `tenant` 段和缓存 bin `tenant`。分租户的模块经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开；同一个项目里几种可以混用：
+`tenant-db` 的项目另有配置的 `tenant` 段和缓存 bin `tenant`。分租户的模块经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据怎么按租户分开；同一个项目里几种可以混用：
 
 | 模块的 `Tenancy` | 哪些模块 | 数据在哪 |
 | --- | --- | --- |
 | 没有，不经过 `idb` | `module new` 生成的模块 | 共享业务库（`database.default`），所有请求看到同一份 |
 | `idb.TenantRows` | 手工改的模块 | 共享业务库，表有 `tenant_id` 列，模块的仓储按当前租户过滤（见下面第 3 步） |
-| `idb.TenantDBs` | profile `saas` 的图书模块，手工改的模块 | 当前租户自己的库，表里不用 `tenant_id` |
+| `idb.TenantDBs` | profile `tenant-db` 的图书模块，手工改的模块 | 当前租户自己的库，表里不用 `tenant_id` |
 
 把生成的模块改成分租户要手工改数据层、组装、入口、迁移和测试，概述见[教程第 6 章](tutorial/06-multitenancy.md)，每一步怎么改在项目 `internal/infra/idb` 的包文档里。
 
 当前租户放在 ctx 里，一路往下传：
 
-1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；分租户的模块的命令用 `--tenant-id`（`idb.Flags` 加的参数）；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：`saas` 的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
+1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；分租户的模块的命令用 `--tenant-id`（`idb.Flags` 加的参数）；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：`tenant-db` 的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
 2. **经过**：service、biz 不碰租户，只把 ctx 传下去；entry 把认不出租户的错误 `idb.ErrUnknownTenant` 转成自己的输出（HTTP 400、命令行的错误）。
 3. **落库**：分租户的模块的 data 层通过 `idb` 读写，`idb` 按 `Tenancy` 选库：`TenantRows` 用共享业务库；`TenantDBs` 用 mdb 切到 `tenant_<租户 ID>` 库。`idb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，照 `idb` 包文档改出来的仓储，读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `idb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
 4. **缓存和日志**：分租户的模块要用缓存时用按租户隔离的缓存 bin `tenant`，key 里自动带上租户 ID；识别出租户后，这次请求的日志（包括访问日志）和处理消息时的日志都带着 `x-tenant-id`。
 
 发消息时 ctx 里的租户 ID 随消息带走，所以消费者处理时还在同一个租户下。
 
-### 几家合用一个业务库：saas-shard
+### 几家合用一个业务库：saas
 
 模块同样在 `data` 包里用常量 `Tenancy` 声明数据放在哪：
 
@@ -149,11 +149,11 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 | `idb.TenantShards` | `goods`，手工改的模块 | 当前租户的业务库（`database.business`），表有 `tenant_id` 列，仓储按当前租户过滤 |
 
 1. **进来**：要登录的模块在自己的 `Routes` 里挂 `oauth.RequireLogin`。它验 access token 的签名，查公共库里的租户和账号还能不能用，再用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。项目没有 `tenant` 段，不挂 mtenant 的中间件。
-2. **经过**：和 `saas` 一样，service、biz 不碰租户，只把 ctx 传下去。
+2. **经过**：和 `tenant-db` 一样，service、biz 不碰租户，只把 ctx 传下去。
 3. **落库**：`idb` 按 ctx 里的租户 ID 查公共库的 `tenant.db_name`，切到那个业务库。一个库里有好几家，所以仓储的读写都要从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`。租户记的库不在本进程的配置里时返回 `idb.ErrDatabaseNotConfigured`，和认不出租户的 `idb.ErrUnknownTenant` 分开：前者是部署漏了配置。
 4. **日志**：`oauth.RequireLogin` 用 `mhttpx.WithLogAttrs` 加上 `x-tenant-id`，登录后这次请求的日志（错误、SQL、访问日志等）都带着它。没通过登录检查的请求（401、403）日志里没有租户。
 
-注册时怎么分业务库、怎么把自己的模块放进业务库，见[教程第 9 章](tutorial/09-saas-shard.md)。
+注册时怎么分业务库、怎么把自己的模块放进业务库，见[教程第 9 章](tutorial/09-saas.md)。
 
 ## 生成器
 

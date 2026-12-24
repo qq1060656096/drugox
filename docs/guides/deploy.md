@@ -90,7 +90,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 ## 新租户的库
 
-每个租户一个库（配了 `database.tenant` 分组，如 `drugox new --profile saas`）的项目，开通一个租户：
+每个租户一个库（配了 `database.tenant` 分组，如 `drugox new --profile tenant-db`）的项目，开通一个租户：
 
 1. 建库：MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字是 `tenant_<租户 ID>`。生成的配置里租户分组的注释写了每种数据库的建法。
 2. 把它写进配置里租户分组 `database.tenant` 的 `db_names`；SQLite 每个租户是一个连接，照已有的加一个。
@@ -100,7 +100,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 不想重启时，业务可以在运行时用 mdb 的 `AddDatabase` 登记新库，但它只改当前进程，每个实例都要登记，见 [mdb：登记新库](../../mdb/README.md#登记新库)。
 
-几家租户合用一个业务库（`drugox new --profile saas-shard`）的项目，租户自己注册，不用逐个开通。现有的业务库快满时加一个业务库，顺序不能换：
+几家租户合用一个业务库（`drugox new --profile saas`）的项目，租户自己注册，不用逐个开通。现有的业务库快满时加一个业务库，顺序不能换：
 
 1. 建库：SQLite 不用单独建；MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字自己定，如 `shop_biz_03`。具体语句在项目 `README.md` 的“加一个业务库”一节。
 2. 把它写进配置的业务库分组 `database.business`：加进连接的 `db_names`；SQLite 每个业务库是一个连接，照已有的加一个。
@@ -122,4 +122,4 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 | 看注册了哪些模块和路由 | `module list`、`route list` |
 | 查看生效的配置 | `config check` |
 
-日志的输出、级别和格式在配置的 `log` 段：容器里通常打到控制台由平台收集；`file` 驱动写到 `runtime/logs/`，按大小切分、自动清理旧文件，见 [mlog](../../mlog/README.md)。用 `tenant` 段识别租户的请求（如 `--profile saas` 的项目）和带租户的消息，日志都带着租户 ID（`x-tenant-id`）；任务的日志带着 `job=<任务名>`，可以按字段串起来查。
+日志的输出、级别和格式在配置的 `log` 段：容器里通常打到控制台由平台收集；`file` 驱动写到 `runtime/logs/`，按大小切分、自动清理旧文件，见 [mlog](../../mlog/README.md)。用 `tenant` 段识别租户的请求（如 `--profile tenant-db` 的项目）和带租户的消息，日志都带着租户 ID（`x-tenant-id`）；任务的日志带着 `job=<任务名>`，可以按字段串起来查。

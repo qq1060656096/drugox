@@ -2,11 +2,11 @@
 //
 // profiles/ 下每个子目录是一个 profile：一份完整的项目，drugox new --profile <名字> 把它整个复制成新项目。
 // empty 是空项目（不写 --profile 时就是它）；hello 是最小的项目，只有 HTTP、配置、日志、多语言和一个不分层的
-// hello 模块，没有数据库、缓存和队列；lite、queue、standard、standard-queue、saas 带着图书示例的模块；
-// saas-shard 是 SaaS 项目的起点：一个公共库加多个结构一样的业务库，模块是验证码、账号、租户、登录和商品。
+// hello 模块，没有数据库、缓存和队列；lite、queue、standard、standard-queue、tenant-db 带着图书示例的模块；
+// saas 是 SaaS 项目的起点：一个公共库加多个结构一样的业务库，模块是验证码、账号、租户、登录和商品。
 // drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里：
-// 带哪些模块、main.go 里怎么注册、配置里的 topic 和消费组、README 的“示例”一节，saas 还有租户库和
-// 按租户选库的 internal/infra/idb，saas-shard 还有业务库和 internal/infra/ 下的 idb（和 saas 的不同）、iauth、icontact、isequence。
+// 带哪些模块、main.go 里怎么注册、配置里的 topic 和消费组、README 的“示例”一节，tenant-db 还有租户库和
+// 按租户选库的 internal/infra/idb，saas 还有业务库和 internal/infra/ 下的 idb（和 tenant-db 的不同）、iauth、icontact、isequence。
 // 公共的文件每个 profile 各有一份，要一起改，见下面的“修改 profile 或样板”。
 //
 // module/ 是 drugox module new 的样板，布局和项目一样：internal/module/product 是样板模块（SampleModule），
@@ -26,7 +26,7 @@
 //     所以在本仓库里要用每个标签再编译、测试一遍。
 //   - migrations/<分组>/ 下每个迁移有五种数据库各一份（.sqlite.sql、.mysql.sql、.postgres.sql、.sqlserver.sql、
 //     .oracle.sql），生成时只取项目数据库的那份，序号照旧，日期换成当天。模块的迁移在 DefaultGroup，
-//     saas 的模块每个租户一个库，在 TenantGroup；saas-shard 的公共库在 DefaultGroup，业务库在 BusinessGroup；
+//     tenant-db 的模块每个租户一个库，在 TenantGroup；saas 的公共库在 DefaultGroup，业务库在 BusinessGroup；
 //     QueueGroup 是数据库队列的表，只有用数据库队列的项目要。
 //   - drugox module new 只读 module/：复制 internal/module/product 并把 product 的各个词形换成新模块名，
 //     迁移接在项目里 DefaultGroup 的后面。模块目录里的 _templates/ 不复制，放要合并进项目配置的片段（模板）：
@@ -62,19 +62,19 @@
 //
 // # 租户
 //
-// 样板和 saas、saas-shard 以外的 profile 的模块不分租户：Boot 把应用的默认库 a.DB.MustDefault()（配置里的
+// 样板和 tenant-db、saas 以外的 profile 的模块不分租户：Boot 把应用的默认库 a.DB.MustDefault()（配置里的
 // database.default.default）交给 data.NewData，仓储收 *gorm.DB，每次读写从 db.WithContext(ctx) 开始，
 // 数据层的测试用 internal/infra/idbtest 连库。
 //
-// saas 的 internal/infra/idb（连同分租户的测试辅助 idb/idbtest）按请求里的租户选库：它的模块是多库多租户，在 data 包里用常量
+// tenant-db 的 internal/infra/idb（连同分租户的测试辅助 idb/idbtest）按请求里的租户选库：它的模块是多库多租户，在 data 包里用常量
 // Tenancy 声明，通过 idb 用 ctx 里租户的库 tenant_<id>，认不出租户时返回 idb.ErrUnknownTenant，不回退到别的租户的数据。
 // 命令的 --tenant-id、配置里的 tenant 段和缓存 bin tenant 只有它有。
 //
-// saas-shard 的业务库有好几个、结构都一样，一个库里放好几家租户，每张表有 tenant_id；租户在哪个业务库记在公共库的
+// saas 的业务库有好几个、结构都一样，一个库里放好几家租户，每张表有 tenant_id；租户在哪个业务库记在公共库的
 // tenant.db_name，它自己的 internal/infra/idb 按它选库。租户只从登录后的 token 来，不读请求头，所以没有 tenant 段。
 //
-// 生成器没有租户参数：module new 在 saas、saas-shard 的项目里生成的模块也不分租户，表在共享业务库（saas-shard 叫公共库）里；
-// 要分租户时照项目自己的 idb 包文档手工改：saas 是“把模块改成分租户”一节，saas-shard 是“把模块改成放在业务库里”一节。
+// 生成器没有租户参数：module new 在 tenant-db、saas 的项目里生成的模块也不分租户，表在共享业务库（saas 叫公共库）里；
+// 要分租户时照项目自己的 idb 包文档手工改：tenant-db 是“把模块改成分租户”一节，saas 是“把模块改成放在业务库里”一节。
 //
 // # 修改 profile 或样板
 //
@@ -116,9 +116,9 @@ const (
 	MigrationsDir = "migrations"
 	// DefaultGroup 是共享业务库的分组，不分租户的模块的迁移在这里，module new 生成的迁移也加在这里。
 	DefaultGroup = "default"
-	// TenantGroup 是租户库的分组，profile saas 的模块的迁移在这里。
+	// TenantGroup 是租户库的分组，profile tenant-db 的模块的迁移在这里。
 	TenantGroup = "tenant"
-	// BusinessGroup 是业务库的分组，业务库有好几个、结构都一样；profile saas-shard 的 goods 模块的迁移在这里。
+	// BusinessGroup 是业务库的分组，业务库有好几个、结构都一样；profile saas 的 goods 模块的迁移在这里。
 	BusinessGroup = "business"
 	// QueueGroup 是数据库队列的分组，只有 mqueue 的迁移。
 	QueueGroup = "queue"

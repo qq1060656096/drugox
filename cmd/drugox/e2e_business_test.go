@@ -23,7 +23,7 @@ type product struct {
 
 // TestE2EBusiness 是“开始自己的项目”：用空项目 empty（不写 --profile）生成项目，先加 product、改它，再加 order_item，
 // 两个模块都要能注册、迁移、编译、测试和运行，且不影响已有的手写代码、配置和迁移。
-// 生成的模块不分租户，空项目也不识别租户；分租户的两个子测试在 saas 的项目里做（只有它有 internal/infra/idb），
+// 生成的模块不分租户，空项目也不识别租户；分租户的两个子测试在 tenant-db 的项目里做（只有它有 internal/infra/idb），
 // 照它的 idb 包文档“把模块改成分租户”的步骤手工改，见 tenantRowsByHand、tenantDBsByHand。
 func TestE2EBusiness(t *testing.T) {
 	t.Run("single database", func(t *testing.T) {
@@ -34,7 +34,7 @@ func TestE2EBusiness(t *testing.T) {
 		assert.Empty(t, p.files("internal/module"), "the empty profile has no modules")
 		assert.Empty(t, p.files("migrations/default"), "no module migrations")
 		// 不分租户：没有按租户选库的 idb 包，配置里没有 tenant 段
-		assert.Empty(t, p.files("internal/infra/idb"), "only the saas profile has the idb package")
+		assert.Empty(t, p.files("internal/infra/idb"), "only the tenant-db profile has the idb package")
 		assert.NotContains(t, p.read("config/config.yaml"), "\ntenant:")
 		p.addProductAndOrderItem()
 		p.check()
@@ -60,7 +60,7 @@ func TestE2EBusiness(t *testing.T) {
 
 	t.Run("tenants in one database by hand", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--profile", "saas")
+		p := newProject(t, "--profile", "tenant-db")
 		config := p.read("config/config.yaml")
 		tenant := p.files("migrations/tenant")
 		p.addProductAndOrderItem("--with-job")
@@ -102,9 +102,9 @@ func TestE2EBusiness(t *testing.T) {
 
 	t.Run("tenant databases by hand", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--profile", "saas")
+		p := newProject(t, "--profile", "tenant-db")
 		example := p.files("migrations/tenant")
-		assert.Empty(t, p.files("migrations/default"), "the modules of the saas profile are all in the tenant databases")
+		assert.Empty(t, p.files("migrations/default"), "the modules of the tenant-db profile are all in the tenant databases")
 		// product 的迁移是 default 分组的最后一个，移走后这个分组的序号仍然连续
 		p.moduleNew("setting")
 		p.moduleNew("product", "--with-job")
@@ -156,7 +156,7 @@ func TestE2EBusiness(t *testing.T) {
 
 // TestE2EQueueAndJob 是“新建后发事件”和“后台清理”：用 --with-queue 生成的模块在配置里加上 topic、生产者和消费组，
 // 新建记录后事件进队列，消费者处理它；--with-job 的任务分批删除停用的记录。
-// 空项目不识别租户，事件和日志里没有 x-tenant-id；saas 的项目里改成分租户的模块，事件带着发送时 ctx 里的租户。
+// 空项目不识别租户，事件和日志里没有 x-tenant-id；tenant-db 的项目里改成分租户的模块，事件带着发送时 ctx 里的租户。
 func TestE2EQueueAndJob(t *testing.T) {
 	t.Run("database queue", func(t *testing.T) {
 		t.Parallel()
@@ -229,7 +229,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 
 	t.Run("tenant databases by hand with database queue", func(t *testing.T) {
 		t.Parallel()
-		p := newProject(t, "--profile", "saas")
+		p := newProject(t, "--profile", "tenant-db")
 		p.moduleNew("order", "--with-queue", "--with-job")
 		p.tenantDBsByHand("order")
 		p.check()
