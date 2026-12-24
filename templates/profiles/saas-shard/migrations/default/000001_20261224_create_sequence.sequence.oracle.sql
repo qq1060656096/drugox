@@ -14,6 +14,7 @@ CREATE TABLE sequence (
     PRIMARY KEY (tenant_id, name)
 );
 
--- 租户编号的号段，全平台共用，发出的第一个号是 GS000001
+-- 租户编号的号段，全平台共用，发出的第一个号是 GS000001。
+-- 时区写偏移量 +00:00，不写名字 UTC：存了名字，客户端和服务器的时区文件版本不同时读不出来（ORA-01805）
 INSERT INTO sequence (tenant_id, name, prefix, separator_char, current_value, pad_width, created_at, updated_at)
-VALUES (0, 'tenant_code', 'GS', '', 0, 6, SYSTIMESTAMP AT TIME ZONE 'UTC', SYSTIMESTAMP AT TIME ZONE 'UTC');
+VALUES (0, 'tenant_code', 'GS', '', 0, 6, SYSTIMESTAMP AT TIME ZONE '+00:00', SYSTIMESTAMP AT TIME ZONE '+00:00');

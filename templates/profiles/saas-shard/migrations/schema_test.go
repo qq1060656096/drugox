@@ -151,6 +151,10 @@ func TestTenantCodeSequence(t *testing.T) {
 	for _, column := range []string{"created_at", "updated_at"} {
 		// 容得下数据库服务器的时钟不太准；没按 UTC 写时会差出几个小时
 		assert.WithinDuration(t, time.Now(), read[time.Time](t, shared, table, column, key, name), 30*time.Minute, column)
+		if shared.Name() == "oracle" {
+			// 存时区名（如 UTC）时，客户端和服务器的时区文件版本不同就读不出来，报 ORA-01805
+			assert.Equal(t, "+00:00", read[string](t, shared, table, "TO_CHAR("+column+", 'TZR')", key, name), "%s stores an offset", column)
+		}
 	}
 }
 
