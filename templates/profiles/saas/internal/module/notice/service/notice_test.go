@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -249,7 +250,27 @@ func TestInvalidEvent(t *testing.T) {
 	err := svc.HandleBookAvailable(idbtest.Context(t, bookdata.Tenancy), &BookAvailableEvent{}, 1)
 	ve, ok := errors.AsType[*mvalid.Error](err)
 	require.True(t, ok, "%v", err)
-	assert.Len(t, ve.Fields, 2)
+	assert.Len(t, ve.Fields, 3)
+}
+
+// TestEventWithoutLastSubscription 检查没有 last_subscription_id 的事件（加这一项之前的版本发的）返回 *mvalid.Error，
+// 不会谁都没通知却算处理成功；读者的订阅还在等，下一次还书时照常收到提醒。
+func TestEventWithoutLastSubscription(t *testing.T) {
+	_, db := idbtest.Open(t, bookdata.Tenancy)
+	ctx := idbtest.Context(t, bookdata.Tenancy)
+	l := newLibrary(t, ctx, db, Config{}, false)
+
+	var ev BookAvailableEvent
+	require.NoError(t, json.Unmarshal(fmt.Appendf(nil, `{"event_id":"return:0","book_id":%d}`, l.book), &ev))
+	err := l.svc.HandleBookAvailable(ctx, &ev, 1)
+	ve, ok := errors.AsType[*mvalid.Error](err)
+	require.True(t, ok, "%v", err)
+	require.Len(t, ve.Fields, 1)
+	assert.Equal(t, "last_subscription_id", ve.Fields[0].Field)
+	assert.Zero(t, l.notified(t, ctx))
+	for _, sub := range l.subscriptions(t, ctx) {
+		assert.Equal(t, "waiting", sub.Status)
+	}
 }
 
 // TestTenants 验证两个馆的图书、读者和借阅记录 ID 相同时，两次通知都完成，key 带租户，
@@ -293,7 +314,7 @@ func TestReplayOldEvent(t *testing.T) {
 	var ev BookAvailableEvent
 	require.NoError(t, json.Unmarshal(l.producer.sent[0].Value, &ev))
 	first := l.subscriptions(t, ctx)
-	assert.Equal(t, first[1].ID, ev.LastSubscriptionID, "the event carries the last subscription waiting at the return")
+	assert.Equal(t, first[1].ID, *ev.LastSubscriptionID, "the event carries the last subscription waiting at the return")
 	for attempt := 1; attempt <= 3; attempt++ {
 		require.Error(t, l.deliver(ctx, 0, attempt))
 	}
@@ -305,7 +326,7 @@ func TestReplayOldEvent(t *testing.T) {
 	again, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[0], BookID: l.book})
 	require.NoError(t, err)
 	require.True(t, again.Created)
-	assert.Greater(t, again.ID, ev.LastSubscriptionID)
+	assert.Greater(t, again.ID, *ev.LastSubscriptionID)
 
 	// 故障排除后重放死信：只补发读者 1，读者 0 的新订阅还在等
 	l.setDrill(biz.Drill{})
