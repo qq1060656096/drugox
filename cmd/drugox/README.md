@@ -136,28 +136,27 @@ cache:
 
 ### 给已有的项目加消息队列
 
-项目生成时没选队列（`.drugox.yaml` 里是 `queue: none`），后来要用 `module new --with-queue`、`--consume` 时，不用重新生成项目，把队列补上就行。原有的模块和业务库不受影响：数据库队列用自己的库，和业务库分开。
-
-先在别的目录生成一个参照项目：项目名、`--mod-path`、`--db`、`--profile` 和原来一样，多加 `--queue database`（消息存在数据库里）或 `--queue kafka`：
+项目生成时没选队列（`.drugox.yaml` 里是 `queue: none`），后来要用 `module new --with-queue`、`--consume` 时，不用重新生成项目，在项目根目录执行：
 
 ```bash
-drugox new myshop --mod-path example.com/myshop --profile lite --queue database
+go tool drugox queue add database
 ```
 
-再把参照项目里和队列有关的部分搬到自己的项目：
+`database` 是把消息存在数据库里，不用别的服务；要用 Kafka 时写 `kafka`。它把项目补成 `drugox new` 带 `--queue` 时会生成的样子，原有的模块、模块的迁移和业务库都不动（数据库队列用自己的库，和业务库分开）：
 
-| 文件 | 搬什么 |
+| 文件 | 加什么 |
 | --- | --- |
 | `config/config.yaml` | 文件末尾的 `queue:` 段（连接 `main`）；数据库队列还有 `database` 段里的 `queue` 分组 |
-| `migrations/queue/` | 整个目录：队列的建表迁移。只有数据库队列有 |
+| `migrations/queue/` | 队列的建表迁移，只有数据库队列有 |
 | `Makefile` | `init` 里建 topic、建消费组的两行，和 `consumer` 目标 |
-| `.env.example` 和自己的 `.env` | SQLite 以外的数据库队列有 `DB_QUEUE_DSN`；Kafka 有 `KAFKA_BOOTSTRAP_SERVERS` |
+| `.env.example` | SQLite 以外的数据库队列有 `DB_QUEUE_DSN`；Kafka 有 `KAFKA_BOOTSTRAP_SERVERS` |
 | `docker-compose.yml` | 只有 Kafka：开发环境的 Kafka 服务 |
+| `AGENTS.md`、`README.md`、`docs/agent/` | 讲队列的部分 |
 | `.drugox.yaml` | `queue: none` 改成 `queue: database` 或 `queue: kafka` |
 
-拿不准搬全了没有时，用同样的参数再生成一个不带 `--queue` 的项目，`diff -r` 这两个参照项目，差别就是要搬的全部；其中 `AGENTS.md`、`README.md`、`docs/agent/` 是说明，想让 AI 照着写队列的代码时一起搬。
+改过的文件也能用，你的修改都留着：它把项目的 profile 按没有队列和有队列各生成一遍，两份的差别就是要加的东西；一处修改只在它前后的行还是 drugox 生成的样子时才做，顶层的配置段和 Makefile 的目标在前后的行变了时加在文件末尾。定不了位置的修改会打印出来，由你手工做：加在哪一行后面，`-` 是要删的行，`+` 是要加的行；说明文档（`.md`）只报有几处没改。手工做完再执行一遍也没关系，已经有的不会再加一遍。先看会改什么用 `--dry-run`。
 
-搬完后执行迁移、生成模块，再建新模块的 topic 和消费组：
+它只给没有队列的项目加，不能把数据库队列换成 Kafka；项目没有数据库（profile `hello`）时也不能用。执行完照它打印的下一步做：
 
 ```bash
 make init
@@ -165,7 +164,7 @@ go tool drugox module new order --with-queue
 make init
 ```
 
-之后 HTTP 服务和消费者是两个进程：`make run` 不消费消息，另开一个终端运行 `make consumer`。
+第一遍 `make init` 执行队列的迁移，第二遍执行新模块的迁移并建它的 topic 和消费组；`.env.example` 加了变量时先把它们抄进 `.env`，用 Kafka 时先 `make up`。之后 HTTP 服务和消费者是两个进程：`make run` 不消费消息，另开一个终端运行 `make consumer`。
 
 ## 添加模块和迁移
 
@@ -221,7 +220,7 @@ go tool drugox migrate new order_item add_status
 
 ## 预演
 
-会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`migrate new` 打印会建的文件名；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
+会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`migrate new` 打印会建的文件名；`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
 
 ## 退出码
 

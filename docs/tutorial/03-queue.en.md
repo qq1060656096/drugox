@@ -45,7 +45,7 @@ The library registers books in batches. The HTTP endpoint only sends each book t
    - the producer `bookimport`;
    - the consumer group `book.importer`. Its `attempts: 5`, `backoff: 1s` and `on_exhausted: dead_letter` decide what happens on failure.
 
-7. Add a queue to your own module. The project needs a queue: generate it with `drugox new --queue database` or `--queue kafka`, or use this example project. Add `--with-queue` when generating the module:
+7. Add a queue to your own module. The project needs a queue: generate it with `drugox new --queue database` or `--queue kafka`, add one to an existing project with `go tool drugox queue add database`, or use this example project. Add `--with-queue` when generating the module:
 
    ```bash
    go tool drugox module new order --with-queue

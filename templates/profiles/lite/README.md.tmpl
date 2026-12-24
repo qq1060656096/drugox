@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 业务库 | {{.DBName}} | 业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
 | 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default` |
-| 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时见 drugox 仓库 `cmd/drugox/README.md` 的“给已有的项目加消息队列”{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
+| 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时执行 `go tool drugox queue add database`（或 `kafka`）{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
 | 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
 {{- end}}
@@ -121,7 +121,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 
 | 参数 | 加上的功能 |
 | --- | --- |
-| `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
+| `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有：先执行 `go tool drugox queue add database`）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
 | `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob{{if not (.Has "job")}}（发布的程序要有 `job` 命令，本项目没有）{{end}} |
 
 生成的模块的表在业务库里。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。

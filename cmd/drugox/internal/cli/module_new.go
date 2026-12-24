@@ -96,9 +96,9 @@ line create and read, input validation, translations and tests. Flags add featur
 
   --with-queue        after each create, send a created event to the message queue; the module's own
                       consumer group handles it, retries on failure and moves it to a dead letter topic when
-                      the attempts run out. The project needs a queue (drugox new --queue); the topics, the
-                      producer and the consumer group are added to the queue connection main in
-                      config/config.yaml
+                      the attempts run out. The project needs a queue (drugox new --queue, or later
+                      go tool drugox queue add); the topics, the producer and the consumer group are added
+                      to the queue connection main in config/config.yaml
   --with-job          the job <name>:purge_inactive deletes the records inactive for more than 30 days in
                       batches; run it with go run ./cmd/app job run <name>:purge_inactive
 
@@ -238,7 +238,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 		queueFlag = "--consume"
 	}
 	if opts.usesQueue() && s.Queue == "none" {
-		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; to add one to this project, generate a reference project with the same options plus --queue database or --queue kafka, copy its queue settings over and set queue in {{.Project}}: see cmd/drugox/README.md in the drugox repository",
+		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; to add one to this project, run go tool drugox queue add database (or kafka)",
 			map[string]any{"Flag": queueFlag, "Project": projectFile}), errMissingConfig)
 	}
 	commands, filtered := projectCommands(root)

@@ -18,7 +18,7 @@
 
 ### `--with-queue needs a message queue, but .drugox.yaml says queue: none`
 
-项目生成时没选消息队列，`module new` 的 `--with-queue`、`--consume` 用不了。不用重新生成项目：把队列的配置、迁移和 Makefile 的目标补上，再把 `.drugox.yaml` 的 `queue` 改成 `database` 或 `kafka`，步骤见[给已有的项目加消息队列](../../cmd/drugox/README.md#给已有的项目加消息队列)。
+项目生成时没选消息队列，`module new` 的 `--with-queue`、`--consume` 用不了。不用重新生成项目：在项目根目录执行 `go tool drugox queue add database`（用 Kafka 时写 `kafka`），它把队列的配置、迁移和 Makefile 的目标补上，并把 `.drugox.yaml` 的 `queue` 改过来，见[给已有的项目加消息队列](../../cmd/drugox/README.md#给已有的项目加消息队列)。
 
 ### `this project has no database (.drugox.yaml says db: none)`
 

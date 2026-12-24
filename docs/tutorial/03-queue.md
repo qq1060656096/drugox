@@ -45,7 +45,7 @@
    - 生产者 `bookimport`；
    - 消费组 `book.importer`。它的 `attempts: 5`、`backoff: 1s`、`on_exhausted: dead_letter` 决定了失败时怎么处理。
 
-7. 给自己的模块加队列。项目要带着队列：用 `drugox new --queue database` 或 `--queue kafka` 生成，或者就用这个示例项目。生成模块时加上 `--with-queue`：
+7. 给自己的模块加队列。项目要带着队列：用 `drugox new --queue database` 或 `--queue kafka` 生成，已有的项目用 `go tool drugox queue add database` 加上，或者就用这个示例项目。生成模块时加上 `--with-queue`：
 
    ```bash
    go tool drugox module new order --with-queue
