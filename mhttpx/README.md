@@ -13,7 +13,7 @@ import "github.com/qq1060656096/drugox/mhttpx"
 | `Handle(h)` | 包装返回 `error` 的处理器，出错时写 Problem 响应 |
 | `NotFound(detail)`、`Conflict(detail)` 等 | 带状态码的错误 |
 | `Decode[T](r)`、`Bind(r, &v)` | 解码 JSON 请求体，再用 mvalid 校验 |
-| `ReadJSON(r, &v)` | 只解码 JSON 请求体，校验交给应用层 |
+| `ReadJSON(r, &v)` | 只解码 JSON 请求体，校验交给业务层 |
 | `WriteJSON(w, status, v)` | 写 JSON 响应 |
 
 中间件和处理器都是标准库形态（`func(http.Handler) http.Handler`、`http.Handler`），`http.ServeMux`、chi 等路由都能直接用，本包不依赖 chi。
@@ -28,7 +28,7 @@ import "github.com/qq1060656096/drugox/mhttpx"
 - **统一的错误格式**：所有错误响应都是 `application/problem+json`，标准字段之外加了业务错误码 `code`、字段错误 `errors` 和 `request_id`。
 - **内部错误不外泄**：不认识的错误一律 500，响应里不带错误信息；`*Error` 的内部原因 `Err` 只写日志。5xx 自动记日志。
 - **严格的请求体解析**：未知字段、多个 JSON 值、超过 1 MiB 都返回 400，说明告诉客户端具体哪里不对。
-- **校验失败统一 422**：`Bind`、`Decode` 用 [mvalid](../mvalid/README.md) 校验，`WriteError` 把 `*mvalid.Error` 写成 422 和字段错误列表；校验写在应用层（如模块的 service）时也一样。
+- **校验失败统一 422**：`Bind`、`Decode` 用 [mvalid](../mvalid/README.md) 校验，`WriteError` 把 `*mvalid.Error` 写成 422 和字段错误列表；校验写在业务层（如模块的 `biz`）时也一样。
 - **请求 ID 串起响应和日志**：`RequestID` 把同一个 ID 写进响应头、Problem 的 `request_id` 和这次请求的所有日志。
 - **鉴权只定接口**：`Authenticator` 识别身份，`Authenticate`、`RequireAuth` 负责放行和拒绝，令牌怎么签发、怎么校验由业务决定。
 
@@ -264,12 +264,12 @@ err := mhttpx.Bind(r, &in) // 同上
 
 ```go
 var in service.CreateInput
-err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 service 里做
+err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 biz 里做
 ```
 
 - 请求体按 JSON 解码，不允许未知字段，最大 `MaxBodyBytes`（1 MiB），只能有一个 JSON 值（后面只能有空白）。
 - `Bind`、`Decode` 解码到结构体（`v` 是指向结构体的指针）后用 `mvalid.Validate` 校验；map、切片等只解码不校验。
-- 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在应用层（如模块的 service），HTTP 处理器用 `ReadJSON`，不用校验两遍。
+- 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在业务层（如模块的 `biz`），HTTP 处理器用 `ReadJSON`，不用校验两遍。
 - `v` 不是非 nil 指针是调用方的错误，原样返回 `*json.InvalidUnmarshalError`，`WriteError` 按 500 处理。
 
 请求体有问题时返回 400 的 `*Error`，`Detail` 已用 `mlang.T` 翻译，原始错误放在 `Err`：

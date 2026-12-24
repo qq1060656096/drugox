@@ -11,7 +11,7 @@
   - `entry`、`service`、`biz`、`data` 每个包的包文档只写在 `doc.go`。
   - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
   - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的 `Data`（`saas` 的模块还有 `Tenancy` 和接口 `DB`），`service/event.go` 放发消息、处理消息的选项和方法。
-- 示例模块和模块样板三层的类型也按同一个约定写，照下表；校验、整理、默认值都在 `biz`，`service` 只把 Input 拼成 Params 调用 usecase、把结果转成 Output、发消息（消息的类型和对消息的校验留在 `service`）：
+- 示例模块和模块样板三层的类型也按同一个约定写，照下表；校验、整理、默认值都在 `biz`，`service` 只把 Input 拼成 Params 调用 usecase、把结果转成 Output、发消息（消息的类型和对消息的校验留在 `service`）。`service` 的一个方法只调一个 usecase 方法；要做几件事时怎么办，见 `templates/profiles/empty/AGENTS.md.tmpl` 的“先校验再做事”：
 
   | 层 | 方法收 | 方法返回 | 类型怎么叫 |
   | --- | --- | --- | --- |

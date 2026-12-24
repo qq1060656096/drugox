@@ -273,7 +273,7 @@
 //	CREATE TABLE products (
 //	    id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- 记录 ID
 //	    tenant_id   TEXT     NOT NULL,                   -- 租户 ID
-//	    name        TEXT     NOT NULL,                   -- 名称，最长 100 个字符（由 service 校验）
+//	    name        TEXT     NOT NULL,                   -- 名称，最长 100 个字符（由 biz 校验）
 //	    ...
 //	);
 //

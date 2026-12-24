@@ -42,7 +42,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 | 层 | 放什么 | 可以引用 | 不能做 |
 | --- | --- | --- | --- |
 | `entry` | 各种调用方的格式转换 | `service`；`biz` 只用来认错误，如 `errors.Is(err, biz.ErrNotFound)` | 写校验和业务规则；调用 usecase、仓储 |
-| `service` | `XxxService`：方法收 Input、返回 Output，类型叫 `<方法名>Input`、`<资源>Output`，各入口共用 | `biz` | 校验输入、填默认值（都在 `biz`）；引用 `net/http`、`mhttpx`、`chi`、`cobra`（`service/imports_test.go` 会查）；引用 `data` |
+| `service` | `XxxService`：方法收 Input、返回 Output，类型叫 `<方法名>Input`、`<资源>Output`，各入口共用 | `biz` | 校验输入、填默认值（都在 `biz`，例外见下面的“先校验再做事”）；引用 `net/http`、`mhttpx`、`chi`、`cobra`（`service/imports_test.go` 会查）；引用 `data` |
 | `biz` | 业务规则 `XxxUsecase`：方法收 Params、返回业务对象，类型叫 `<方法名>Params`、`<资源>`（如 `Xxx`，不加后缀）；工厂 `NewXxx`、存取接口 `XxxRepo`、错误 `ErrXxx` | 不引用另外三层 | 引用 `gorm`、`mcache` 和 HTTP 的包；给业务对象加 `json`、`validate`、`gorm` 标签 |
 | `data` | `Data`（库）、仓储 `xxxRepo`：方法收业务对象、返回业务对象；表的行是私有的 `record` | `biz` | 引用 `service`、`entry`；让 `record`、`*gorm.DB` 出现在别的层 |
 
@@ -53,6 +53,10 @@ HTTP 请求   ─ entry/http.go ─────┐
 - **entry**：把调用方的输入转成 `service` 的 Input（方法只要一个 ID 时直接传 id），调用 `service`，再按调用方的方式输出。`service` 返回的错误有三类，每个入口都要处理：`*mvalid.Error`（没通过校验）、`biz.ErrNotFound` 这样的业务错误、其他错误。HTTP 在 `httpError` 里转成状态码，命令行在 `cmdError` 里转成一行文字，消费者在 `consumeError` 里决定重试还是进死信。
 - **service**：只转换和发消息：把 Input 拼成 `biz` 的 Params 调用 usecase，把返回的业务对象用 `toXxxOutput` 转成 Output，该发消息的发消息；不调用 `mvalid.Validate`，不去空白，不填默认值。Input 只带 `json` 标签；方法只要一个 ID 时直接收 `id uint64`，不建 Input；删除只返回 `error`。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`，消息的类型和对消息的校验也在那里。
 - **biz**：校验、整理（如去空白）、默认值和业务规则都写在这里。usecase 的方法和 `service` 里调用它的方法同名，收 `<方法名>Params`（传值）：校验规则写在 Params 的 `validate` 标签上，用 `mvalid.Validate` 校验；`json` 标签名是校验错误里的字段名，和对应的 Input 一样。分页的列表返回 `XxxPage{Items, Total, Page, Size}`，默认的页码和每页条数在这里填。usecase 只依赖自己定义的接口 `XxxRepo`，不知道数据存在哪。
+- **先校验再做事**：usecase 的方法第一步就校验，所以 `service` 要不要自己校验，看它的一个方法要调几个 usecase 方法：
+  - 只调一个：`service` 不校验。
+  - 要做几件事，都在同一个库里（如注册读者并借书）：在 `biz` 合成一个 usecase 方法，`service` 还是只调它。它的 Params 里放那几件事的 Params，一次校验；仓储在一个事务里做完，后一步失败时前一步一起撤回。
+  - 要做几件事，合不进一个事务（如建读者，再调外部系统发卡）：`service` 先把几个 Params 都校验完，再开始做，免得做完第一件才发现第二件的参数不对。这时在 `biz` 给这些 Params 加上 `Validate(ctx) error` 方法，整理和校验都写在里面，usecase 也改成调它，规则仍然只写一处。
 - **业务对象**：不带标签，新的用工厂 `biz.NewXxx(ctx, p)` 造：它整理、填默认值、校验 Params，返回的对象还没有 ID 和时间，由仓储的 `Save` 填上。测试里要一条已有的记录时也用它造，再交给仓储的 `Save`，不手写 `&biz.Xxx{...}`。
 - **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo(d *Data) biz.XxxRepo`；方法收发业务对象。`record` 只在 `data` 里面，和业务对象之间用 `toBiz`、`toRecord` 转换：只换形状，业务上的值（如默认状态）由 `biz` 算好。要对着库里的数据才能判断的规则（如查重）留在这里的事务里。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
 - **读写库**：不分租户的模块（`module new` 生成的）的表在共享业务库里（`config/config.yaml` 的 `database.default.default`）；`Boot` 把 `a.DB.MustDefault()` 交给 `data.NewData`，仓储只从 `Data` 取，不自己建连接。每次读写从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，不在里面调用别的服务。分租户的模块不这样写，见下面的“分租户的模块”。

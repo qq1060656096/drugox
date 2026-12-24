@@ -87,7 +87,7 @@
 //		Tags   []string `json:"tags" validate:"max=5,dive,min=1"`
 //	}
 //
-// 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在应用层（如模块的 service），
+// 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在业务层（如模块的 biz），
 // HTTP 处理器只用 ReadJSON 解码，不用校验两遍。校验规则、自定义规则和提示语见 mvalid 包。
 //
 // # 翻译

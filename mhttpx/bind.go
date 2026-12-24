@@ -25,7 +25,7 @@ var errTrailingData = errors.New("mhttpx: unexpected data after json value")
 // Bind 用 ReadJSON 把请求体解码到 v（v 必须是指针），v 指向结构体时再用 mvalid.Validate 校验。
 //
 // 请求体有问题时返回 400 的 *Error（见 ReadJSON）；校验不通过时返回 *mvalid.Error，WriteError 把它写成 422。
-// 输入交给应用层（如模块的 service）校验时，用 ReadJSON 只解码，不要校验两遍。
+// 输入交给业务层（如模块的 biz）校验时，用 ReadJSON 只解码，不要校验两遍。
 func Bind(r *http.Request, v any) error {
 	if err := ReadJSON(r, v); err != nil {
 		return err
