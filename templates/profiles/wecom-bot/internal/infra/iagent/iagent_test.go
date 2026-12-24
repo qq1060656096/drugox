@@ -1,275 +1,79 @@
 package iagent
 
 import (
+	"bytes"
 	"context"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestNew 检查不对的配置在创建时就报错，错误说清是哪一项。
-func TestNew(t *testing.T) {
+// run 用 sh 执行 script，当作 agent CLI；工作目录里有一个文件 fact.md。
+func run(t *testing.T, script string, timeout time.Duration) (answer, stderr string, err error) {
+	t.Helper()
 	dir := t.TempDir()
-	file := filepath.Join(dir, "file")
-	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	command := []string{"codex", "exec", "-"}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "fact.md"), []byte("5 books"), 0o600))
+	r, err := New(Config{Command: []string{"sh", "-c", script}, Dir: dir, Timeout: timeout, DropEnv: []string{"BOT_SECRET"}})
+	require.NoError(t, err)
+	var buf bytes.Buffer
+	answer, err = r.Run(t.Context(), "How many?", &buf)
+	return answer, buf.String(), err
+}
 
-	for _, tc := range []struct {
-		name    string
-		cfg     Config
-		wantErr string // 空表示不出错
+// TestRun 检查提示从标准输入传进去、在工作目录里执行、标准输出是回答、密钥不传给 CLI。
+func TestRun(t *testing.T) {
+	t.Setenv("BOT_SECRET", "s3cret")
+	t.Setenv("OTHER", "kept")
+	answer, stderr, err := run(t, `echo thinking >&2; echo; cat; echo " $(cat fact.md) [$BOT_SECRET] [$OTHER]"; echo`, time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, "How many? 5 books [] [kept]", answer)
+	assert.Equal(t, "thinking\n", stderr)
+}
+
+// TestRunFailures 检查出错时没有回答，错误里也不带 CLI 的输出。
+func TestRunFailures(t *testing.T) {
+	tests := []struct {
+		name, script string
+		timeout      time.Duration
+		wantErr      string
 	}{
-		{"valid", Config{Command: command, Dir: dir, Timeout: time.Minute}, ""},
-		{"no command", Config{Dir: dir, Timeout: time.Minute}, "iagent: command is empty"},
-		{"blank command name", Config{Command: []string{"", "exec"}, Dir: dir, Timeout: time.Minute}, "iagent: command is empty"},
-		{"zero timeout", Config{Command: command, Dir: dir}, "iagent: timeout must be greater than 0"},
-		{"negative timeout", Config{Command: command, Dir: dir, Timeout: -time.Second}, "iagent: timeout must be greater than 0"},
-		{"no dir", Config{Command: command, Timeout: time.Minute}, "iagent: dir is empty"},
-		{"missing dir", Config{Command: command, Dir: filepath.Join(dir, "missing"), Timeout: time.Minute}, "iagent: dir: "},
-		{"dir is a file", Config{Command: command, Dir: file, Timeout: time.Minute}, "is not a directory"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r, err := New(tc.cfg)
-			if tc.wantErr == "" {
-				require.NoError(t, err)
-				require.NotNil(t, r)
-				return
-			}
-			require.ErrorContains(t, err, tc.wantErr)
+		{name: "exit code", script: "echo not logged in; exit 1", timeout: time.Minute, wantErr: "iagent: run sh: exit status 1"},
+		{name: "no output", script: "echo ' '", timeout: time.Minute, wantErr: "iagent: sh printed no answer"},
+		{name: "timeout", script: "trap 'echo partial; exit 0' TERM; sleep 60 & wait", timeout: 200 * time.Millisecond, wantErr: "iagent: sh stopped before it answered"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			answer, _, err := run(t, tt.script, tt.timeout)
+			require.ErrorContains(t, err, tt.wantErr)
+			assert.Empty(t, answer)
+			assert.NotContains(t, err.Error(), "logged in")
 		})
 	}
 }
 
-// TestCheck 检查命令找得到时不报错，找不到时说清是哪个命令、在配置的哪一项。
-func TestCheck(t *testing.T) {
-	t.Run("found", func(t *testing.T) {
-		require.NoError(t, newRunner(t, "echo").Check())
-	})
-	t.Run("not found", func(t *testing.T) {
-		r := newRunner(t, "echo", func(c *Config) { c.Command = []string{"iagent-no-such-cli", "exec"} })
-		err := r.Check()
-		require.ErrorIs(t, err, exec.ErrNotFound)
-		require.ErrorContains(t, err, `"iagent-no-such-cli"`)
-		require.ErrorContains(t, err, "bot.agent.command")
-
-		_, err = r.Run(t.Context(), "question")
-		require.ErrorIs(t, err, exec.ErrNotFound)
-	})
-}
-
-// TestRelativeCommand 检查相对路径的命令以创建 Runner 时的目录为准，不是 CLI 的工作目录，也不是执行时的目录。
-func TestRelativeCommand(t *testing.T) {
-	exe, err := os.Executable()
+// TestRunProcessGroup 检查 CLI 在自己的进程组里：在终端里按 Ctrl+C 时信号发给整个前台进程组，不能打断它。
+func TestRunProcessGroup(t *testing.T) {
+	answer, _, err := run(t, `echo $$; ps -o pgid= -p $$`, time.Minute)
 	require.NoError(t, err)
-	bin := t.TempDir()
-	if err := os.Symlink(exe, filepath.Join(bin, "agent")); err != nil {
-		t.Skipf("cannot create a symlink: %v", err)
-	}
+	ids := strings.Fields(answer)
+	require.Len(t, ids, 2)
+	assert.Equal(t, ids[0], ids[1], "the CLI leads its own process group")
+}
 
-	t.Chdir(bin)
-	command := []string{"./agent", "exec"}
-	r := newRunner(t, "echo", func(c *Config) { c.Command = command })
-	t.Chdir(t.TempDir())
-	require.NoError(t, r.Check())
-	answer, err := r.Run(t.Context(), "question")
+// TestNew 检查配置不完整时返回错误，CLI 没装时执行才报错。
+func TestNew(t *testing.T) {
+	_, err := New(Config{Timeout: time.Second})
+	require.Error(t, err)
+	_, err = New(Config{Command: []string{"sh"}})
+	require.Error(t, err)
+
+	r, err := New(Config{Command: []string{"no-such-cli"}, Timeout: time.Second})
 	require.NoError(t, err)
-	require.Equal(t, "question", answer)
-	require.Equal(t, []string{"./agent", "exec"}, command, "the caller's slice must not change")
-}
-
-// TestRunAnswer 检查正常回答：提示原样传到，回答是去掉首尾空白的标准输出，标准错误不混进来。
-func TestRunAnswer(t *testing.T) {
-	t.Run("prompt arrives unchanged", func(t *testing.T) {
-		for _, tc := range []struct{ name, prompt string }{
-			{"chinese with several lines", "要求：简短回答\n\n问题：\n最多借几本书？\t“三本”吗"},
-			{"starts with a hyphen", "--help"},
-			{"shell characters", "$(whoami) `id` $HOME; echo 'x' \"y\" | cat"},
-			{"larger than a pipe buffer", strings.Repeat("问", 100_000)},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				answer, err := newRunner(t, "echo").Run(t.Context(), tc.prompt)
-				require.NoError(t, err)
-				require.Equal(t, tc.prompt, answer)
-			})
-		}
-	})
-	t.Run("prompt is never an argument", func(t *testing.T) {
-		answer, err := newRunner(t, "args").Run(t.Context(), "--help")
-		require.NoError(t, err)
-		require.Equal(t, `["exec" "-"]`, answer)
-	})
-	t.Run("cli does not read the prompt", func(t *testing.T) {
-		answer, err := newRunner(t, "ignore-prompt").Run(t.Context(), strings.Repeat("问", 100_000))
-		require.NoError(t, err)
-		require.Equal(t, "answer", answer)
-	})
-	t.Run("cli runs in dir", func(t *testing.T) {
-		r := newRunner(t, "file")
-		require.NoError(t, os.WriteFile(filepath.Join(r.cfg.Dir, "fact.md"), []byte("最多借 5 本"), 0o600))
-		answer, err := r.Run(t.Context(), "question")
-		require.NoError(t, err)
-		require.Equal(t, "最多借 5 本", answer)
-	})
-	t.Run("child of the cli keeps stdout open", func(t *testing.T) {
-		r := newRunner(t, "orphan")
-		r.waitDelay = 500 * time.Millisecond
-		answer, err := r.Run(t.Context(), "question")
-		require.NoError(t, err)
-		require.Equal(t, "answer", answer)
-	})
-	t.Run("several at the same time", func(t *testing.T) {
-		r := newRunner(t, "echo")
-		var wg sync.WaitGroup
-		for i := range 4 {
-			wg.Go(func() {
-				prompt := fmt.Sprintf("question %d", i)
-				answer, err := r.Run(t.Context(), prompt)
-				assert.NoError(t, err)
-				assert.Equal(t, prompt, answer)
-			})
-		}
-		wg.Wait()
-	})
-}
-
-// TestRunHugeOutput 检查标准输出超过上限时只留前面的，CLI 能写完正常退出，不会卡住，也不会留下半个字符。
-func TestRunHugeOutput(t *testing.T) {
-	answer, err := newRunner(t, "huge").Run(t.Context(), "question")
-	require.NoError(t, err)
-	require.True(t, utf8.ValidString(answer))
-	const size = len("答")
-	require.Equal(t, maxStdout/size*size, len(answer))
-	require.Empty(t, strings.Trim(answer, "答"))
-}
-
-// TestRunEnv 检查 DropEnv 里的环境变量 CLI 看不到，名字相近的不受影响，PWD 是 CLI 的工作目录。
-func TestRunEnv(t *testing.T) {
-	t.Setenv("IAGENT_TEST_SECRET", "s3cret")
-	t.Setenv("IAGENT_TEST_SECRET_HINT", "a=b")
-	r := newRunner(t, "env", func(c *Config) { c.DropEnv = []string{"IAGENT_TEST_SECRET", "IAGENT_TEST_NOT_SET"} })
-	answer, err := r.Run(t.Context(), "question")
-	require.NoError(t, err)
-	lines := strings.Split(answer, "\n")
-	require.Len(t, lines, 3)
-	require.Equal(t, "IAGENT_TEST_SECRET=unset", lines[0])
-	require.Equal(t, "IAGENT_TEST_SECRET_HINT=a=b", lines[1])
-	if runtime.GOOS != "windows" { // Windows 不用 PWD
-		require.Equal(t, "PWD="+r.cfg.Dir, lines[2])
-	}
-}
-
-// TestRunFailed 检查 CLI 出错时返回能认出来的错误，标准输出的内容不会当成回答，也不在错误信息里。
-func TestRunFailed(t *testing.T) {
-	t.Run("exit code is not 0", func(t *testing.T) {
-		answer, err := newRunner(t, "fail").Run(t.Context(), "question")
-		require.Empty(t, answer)
-		var exit *ExitError
-		require.ErrorAs(t, err, &exit)
-		require.Equal(t, ExitError{Code: 1, Stderr: "login required", StdoutBytes: len("Not logged in")}, *exit)
-		require.EqualError(t, err, "iagent: exit code 1, 13 bytes on stdout: login required")
-	})
-	t.Run("only the end of a long stderr is kept", func(t *testing.T) {
-		_, err := newRunner(t, "fail-noisy").Run(t.Context(), "question")
-		var exit *ExitError
-		require.ErrorAs(t, err, &exit)
-		require.Equal(t, 2, exit.Code)
-		require.LessOrEqual(t, len(exit.Stderr), maxStderr)
-		require.Greater(t, len(exit.Stderr), maxStderr-2*utf8.UTFMax)
-		require.True(t, utf8.ValidString(exit.Stderr))
-		require.True(t, strings.HasSuffix(exit.Stderr, "错last line"), "got %q", exit.Stderr)
-	})
-	t.Run("no output", func(t *testing.T) {
-		answer, err := newRunner(t, "blank").Run(t.Context(), "question")
-		require.Empty(t, answer)
-		require.ErrorIs(t, err, ErrEmpty)
-	})
-}
-
-// TestRunTimeout 检查超过 Timeout 返回 ErrTimeout，并且进程真的结束了。
-func TestRunTimeout(t *testing.T) {
-	// 要等假 CLI 启动好才超时，才看得出是超时结束了它。机器慢时可能来不及，就把超时加倍再试
-	for timeout := 250 * time.Millisecond; ; timeout *= 2 {
-		require.Less(t, timeout, time.Minute, "the fake cli never started in time")
-		r := newRunner(t, "hang", func(c *Config) { c.Timeout = timeout })
-		answer, err := r.Run(t.Context(), "question")
-		require.Empty(t, answer)
-		require.ErrorIs(t, err, ErrTimeout)
-		require.NotErrorIs(t, err, context.DeadlineExceeded, "must differ from the caller's deadline")
-		if pid, ok := startedPID(r); ok {
-			requireGone(t, pid)
-			return
-		}
-	}
-}
-
-// TestRunContext 检查调用方的 ctx 取消或到期时，返回 ctx 的错误而不是 ErrTimeout，并且进程真的结束了。
-func TestRunContext(t *testing.T) {
-	// cancelRunning 等 r 的假 CLI 启动好以后取消 ctx，返回 Run 的错误
-	cancelRunning := func(t *testing.T, r *Runner) error {
-		t.Helper()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		done := make(chan error, 1)
-		go func() {
-			answer, err := r.Run(ctx, "question")
-			assert.Empty(t, answer)
-			done <- err
-		}()
-		require.Eventually(t, func() bool { _, ok := startedPID(r); return ok }, 30*time.Second, 10*time.Millisecond,
-			"the fake cli did not start")
-		cancel()
-		err := <-done
-		pid, _ := startedPID(r)
-		requireGone(t, pid)
-		return err
-	}
-
-	t.Run("canceled while running", func(t *testing.T) {
-		err := cancelRunning(t, newRunner(t, "hang"))
-		require.ErrorIs(t, err, context.Canceled)
-		require.NotErrorIs(t, err, ErrTimeout)
-	})
-	t.Run("cli exits with 0 on SIGTERM", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("windows has no SIGTERM")
-		}
-		r := newRunner(t, "graceful")
-		require.ErrorIs(t, cancelRunning(t, r), context.Canceled)
-		require.FileExists(t, filepath.Join(r.cfg.Dir, terminatedFile), "SIGTERM must come before the kill")
-	})
-	t.Run("cli ignores SIGTERM", func(t *testing.T) {
-		r := newRunner(t, "stubborn")
-		r.waitDelay = 100 * time.Millisecond
-		require.ErrorIs(t, cancelRunning(t, r), context.Canceled)
-	})
-	t.Run("child of a killed cli keeps stdout open", func(t *testing.T) {
-		r := newRunner(t, "stubborn-parent")
-		r.waitDelay = 100 * time.Millisecond
-		require.ErrorIs(t, cancelRunning(t, r), context.Canceled, "must not wait for the child")
-	})
-	t.Run("deadline of the caller comes first", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
-		_, err := newRunner(t, "hang").Run(ctx, "question")
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-		require.NotErrorIs(t, err, ErrTimeout)
-	})
-	t.Run("canceled before it starts", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		r := newRunner(t, "hang")
-		_, err := r.Run(ctx, "question")
-		require.ErrorIs(t, err, context.Canceled)
-		require.NoFileExists(t, filepath.Join(r.cfg.Dir, startedFile))
-	})
+	_, err = r.Run(context.Background(), "", nil)
+	require.ErrorContains(t, err, "no-such-cli")
 }

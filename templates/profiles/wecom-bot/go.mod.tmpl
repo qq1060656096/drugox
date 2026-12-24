@@ -5,3 +5,6 @@ go 1.27.0
 toolchain go1.27.5
 
 require github.com/qq1060656096/drugox {{.DrugoxVersion}}
+
+// drugox 命令行固定用上面的版本：go tool drugox module new <名字> 生成的模块和项目依赖的 drugox 一致
+tool github.com/qq1060656096/drugox/cmd/drugox

@@ -2,225 +2,254 @@
 
 简体中文 | [English](README.en.md)
 
-用 [drugox](https://github.com/qq1060656096/drugox) 的 profile `wecom-bot` 生成的 Go 项目：企业微信的智能机器人收到问题后，
-执行本机的 agent CLI（默认是 Codex），把它的回答发回去。
+用 [drugox](https://github.com/qq1060656096/drugox) 的 profile `wecom-bot` 生成的 Go 后端项目：企业微信机器人收到问题后，执行本机的 agent CLI（默认是 Codex），把它的回答发回去。运行能力：
 
-```text
-问题：企业微信用户 → 智能机器人 → 长连接 → bot run → agent CLI（标准输入是问题，在 knowledge/ 里查资料）
-回答：企业微信用户 ← 智能机器人 ← 长连接 ← bot run ← agent CLI（标准输出就是回答）
-```
-
-长连接由 `bot run` 主动连到企业微信，所以不需要公网地址和回调 URL。本项目只管收发消息，怎么找资料、怎么组织回答都是 agent CLI 的事。
-没有 HTTP 服务、数据库、缓存和消息队列，所以没有 `serve` 命令、迁移和 `docker-compose.yml`；也没有 `Dockerfile`，因为它要执行本机装好、登录过的 CLI。
+| 能力 | 本项目 | 说明 |
+| --- | --- | --- |
+| 业务库 | {{.DBName}} | 业务库是{{if eq .DB "sqlite"}} `runtime/app.db`{{else}} `.env` 里的 `DB_DSN`{{end}} |
+| 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default`{{if eq .Cache "none"}}：先执行 `go tool drugox cache add memory`（多个实例共享时写 `redis`）{{end}} |
+| 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时执行 `go tool drugox queue add database`（或 `kafka`）{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
+{{- if .Filtered}}
+| 自带命令 | {{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}} | 发布的程序只有这些自带命令，见[自带命令](#自带命令) |
+{{- end}}
 
 ## 准备
 
-- Go 1.27 或更新版本。
-- 装好并登录过的 [Codex](https://developers.openai.com/codex/cli)。也可以换成别的 CLI，见[换 agent CLI](#换-agent-cli)。
+- Go 1.27 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{else if eq .DB "oracle"}}，以及 C 编译器（Oracle 驱动 godror 要 cgo）{{end}}。
+{{- if eq .DB "oracle"}}
+- [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)：运行应用和连数据库的测试时要用，安装方法见 [godror 的说明](https://godror.github.io/godror/doc/installation.html)。macOS 上也可以在 DSN 里用 `libDir` 参数指定它的目录。
+{{- end}}
+- 装好并登录过的 [Codex](https://developers.openai.com/codex/cli)。也可以换成别的 agent CLI，见[改成自己的](#改成自己的)。
 - 接进企业微信时要一个智能机器人；只在终端里试时不需要。
+- macOS 或 Linux：结束 CLI 用到 Unix 的进程组，不支持 Windows。
+{{- if .Compose}}
+- Docker 和它的 compose 插件：`make up` 启动 {{.Services}}，应用在本机运行。只装了独立的 `docker-compose`（v2 以上）时用 `make up COMPOSE=docker-compose`。
+{{- else}}
+- 不需要 Docker 或其他服务。
+{{- end}}
 
-不需要 C 编译器、Docker 或其他服务。在 macOS 和 Linux 上用，Windows 上没有验证过。
+## 初始化
+
+```bash
+cp .env.example .env
+{{- if .Compose}}
+make up          # 启动 {{.Services}}，等到就绪
+{{- end}}
+make init        # 执行迁移，建 topic 和消费组
+```
+
+`make init` 可以重复执行：只执行没执行过的迁移、只建不存在的 topic 和消费组，不会清空业务数据或重置消费进度。以后加了模块或迁移再执行一次。
 
 ## 示例
 
-`knowledge/` 里有两篇示例文档：图书馆的借阅规则 `library.md` 和开放时间 `opening-hours.md`。
+本项目演示企业微信机器人：用户提问，agent CLI 根据 `knowledge/` 里的文档回答。分成两个进程，中间隔着队列：
+
+```text
+企业微信 ──长连接──▶ bot run ──▶ topic bot.question ──▶ make consumer ──▶ agent CLI
+   ▲                                                         │
+   └───────────── 回答发到消息带的 response_url ─────────────┘
+```
+
+代码在 `internal/module/bot`，连企业微信的客户端在 `internal/infra/iwecom`，执行 CLI 的在 `internal/infra/iagent`；
+topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段，CLI 和机器人在 `bot` 段。`bot` 没有自己的表，所以没有 `biz` 和 `data`。
 
 ### 在终端里问
 
-不需要企业微信，也不用 `.env`。前两个问题的答案能在示例文档里核对，第三个文档里没有：
+不需要企业微信和队列。前两个问题的答案在文档里，第三个没有：
 
 ```bash
-make ask q="最多借几本书？"      # 5 本，见 knowledge/library.md
-make ask q="周一开门吗？"        # 周一闭馆，见 knowledge/opening-hours.md
-make ask q="可以借电子书吗？"    # 文档里没有，应该回答不知道
+go run ./cmd/app bot ask "最多借几本书？"      # 5 本，见 knowledge/library.md
+go run ./cmd/app bot ask "周一开门吗？"        # 周一闭馆，见 knowledge/opening-hours.md
+go run ./cmd/app bot ask "可以借电子书吗？"    # 应该回答不知道
 ```
 
-`make ask q="…"` 就是 `go run ./cmd/app bot ask "…"`。一次一般要几十秒，每次的措辞会有些不同。
-标准输出只有回答，“正在思考……”和日志都写到标准错误，所以可以把回答重定向到文件。
+一次一般要几十秒。标准输出只有回答，CLI 执行的过程写到标准错误。
 
 ### 接进企业微信
 
-1. 在企业微信里建一个智能机器人，开启 API 模式，接收消息的方式选长连接，拿到 BotID 和长连接专用的 Secret。怎么操作见官方文档：[智能机器人概述](https://developer.work.weixin.qq.com/document/path/101039)、[长连接](https://developer.work.weixin.qq.com/document/path/101463)。
-2. 把两个值填进 `.env`，启动：
+1. 在企业微信里建一个智能机器人，开启 API 模式，接收消息的方式选长连接，把 BotID 和 Secret 填进 `.env`。怎么建见官方文档：[智能机器人概述](https://developer.work.weixin.qq.com/document/path/101039)、[长连接](https://developer.work.weixin.qq.com/document/path/101463)。
+2. 收问题，日志里出现 `connected to wecom` 就是连上了：
 
    ```bash
-   cp .env.example .env   # 填好 WECOM_BOT_ID 和 WECOM_BOT_SECRET
-   make run               # 即 go run ./cmd/app bot run，一直运行，按 Ctrl+C 停止
+   go run ./cmd/app bot run
    ```
 
-   日志里出现 `connected to wecom` 就是连上了。填错时直接退出，并报出企业微信返回的错误码。
-
-3. 在单聊里发“最多借几本书？”，再到群里发“@机器人名 周一开门吗？”。机器人马上回复“正在思考……”，每隔几秒刷新一次已用的时间，答完后同一条消息换成完整的回答。
-
-一个机器人同时只能有一条连接：用同一个机器人再启动一个 `bot run`，先启动的那个就停止。
-
-## 改成自己的
-
-改了 `config/config.yaml` 和 `.env` 要重新启动 `bot run`；换资料不用，CLI 每次回答时都重新读。
-
-### 换资料
-
-把 `knowledge/` 里的文件换成自己的，CLI 在这个目录里运行。再把 `config/config.yaml` 的 `bot.instructions` 改成自己的场景：示例写的是“你是图书馆的问答助手”。
-资料放在别处时改 `bot.knowledge_dir`。
-
-不要把不能公开的内容放进去：能给机器人发消息的人，都能问出里面的内容。
-
-### 换 agent CLI
-
-只改 `bot.agent.command`，不用改代码。CLI 要满足这几条：
-
-- 问题从标准输入传进去，标准输出就是回答，过程和提示写到标准错误；
-- 不停下来等人确认；
-- 出错时退出码不是 0。退出码是 0、但标准输出是空的，也算出错。
-
-命令直接执行，不经过 shell，所以管道、`~`、`$变量` 都不能用。要用时写成脚本，把 `command` 换成执行它，脚本里最后用 `exec` 执行 CLI：不用 `exec` 时，超时只结束脚本，CLI 会留在后台。换了以后先用 `make ask` 问一次，通了再启动 `bot run`。
-
-`config/config.yaml` 的注释里有 Claude Code 的写法，参数的意思看它自己的文档。这些参数在 2.1.355 上能用，但是还没有验证过正常回答。它把错误打在标准输出，没有回答时要手工执行一次同样的命令才看得到（见[出错时](#出错时)）：
-
-- `Not logged in`：没有登录；或者登录信息、模型服务的地址写在你个人的 `~/.claude/settings.json` 里，而 `--restricted` 让它不读这个文件，这时再加上 `--settings` 和这个文件的绝对路径。
-- `401`：在 Claude Code 的会话里执行了 `make ask`，它继承了会话的 `ANTHROPIC_AUTH_TOKEN` 等环境变量，但是不能用。换到普通的终端里执行。
-- 一直没有输出，最后超时：连不上模型服务时，它自己一直重试。手工执行时加上 `--output-format stream-json --verbose`，能看到每次重试的错误码。
-
-### 配置
-
-都在 `config/config.yaml` 的 `bot` 段：
-
-| 配置项 | 默认 | 意思 |
-| --- | --- | --- |
-| `knowledge_dir` | `knowledge` | 资料目录，CLI 在这里运行。相对路径以启动应用时的当前目录为准 |
-| `instructions` | 图书馆的问答助手 | 放在每个问题前面的要求 |
-| `agent.command` | Codex | 执行哪个命令，带哪些参数 |
-| `agent.timeout` | `5m` | 执行一次最多用多久，超过就结束进程；最多 `9m` |
-| `max_concurrent` | `2` | 最多同时执行几个 CLI，再多的问题排队；至少 1 |
-| `history_turns` | `5` | 每个人在每个会话里记最近几轮问答；0 表示不记 |
-| `wecom.url` | `wss://openws.work.weixin.qq.com` | 长连接的地址。私有部署的企业用自己的，写进环境变量 `WECOM_BOT_URL` |
-| `wecom.bot_id`、`wecom.secret` | 空 | 取自环境变量 `WECOM_BOT_ID`、`WECOM_BOT_SECRET`，只有 `bot run` 要用 |
-
-提示语（如“正在思考……”）用什么语言由 `lang.default_language` 决定，默认是 `zh-CN`；回答用什么语言由 `bot.instructions` 决定。
-
-## 回答的规则
-
-- **支持哪些消息**：文字，和企业微信已经转成文字的语音。图片、文件、图文混排等回复“目前只支持文字”。引用别的消息提问时，只看这条消息自己的文字。
-- **群里**：要 @ 机器人它才收得到。消息开头的 `@机器人名` 会去掉，但是只能去到第一个空白，所以机器人的名字里不要有空格，名字后面要留一个空格再写问题。
-- **接着问**：每个人在每个会话里默认记最近 5 轮，同一个群里每个人分开记，单聊和群聊也分开。只记答出来的，一个问题、一个回答各最多记 2000 个字符。存在内存里，重启后清空。
-- **排队**：默认最多同时答 2 个问题，再多的先回复“排队中，轮到了就回答”。同一个人在同一个会话里连着问，按顺序一个一个答。
-- **等多久**：企业微信要求 10 分钟内答完，排队也算在内。CLI 默认最多执行 5 分钟，超过回复“超时了，请重试”。排队最多等 9 分 30 秒减去 `agent.timeout`，默认是 4 分 30 秒，还没轮到就回复“现在太忙了，请稍后再试”。
-- **太长的回答**：一次回复最多 20480 字节，多出来的省略，末尾会写明。
-- **断线**：自己重连。正在答的问题不受影响，最后的回答没有发到时，重连后再发。
-- **停止**：按 Ctrl+C 或收到 `SIGTERM` 后，还没答完的人收到“机器人正在重启，请重新提问”；再按一次直接退出。
-
-## 出错时
-
-用户只看到“暂时答不了，请稍后再试”，看不到原因：CLI 的输出里可能有文件路径、账号这类内部信息，发出去就收不回来了。
-
-- **先在终端里问一次**：`make ask q="…"` 打印真正的原因，包括 CLI 的退出码和标准错误的最后一段。有的 CLI 把错误打在标准输出，这时只告诉你标准输出有多少字节（`bytes on stdout`），要进 `knowledge/` 目录，手工执行一次同样的命令才能看到。
-- **再看 `bot run` 的日志**：每条消息一行 `message handled`，有消息 ID、用户、用了多久和结果，不记问题、回答和 CLI 的输出。结果 `result` 是下面几种：
-
-  | `result` | 意思 |
-  | --- | --- |
-  | `answered` | 答出来了 |
-  | `failed` | CLI 出错。退出码不是 0 时，另有退出码 `exit_code` 和标准输出的字节数 `stdout_bytes`；别的原因写在 `error` 里 |
-  | `timeout` | CLI 超时 |
-  | `busy` | 排队太久，没有轮到 |
-  | `stopped` | 还没答完，`bot run` 就停止了 |
-  | `unsupported`、`empty` | 消息类型不支持、没有写问题 |
-
-- **日志里有 `final reply not delivered`**：最后的回复没有发到，用户停在“正在思考”，同一行的 `error` 是原因。断线、等不到回执时会重发，企业微信返回错误码时不重发。
-
-## 上线前
-
-### 换一个系统账号执行 CLI
-
-`--sandbox read-only` 只保证 Codex 不能写文件，它还能读到 `knowledge/` 以外的文件，包括放着 Secret 的 `.env`。能给机器人发消息的人，就可能让它把这些文件读出来。
-只把整个机器人换成单独的账号不够：CLI 和机器人是同一个账号时，照样读得到 `.env`。所以要两个账号。下面以 Linux 服务器为例，`bot` 运行机器人，`botagent` 执行 CLI，命令都在服务器上的项目目录里执行（怎么放见[用 systemd 运行](#用-systemd-运行)）：
-
-1. 建两个账号。`.env` 只让 `bot` 读；`knowledge/` 两个账号都要能读；除此以外，`botagent` 能读到的地方只放可以公开的资料：
+3. 先**不要**运行 `make consumer`。在群里 @ 机器人问一句，它马上回复“收到，正在思考……”，问题留在队列里：
 
    ```bash
-   sudo useradd --system bot
-   sudo useradd --system --create-home botagent   # 要有主目录，CLI 的登录信息放在里面
-   sudo chown bot .env && sudo chmod 600 .env
+   go run ./cmd/app queue status   # bot.answerer 的 LAG 是 1
    ```
 
-2. CLI 装在 `sudo` 找得到的目录里，如 `/usr/local/bin`，再用 `botagent` 登录一次：
+4. 在另一个终端运行 `make consumer`，几十秒后收到回答。按企业微信的文档，在群里回答时会自动引用提问的那条消息。
 
-   ```bash
-   sudo -H -u botagent codex login
-   ```
+### 回答的规则
 
-3. 让 `bot` 不输密码就能用 `botagent` 执行命令。执行 `sudo visudo -f /etc/sudoers.d/botagent`，写上：
+- 只处理文字，和企业微信已经转成文字的语音。图片等回复“目前只支持文字”。
+- 每个问题单独回答，不记得前面问过什么。
+- 同一个会话的问题按顺序回答。最多同时执行几个 CLI，由 topic `bot.question` 的分区数决定，默认 3 个。
+- CLI 出错或超时，用户看到“暂时答不了，请稍后再试”，原因在消费者的日志里（`agent failed`）。日志不记问题、回答和 CLI 的输出，要看详细的原因，用 `bot ask` 问一次。
+- 回答发不出去（如断网）时重试，一共 3 次，每次都重新执行 CLI。
+- `response_url` 1 小时后失效，在队列里等了更久的问题直接丢弃。
+- 不能 @ 提问的人：智能机器人的接口没有这个功能。
 
-   ```text
-   bot ALL=(botagent) NOPASSWD: ALL
-   ```
+### 改成自己的
 
-4. 改 `config/config.yaml` 里的命令，前面加上 `sudo -u botagent timeout -k 5 290`，后面照旧：
+- **换资料**：把 `knowledge/` 里的文件换成自己的，再改 `bot.instructions`。只放可以公开的内容：能给机器人发消息的人，都能问出来。
+- **换 agent CLI**：只改 `bot.agent.command`。CLI 要从标准输入读问题，把回答写到标准输出，出错时退出码不是 0，中途不等人确认。换了以后先用 `bot ask` 试。
+- **同时多执行几个 CLI**：改 `bot.question` 的 `partitions`，要在建 topic 之前改，建好的 topic 不会跟着变。{{if and (eq .DB "sqlite") (eq .Queue "database")}}开发时可以停掉两个进程，删掉 `runtime/queue.db*` 再执行 `make init`，队列里的问题会一起删掉。{{end}}
 
-   ```yaml
-   command: [sudo, -u, botagent, timeout, -k, "5", "290", codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
-   ```
+### 上线前
 
-   意思是满 290 秒就让 CLI 退出，再过 5 秒还不退出就强制结束。**`timeout` 和 `-k` 都不能省，两个时间加起来要比 `agent.timeout` 短**（默认是 5 分钟）。CLI 换了账号，机器人就没有权限结束它，能结束的只有 `sudo`，而 `sudo` 不一定能让 CLI 跟着结束：Debian 11 的 1.9.5 收到退出的信号不转给 CLI；CLI 不理这个信号时，机器人只能强制结束 `sudo`，哪个版本都会把 CLI 留在后台，越积越多。
+- **`bot run` 只运行一个**：一个机器人同时只能有一条长连接，新的会踢掉旧的，被踢掉的自己退出，退出码是 0。所以用 systemd 管理时写 `Restart=on-failure`，不要写 `always`，不然两边会互相踢。开发时另外建一个机器人。消费者可以多开。
+- **消费者要在装好、登录过 CLI 的机器上运行**：`make docker-build` 的镜像里没有 CLI。停止消费者时，它先答完手上的问题再退出；中途被强制结束的，下次启动时重新回答。用 systemd 管理时写上 `KillMode=mixed` 和 `TimeoutStopSec=6min`，不然 CLI 会一起收到停止的信号，用户收到“暂时答不了”。
+- **CLI 换一个系统账号执行**：Codex 的 `--sandbox read-only` 只是不能写文件，它还能读到 `.env` 里的 Secret，提问的人可能让它读出来。下面以 Linux 为例，`bot` 是运行本项目的账号，`botagent` 执行 CLI：
 
-   满 290 秒时，用户收到的也是“超时了，请重试”。到了要强制结束那一步，收到的是“暂时答不了，请稍后再试”，日志里是 `exit_code=-1`。
+  ```bash
+  sudo useradd --system --create-home botagent
+  sudo -H -u botagent codex login
+  sudo chown -R bot .env runtime && sudo chmod 600 .env && sudo chmod 700 runtime
+  sudo visudo -f /etc/sudoers.d/botagent   # 写上：bot ALL=(botagent) NOPASSWD: ALL
+  ```
 
-   `sudo` 会清掉机器人的环境变量。CLI 要用代理时写在命令里：`[sudo, -u, botagent, env, "HTTPS_PROXY=http://127.0.0.1:7890", timeout, …]`。密钥不要这样传，服务器上的别人用 `ps` 就能看到，用第 2 步的登录。
+  再在 `bot.agent.command` 前面加上 `sudo, -u, botagent, timeout, -k, "5", "290"`。换了账号以后，超时要由 `timeout` 结束 CLI，它的时间要比 `bot.agent.timeout` 短。
+  最后检查一下，应该报 `Permission denied`：
 
-5. 用 `bot` 检查两件事：
+  ```bash
+  sudo -u bot sudo -u botagent cat "$PWD/.env"
+  ```
 
-   ```bash
-   sudo -u bot sudo -u botagent cat "$PWD/.env"          # 应该报 Permission denied
-   sudo -u bot ./bin/{{.Name}} bot ask "最多借几本书？"   # 应该正常回答
-   ```
-
-### 只运行一个 bot run
-
-一个机器人只能有一条连接，新的连接会踢掉旧的。所以同一个机器人只在一处运行一个 `bot run`，不能靠多开几个来分担；一个不够快时，把 `max_concurrent` 调大。
-开发、调试另外建一个机器人，不要用正在给别人用的那个。
-
-被踢掉的 `bot run` 自己退出，不重连，不然两边会互相踢。日志里是 `stopped: another process connected to wecom with the same bot`，退出码是 0。
-
-### 用 systemd 运行
-
-`make build` 编译出 `bin/{{.Name}}`。把 `bin/`、`config/`、`knowledge/`、`translations/` 和 `.env` 放到服务器上，如 `/srv/{{.Name}}`，再写 `/etc/systemd/system/{{.Name}}.service`：
-
-```ini
-[Unit]
-Description={{.Name}}
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-User=bot
-# 配置、.env 和资料目录都是相对路径，要在项目目录里启动
-WorkingDirectory=/srv/{{.Name}}
-ExecStart=/srv/{{.Name}}/bin/{{.Name}} bot run
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
+## 新增模块
 
 ```bash
-sudo systemctl enable --now {{.Name}}
-journalctl -u {{.Name}} -f   # 看日志
+make module name=product      # 即 go tool drugox module new product
+make init                     # 建 products 表
+go run ./cmd/app product create --name Pen
+# {
+#   "id": 1,
+#   "name": "Pen",
+#   "description": "",
+#   "status": "active",
+#   ...
+# }
+{{- if .Has "serve"}}
+curl -s localhost:8080/products/1   # make run 运行时
+{{- end}}
 ```
 
-要用 `Restart=on-failure`，不要用 `always`：第一次就连不上时退出码不是 0，会再启动；被踢掉时退出码是 0，说明别处接手了，不能再拉起来互相踢。
-第一次连上以后，断线由 `bot run` 自己重连，不会退出。
+`module new` 用项目 `go.mod` 里的 drugox 版本（`go.mod` 的 `tool` 指令），生成 `internal/module/<名字>`：
+{{if .Has "serve"}}HTTP 增删改查和分页、命令行新建和查询{{else}}增删改查和分页的服务、命令行新建和查询{{end}}、输入校验、多语言提示和测试。它还会：
+
+- 在迁移目录加建表迁移，序号接在这个分组已有的迁移后面；
+- 在 `cmd/app/main.go` 注册模块，并打印改了哪两行。
+
+生成的模块不检查重名，同样的 `create` 执行两次得到两条 ID 不同的记录；要唯一时在迁移里加唯一索引，并在 `biz` 里保存前先查。
+
+用参数加上功能，参数可以组合，如 `make module name=order with="queue job"`：
+
+| 参数 | 加上的功能 |
+| --- | --- |
+| `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有：先执行 `go tool drugox queue add database`）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
+| `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob{{if not (.Has "job")}}（发布的程序要有 `job` 命令，本项目没有）{{end}} |
+
+生成的模块的表在业务库里。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
+生成后的代码属于项目，可以随意修改；以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
+
+`module new` 只生成新模块。给已有的模块加 HTTP 接口、命令行、后台任务、消息或再加一个资源时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
+
+模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
+服务的方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`；校验和默认值在 `biz`，规则写在 `CreateOrderParams` 这样的参数上。数据层用模块的 `Boot` 传给 `data.NewData` 的业务库（`a.DB.MustDefault()`）。
+改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
+{{- if and (ne .Queue "none") (.Has "queue")}}
+
+### 带消息队列的模块
+
+```bash
+make module name=order with=queue   # 即 go tool drugox module new order --with-queue
+make init                           # 建 orders 表、topic 和消费组
+go run ./cmd/app order create --name Pen   # 保存后发一条新建事件
+make consumer                       # 另开终端运行，日志里有 msg="order created"
+```
+
+新建后把记录发到 topic `order.created`（key 是记录 ID），消费组 `order.audit` 处理它，
+无法解码和重试次数用完的进死信 `order.audit.dlq`。这些 topic、生产者和消费组加在 `config/config.yaml` 的
+队列连接 `main` 下，原有的配置和注释不变。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；
+两者都要保证时改用发件箱。
+
+### 只消费消息的模块
+
+```bash
+go tool drugox module new receipt --consume mall.order.confirm_due
+```
+
+`--consume` 后面是要消费的 topic，如别的系统写的，或者本项目里别的模块发的。它只生成消费者：没有表、迁移、命令行{{if .Has "serve"}}、HTTP 接口{{end}}和生产者，
+不能和上面的参数一起用。消息的字段和收到消息后要做的事写在 `internal/module/receipt/service/event.go`：生成的事件只有一个 `id`，
+本项目里 `--with-queue` 的模块发的新建事件（如 `--consume order.created`）是数字，别的 topic 按字符串，类型和实际的消息不一样时
+每条消息都解码失败、直接进死信，所以先对照一条实际的消息核对；消费组是 `receipt.consumer`，处理不了的进死信 `receipt.consumer.dlq`。
+
+已有的模块要处理一个 topic 时，用 `go tool drugox module consumer add <模块> --topic <topic>`：同样的代码加到这个模块里，已有的代码不变，
+消费组默认叫 `<模块>.<topic>`，用 `--group` 换名字；配置里已经有的消费组只补上处理函数。
+{{- if eq .Queue "kafka"}}
+topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
+{{- end}}
+{{- end}}
+{{- if ne .Queue "none"}}
+
+## 消息队列
+
+- 生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，每个消费组都要有模块在代码里注册处理函数。
+- `make consumer` 运行所有消费组（另开终端）；`go run{{.Tags}} ./cmd/app queue status` 一个消费组一行，看积压和待处理的死信；各分区的数用 `queue consumer lag`、`queue dead-letter list` 看。
+- 数据错误的死信用 `queue dead-letter skip` 跳过，修好临时故障后用 `queue dead-letter replay` 重放。
+{{- end}}
+{{- if .Filtered}}
+
+## 自带命令
+
+发布的程序（`make build`、`make docker-build`）只有{{if .Commands}} {{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}} 这些自带命令{{else}}模块自己的命令，没有自带命令{{end}}，见 `cmd/app/main.go` 里的 `BuiltinCommands`；模块的命令都在。
+`make init`、`make lang` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有；临时要用别的自带命令时也加上这个标签：
+
+```bash
+go run -tags drugox_app_all_commands ./cmd/app config check
+```
+
+- 改 `BuiltinCommands` 就能改发布的程序有哪些自带命令，之后 `go tool drugox module new` 也按它生成：没有 `serve` 时不生成 HTTP 接口，没有 `job`、`queue` 时不能加 `--with-job`、`--with-queue`。已经生成的 Makefile、Dockerfile、配置和模块不会跟着改，比如后来加上 `serve`，要自己补上 `make run` 和模块的 HTTP 接口。
+- 模块的命令不能用任何自带命令的名字，没挂的也不行：带标签编译时它们都会挂上。
+{{- end}}
+
+## 提示语的语言
+
+- 校验错误、业务错误这类提示语按 `config/config.yaml` 的 `lang.default_language` 翻译，生成的项目是 `zh-CN`{{if .Has "serve"}}；HTTP 请求可以用 `?lang=`、cookie `lang` 或请求头 `Accept-Language` 指定语言{{end}}。模块命令执行时的提示语也按 `lang.default_language`。
+- 命令的帮助（包括模块命令的）和自带命令的提示按命令行的语言：环境变量 `DRUGOX_LANG` › `go tool drugox lang set` 保存的默认语言 › 系统语言 › 英语。
+- 要全部用英文：把 `lang.default_language` 改成 `en`，并设 `DRUGOX_LANG=en`。按提示语断言的测试和脚本也要固定这两项{{if .Has "serve"}}，或者只断言 HTTP 状态码{{end}}。
 
 ## 常用命令
 
 | 命令 | 说明 |
 | --- | --- |
-| `make ask q="<问题>"` | 在终端里问一个问题 |
-| `make run` | 连上企业微信，回答问题 |
-| `make test` | 单元测试，不需要企业微信和 agent CLI |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idbtest`），没设置时跳过{{end}} |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
-| `go run ./cmd/app config check` | 检查配置，打印生效的配置，Secret 会打码；`bot` 段的值在执行 `bot` 命令时才检查 |
+| `make migrate-status` | 查看迁移状态 |
+{{- if .Has "serve"}}
+| `go run{{.Tags}} ./cmd/app route list` | 列出所有路由 |
+{{- end}}
 | `make lang` | 从源码提取界面文字，更新翻译文件 |
-| `make build` | 编译可执行文件 |
+| `make build` / `make docker-build` | 编译可执行文件 / 构建镜像 |
+{{- if .Filtered}}
+| `make build-ops` | 编译带全部自带命令的 `bin/{{.Name}}-ops`，部署时执行迁移等 |
+{{- end}}
+{{- if .Has "completion"}}
 
-`drugox module new`、`drugox migrate new` 生成的模块和迁移都要数据库，本项目没有（`.drugox.yaml` 里 `db: none`），所以在这里不能用。
-要带数据库的业务模块，用 `drugox new --profile empty` 或其他 profile 生成项目，有哪些见 `drugox profile list`。
+`go run ./cmd/app` 没法用 shell 补全（shell 补全的是 `go` 命令）。要按 Tab 补全应用的子命令时，先 `make build`，再加载编译出的可执行文件的补全脚本，如 zsh 的 `source <(./bin/{{.Name}} completion zsh)`，之后用 `./bin/{{.Name}}` 执行命令。
+{{- end}}
+
+## 部署
+
+先对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}{{if .Filtered}}（发布的程序只有部分自带命令，用 `make build-ops` 编译的 `bin/{{.Name}}-ops` 执行）{{end}}，再启动 `bot run`（只能有一个）和 `queue consumer run --all`，见[上线前](#上线前)。
+{{- if not (.Has "serve")}}
+镜像没有默认命令，运行时写上子命令，如 `docker run {{.Name}} <命令>`。
+{{- end}}
+{{- if eq .DB "sqlite"}}
+SQLite 项目只能在一台机器上运行：把同一个持久卷挂到 `/app/runtime`，备份整个目录（包括 WAL 文件），不要放在网络文件系统上。
+{{- end}}
+{{- if eq .Cache "memory"}}
+进程内缓存只在一个进程里修改数据时才一致；多实例部署前把 `cache.bins` 里的 bin 改成 Redis。
+{{- end}}

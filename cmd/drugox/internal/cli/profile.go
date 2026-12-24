@@ -36,14 +36,13 @@ type profile struct {
 	// NoStack 表示项目没有数据库、缓存和消息队列：--db、--cache、--queue 都不能写，
 	// .drugox.yaml 里三项都记成 none，项目里不能用 module new、migrate new。
 	NoStack bool
-	// NoHTTP 表示项目没有 serve 命令，不启动 HTTP 服务：生成后的“下一步”不提示 make run 监听 :8080，
-	// 而是列出应用的命令。
+	// NoHTTP 表示模块没有 HTTP 接口，用命令启动：生成后的“下一步”不提示 make run 监听 :8080，而是列出应用的命令。
 	NoHTTP bool
 	// NeedsQueue 表示模块要用消息队列，--queue 不能是 none。
 	NeedsQueue bool
 	// Queue 是没指定 --queue 时用的值。示例模块都不用缓存，没指定 --cache 时是 none。
 	Queue string
-	// NeedsEnv 表示项目有必填的环境变量（如签名密钥），不复制 .env 就启动不了：不管选了什么能力，
+	// NeedsEnv 表示项目有必填的环境变量（如签名密钥、机器人的 Secret），不填好 .env 就用不了：不管选了什么能力，
 	// 生成后的“下一步”都提示 cp .env.example .env。
 	NeedsEnv bool
 }
@@ -59,7 +58,7 @@ var profiles = []profile{
 	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 	{Name: "tenant-db", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 	{Name: "saas", Modules: []string{"verification", "account", "tenants", "oauth", "goods"}, Queue: "none", NeedsEnv: true},
-	{Name: "wecom-bot", Modules: []string{"bot"}, NoStack: true, NoHTTP: true, Queue: "none"},
+	{Name: "wecom-bot", Modules: []string{"bot"}, NoHTTP: true, NeedsQueue: true, Queue: "database", NeedsEnv: true},
 }
 
 // title 返回 profile 是什么项目：空项目、最小的项目、SaaS 项目的起点、企业微信机器人，或者示例的学习主题和业务场景，如 "Basics: book management"，用 ctx 的语言。
@@ -107,7 +106,7 @@ func (p profile) covers(ctx context.Context) string {
 	case "saas":
 		return mlang.T(ctx, "a shared database plus several business databases, sign-up, tokens and tenant isolation")
 	case "wecom-bot":
-		return mlang.T(ctx, "a WebSocket connection to WeCom, running a CLI, streaming replies; no HTTP and no database")
+		return mlang.T(ctx, "a WebSocket connection to WeCom, and queue consumers that run a CLI and send its answer back")
 	}
 	return ""
 }
@@ -145,9 +144,8 @@ func profileCommand(ctx context.Context) *cobra.Command {
 		Long: mlang.T(ctx, `List the profiles that drugox new --profile can start a project from. A profile is a complete project
 that runs from an empty directory: empty has no business modules, hello is the smallest project, with no
 database, cache or message queue, saas is a starter for a SaaS, with tenant sign-up, login and goods,
-wecom-bot answers questions in WeCom with an agent CLI, also without a database, cache or queue, and
-each of the others is a book example on one topic, from the basics to multi-tenancy. Each profile picks
-the capabilities it needs.
+wecom-bot answers questions in WeCom with an agent CLI, and each of the others is a book example on one
+topic, from the basics to multi-tenancy. Each profile picks the capabilities it needs.
 Running drugox profile without a subcommand is equivalent to drugox profile list.`),
 		Args: clilang.NoArgs(ctx),
 		RunE: list.RunE,

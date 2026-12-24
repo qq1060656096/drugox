@@ -1,0 +1,6 @@
+# 不发送给 docker build 的文件：本地构建产物、运行时文件和本地环境变量
+.git
+.env
+bin
+tmp
+runtime

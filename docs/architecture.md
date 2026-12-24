@@ -24,7 +24,7 @@ translations/              项目级翻译，可以覆盖框架和模块的译�
 docs/agent/                给 AI 编程助手看的说明，AGENTS.md 是索引
 ```
 
-这是带数据库的项目。多租户的 profile `tenant-db`、`saas` 的项目多一个按租户选库的 `internal/infra/idb/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello`、`wecom-bot` 的项目没有数据库，也就没有 `internal/infra/idbtest/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。`hello` 整个没有 `internal/infra/`；`wecom-bot` 的 `internal/infra/` 里是执行 agent CLI 的 `iagent` 和企业微信长连接的客户端 `iwecom`，另有放资料的 `knowledge/`。
+这是带数据库的项目。多租户的 profile `tenant-db`、`saas` 的项目多一个按租户选库的 `internal/infra/idb/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello` 的项目没有数据库，也就没有 `internal/infra/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。`wecom-bot` 的 `internal/infra/` 里多了执行 agent CLI 的 `iagent` 和企业微信的客户端 `iwecom`，另有放资料的 `knowledge/`。
 
 `main.go` 只做一件事：
 
@@ -63,7 +63,7 @@ func main() {
 
 ## 模块内的分层
 
-`module new` 生成的模块参考 Kratos 分成四个包，图书示例的模块也一样（profile `hello` 的 hello 模块只有一个处理器，`wecom-bot` 的 bot 模块只有一个用例、没有数据库，这两个不分层），依赖方向是：
+`module new` 生成的模块参考 Kratos 分成四个包，图书示例的模块也一样（profile `hello` 的 hello 模块只有一个处理器，不分层；`wecom-bot` 的 bot 模块没有自己的表，只有 `entry` 和 `service`），依赖方向是：
 
 ```text
 entry → service → biz ← data
@@ -99,7 +99,7 @@ entry → service → biz ← data
 | `business` | 业务库，有好几个，结构都一样，一个库里放好几家租户；只有 `drugox new --profile saas` 的项目有 | `migrations/business/`，对每个业务库各执行一遍 |
 | `queue` | 数据库队列的消息和消费进度，和业务库分开；只有 `--queue database` 的项目有 | `migrations/queue/` |
 
-profile `hello`、`wecom-bot` 的项目没有数据库，没有 `database` 段，也没有迁移。
+profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁移。
 
 迁移是项目级的，不属于某个模块：每个分组一条序号线，文件名里带着模块名和数据库驱动，如 `000002_20261214_create_orders.order.mysql.sql`，`migrate up` 按序号执行。见 [mmigrate：迁移文件](../mmigrate/README.md#迁移文件)、[app：数据库迁移](../app/README.md#数据库迁移)。
 
@@ -159,7 +159,7 @@ profile `hello`、`wecom-bot` 的项目没有数据库，没有 `database` 段�
 
 | 命令 | 从哪里来 | 做什么 |
 | --- | --- | --- |
-| `drugox new` | `--profile` 选的那份完整项目 `templates/profiles/<名字>`，默认是空项目 `empty` | 整个复制：按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件和迁移，把选择记在 `.drugox.yaml`。`hello`、`wecom-bot` 没有数据库、缓存和队列，不接受这三个参数，记的是 `db: none` |
+| `drugox new` | `--profile` 选的那份完整项目 `templates/profiles/<名字>`，默认是空项目 `empty` | 整个复制：按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件和迁移，把选择记在 `.drugox.yaml`。`hello` 没有数据库、缓存和队列，不接受这三个参数，记的是 `db: none` |
 | `drugox module new` | 模块样板 `templates/module/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移。项目没有数据库（`db: none`）时拒绝 |
 | `drugox module consumer add` | 同一份模块样板里只消费的那部分（和 `--consume` 一样） | 换好名字之后，把已有的模块里还没有的声明逐个抄进 `entry/consumer.go`、`service/event.go` 和测试，在 `module.go` 里注册，把 topic 和消费组加进 `config/config.yaml`；只插入，定不了注册位置时打印出来 |
 | `drugox cache add`、`drugox queue add` | 项目的 profile，按现在的能力和加了缓存（或队列）之后的能力各渲染一遍 | 把两份的差别补进已有的项目：新文件直接建，已有的文件只在前后的行没变的地方改，定不了位置的打印出来。只给 `cache: none`、`queue: none` 的项目用；`cache add` 不改模块 |

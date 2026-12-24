@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io/fs"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,12 +39,8 @@ func TestProfiles(t *testing.T) {
 		}
 		assert.NotEqual(t, p.Name, p.title(t.Context()), p.Name)
 		assert.NotEmpty(t, p.covers(t.Context()), p.Name)
-		assert.Equal(t, p.Name == "saas", p.NeedsEnv, "%s: only saas has a required environment variable with every database", p.Name)
-		// NoHTTP 的项目没有 serve 命令，别的都有
-		main, err := fs.ReadFile(templates.Profile(p.Name), templates.MainFile)
-		require.NoError(t, err, p.Name)
-		commands, filtered := readBuiltinCommands(main)
-		assert.Equal(t, p.NoHTTP, filtered && !slices.Contains(commands, "serve"), "%s: NoHTTP says whether the project has no serve command", p.Name)
+		assert.Equal(t, p.Name == "saas" || p.Name == "wecom-bot", p.NeedsEnv, "%s: only saas and wecom-bot have a required environment variable with every database", p.Name)
+		assert.Equal(t, p.Name == "wecom-bot", p.NoHTTP, "%s: only wecom-bot has no HTTP interface", p.Name)
 	}
 	var names []string
 	for _, p := range profiles {
@@ -66,10 +61,6 @@ func TestProfiles(t *testing.T) {
 	hello, err := findProfile(t.Context(), "hello")
 	require.NoError(t, err)
 	assert.True(t, hello.NoStack, "hello has no database, cache or queue")
-	bot, err := findProfile(t.Context(), "wecom-bot")
-	require.NoError(t, err)
-	assert.True(t, bot.NoStack, "wecom-bot has no database, cache or queue")
-	assert.True(t, bot.NoHTTP, "wecom-bot has no HTTP server")
 }
 
 func TestProfileCommand(t *testing.T) {
@@ -92,8 +83,8 @@ func TestProfileCommand(t *testing.T) {
 			"                  a shared database plus several business databases, sign-up, tokens and tenant isolation\n"+
 			"                  modules: verification, account, tenants, oauth, goods\n")
 		assert.Contains(t, out, "  wecom-bot       WeCom bot: answers questions with an agent CLI on this machine\n"+
-			"                  a WebSocket connection to WeCom, running a CLI, streaming replies; no HTTP and no database\n"+
-			"                  modules: bot; takes no --db, --cache or --queue\n")
+			"                  a WebSocket connection to WeCom, and queue consumers that run a CLI and send its answer back\n"+
+			"                  modules: bot; --queue database (a queue is required)\n")
 	}
 	_, err := run(t, "v0.1.0", "profile", "list", "extra")
 	require.Error(t, err)
@@ -133,9 +124,7 @@ func TestResolveStack(t *testing.T) {
 			wantErr: `profile "hello" has no database, cache or message queue, so it cannot be used with --db; to use them, start from --profile empty`},
 		{name: "hello with a cache", profile: "hello", opts: newOptions{Cache: "none"}, target: errNoStack, wantErr: "so it cannot be used with --cache; "},
 		{name: "hello with a queue", profile: "hello", opts: newOptions{Queue: "database"}, target: errNoStack, wantErr: "so it cannot be used with --queue; "},
-		{name: "wecom-bot has no capabilities", profile: "wecom-bot", want: stack{DB: "none", Cache: "none", Queue: "none", Profile: "wecom-bot"}},
-		{name: "wecom-bot with a database", profile: "wecom-bot", opts: newOptions{DB: "sqlite"}, target: errNoStack,
-			wantErr: `profile "wecom-bot" has no database, cache or message queue, so it cannot be used with --db; to use them, start from --profile empty`},
+		{name: "wecom-bot", profile: "wecom-bot", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "wecom-bot"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1,203 +1,251 @@
 package iwecom
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 
 	"github.com/qq1060656096/drugox/mlog"
 )
 
-var (
-	// ErrKicked 表示同一个机器人在别处建了新连接，这条连接被企业微信断开了。
-	ErrKicked = errors.New("iwecom: kicked by a new connection of the same bot")
-	// ErrDisconnected 表示现在没有连上企业微信，或者还没等到回执连接就断了，回复多半没有发到。
-	// 重连后可以用同一个 streamID 再发一次，不会变成两条。
-	ErrDisconnected = errors.New("iwecom: not connected")
-	// ErrNoAck 表示发出去了，但是等不到企业微信的回执，不知道有没有发到。
-	ErrNoAck = errors.New("iwecom: no ack from wecom")
+// 长连接里每一帧都是一个 JSON 对象，cmd 说明它是什么；回执没有 cmd，靠 headers.req_id 对应到请求。
+const (
+	cmdSubscribe = "aibot_subscribe"      // 发：连上后的第一帧，说明是哪个机器人
+	cmdPing      = "ping"                 // 发：心跳
+	cmdRespond   = "aibot_respond_msg"    // 发：回复一条消息
+	cmdMessage   = "aibot_msg_callback"   // 收：用户发来的消息
+	cmdEvent     = "aibot_event_callback" // 收：事件
 )
 
-// APIError 是企业微信返回的错误。
+const (
+	// requestTimeout 是建立连接、发一次 HTTP 请求最多用多久。
+	requestTimeout = 10 * time.Second
+	// maxReplyBytes 是企业微信规定的一次回答最多多少字节。
+	maxReplyBytes = 20480
+)
+
+// errKicked 表示同一个机器人在别处建了新连接，这条连接被企业微信断开了。
+var errKicked = errors.New("kicked by a new connection of the same bot")
+
+// APIError 是企业微信返回的错误，再试一次也不会成功。
 type APIError struct {
-	// Code 是错误码，即回执里的 errcode。
-	Code int
-	// Msg 是错误说明，即回执里的 errmsg。
-	Msg string
+	Code int    // 错误码 errcode
+	Msg  string // 错误说明 errmsg
 }
 
 // Error 返回错误码和错误说明。
-func (e *APIError) Error() string {
-	return fmt.Sprintf("iwecom: errcode %d: %s", e.Code, e.Msg)
-}
+func (e *APIError) Error() string { return fmt.Sprintf("iwecom: errcode %d: %s", e.Code, e.Msg) }
 
-// Config 是连接企业微信要用的配置。
+// Config 说明连哪个机器人。
 type Config struct {
 	// URL 是长连接的地址，如 wss://openws.work.weixin.qq.com。
-	URL string
+	URL string `mapstructure:"url"`
 	// BotID 是智能机器人的 BotID。
-	BotID string
+	BotID string `mapstructure:"bot_id"`
 	// Secret 是智能机器人长连接的 Secret。
-	Secret string
+	Secret string `mapstructure:"secret"`
 }
 
 // Message 是用户发给机器人的一条消息。
 type Message struct {
-	// ReqID 是这条消息的请求 ID，回复时传给 ReplyStream。
-	ReqID string
-	// MsgID 是消息 ID，用来认出重复收到的消息。
-	MsgID string
-	// ChatID 是群 ID，单聊时为空。
+	// ID 是消息 ID。
+	ID string
+	// ChatID 说明是哪个会话：群里是群 ID，单聊是用户 ID。
 	ChatID string
-	// ChatType 是会话类型：single 是单聊，group 是群聊。
-	ChatType string
-	// UserID 是发消息的人的用户 ID。
-	UserID string
-	// Type 是消息类型，如 text、voice、image。
-	Type string
-	// Text 是消息的文字：text 是原文，语音是企业微信转好的文字，其他类型为空。
+	// Text 是文字消息的原文，语音是企业微信转好的文字，图片等其他消息为空。
 	Text string
+	// ResponseURL 是回答这条消息的地址，传给 Reply：1 小时内有效，只能用一次。
+	ResponseURL string
 }
+
+// Handler 处理一条消息，返回马上回给用户的文字，如“正在思考”；出错时也可以有回复，错误只写日志。
+type Handler func(ctx context.Context, m *Message) (reply string, err error)
 
 // Client 是一个智能机器人的长连接客户端，用 New 创建。
 type Client struct {
-	cfg Config
-	log *slog.Logger
-
-	session atomic.Pointer[session] // 现在的连接，没连上时是 nil
-
-	// 下面的时间由 New 设好，只有测试会改小，要在 Run 之前改
-	connectTimeout time.Duration // 建立连接、等订阅的回执，各最多等多久
-	ackTimeout     time.Duration // 等一次回复或心跳的回执最多等多久
-	pingInterval   time.Duration // 每隔多久发一次心跳
-	minRetryDelay  time.Duration // 断线后第一次重连前等多久，之后每次翻倍
-	maxRetryDelay  time.Duration // 翻倍到这么久为止
-	drainTimeout   time.Duration // 退出时最多等正在处理的消息多久
+	cfg          Config
+	log          *slog.Logger
+	pingInterval time.Duration // 心跳的间隔，测试里改短
+	retryDelay   time.Duration // 断线后等多久重连，测试里改短
 }
 
-// New 按 cfg 创建 Client，这时还不连接，见 Run。日志写到 log。cfg 有一项是空的就返回错误。
-func New(cfg Config, log *slog.Logger) (*Client, error) {
-	switch {
-	case cfg.URL == "":
-		return nil, errors.New("iwecom: url is empty")
-	case cfg.BotID == "":
-		return nil, errors.New("iwecom: bot id is empty")
-	case cfg.Secret == "":
-		return nil, errors.New("iwecom: secret is empty")
-	}
-	return &Client{
-		cfg:            cfg,
-		log:            log,
-		connectTimeout: 10 * time.Second,
-		ackTimeout:     10 * time.Second,
-		pingInterval:   30 * time.Second,
-		minRetryDelay:  time.Second,
-		maxRetryDelay:  30 * time.Second,
-		drainTimeout:   10 * time.Second,
-	}, nil
+// New 按 cfg 创建 Client，日志写到 log。这时还不连接，见 Run。
+func New(cfg Config, log *slog.Logger) *Client {
+	return &Client{cfg: cfg, log: log, pingInterval: 30 * time.Second, retryDelay: 5 * time.Second} // 企业微信建议 30 秒一次心跳
 }
 
-// Run 连上企业微信，收到的每条用户消息都交给 handle，直到 ctx 取消或者被新连接踢掉。
-// 每条消息在自己的 goroutine 里调用 handle，不限制同时有几个。一个 Client 同时只能有一个 Run。
+// Run 连上企业微信，收到的消息按顺序一条一条交给 handle，直到 ctx 取消。断线后自己重连。
 //
-// 第一次连接或订阅就失败时（如 Secret 填错）直接返回错误，企业微信给了错误码的是 *APIError；
-// 连上过以后再断线就一直重连，这时正在处理的消息不受影响，重连后还能回复。
-//
-// 退出有两种情况，传给 handle 的 ctx 都会取消，然后等正在执行的 handle 返回，最多等 10 秒：
-//
-//   - ctx 取消：不再接新消息，等的时候连接还留着，handle 可以再回复一次，然后关闭连接，返回 nil。
-//   - 被新连接踢掉：不重连，返回 ErrKicked。这时已经不能回复；handle 里 context.Cause(ctx) 也是 ErrKicked。
-func (c *Client) Run(ctx context.Context, handle func(ctx context.Context, m *Message)) error {
-	handleCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	h := &handlers{}
-	err := c.keepConnected(ctx, func(m *Message) {
-		if ctx.Err() != nil || !h.start(func() { handle(handleCtx, m) }) {
-			c.log.LogAttrs(ctx, slog.LevelInfo, "message ignored while stopping", slog.String("msg_id", m.MsgID))
-		}
-	})
-	if err != nil {
-		cancel(err)
+// 第一次就没连上（如 Secret 填错）时返回错误。被新连接踢掉时不重连，写一条日志后返回 nil：
+// 这是别的进程接手了，重连的话两个进程会互相踢。
+func (c *Client) Run(ctx context.Context, handle Handler) error {
+	if c.cfg.BotID == "" || c.cfg.Secret == "" {
+		return errors.New("iwecom: bot_id or secret is empty, set WECOM_BOT_ID and WECOM_BOT_SECRET in .env")
 	}
-	if !h.stop(c.drainTimeout) {
-		c.log.LogAttrs(ctx, slog.LevelWarn, "stopped before all messages were handled", slog.Duration("waited", c.drainTimeout))
-	}
-	if s := c.session.Swap(nil); s != nil {
-		s.close()
-	}
-	return err
-}
-
-// keepConnected 连上企业微信，断线就重连，收到的消息交给 receive。ctx 取消时返回 nil，如果这时连着，
-// 连接留在 c.session 里由 Run 关闭；被踢掉时返回 ErrKicked；一次都没连上时返回失败的原因。
-func (c *Client) keepConnected(ctx context.Context, receive func(m *Message)) error {
-	delay := c.minRetryDelay
 	for connected := false; ; {
-		s, err := c.connect(ctx, receive)
-		if err == nil {
-			c.log.LogAttrs(ctx, slog.LevelInfo, "connected to wecom")
-			connected, delay = true, c.minRetryDelay
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-s.ctx.Done():
-			}
-			c.session.Store(nil)
-			err = context.Cause(s.ctx)
-			s.drop(err)
-		}
+		ok, err := c.serve(ctx, handle)
+		connected = connected || ok
 		switch {
 		case ctx.Err() != nil:
 			return nil
-		case errors.Is(err, ErrKicked):
-			return ErrKicked
+		case errors.Is(err, errKicked):
+			c.log.WarnContext(ctx, "stopped: another process connected to wecom with the same bot")
+			return nil
 		case !connected:
 			return err
 		}
-		wait := delay + rand.N(delay/5+1) // 加一点随机，免得很多进程同时重连
-		if s != nil {
-			c.log.LogAttrs(ctx, slog.LevelWarn, "connection to wecom lost", slog.Duration("retry_in", wait), mlog.Err(err))
-		} else {
-			c.log.LogAttrs(ctx, slog.LevelError, "reconnect to wecom failed", slog.Duration("retry_in", wait), mlog.Err(err))
-		}
+		c.log.WarnContext(ctx, "disconnected from wecom", slog.Duration("retry_in", c.retryDelay), mlog.Err(err))
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(wait):
+		case <-time.After(c.retryDelay):
 		}
-		delay = min(delay*2, c.maxRetryDelay)
 	}
 }
 
-// connect 建一条连接，订阅成功后记进 c.session，再开始收消息。
-func (c *Client) connect(ctx context.Context, receive func(m *Message)) (*session, error) {
-	dialCtx, cancel := context.WithTimeout(ctx, c.connectTimeout)
-	defer cancel()
-	ws, _, err := websocket.Dial(dialCtx, c.cfg.URL, &websocket.DialOptions{HTTPClient: dialClient})
+// inFrame 是收到的一帧：回执、用户的消息或者事件。
+type inFrame struct {
+	Cmd     string `json:"cmd"`
+	Headers struct {
+		ReqID string `json:"req_id"`
+	} `json:"headers"`
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+	Body    struct {
+		MsgID  string `json:"msgid"`
+		ChatID string `json:"chatid"` // 单聊时没有
+		From   struct {
+			UserID string `json:"userid"`
+		} `json:"from"`
+		Text struct {
+			Content string `json:"content"`
+		} `json:"text"`
+		Voice struct {
+			Content string `json:"content"`
+		} `json:"voice"`
+		ResponseURL string `json:"response_url"`
+		Event       struct {
+			EventType string `json:"eventtype"`
+		} `json:"event"`
+	} `json:"body"`
+}
+
+// serve 建一条连接，订阅后一直收帧，直到断开。返回订阅成功没有、为什么断开。
+func (c *Client) serve(ctx context.Context, handle Handler) (subscribed bool, err error) {
+	ws, _, err := websocket.Dial(ctx, c.cfg.URL, &websocket.DialOptions{HTTPClient: dialClient})
 	if err != nil {
-		return nil, fmt.Errorf("iwecom: connect: %w", err)
+		return false, fmt.Errorf("iwecom: connect: %w", err)
 	}
-	s := newSession(ctx, ws, c.log)
-	if err := s.subscribe(ctx, subscribeBody{BotID: c.cfg.BotID, Secret: c.cfg.Secret}, c.connectTimeout); err != nil {
-		s.drop(err)
-		return nil, err
+	defer ws.CloseNow()
+	ws.SetReadLimit(1 << 20) // 库默认 32 KiB，长一点的消息会让它断开
+
+	subscribeID := rand.Text()
+	if err := send(ctx, ws, cmdSubscribe, subscribeID, map[string]string{"bot_id": c.cfg.BotID, "secret": c.cfg.Secret}); err != nil {
+		return false, err
 	}
-	c.session.Store(s)
-	s.start(receive, c.pingInterval, c.ackTimeout)
-	return s, nil
+	pingCtx, stopPing := context.WithCancel(ctx)
+	defer stopPing()
+	go c.ping(pingCtx, ws)
+
+	for {
+		// 连着的时候，至少每次心跳都有回执；三次都没有就当断线
+		f, err := receive(ctx, ws, 3*c.pingInterval)
+		if err != nil {
+			return subscribed, err
+		}
+		switch {
+		case f.Cmd == cmdMessage:
+			// 去掉取消：正在处理的这条要处理完、回复完再退出
+			if err := c.respond(context.WithoutCancel(ctx), ws, f, handle); err != nil {
+				return subscribed, err
+			}
+		case f.Cmd == cmdEvent && f.Body.Event.EventType == "disconnected_event":
+			return subscribed, errKicked
+		case f.Cmd == "" && f.ErrCode != 0:
+			err := &APIError{Code: f.ErrCode, Msg: f.ErrMsg}
+			if f.Headers.ReqID == subscribeID {
+				return false, fmt.Errorf("%w (while subscribing)", err)
+			}
+			c.log.WarnContext(ctx, "wecom rejected a request", mlog.Err(err))
+		case f.Cmd == "" && f.Headers.ReqID == subscribeID:
+			subscribed = true
+			c.log.InfoContext(ctx, "connected to wecom")
+		}
+	}
 }
 
-// dialClient 是建立连接时发握手请求的 HTTP 客户端。
-var dialClient = &http.Client{Transport: standardNames{}}
+// respond 把消息交给 handle，把它返回的文字回给用户。
+func (c *Client) respond(ctx context.Context, ws *websocket.Conn, f *inFrame, handle Handler) error {
+	b := f.Body
+	m := &Message{ID: b.MsgID, ChatID: b.ChatID, Text: b.Text.Content + b.Voice.Content, ResponseURL: b.ResponseURL}
+	if m.ChatID == "" {
+		m.ChatID = b.From.UserID
+	}
+	reply, err := handle(ctx, m)
+	if err != nil {
+		c.log.ErrorContext(ctx, "message not handled", slog.String("msg_id", m.ID), mlog.Err(err))
+	} else {
+		c.log.InfoContext(ctx, "message received", slog.String("msg_id", m.ID))
+	}
+	// 长连接里回复文字只能用流式消息，finish 表示已经发完
+	return send(ctx, ws, cmdRespond, f.Headers.ReqID, map[string]any{
+		"msgtype": "stream",
+		"stream":  map[string]any{"id": rand.Text(), "finish": true, "content": reply},
+	})
+}
+
+// ping 定时发心跳，直到 ctx 取消或者连接断开。
+func (c *Client) ping(ctx context.Context, ws *websocket.Conn) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.pingInterval):
+		}
+		if send(ctx, ws, cmdPing, rand.Text(), nil) != nil {
+			return // 连接断了，receive 也会返回错误
+		}
+	}
+}
+
+// send 发一帧。
+func send(ctx context.Context, ws *websocket.Conn, cmd, reqID string, body any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	f := map[string]any{"cmd": cmd, "headers": map[string]string{"req_id": reqID}}
+	if body != nil {
+		f["body"] = body
+	}
+	if err := wsjson.Write(ctx, ws, f); err != nil {
+		return fmt.Errorf("iwecom: send %s: %w", cmd, err)
+	}
+	return nil
+}
+
+// receive 收一帧，最多等 timeout。
+func receive(ctx context.Context, ws *websocket.Conn, timeout time.Duration) (*inFrame, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	f := new(inFrame)
+	if err := wsjson.Read(ctx, ws, f); err != nil {
+		return nil, fmt.Errorf("iwecom: receive: %w", err)
+	}
+	return f, nil
+}
+
+// dialClient 是建立长连接时发握手请求的 HTTP 客户端。
+var dialClient = &http.Client{Transport: standardNames{}, Timeout: requestTimeout}
 
 // standardNames 按 WebSocket 标准里的写法发握手的请求头：Sec-WebSocket-Key，不是 Sec-Websocket-Key。
 //
@@ -216,62 +264,41 @@ func (standardNames) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
-// ReplyStream 回复 reqID 对应的那条消息。content 是全文：同一个 streamID 再发一次就刷新上一次的内容，
-// finish 为 true 时表示答完了，之后不能再刷新。
+// Reply 用消息带的 responseURL 回答，markdown 是回答的内容，太长时截断。群里会自动引用提问人的那条消息。
 //
-// 等到企业微信的回执才返回，最多等 10 秒，没等到返回 ErrNoAck；回执里有错误码时返回 *APIError。
-// 没连上，或者等回执时断线，返回的错误包装了 ErrDisconnected，这里不重试，要不要再发由调用方决定。
-// 同一个 reqID 的几次回复按调用的先后一个一个发。
-//
-// ctx 取消时马上返回，已经发出去的收不回来。Run 传给 handle 的 ctx 在退出时会取消，
-// 那时还要回复的话，用 context.WithoutCancel 去掉取消再传进来。
-func (c *Client) ReplyStream(ctx context.Context, reqID, streamID, content string, finish bool) error {
-	s := c.session.Load()
-	if s == nil {
-		return fmt.Errorf("%w: reply not sent", ErrDisconnected)
+// 企业微信拒绝时（如地址过期了、已经用过）返回 *APIError。
+func Reply(ctx context.Context, responseURL, markdown string) error {
+	if len(markdown) > maxReplyBytes {
+		markdown = strings.ToValidUTF8(markdown[:maxReplyBytes], "") // 去掉末尾的半个字符
 	}
-	return s.request(ctx, outFrame{
-		Cmd:     cmdReply,
-		Headers: headers{ReqID: reqID},
-		Body: replyBody{
-			MsgType: "stream",
-			Stream:  streamBody{ID: streamID, Finish: finish, Content: content},
-		},
-	}, c.ackTimeout)
-}
-
-// handlers 记着正在执行的 handle，退出前等它们返回。
-type handlers struct {
-	mu      sync.Mutex
-	stopped bool // stop 之后不能再 start：WaitGroup 不允许一边等一边从零加
-	wg      sync.WaitGroup
-}
-
-// start 在新的 goroutine 里执行 fn；已经 stop 时不执行，返回 false。
-func (h *handlers) start(fn func()) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.stopped {
-		return false
+	body, err := json.Marshal(map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": markdown}})
+	if err != nil {
+		return fmt.Errorf("iwecom: reply: %w", err)
 	}
-	h.wg.Go(fn)
-	return true
-}
-
-// stop 不再接新的，等正在执行的都返回，最多等 timeout；没等到时返回 false。
-func (h *handlers) stop(timeout time.Duration) bool {
-	h.mu.Lock()
-	h.stopped = true
-	h.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		h.wg.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return true
-	case <-time.After(timeout):
-		return false
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, responseURL, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("iwecom: reply: invalid response_url")
 	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		if e, ok := errors.AsType[*url.Error](err); ok {
+			err = e.Err // 去掉地址：拿到它的人就能替机器人回答，不能写进日志
+		}
+		return fmt.Errorf("iwecom: reply: %w", err)
+	}
+	defer resp.Body.Close()
+	var result struct {
+		ErrCode int    `json:"errcode"`
+		ErrMsg  string `json:"errmsg"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return fmt.Errorf("iwecom: reply: http status %d: %w", resp.StatusCode, err)
+	}
+	if result.ErrCode != 0 {
+		return &APIError{Code: result.ErrCode, Msg: result.ErrMsg}
+	}
+	return nil
 }

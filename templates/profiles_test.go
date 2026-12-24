@@ -32,24 +32,23 @@ var different = map[string][]string{
 	// 项目说明：第一行的 profile 名、“示例”一节，tenant-db 还有租户库和“租户”一节
 	"README.md.tmpl":    allProfiles,
 	"README.en.md.tmpl": allProfiles,
-	// 注册的模块；hello 和 wecom-bot 没有迁移，不传 Migrations；wecom-bot 只挂几个自带命令
+	// 注册的模块；hello 没有迁移，不传 Migrations
 	"cmd/app/main.go": allProfiles,
 	// 模块的 topic、生产者、消费组和配置段，tenant-db 还有 database.tenant、tenant 段和缓存 bin tenant；
 	// saas 有 database.business 和 verification、tenants、oauth 三段；empty 和 lite 没有这些，两份一样。
-	// hello 只有 app、http、log、lang 四段，wecom-bot 只有 app、bot、log、lang 四段
+	// wecom-bot 有 bot 段，日志写到标准错误；hello 只有 app、http、log、lang 四段
 	"config/config.yaml.tmpl": {"hello", "queue", "standard", "standard-queue", "tenant-db", "saas", "wecom-bot"},
-	// hello 和 wecom-bot 没有数据库、缓存、队列，也不能选自带命令，这几个文件是写死的：没有按数据库、缓存、队列和自带命令
-	// 取舍的条件，没有迁移、消费者、module 这些 make 目标，go.mod 里没有 drugox 的 tool 指令，冒烟测试不提连库。
-	// wecom-bot 的 make run 是 bot run，另有 make ask；它没有 Dockerfile，见 only
+	// hello 没有数据库、缓存、队列，也不能选自带命令，这几个文件是写死的：没有按数据库、缓存、队列和自带命令
+	// 取舍的条件，没有迁移、消费者、module 这些 make 目标，go.mod 里没有 drugox 的 tool 指令，冒烟测试不提连库
 	"Dockerfile.tmpl":      {"hello"},
-	"Makefile.tmpl":        {"hello", "wecom-bot"},
-	"go.mod.tmpl":          {"hello", "wecom-bot"},
-	"cmd/app/main_test.go": {"hello", "wecom-bot"},
+	"Makefile.tmpl":        {"hello"},
+	"go.mod.tmpl":          {"hello"},
+	"cmd/app/main_test.go": {"hello"},
 	// tenant-db 的租户库、saas 的业务库：环境变量（saas 还有签名密钥）、给 AI 的说明、开发环境的服务和建库脚本；
 	// hello 的环境变量只有 APP_ENV、HTTP_ADDR，给 AI 的说明讲怎么照 hello 模块手写；
-	// wecom-bot 的环境变量是 APP_ENV 和机器人的 BotID、Secret，给 AI 的说明讲 bot 模块和两个基础包
+	// wecom-bot 的环境变量多了机器人的 BotID、Secret
 	".env.example.tmpl":                      {"hello", "tenant-db", "saas", "wecom-bot"},
-	"AGENTS.md.tmpl":                         {"hello", "tenant-db", "saas", "wecom-bot"},
+	"AGENTS.md.tmpl":                         {"hello", "tenant-db", "saas"},
 	"docker-compose.yml.tmpl":                {"tenant-db", "saas"},
 	"docker/sqlserver/01-databases.sql.tmpl": {"tenant-db", "saas"},
 	// 两个 profile 的 idb 同名，选库的办法不同，各写各的：tenant-db 按请求里的租户 ID 找库 tenant_<id>，
@@ -120,22 +119,18 @@ var only = map[string][]string{
 	"internal/infra/iagent/": {"wecom-bot"},
 	"internal/infra/iwecom/": {"wecom-bot"},
 	"knowledge/":             {"wecom-bot"},
-	// wecom-bot 没有 HTTP 服务，不用 air 热重载，也不带镜像：它要执行本机装好、登录过的 CLI
-	".air.toml.tmpl":  except("wecom-bot"),
-	"Dockerfile.tmpl": except("wecom-bot"),
-	".dockerignore":   except("wecom-bot"),
-	// hello 和 wecom-bot 没有数据库、缓存、队列，下面这些它们都没有：选数据库驱动的文件、开发环境的服务（docker/ 里
+	// hello 没有数据库、缓存、队列，下面这些它都没有：选数据库驱动的文件、开发环境的服务（docker/ 里
 	// tenant-db 的建租户库脚本、saas 的建业务库脚本另有上面更具体的条目）、module new 用的说明、测试连库的包、迁移目录。
 	// 后两个模块样板里也有一份（样板的名字是 ModuleDir）
-	"cmd/app/driver.go":           except("hello", "wecom-bot"),
-	"cmd/app/driver_oracle.go":    except("hello", "wecom-bot"),
-	"cmd/app/driver_postgres.go":  except("hello", "wecom-bot"),
-	"cmd/app/driver_sqlserver.go": except("hello", "wecom-bot"),
-	"docker-compose.yml.tmpl":     except("hello", "wecom-bot"),
-	"docker/":                     except("hello", "wecom-bot"),
-	"docs/agent/":                 except("hello", "wecom-bot"),
-	"internal/infra/idbtest/":     append(except("hello", "wecom-bot"), ModuleDir),
-	"migrations/":                 append(except("hello", "wecom-bot"), ModuleDir),
+	"cmd/app/driver.go":           except("hello"),
+	"cmd/app/driver_oracle.go":    except("hello"),
+	"cmd/app/driver_postgres.go":  except("hello"),
+	"cmd/app/driver_sqlserver.go": except("hello"),
+	"docker-compose.yml.tmpl":     except("hello"),
+	"docker/":                     except("hello"),
+	"docs/agent/":                 except("hello"),
+	"internal/infra/idbtest/":     append(except("hello"), ModuleDir),
+	"migrations/":                 append(except("hello"), ModuleDir),
 }
 
 // listed 返回名单 list（different 或 only）里管着对照路径 key（见 syncKey）的那一条：它的键和列出的 profile。

@@ -4,8 +4,7 @@
 // empty 是空项目（不写 --profile 时就是它）；hello 是最小的项目，只有 HTTP、配置、日志、多语言和一个不分层的
 // hello 模块，没有数据库、缓存和队列；lite、queue、standard、standard-queue、tenant-db 带着图书示例的模块；
 // saas 是 SaaS 项目的起点：一个公共库加多个结构一样的业务库，模块是验证码、账号、租户、登录和商品；
-// wecom-bot 是企业微信机器人：用长连接收问题，执行本机的 agent CLI 得到回答，只有一个不分层的 bot 模块，
-// 没有数据库、缓存和队列，也没有 HTTP 服务。
+// wecom-bot 是企业微信机器人：用长连接收问题、放进队列，消费者执行本机的 agent CLI 得到回答，模块是 bot。
 // drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里：
 // 带哪些模块、main.go 里怎么注册、配置里的 topic 和消费组、README 的“示例”一节，tenant-db 还有租户库和
 // 按租户选库的 internal/infra/idb，saas 还有业务库和 internal/infra/ 下的 idb（和 tenant-db 的不同）、iauth、icontact、isequence，
@@ -36,8 +35,8 @@
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组，
 //     先处理功能标记再渲染，把结果插进项目的 config/config.yaml。profile 里的模块没有 _templates/，
 //     它们的配置直接写在 profile 的 config/config.yaml.tmpl 里。
-//   - hello 和 wecom-bot 没有数据库、缓存和队列：drugox new 不接受 --db、--cache、--queue 和 --commands、--no-commands，
-//     它们的模板不按这几项取舍内容，.drugox.yaml 里记 db: none；项目里 module new、migrate new 看到它就拒绝。
+//   - hello 没有数据库、缓存和队列：drugox new 不接受 --db、--cache、--queue 和 --commands、--no-commands，
+//     它的模板不按这几项取舍内容，.drugox.yaml 里记 db: none；项目里 module new、migrate new 看到它就拒绝。
 //
 // # 功能标记
 //
@@ -84,8 +83,8 @@
 //  1. 改 profiles/<名字>/ 或 module/ 里的代码。公共的文件（idbtest、Makefile、Dockerfile、同一个模块的代码等）
 //     每个 profile 各有一份，改一处时把别处一起改；TestProfilesInSync 检查同一个路径的文件在各处一字不差，
 //     漏改的它会指出来。故意要不同的文件写进 profiles_test.go 的 different，只有部分 profile 有的文件写进 only；
-//     两份名单的键以 / 结尾时是整个目录。模块的文件组织由 TestModuleLayout 检查，hello 的 hello 模块和
-//     wecom-bot 的 bot 模块不分层，是它的例外。
+//     两份名单的键以 / 结尾时是整个目录。模块的文件组织由 TestModuleLayout 检查，hello 的 hello 模块
+//     不分层，是它的例外。
 //  2. 运行 go test ./templates/...，再分别加 -tags drugox_mysql、drugox_postgres、drugox_sqlserver、drugox_oracle
 //     跑一遍（连数据库的数据层测试要设置 IDB_TEST_<数据库>_DSN，见 idbtest 包）。
 //  3. 改了界面文字时更新模块的 translations/zh-CN.toml：生成的项目里用 make lang（go run ./cmd/app lang extract）提取，

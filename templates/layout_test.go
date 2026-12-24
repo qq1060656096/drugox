@@ -32,14 +32,9 @@ var layerShared = map[string][]string{
 }
 
 // flatModules 是不分层的模块：<目录>/<模块> → 模块目录里允许的 Go 文件。它们不值得分 entry、service、biz、data，
-// module.go（模块的定义和包文档）和别的文件直接放在模块目录里：
-//   - profile hello 的 hello 模块只有一个处理器；
-//   - profile wecom-bot 的 bot 模块没有数据库，只有“收到问题、执行 CLI、回答”一个用例，分层没有意义。
+// module.go（模块的定义和包文档）和别的文件直接放在模块目录里。现在只有 profile hello 的 hello 模块，它只有一个处理器。
 var flatModules = map[string][]string{
 	ProfilesDir + "/hello/hello": {"module.go", "handler.go", "handler_test.go"},
-	ProfilesDir + "/wecom-bot/bot": {
-		"module.go", "cmd.go", "cmd_test.go", "bot.go", "bot_test.go", "texts.go", "run.go", "run_test.go",
-	},
 }
 
 // TestModuleLayout 检查模块样板和每个 profile 的每个模块的 entry、service、biz、data 包用同样的文件组织，

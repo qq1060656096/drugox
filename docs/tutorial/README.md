@@ -40,4 +40,4 @@
 | [第 7 章 上线](07-ship.md) | `lite` | 构建镜像，按部署顺序运行 |
 | [第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md) | `empty`（空项目） | `module new --consume`，消费别的系统写的消息，调用内网接口，停机时不丢消息；用不到时可以跳过 |
 | [第 9 章 SaaS 起点：注册、登录和多个业务库](09-saas.md) | `saas` | 公共库和业务库，注册时分库，从 token 到业务库，加业务库 |
-| [第 10 章 企业微信机器人：用本机的 agent CLI 回答问题](10-wecom-bot.md) | `wecom-bot` | 执行 agent CLI 得到回答，用长连接收发消息，一个机器人只有一条连接，换账号执行 CLI |
+| [第 10 章 企业微信机器人：用本机的 agent CLI 回答问题](10-wecom-bot.md) | `wecom-bot` | 用长连接收问题，放进队列，消费者执行 agent CLI 再回答，一个机器人只有一条连接，换账号执行 CLI |

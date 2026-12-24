@@ -22,11 +22,11 @@
 
 ### `this project has no database (.drugox.yaml says db: none)`
 
-项目是用 `drugox new --profile hello` 或 `--profile wecom-bot` 生成的：这两个 profile 没有数据库，而 `module new` 生成的模块和 `migrate new` 生成的迁移都要数据库，所以这两个命令拒绝执行。不用数据库的模块要手写，`hello` 的项目里照 `internal/module/hello`；要带数据库的模块时，用 `drugox new --profile empty`（不写 `--profile` 也是它）或别的带数据库的 profile 生成项目。
+项目是用 `drugox new --profile hello` 生成的：这个 profile 没有数据库，而 `module new` 生成的模块和 `migrate new` 生成的迁移都要数据库，所以这两个命令拒绝执行。不用数据库的模块要手写，照 `internal/module/hello`；要带数据库的模块时，用 `drugox new --profile empty`（不写 `--profile` 也是它）或别的带数据库的 profile 生成项目。
 
 ### `profile "hello" has no database, cache or message queue, so it cannot be used with --db`
 
-`--profile hello`、`--profile wecom-bot` 不接受 `--db`、`--cache`、`--queue`，用后一个时报错里的名字是 `wecom-bot`。要用数据库、缓存或队列时从 `--profile empty` 开始，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。
+`--profile hello` 不接受 `--db`、`--cache`、`--queue`。要用数据库、缓存或队列时从 `--profile empty` 开始，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。
 
 ## 编译
 

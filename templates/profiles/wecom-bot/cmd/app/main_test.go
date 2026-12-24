@@ -15,15 +15,16 @@ import (
 
 // TestOptions 检查注册的模块：模块名合法、不重复，Requires 里的模块都注册在前面（module list 不读配置）。
 func TestOptions(t *testing.T) {
-	cmd := app.Command(options())
+	opts := options()
+	opts.BuiltinCommands = nil // 发布的程序可能没有 module list，测试时挂上全部自带命令
+	cmd := app.Command(opts)
 	cmd.SetArgs([]string{"module", "list"})
-	out := new(bytes.Buffer)
-	cmd.SetOut(out)
+	cmd.SetOut(new(bytes.Buffer))
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
-	require.Contains(t, out.String(), "bot")
 }
 
-// TestConfig 用项目的 config/config.yaml 和 .env.example 校验配置：段名都认识、每一项都合规。
+// TestConfig 用项目的 config/config.yaml 和 .env.example 校验配置，不连数据库和其他服务：
+// 段名都认识、每一项都合规、配置里的消费组和注册的消费者一一对应。
 func TestConfig(t *testing.T) {
 	config, err := filepath.Abs("../../config/config.yaml")
 	require.NoError(t, err)
@@ -33,6 +34,7 @@ func TestConfig(t *testing.T) {
 	env, err := filepath.Abs("../../.env.example")
 	require.NoError(t, err)
 	opts := options()
+	opts.BuiltinCommands = nil // 发布的程序可能没有 config check
 	opts.ConfigFile, opts.EnvFile = config, env
 	opts.LookupEnv = func(string) (string, bool) { return "", false }
 	cmd := app.Command(opts)

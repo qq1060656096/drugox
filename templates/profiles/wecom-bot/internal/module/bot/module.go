@@ -1,127 +1,97 @@
-// Package bot 是企业微信机器人模块：收到问题后执行本机的 agent CLI，把它的回答发回去。
+// Package bot 是企业微信机器人模块：用户在企业微信里提问，由本机的 agent CLI（如 Codex）回答。
 //
-// 模块只有一个用例，也没有数据库，所以没有分层：
+// 分两个进程运行，中间隔着队列：
 //
-//	module.go  模块的定义和配置段 bot 的 Config
-//	cmd.go     bot 命令和 bot ask：在终端里问，不需要企业微信
-//	run.go     bot run：连上企业微信，收消息、回复，一直运行
-//	bot.go     问答的规则：拼提示、记历史、排队
-//	texts.go   发给用户的文字
+//   - bot run 用长连接收问题，每个问题一条消息发到 topic bot.question，马上回复“正在思考”；
+//   - 消费组 bot.answerer（make consumer）逐条执行 CLI，把回答发回企业微信，没运行时问题积压在队列里。
 //
-// 执行 CLI 用 internal/infra/iagent，收发企业微信的消息用 internal/infra/iwecom。
+// 一个机器人同时只能有一条长连接，所以 bot run 只能运行一个；消费者不用长连接，可以多开。
+// bot ask 在终端里直接问，不用企业微信和队列。
+//
+// 用到的 topic、生产者和消费组在 config/config.yaml 的 queue 段，名字见下面的常量。
 package bot
 
 import (
 	"context"
 	"embed"
-	"errors"
-	"fmt"
 	"io/fs"
-	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/profiles/wecom-bot/internal/infra/iagent"
+	"github.com/qq1060656096/drugox/templates/profiles/wecom-bot/internal/infra/iwecom"
+	"github.com/qq1060656096/drugox/templates/profiles/wecom-bot/internal/module/bot/entry"
+	"github.com/qq1060656096/drugox/templates/profiles/wecom-bot/internal/module/bot/service"
 )
 
 // moduleName 是模块名，也是配置段和日志通道的名字。
 const moduleName = "bot"
+
+// 队列里的名字，和 config/config.yaml 的 queue 段一一对应。
+const (
+	connection    = "main"         // queue 段里的连接
+	producer      = "bot"          // 发送问题的生产者
+	topicQuestion = "bot.question" // 用户的问题，每个一条，key 是会话
+	groupAnswerer = "bot.answerer" // 执行 CLI、回答的消费组
+)
 
 // translations 是本模块的翻译文件，用 make lang 更新。
 //
 //go:embed translations
 var translations embed.FS
 
-// Config 是配置段 bot，各项的说明和默认写法见 config/config.yaml。
+// Config 是配置段 bot，各项的说明见 config/config.yaml。
 type Config struct {
-	// KnowledgeDir 是资料目录，CLI 在这里运行。
-	KnowledgeDir string `mapstructure:"knowledge_dir"`
 	// Instructions 是放在每个问题前面的要求。
 	Instructions string `mapstructure:"instructions"`
 	// Agent 说明执行哪个 CLI。
-	Agent AgentConfig `mapstructure:"agent"`
-	// MaxConcurrent 是最多同时执行几个 CLI，再多的问题排队。
-	MaxConcurrent int `mapstructure:"max_concurrent"`
-	// HistoryTurns 是每个人在每个会话里记最近几轮问答，0 表示不记。
-	HistoryTurns int `mapstructure:"history_turns"`
+	Agent iagent.Config `mapstructure:"agent"`
 	// WeCom 是企业微信的机器人，只有 bot run 用。
-	WeCom WeComConfig `mapstructure:"wecom"`
+	WeCom iwecom.Config `mapstructure:"wecom"`
 }
 
-// AgentConfig 是 bot.agent：执行哪个 CLI。
-type AgentConfig struct {
-	// Command 是命令和它的参数：问题从标准输入传进去，标准输出就是回答。
-	Command []string `mapstructure:"command"`
-	// Timeout 是执行一次最多用多久。
-	Timeout time.Duration `mapstructure:"timeout"`
-}
-
-// WeComConfig 是 bot.wecom：连哪个机器人。
-type WeComConfig struct {
-	// URL 是长连接的地址。
-	URL string `mapstructure:"url"`
-	// BotID 是智能机器人的 BotID，只用 bot ask 时可以为空。
-	BotID string `mapstructure:"bot_id"`
-	// Secret 是智能机器人长连接的 Secret，只用 bot ask 时可以为空。
-	Secret string `mapstructure:"secret"`
-}
-
-// Validate 检查配置，有问题的项一次都列出来，每条以配置的路径开头。
-//
-// 这里不检查的有三项：资料目录在不在，由 iagent.New 检查；CLI 装没装，由 Bot.Check 检查；
-// BotID 和 Secret 只有 bot run 要用，由它自己检查。
-func (c Config) Validate() error {
-	var errs []error
-	if len(c.Agent.Command) == 0 || c.Agent.Command[0] == "" {
-		errs = append(errs, errors.New("bot.agent.command: must not be empty"))
-	}
-	if c.Agent.Timeout <= 0 || c.Agent.Timeout > maxAgentTimeout {
-		errs = append(errs, fmt.Errorf("bot.agent.timeout: must be greater than 0 and at most %s, got %s", maxAgentTimeout, c.Agent.Timeout))
-	}
-	if c.MaxConcurrent < 1 {
-		errs = append(errs, fmt.Errorf("bot.max_concurrent: must be at least 1, got %d", c.MaxConcurrent))
-	}
-	if c.HistoryTurns < 0 {
-		errs = append(errs, fmt.Errorf("bot.history_turns: must be at least 0, got %d", c.HistoryTurns))
-	}
-	return errors.Join(errs...)
-}
-
-// Module 返回 bot 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
+// Module 返回 bot 模块。
 func Module() app.Module {
 	// app 要求 Translations 的根目录下直接是 <语言>.toml；目录名是合法路径，fs.Sub 不会出错
 	tr, _ := fs.Sub(translations, "translations")
-	var b *Bot
+	var (
+		svc    *service.BotService
+		client *iwecom.Client
+	)
 	return app.Module{
 		Name:         moduleName,
 		Translations: tr,
-		// Boot 不能连企业微信：执行每个模块命令（如 bot ask）前都会 Boot，而一个机器人只能有一条连接，
-		// 在这里连上会把正在运行的 bot run 踢掉。连接由 bot run 自己建
+		// Boot 不能连企业微信：执行每个命令前都会 Boot，在这里连上会把正在运行的 bot run 踢掉
 		Boot: func(_ context.Context, a *app.App) error {
 			var cfg Config
 			if err := a.Config.Decode(moduleName, &cfg); err != nil {
 				return err
 			}
-			if err := cfg.Validate(); err != nil {
+			cfg.Agent.DropEnv = []string{"WECOM_BOT_ID", "WECOM_BOT_SECRET"} // CLI 用不到，不让它看到
+			agent, err := iagent.New(cfg.Agent)
+			if err != nil {
 				return err
 			}
-			runner, err := iagent.New(iagent.Config{
-				Command: cfg.Agent.Command,
-				Dir:     cfg.KnowledgeDir,
-				Timeout: cfg.Agent.Timeout,
-				DropEnv: []string{"WECOM_BOT_ID", "WECOM_BOT_SECRET"}, // CLI 用不到，不让它看到
-			})
+			p, err := a.Queue.MustConnection(connection).Producer(producer)
 			if err != nil {
-				// 命令和时间 Validate 检查过了，剩下的是资料目录不对
-				return fmt.Errorf("bot.knowledge_dir: %w", err)
+				return err
 			}
-			b = newBot(cfg, runner, runner.Check, a.Log.Channel(moduleName))
+			log := a.Log.Channel(moduleName)
+			svc = service.NewBotService(cfg.Instructions, agent, p, topicQuestion, iwecom.Reply, log)
+			client = iwecom.New(cfg.WeCom, log)
 			return nil
 		},
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			return []*cobra.Command{command(lctx, func() *Bot { return b })}
+			return []*cobra.Command{entry.Command(lctx, func() *service.BotService { return svc }, func() *iwecom.Client { return client })}
+		},
+		// Consumers 在 Boot 之前调用，处理消息时应用已经 Boot，那时再取 svc
+		Consumers: func(*app.App) []app.Consumer {
+			c := entry.NewConsumer(func() *service.BotService { return svc })
+			return []app.Consumer{
+				{Connection: connection, GroupID: groupAnswerer, Handler: c.Question},
+			}
 		},
 	}
 }

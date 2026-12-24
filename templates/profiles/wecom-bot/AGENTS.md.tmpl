@@ -1,64 +1,125 @@
 # {{.Name}} 开发约定
 
-本项目由 drugox 的 profile `wecom-bot` 生成：企业微信的智能机器人收到问题后，执行本机的 agent CLI，把它的回答发回去。
-没有 HTTP 服务、数据库、缓存和消息队列（`.drugox.yaml` 里 `db: none`），所以也没有 `serve` 命令和迁移目录；没有 `Dockerfile`，因为它要执行本机装好、登录过的 CLI。
+本项目由 drugox 生成，运行能力记录在 `.drugox.yaml`：业务库 {{.DB}}，缓存 {{.Cache}}，队列 {{.Queue}}。这份文件定的是模块怎么分层、入口怎么写，改代码时照它做。
+{{- if .Filtered}}
+发布的程序只有 `cmd/app/main.go` 里 `BuiltinCommands` 列出的自带命令（{{if .Commands}}{{range $i, $c := .Commands}}{{if $i}}、{{end}}`{{$c}}`{{end}}{{else}}无{{end}}）；`make init` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有，要用别的自带命令时也加上这个标签。模块的命令不能用自带命令的名字。
+{{- end}}
 
-## 开发与验证
+## 项目结构
 
-- 在项目根目录执行命令。`make ask q="<问题>"` 在终端里问，不需要企业微信；`make run` 连企业微信，要先 `cp .env.example .env` 并填好 BotID 和 Secret。
-- 一个机器人同时只能有一条连接。不要用正在给别人用的机器人调试，新连接会把它踢掉。
-- 提交前执行 `make check`。
-- 包名的前缀：`m` 开头的是 drugox 的组件包（`mlang`、`mlog` 等），不要改；项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，不是接口），新加的照这样起名；业务模块在 `internal/module/`，不带前缀。
+```text
+cmd/app/main.go           入口：在 app.Options 的 Modules 里注册模块
+config/config.yaml        配置：drugox 组件的段，加上和模块同名的段
+internal/module/<模块>/   业务模块，一个模块一个目录
+  module.go               组装各层，注册入口
+  entry/                  入口层
+  service/                应用层
+  biz/                    业务层
+  data/                   数据层
+  translations/           模块的译文
+internal/infra/           项目自己的基础库，如测试连库用的 idbtest
+migrations/default/       业务库的迁移
+translations/             项目级的译文
+docs/agent/               给已有模块加功能的分步说明
+```
 
-## 目录
+包名的前缀：`m` 开头的是 drugox 的组件包（`mdb`、`mcache` 等），不要改；项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，不是接口），如 `idbtest`；业务模块不带前缀。
 
-| 路径 | 内容 |
+## 分层和依赖
+
+模块内分四层，依赖方向是 `entry → service → biz ← data`。入口有好几种，都调用同一个 `service`，所以同一件事不管从哪里进来，校验和业务规则只写一遍：
+
+```text
+HTTP 请求   ─ entry/http.go ─────┐
+命令行      ─ entry/cmd.go ──────┤
+队列的消息  ─ entry/consumer.go ─┼─▶ service ─▶ biz ◀─ data ─▶ 数据库
+后台任务    ─ module.go 的 Jobs ─┘
+```
+
+本项目有哪几种入口，见下面的“入口”。
+
+| 层 | 放什么 | 可以引用 | 不能做 |
+| --- | --- | --- | --- |
+| `entry` | 各种调用方的格式转换 | `service`；`biz` 只用来认错误，如 `errors.Is(err, biz.ErrNotFound)` | 写校验和业务规则；调用 usecase、仓储 |
+| `service` | `XxxService`：方法收 Input、返回 Output，类型叫 `<方法名>Input`、`<资源>Output`，各入口共用 | `biz` | 校验输入、填默认值（都在 `biz`，例外见下面的“先校验再做事”）；引用 `net/http`、`mhttpx`、`chi`、`cobra`（`service/imports_test.go` 会查）；引用 `data` |
+| `biz` | 业务规则 `XxxUsecase`：方法收 Params、返回业务对象，类型叫 `<方法名>Params`、`<资源>`（如 `Xxx`，不加后缀）；工厂 `NewXxx`、存取接口 `XxxRepo`、错误 `ErrXxx` | 不引用另外三层 | 引用 `gorm`、`mcache` 和 HTTP 的包；给业务对象加 `json`、`validate`、`gorm` 标签 |
+| `data` | `Data`（库）、仓储 `xxxRepo`：方法收业务对象、返回业务对象；表的行是私有的 `record` | `biz` | 引用 `service`、`entry`；让 `record`、`*gorm.DB` 出现在别的层 |
+
+只有 `module.go` 同时引用这四层：`Boot` 里按 `data → biz → service` 创建，再把 `service` 交给各个入口。要逆着箭头引用才写得出来时，是设计有问题：改设计，不要加这个 import。
+
+### 各层要做的事
+
+- **entry**：把调用方的输入转成 `service` 的 Input（方法只要一个 ID 时直接传 id），调用 `service`，再按调用方的方式输出。`service` 返回的错误有三类，每个入口都要处理：`*mvalid.Error`（没通过校验）、`biz.ErrNotFound` 这样的业务错误、其他错误。HTTP 在 `httpError` 里转成状态码，命令行在 `cmdError` 里转成一行文字，消费者在 `consumeError` 里决定重试还是进死信。
+- **service**：只转换和发消息：把 Input 拼成 `biz` 的 Params 调用 usecase，把返回的业务对象用 `toXxxOutput` 转成 Output，该发消息的发消息；不调用 `mvalid.Validate`，不去空白，不填默认值。Input 只带 `json` 标签；方法只要一个 ID 时直接收 `id uint64`，不建 Input；删除只返回 `error`。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`，消息的类型和对消息的校验也在那里。
+- **biz**：校验、整理（如去空白）、默认值和业务规则都写在这里。usecase 的方法和 `service` 里调用它的方法同名，收 `<方法名>Params`（传值）：校验规则写在 Params 的 `validate` 标签上，用 `mvalid.Validate` 校验；`json` 标签名是校验错误里的字段名，和对应的 Input 一样。分页的列表返回 `XxxPage{Items, Total, Page, Size}`，默认的页码和每页条数在这里填。usecase 只依赖自己定义的接口 `XxxRepo`，不知道数据存在哪。
+- **先校验再做事**：usecase 的方法第一步就校验，所以 `service` 要不要自己校验，看它的一个方法要调几个 usecase 方法：
+  - 只调一个：`service` 不校验。
+  - 要做几件事，都在同一个库里（如注册读者并借书）：在 `biz` 合成一个 usecase 方法，`service` 还是只调它。它的 Params 里放那几件事的 Params，一次校验；仓储在一个事务里做完，后一步失败时前一步一起撤回。
+  - 要做几件事，合不进一个事务（如建读者，再调外部系统发卡）：`service` 先把几个 Params 都校验完，再开始做，免得做完第一件才发现第二件的参数不对。这时在 `biz` 给这些 Params 加上 `Validate(ctx) error` 方法，整理和校验都写在里面，usecase 也改成调它，规则仍然只写一处。
+- **业务对象**：不带标签，新的用工厂 `biz.NewXxx(ctx, p)` 造：它整理、填默认值、校验 Params，返回的对象还没有 ID 和时间，由仓储的 `Save` 填上。测试里要一条已有的记录时也用它造，再交给仓储的 `Save`，不手写 `&biz.Xxx{...}`。
+- **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo(d *Data) biz.XxxRepo`；方法收发业务对象。`record` 只在 `data` 里面，和业务对象之间用 `toBiz`、`toRecord` 转换：只换形状，业务上的值（如默认状态）由 `biz` 算好。要对着库里的数据才能判断的规则（如查重）留在这里的事务里。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
+- **读写库**：表在业务库里（`config/config.yaml` 的 `database.default.default`）；`Boot` 把 `a.DB.MustDefault()` 交给 `data.NewData`，仓储只从 `Data` 取，不自己建连接。每次读写从 `r.data.db.WithContext(ctx)` 开始；几条语句要么都成功、要么都不做时用 `r.data.db.WithContext(ctx).Transaction(...)`，回调里只用 `tx`，不在里面调用别的服务。
+- **缓存**：模块默认不用缓存，直接读库。确实要缓存时只在 `data` 里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读、自己在修改和删除后删掉对应的 key，别的层和别的模块不知道有缓存。{{if eq .Cache "none"}}项目现在没有缓存（`config/config.yaml` 里 bin 的驱动是 `"null"`，什么都不存）：先执行 `go tool drugox cache add memory`，多个实例共享时写 `redis`。{{end}}
+
+### 入口
+
+| 调用方 | 写在哪 | 在 `module.go` 的哪个字段注册 | 怎么运行 |
+| --- | --- | --- | --- |
+{{- if .Has "serve"}}
+| HTTP 请求 | `entry/http.go` | `Routes` | `make run` |
+{{- end}}
+| 命令行 | `entry/cmd.go` | `Commands` | `go run ./cmd/app <模块> <子命令>` |
+{{- if and (ne .Queue "none") (.Has "queue")}}
+| 队列的消息 | `entry/consumer.go`，每个消费组一个方法 | `Consumers` | `make consumer` |
+{{- end}}
+{{- if .Has "job"}}
+| 后台任务 | `module.go`，直接调用 `service` | `Jobs` | `go run ./cmd/app job run <模块>:<任务名>` |
+{{- end}}
+
+- 加一种入口只动 `entry` 和 `module.go`；`service` 缺方法时先在 `service` 加，再让入口调用它。
+- `Commands`{{if and (ne .Queue "none") (.Has "queue")}}、`Consumers`{{end}} 在 `Boot` 之前调用，那时 `service` 还没创建：交给入口的是取它的函数，如 `func() *service.XxxService { return svc }`，不要直接传 `svc`。
+{{- if and (ne .Queue "none") (.Has "queue")}}
+- 消费者用的 topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，名字和 `module.go` 里的常量一致。
+{{- end}}
+
+## 新增模块
+
+1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`；消息由已有的模块处理时不新建模块，用 `go tool drugox module consumer add <模块> --topic <topic>`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
+2. 按 `biz → data → service → entry` 的顺序改生成的代码：先在 `biz` 定业务对象、Params、存取接口和规则，再在 `data` 实现接口，在 `service` 加 Input 和 Output，最后改各个入口。
+3. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，一般是 `migrations/default/`），已经执行过的迁移不要改。
+4. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。
+5. 执行 `make check`。
+
+## 给已有模块加功能
+
+不要凭记忆写：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，再删掉参照。公共步骤（看清目标模块、生成参照、改名、清理、检查）见 `docs/agent/module-reference.md`，每项功能另有一份说明：
+
+| 要加的 | 说明 |
 | --- | --- |
-| `cmd/app/main.go` | 入口：`options()` 的 `Modules` 里注册所有模块，`BuiltinCommands` 是挂上的自带命令，只有用得上的五个 |
-| `config/config.yaml` | 配置，有 `app`、`bot`、`log`、`lang` 四段；敏感值写成 `${VAR}`，值放在 `.env` |
-| `knowledge/` | 资料：agent CLI 在这个目录里运行，根据里面的文件回答 |
-| `internal/module/bot/` | 机器人模块，不分层，见下表 |
-| `internal/infra/iagent/` | 执行 agent CLI，拿回它的回答；只管执行一次命令，不认是哪个 CLI |
-| `internal/infra/iwecom/` | 企业微信长连接的客户端：订阅、收消息、发回复、心跳、重连；测试用的假企业微信在 `iwecomtest/` |
-| `translations/` | 项目级的译文：模块以外的界面文字，也可以覆盖 drugox 和模块的译文 |
-
-`internal/module/bot/` 的文件：
-
-| 文件 | 管什么 |
-| --- | --- |
-| `module.go` | 模块的定义，配置段 `bot` 的 `Config` 和它的检查，`Boot` 里的组装 |
-| `cmd.go` | 命令 `bot` 和 `bot ask` |
-| `run.go` | 命令 `bot run`：收到消息先判断能不能答，显示进度，发回答，重发，退出 |
-| `bot.go` | 问答的规则，两个命令都用：拼提示、记历史、排队、错误换成日志属性 |
-| `texts.go` | 发给用户的文字，每段一个函数；什么错误回复什么 |
-| `translations/zh-CN.toml` | 上面这些文字的中文译文 |
-
-## 约定
-
-- 模块的 `Boot` 里不能连企业微信：执行每个模块命令前都会 `Boot`，`bot ask` 也一样，而一个机器人只能有一条连接，在那里连上会把正在运行的 `bot run` 踢掉。连接由 `bot run` 自己建。
-- 被踢掉时 `bot run` 以 0 退出，不重连：这是别的进程接手了，重连会互相踢。
-- 换 agent CLI 只改 `config/config.yaml` 的 `bot.agent.command`，不为某个 CLI 写专门的代码。对 CLI 的约定只有一条：问题从标准输入传进去，标准输出就是回答。
-- 配置里 `bot` 段的字段和 `internal/module/bot/module.go` 的 `Config` 一一对应，加一项时两处一起改，README 的配置表也加一行。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
-- CLI 的输出不发给企业微信的用户，也不写日志：Codex 会在标准错误里重复问题和回答。出错时日志只记退出码和标准输出的字节数，写日志用 `errorAttrs(err)`，不要直接记 `err`。完整的原因只有 `bot ask` 打印在终端里，给开发者看。
-- 日志里不写问题和回答的内容，也不写 Secret。日志写到标准错误（`log.outputs` 的 `stream: stderr`），不要改成 `stdout`：`bot ask` 的标准输出只能有回答。
-- 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)`、`LogAttrs(ctx, ...)` 这类带 ctx 的方法。
-- 代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
-- `drugox module new`、`drugox migrate new` 在本项目里不能用：它们生成的模块和迁移要数据库。
-
-## 改界面文字
-
-发给用户的文字和命令的帮助用 `mlang.T` 翻译，英文原文必须是字符串字面量。改了以后：
-
-1. 执行 `make lang`，它从源码提取原文，更新 `internal/module/bot/translations/zh-CN.toml`。
-2. 把里面新增的空值填上译文。
-
-文字里不要带出错的原因：用户看不懂，还可能带出 CLI 的输出。
+| HTTP 接口 | {{if .Has "serve"}}`docs/agent/module-http.md`{{else}}不能加：发布的程序没有 `serve`{{end}} |
+| 命令行子命令 | `docs/agent/module-cmd.md` |
+| 后台任务 | {{if .Has "job"}}`docs/agent/module-job.md`{{else}}不能加：发布的程序没有 `job` 命令{{end}} |
+| 发消息、处理消息 | {{if eq .Queue "none"}}不能加：项目没有队列{{else if not (.Has "queue")}}不能加：发布的程序没有 `queue` 命令{{else}}`docs/agent/module-queue.md`{{end}} |
+| 模块里再加一个资源（新表的增删改查） | `docs/agent/module-crud.md` |
 
 ## 测试
 
-`make test` 不需要企业微信和 agent CLI，也不访问外网：
+测试和代码放在一起，是同名的 `_test.go`，每层单独测：
 
-- 假的 CLI：测试程序自己扮演。`TestMain` 看到环境变量（`iagent` 包的是 `IAGENT_FAKE_CLI`，`bot` 模块的是 `BOT_FAKE_CLI`）就不执行测试，照它的值打印输出、出错或者一直不退出。要一种新的行为时，在 `internal/infra/iagent/fake_test.go` 的 `fake` 或 `internal/module/bot/cmd_test.go` 的 `fakeCLI` 里加一个 `case`。
-- 不用真的执行进程时，用 `bot_test.go` 的 `newTestBot` 配上 `agentFunc`（马上回答）或 `newGate()`（停住，由测试决定什么时候答完）。
-- 假的企业微信：`iwecomtest.New(t)` 在本机起一个长连接服务，`Send` 替用户发消息，`WaitFinish` 等最后的回复；断线、踢掉、拒绝订阅、不给回执用 `Disconnect`、`Kick`、`RejectSubscribe`、`IgnoreReplies`。先建它再启动 `bot run`，用法见它的包文档。
-- 排队、超时、刷新这类和时间有关的，用 `testing/synctest`，不真的等；连假企业微信的测试是真的网络，不能放进 `synctest`。
+- `entry`、`service`、`biz` 的测试用 `biz/biztest` 里的内存仓储，不连库。
+- `data` 的测试用 `internal/infra/idbtest` 建临时库，不要读写开发库。
+
+## 命名
+
+- 类型照 Kratos：`XxxService`/`NewXxxService`、`XxxUsecase`/`NewXxxUsecase`、接口 `XxxRepo`（在 `biz`）和它的实现 `xxxRepo`/`NewXxxRepo`（在 `data`）、`Data`/`NewData`。
+- 方法：`service` 是动词加实体名，如 `CreateXxx(ctx, *CreateXxxInput) (*XxxOutput, error)`、`GetXxx(ctx, id uint64) (*XxxOutput, error)`；usecase 的方法同名，如 `CreateXxx(ctx, CreateXxxParams) (*Xxx, error)`；仓储是 `Save`、`Update`、`FindByID`、`List`、`Delete`。
+- 各层的类型：`service` 的输入是 `<方法名>Input`；输出一个资源一个 `<资源>Output`，列表是 `List<资源>Output`，返回的不是单个资源时是 `<方法名>Output`。`biz` 的参数是 `<方法名>Params`，业务对象是 `<资源>`。表的行是 `data` 里的 `record`。
+- 文件：每个包的包文档只写在 `doc.go`。`entry` 每种调用方一个文件，模块里有几个资源时按资源分，如 `order_item_http.go`。`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`；`data/data.go` 只放各仓储共用的 `Data`。
+- 错误：业务错误在 `biz` 里定义成 `ErrXxx`；错误信息用英文、小写开头、不带句号，以模块名开头，如 `product: not found`。
+- 注释用中文，导出标识符的注释以名字开头。
+
+## 开发与验证
+
+- 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
+- 提交前执行 `make check`：格式、vet、lint、测试。
+- 密码等敏感值不写进 `config/config.yaml`：配置里写成 `${VAR}`，值放在 `.env`，`.env` 不提交。

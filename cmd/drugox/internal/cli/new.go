@@ -64,18 +64,16 @@ saas is a starter for a SaaS, wecom-bot answers questions in WeCom with an agent
 profiles are the book examples; all are listed below.
 drugox only provides these starting points: how the business works is up to the project.
 Choose what the project runs on with --db, --cache and --queue; the defaults need no external services
-(SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello and wecom-bot
-have no database, cache or queue, so they take none of the three, and module new and migrate new do not
-work in them.
+(SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello has no database,
+cache or queue, so it takes none of the three, and module new and migrate new do not work in it.
 The data of a project is not split by tenant; for a database per tenant, start from --profile tenant-db.
 For many tenants sharing a few business databases, with sign-up and login, start from --profile saas.
 
-By default the app has all the built-in commands (serve, migrate, queue and the others), except in
-wecom-bot, which has only some of them. With --commands the app you build and ship has only the listed
-ones, and with --no-commands none: only the modules' commands. make init and the other development
-targets build with -tags drugox_app_all_commands, which brings all of them back; make build-ops builds
-such a binary for migrations in deployment. Without serve the project has no HTTP server: no make run,
-no http config, and module new generates no HTTP interface.
+By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
+the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
+commands. make init and the other development targets build with -tags drugox_app_all_commands, which brings
+all of them back; make build-ops builds such a binary for migrations in deployment. Without serve the
+project has no HTTP server: no make run, no http config, and module new generates no HTTP interface.
 
 The project depends on the released drugox module and pins this command as a go tool, so
 go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
@@ -118,7 +116,7 @@ type projectData struct {
 	Lib           string   // 库名：项目名里的连字符换成下划线
 	ModulePath    string   // module 路径
 	DrugoxVersion string   // go.mod 里 drugox 的版本
-	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle；没有数据库的 profile（hello、wecom-bot）是 none，它们的模板不用这几项
+	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle；没有数据库的 profile（hello）是 none，它的模板不用这几项
 	DBName        string   // 数据库给人看的名字，如 PostgreSQL
 	TestDSNEnv    string   // 数据层测试连数据库用的环境变量名，SQLite 时为空
 	TenantSchemas bool     // 租户库、业务库是 schema（PostgreSQL、Oracle），只有 profile tenant-db、saas 用到
