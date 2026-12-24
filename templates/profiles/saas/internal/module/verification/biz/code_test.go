@@ -151,7 +151,7 @@ func TestSendCodeInterval(t *testing.T) {
 	f := newFixture()
 	ctx := t.Context()
 	// 库里已有一条别的用途的，刚发出
-	_, err := f.repo.Save(ctx, &biz.Code{ContactType: icontact.Mobile, Contact: mobile, Purpose: purposeOther, CreatedAt: start})
+	_, err := f.repo.Save(ctx, &biz.Code{ContactType: icontact.Mobile, Contact: mobile, Purpose: purposeOther, CreatedAt: start}, biz.SendInterval)
 	require.NoError(t, err)
 
 	require.ErrorIs(t, f.uc.SendCode(ctx, register), biz.ErrTooFrequent, "whatever the purpose")
@@ -179,16 +179,12 @@ func TestSendCodeSenderFails(t *testing.T) {
 	require.ErrorIs(t, f.uc.SendCode(t.Context(), register), biz.ErrTooFrequent)
 }
 
-// TestSendCodeStorageErrors 检查读库、写库出错时原样返回，没存成就不发。
-func TestSendCodeStorageErrors(t *testing.T) {
-	for _, op := range []string{"find", "save"} {
-		t.Run(op, func(t *testing.T) {
-			f := newFixture()
-			f.repo.FailOn = op
-			require.ErrorIs(t, f.uc.SendCode(t.Context(), register), biztest.ErrStorage)
-			assert.Empty(t, f.sender.Sent())
-		})
-	}
+// TestSendCodeStorageError 检查写库出错时原样返回，没存成就不发。
+func TestSendCodeStorageError(t *testing.T) {
+	f := newFixture()
+	f.repo.FailOn = "save"
+	require.ErrorIs(t, f.uc.SendCode(t.Context(), register), biztest.ErrStorage)
+	assert.Empty(t, f.sender.Sent())
 }
 
 // TestSendCodeTime 检查存的时间是 UTC、截到微秒，时钟带时区和纳秒时也一样。

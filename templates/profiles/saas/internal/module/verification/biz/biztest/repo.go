@@ -29,38 +29,36 @@ func NewRepo() *Repo {
 	return &Repo{}
 }
 
-// Save 保存 c 的副本，填上 ID 后返回（ID 从 1 开始）。
-func (r *Repo) Save(_ context.Context, c *biz.Code) (*biz.Code, error) {
+// Save 保存 c 的副本，填上 ID 后返回（ID 从 1 开始）；同一个号上一条离 c.CreatedAt 不到 interval 时返回 biz.ErrTooFrequent。
+func (r *Repo) Save(_ context.Context, c *biz.Code, interval time.Duration) (*biz.Code, error) {
 	if r.FailOn == "save" {
 		return nil, ErrStorage
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, last := range slices.Backward(r.items) {
+		if last.Contact == c.Contact {
+			if last.CreatedAt.Add(interval).After(c.CreatedAt) {
+				return nil, biz.ErrTooFrequent
+			}
+			break
+		}
+	}
 	saved := *c
 	saved.ID = uint64(len(r.items) + 1)
 	r.items = append(r.items, saved)
 	return &saved, nil
 }
 
-// FindLatestByContact 返回号 contact 最新的一条的副本，不分用途；一条都没有返回 biz.ErrNotFound。
-func (r *Repo) FindLatestByContact(_ context.Context, contact string) (*biz.Code, error) {
-	return r.latest(func(c biz.Code) bool { return c.Contact == contact })
-}
-
 // FindLatestByPurpose 返回号 contact、用途 purpose 最新的一条的副本；一条都没有返回 biz.ErrNotFound。
 func (r *Repo) FindLatestByPurpose(_ context.Context, contact string, purpose int8) (*biz.Code, error) {
-	return r.latest(func(c biz.Code) bool { return c.Contact == contact && c.Purpose == purpose })
-}
-
-// latest 返回满足 match 的最新的一条的副本。
-func (r *Repo) latest(match func(biz.Code) bool) (*biz.Code, error) {
 	if r.FailOn == "find" {
 		return nil, ErrStorage
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, c := range slices.Backward(r.items) {
-		if match(c) {
+		if c.Contact == contact && c.Purpose == purpose {
 			return &c, nil
 		}
 	}

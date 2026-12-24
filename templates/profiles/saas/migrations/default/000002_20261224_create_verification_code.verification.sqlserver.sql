@@ -1,4 +1,4 @@
--- 模块 verification 的表：发出去的验证码。由应用的 migrate up 执行一次，文件名和规则见 mmigrate 包；
+-- 模块 verification 的表：发出去的验证码，每个号最近一次是什么时候发的。由应用的 migrate up 执行一次，文件名和规则见 mmigrate 包；
 -- 已经执行过的迁移不要再改，改表结构时用 go tool drugox migrate new 新增一个迁移。
 -- 文字列用 NVARCHAR：驱动把 Go 的字符串都当 NVARCHAR 传，类型一样时才能直接走索引。
 CREATE TABLE verification_code (
@@ -10,10 +10,19 @@ CREATE TABLE verification_code (
     fail_count           SMALLINT          NOT NULL DEFAULT 0, -- 试了几次没对上，到 5 次作废
     expires_at           DATETIMEOFFSET(6) NOT NULL,           -- 过期时间（UTC），发出后 10 分钟
     used_at              DATETIMEOFFSET(6) NULL,               -- 用掉的时间（UTC），没用时为 NULL
-    created_at           DATETIMEOFFSET(6) NOT NULL            -- 发出时间（UTC）；同一个号 60 秒只能发一次，按它算
+    created_at           DATETIMEOFFSET(6) NOT NULL            -- 发出时间（UTC），精确到微秒
 );
 
 -- 找一个号最近发的验证码
 CREATE INDEX idx_contact_purpose ON verification_code (contact, purpose, created_at);
 -- 清理过期的
 CREATE INDEX idx_expires_at ON verification_code (expires_at);
+
+-- 一个号一行。同一个号 60 秒只能发一次：发之前先改这一行，几个请求同时来也只有一个改得到
+CREATE TABLE verification_contact (
+    verification_contact_id BIGINT            IDENTITY(1,1) PRIMARY KEY, -- 号的 ID
+    contact                 NVARCHAR(128)     NOT NULL, -- 整理过的手机号或邮箱
+    sent_at                 DATETIMEOFFSET(6) NOT NULL  -- 最近一次给它发验证码的时间（UTC），不分用途
+);
+
+CREATE UNIQUE INDEX uk_contact ON verification_contact (contact);

@@ -42,7 +42,7 @@ const (
 var (
 	// ErrNotFound 表示没有这样的验证码，CodeRepo 的实现找不到时返回它。
 	ErrNotFound = errors.New("verification: not found")
-	// ErrTooFrequent 表示这个号刚发过验证码，还没隔够 SendInterval。
+	// ErrTooFrequent 表示这个号刚发过验证码，还没隔够 SendInterval。CodeRepo.Save 的实现也返回它。
 	ErrTooFrequent = errors.New("verification: sent too frequently")
 	// ErrInvalidCode 表示验证码不对、过期了、用掉了，或者错了太多次，不说是哪一种。
 	// CheckCode 和 txn 包的 Consume 返回的都是它。
@@ -67,7 +67,7 @@ type Code struct {
 	ExpiresAt time.Time
 	// UsedAt 是用掉的时间，nil 表示还没用。
 	UsedAt *time.Time
-	// CreatedAt 是发出的时间，SendInterval 按它算。
+	// CreatedAt 是发出的时间，SendInterval 从它算起。
 	CreatedAt time.Time
 }
 
@@ -114,9 +114,9 @@ func NewCode(ctx context.Context, p SendCodeParams, now time.Time) (c *Code, pla
 // CodeRepo 是验证码的存取接口（接口定义在使用方），data 包实现它。时间都由调用方给，实现不取当前时间。
 type CodeRepo interface {
 	// Save 保存新验证码 c（NewCode 造的），返回填上 ID 的整条记录，不修改 c。
-	Save(ctx context.Context, c *Code) (*Code, error)
-	// FindLatestByContact 返回号 contact 最新的一条，不分用途；一条都没有返回 ErrNotFound。
-	FindLatestByContact(ctx context.Context, contact string) (*Code, error)
+	// 号 c.Contact 上一条的发出时间离 c.CreatedAt 不到 interval 时什么都不存，返回 ErrTooFrequent，不分用途。
+	// 判断和保存是一个原子操作：同一个号同时来很多条，只存得下一条。interval 要大于 0。
+	Save(ctx context.Context, c *Code, interval time.Duration) (*Code, error)
 	// FindLatestByPurpose 返回号 contact、用途 purpose 最新的一条；一条都没有返回 ErrNotFound。
 	FindLatestByPurpose(ctx context.Context, contact string, purpose int8) (*Code, error)
 	// TakeAttempt 占验证码 id 的一次机会：没用掉、错的次数小于 maxFails 时把错的次数加一，ok 为 true；
@@ -168,11 +168,11 @@ func (uc *CodeUsecase) now() time.Time {
 //
 //  1. 用 NewCode 整理、校验 p，造一条新验证码；
 //  2. 问 Sender 这个号发不发得了；
-//  3. 这个号最新的一条（不分用途）发出还不到 SendInterval，返回 ErrTooFrequent；
-//  4. 保存，存成了再交给 Sender 发。发失败了返回它的错误，那一条留着，所以也要隔够 SendInterval 才能再发。
+//  3. 保存。这个号最近的一条（不分用途）发出还不到 SendInterval 时存不进去，返回 ErrTooFrequent；
+//     同一个号的几个请求同时到，也只有一个存得进去；
+//  4. 存成了再交给 Sender 发。发失败了返回它的错误，那一条留着，所以也要隔够 SendInterval 才能再发。
 //
 // 手机号、用途不对，这个地区的手机号还发不了，都返回 *mvalid.Error。这个号注没注册过不查，也不说。
-// 第 3 步先查后存，没有加锁：同一个号的两个请求在同一瞬间到，可能都发出去。
 func (uc *CodeUsecase) SendCode(ctx context.Context, p SendCodeParams) error {
 	c, plain, err := NewCode(ctx, p, uc.now())
 	if err != nil {
@@ -183,16 +183,7 @@ func (uc *CodeUsecase) SendCode(ctx context.Context, p SendCodeParams) error {
 			Field: "mobile", Rule: ruleRegion, Message: mlang.T(ctx, "Mobile numbers from this region are not supported yet"),
 		}}}
 	}
-	last, err := uc.repo.FindLatestByContact(ctx, c.Contact)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		// 这个号还没发过
-	case err != nil:
-		return err
-	case last.CreatedAt.Add(SendInterval).After(c.CreatedAt):
-		return ErrTooFrequent
-	}
-	if _, err := uc.repo.Save(ctx, c); err != nil {
+	if _, err := uc.repo.Save(ctx, c, SendInterval); err != nil {
 		return err
 	}
 	return uc.sender.SendCode(ctx, c.ContactType, c.Contact, c.Purpose, plain)

@@ -1,6 +1,8 @@
 package data
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,10 +40,11 @@ func newCode(contact string, purpose int8) *biz.Code {
 	}
 }
 
-// save 保存 c，返回填上 ID 的那条。
+// save 保存 c，返回填上 ID 的那条。先忘掉这个号上次是什么时候发的：同一个号可以连着存，不用隔够时间。
 func save(t *testing.T, repo biz.CodeRepo, c *biz.Code) *biz.Code {
 	t.Helper()
-	saved, err := repo.Save(t.Context(), c)
+	require.NoError(t, repo.(*codeRepo).data.db.WithContext(t.Context()).Exec("DELETE FROM verification_contact WHERE contact = ?", c.Contact).Error)
+	saved, err := repo.Save(t.Context(), c, biz.SendInterval)
 	require.NoError(t, err)
 	require.NotZero(t, saved.ID)
 	return saved
@@ -55,6 +58,14 @@ func failCount(t *testing.T, db *gorm.DB, id uint64) int {
 	return n
 }
 
+// countCodes 返回表 verification_code 有几行。
+func countCodes(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM verification_code").Scan(&n).Error)
+	return n
+}
+
 // TestCodeRepoSave 在临时库上执行项目的实际迁移，检查存一条、读回来每一列都对，时间保留到微秒。
 func TestCodeRepoSave(t *testing.T) {
 	_, db := idbtest.Open(t)
@@ -63,7 +74,7 @@ func TestCodeRepoSave(t *testing.T) {
 	saved := save(t, repo, in)
 	assert.Zero(t, in.ID, "the caller's code is not changed")
 
-	got, err := repo.FindLatestByContact(t.Context(), mobile)
+	got, err := repo.FindLatestByPurpose(t.Context(), mobile, biz.PurposeRegister)
 	require.NoError(t, err)
 	assert.Equal(t, saved.ID, got.ID)
 	assert.Equal(t, icontact.Mobile, got.ContactType)
@@ -76,7 +87,92 @@ func TestCodeRepoSave(t *testing.T) {
 	assert.True(t, in.CreatedAt.Equal(got.CreatedAt), "created_at keeps microsecond precision: %s", got.CreatedAt)
 }
 
-// TestCodeRepoFindLatest 检查取的是 ID 最大的一条：一个不分用途，一个分；别的号的不算；一条都没有返回 ErrNotFound。
+// TestCodeRepoSaveInterval 检查同一个号隔够 interval 才存得下，不分用途，正好隔够也行；没存成的什么都不留，
+// 也不会让下一次等得更久；别的号不受影响。
+func TestCodeRepoSaveInterval(t *testing.T) {
+	_, db := idbtest.Open(t)
+	repo := NewCodeRepo(NewData(db))
+	saveAt := func(contact string, purpose int8, after time.Duration) error {
+		t.Helper()
+		c := newCode(contact, purpose)
+		c.CreatedAt = sentAt.Add(after)
+		saved, err := repo.Save(t.Context(), c, biz.SendInterval)
+		assert.Equal(t, err == nil, saved != nil)
+		return err
+	}
+	require.NoError(t, saveAt(mobile, biz.PurposeRegister, 0))
+	require.Equal(t, biz.ErrTooFrequent, saveAt(mobile, biz.PurposeRegister, 0))
+	require.Equal(t, biz.ErrTooFrequent, saveAt(mobile, purposeOther, biz.SendInterval-time.Microsecond), "whatever the purpose")
+	require.NoError(t, saveAt("13900000000", biz.PurposeRegister, 0), "another number is not limited")
+	assert.EqualValues(t, 2, countCodes(t, db))
+
+	require.NoError(t, saveAt(mobile, biz.PurposeRegister, biz.SendInterval), "refused requests do not extend the wait")
+	require.Equal(t, biz.ErrTooFrequent, saveAt(mobile, biz.PurposeRegister, 2*biz.SendInterval-time.Microsecond))
+	require.NoError(t, saveAt(mobile, purposeOther, 2*biz.SendInterval))
+	assert.EqualValues(t, 4, countCodes(t, db))
+}
+
+// TestCodeRepoSaveRollsBack 检查验证码插入失败时占的号也退回去了，不用再等 interval。
+func TestCodeRepoSaveRollsBack(t *testing.T) {
+	_, db := idbtest.Open(t)
+	repo := NewCodeRepo(NewData(db))
+	c := newCode(mobile, biz.PurposeRegister)
+	duplicate := *c
+	duplicate.ID = save(t, repo, newCode("13900000000", biz.PurposeRegister)).ID // 和已有的 ID 重复，插不进去
+	_, err := repo.Save(t.Context(), &duplicate, biz.SendInterval)
+	require.ErrorContains(t, err, "verification: create code: ")
+
+	_, err = repo.Save(t.Context(), c, biz.SendInterval)
+	require.NoError(t, err)
+}
+
+// TestSendCodeConcurrently 用真的仓储检查：同一个号同时来 8 个请求，只发出一条，别的都是 biz.ErrTooFrequent，
+// 没发过的号和隔够了的号都一样；同时给几个不同的号发，都发得出去。
+func TestSendCodeConcurrently(t *testing.T) {
+	_, db := idbtest.Open(t)
+	repo, sender := NewCodeRepo(NewData(db)), &biztest.Sender{}
+	// send 在发出第一条之后的 after 时刻，同时给 mobiles 里的号各发一条，返回每个的错误
+	send := func(after time.Duration, mobiles ...string) []error {
+		uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt.Add(after) }))
+		errs := make([]error, len(mobiles))
+		var wg sync.WaitGroup
+		for i, m := range mobiles {
+			wg.Go(func() {
+				errs[i] = uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: m, Purpose: int(biz.PurposeRegister)})
+			})
+		}
+		wg.Wait()
+		return errs
+	}
+
+	for round, name := range []string{"never sent", "sent long enough ago"} {
+		errs := send(time.Duration(round)*biz.SendInterval, slices.Repeat([]string{mobile}, 8)...)
+		sent := 0
+		for _, err := range errs {
+			if err == nil {
+				sent++
+				continue
+			}
+			require.Equal(t, biz.ErrTooFrequent, err, name)
+		}
+		assert.Equal(t, 1, sent, name)
+		assert.Len(t, sender.Sent(), round+1, name)
+		assert.EqualValues(t, round+1, countCodes(t, db), name)
+	}
+
+	var mobiles []string
+	for i := range 8 {
+		mobiles = append(mobiles, fmt.Sprintf("1390000000%d", i))
+	}
+	for _, after := range []time.Duration{0, biz.SendInterval} {
+		for _, err := range send(after, mobiles...) {
+			require.NoError(t, err, "different numbers")
+		}
+	}
+	assert.EqualValues(t, 2+16, countCodes(t, db))
+}
+
+// TestCodeRepoFindLatest 检查取的是这个用途里 ID 最大的一条；别的用途、别的号的不算；一条都没有返回 ErrNotFound。
 func TestCodeRepoFindLatest(t *testing.T) {
 	_, db := idbtest.Open(t)
 	repo := NewCodeRepo(NewData(db))
@@ -86,16 +182,12 @@ func TestCodeRepoFindLatest(t *testing.T) {
 	other := save(t, repo, newCode(mobile, purposeOther))
 	save(t, repo, newCode("13900000000", biz.PurposeRegister))
 
-	got, err := repo.FindLatestByContact(ctx, mobile)
-	require.NoError(t, err)
-	assert.Equal(t, other.ID, got.ID, "whatever the purpose")
-	got, err = repo.FindLatestByPurpose(ctx, mobile, biz.PurposeRegister)
-	require.NoError(t, err)
-	assert.Equal(t, register.ID, got.ID)
-
-	_, err = repo.FindLatestByContact(ctx, "13700000000")
-	require.ErrorIs(t, err, biz.ErrNotFound)
-	_, err = repo.FindLatestByPurpose(ctx, "13900000000", purposeOther)
+	for purpose, want := range map[int8]uint64{biz.PurposeRegister: register.ID, purposeOther: other.ID} {
+		got, err := repo.FindLatestByPurpose(ctx, mobile, purpose)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.ID)
+	}
+	_, err := repo.FindLatestByPurpose(ctx, "13900000000", purposeOther)
 	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 
@@ -148,7 +240,7 @@ func TestCheckCodeConcurrently(t *testing.T) {
 	for _, err := range errs {
 		require.ErrorIs(t, err, biz.ErrInvalidCode)
 	}
-	c, err := repo.FindLatestByContact(ctx, mobile)
+	c, err := repo.FindLatestByPurpose(ctx, mobile, biz.PurposeRegister)
 	require.NoError(t, err)
 	assert.Equal(t, biz.MaxFails, c.FailCount)
 	_, err = uc.CheckCode(ctx, mobile, biz.PurposeRegister, code)
@@ -162,13 +254,12 @@ func TestCodeRepoStorageErrors(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, db.Exec("DROP TABLE verification_code").Error)
 
-	_, saveErr := repo.Save(ctx, newCode(mobile, biz.PurposeRegister))
-	_, contactErr := repo.FindLatestByContact(ctx, mobile)
+	_, saveErr := repo.Save(ctx, newCode(mobile, biz.PurposeRegister), biz.SendInterval)
 	_, purposeErr := repo.FindLatestByPurpose(ctx, mobile, biz.PurposeRegister)
 	_, takeErr := repo.TakeAttempt(ctx, 1, biz.MaxFails)
 	returnErr := repo.ReturnAttempt(ctx, 1)
 	for name, err := range map[string]error{
-		"Save": saveErr, "FindLatestByContact": contactErr, "FindLatestByPurpose": purposeErr,
+		"Save": saveErr, "FindLatestByPurpose": purposeErr,
 		"TakeAttempt": takeErr, "ReturnAttempt": returnErr,
 	} {
 		require.Error(t, err, name)

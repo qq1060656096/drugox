@@ -44,7 +44,9 @@ func (rt *registerTest) registration(t *testing.T, mobile, tenantCode string) *b
 	t.Helper()
 	c, _, err := verificationbiz.NewCode(t.Context(), verificationbiz.SendCodeParams{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}, at)
 	require.NoError(t, err)
-	c, err = verificationdata.NewCodeRepo(verificationdata.NewData(rt.db)).Save(t.Context(), c)
+	// 忘掉这个号上次是什么时候发的：同一个号可以连着存，不用隔够时间
+	require.NoError(t, rt.db.Exec("DELETE FROM verification_contact WHERE contact = ?", mobile).Error)
+	c, err = verificationdata.NewCodeRepo(verificationdata.NewData(rt.db)).Save(t.Context(), c, verificationbiz.SendInterval)
 	require.NoError(t, err)
 	return &biz.Registration{
 		Mobile: mobile, CodeID: c.ID, TenantName: "Shop " + mobile, TenantCode: tenantCode,

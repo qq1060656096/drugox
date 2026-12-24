@@ -200,7 +200,7 @@ func TestE2ESaaS(t *testing.T) {
 	assertOwnGoods(t, s.url, c)
 
 	// 一个手机号只能注册一家。同一个号 60 秒只能发一次验证码，把上一条的发出时间改早，不用真的等
-	updateOne(t, appDB, "UPDATE verification_code SET created_at = ? WHERE contact = ?", time.Now().UTC().Add(-2*time.Minute), c.mobile)
+	updateOne(t, appDB, "UPDATE verification_contact SET sent_at = ? WHERE contact = ?", time.Now().UTC().Add(-2*time.Minute), c.mobile)
 	body = register(t, http.StatusConflict, s.url, c, sendCode(t, s, c.mobile))
 	assert.Equal(t, "CONFLICT", errorCode(t, body))
 	assert.Equal(t, databases, decode[list[businessDatabase]](t, p.app("tenants", "database", "list")).Items, "no tenant is created")

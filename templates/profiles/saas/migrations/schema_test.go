@@ -94,6 +94,7 @@ func TestTables(t *testing.T) {
 			"contact_type": int64(1), "contact": "+8613800000001", "purpose": int64(1), "code_hash": hash,
 			"expires_at": now.Add(10 * time.Minute), "used_at": now.Add(time.Minute), "created_at": now,
 		}, map[string]int64{"fail_count": 0}},
+		{shared, "verification_contact", "contact", row{"contact": "+8613800000001", "sent_at": now}, nil},
 		{shared, "tenant_account", "login_name", row{
 			"tenant_id": int64(7), "account_type": int64(1), "login_name": "admin", "code": "00000001",
 			"password_hash": "$2a$10$hash", "is_del": int64(1), "deleted_at": now.Add(time.Hour),

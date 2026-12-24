@@ -446,7 +446,7 @@ This project leaves the following out; add them before going live:
 - **Replace the signing secret**: set `OAUTH_SIGNING_SECRET` to a random one of your own, at least 32 bytes, such as the output of `openssl rand -base64 48`. The one in `.env.example` is in the repository, so anyone can sign other people's tokens with it; with `APP_ENV=prod` the app refuses to start with it. Changing the secret later invalidates the access tokens already issued; refreshing gets new ones.
 - **Lock out after wrong passwords**: passwords can be tried without limit. Count the consecutive failures of an account and lock it for a while when there are too many.
 - **Limit requests by IP**: `/public/sms/send-code`, `/public/tenant/register` and `/oauth/token` need no login. Verification codes are only limited to one per number every 60 seconds, which does not stop someone who keeps changing numbers. Limit requests by IP in the gateway or in a middleware.
-- **Clean up expired data**: the tables `verification_code` and `tenant_refresh_token` in the shared database only grow. Add a background job that deletes the expired rows regularly.
+- **Clean up expired data**: the tables `verification_code`, `verification_contact` and `tenant_refresh_token` in the shared database only grow. Add a background job that deletes the expired rows regularly; `verification_contact` keeps when each number was last sent a code, and its rows can go once they are more than 60 seconds old.
 
 Also note that after signing out, an access token already issued works for up to 1 hour. If that is too long, shorten `oauth.access_ttl` in `config/config.yaml`, at the cost of more frequent refreshes. To keep a tenant out at once, disable it.
 

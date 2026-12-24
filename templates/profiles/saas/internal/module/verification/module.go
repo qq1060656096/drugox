@@ -1,4 +1,4 @@
-// Package verification 是验证码模块：给手机号发验证码、验验证码，管公共库的表 verification_code，数据不分租户。
+// Package verification 是验证码模块：给手机号发验证码、验验证码，管公共库的表 verification_code、verification_contact，数据不分租户。
 // 注册租户（tenants 模块）时用它确认手机号是本人的。
 //
 // 入口：HTTP POST /public/sms/send-code 发验证码。这一版不真的发短信，验证码打在日志里，上线前要换，见 sms 包。

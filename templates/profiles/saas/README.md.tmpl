@@ -423,7 +423,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 - **换签名密钥**：`OAUTH_SIGNING_SECRET` 换成自己随机生成的，至少 32 个字节，如 `openssl rand -base64 48` 的输出。`.env.example` 里那个写在仓库里，谁都能拿它签出别人的 token；`APP_ENV=prod` 时用它，应用启动失败。以后换密钥，已经发出的 access token 都失效，用 refresh token 续期就能拿到新的。
 - **输错密码锁定**：现在密码可以一直试。要记下一个账号连续错了几次，到了次数先锁一段时间。
 - **按 IP 限次**：`/public/sms/send-code`、`/public/tenant/register`、`/oauth/token` 不用登录就能调。验证码只限制了同一个手机号 60 秒一次，换着号码发拦不住。在网关或中间件里按 IP 限次。
-- **清理过期的数据**：公共库的表 `verification_code`、`tenant_refresh_token` 只增不减。加一个后台任务，定期删掉过期的行。
+- **清理过期的数据**：公共库的表 `verification_code`、`verification_contact`、`tenant_refresh_token` 只增不减。加一个后台任务，定期删掉过期的行；`verification_contact` 记的是每个号最近一次发验证码的时间，超过 60 秒的行就可以删。
 
 另外要知道：退出后，已经发出的 access token 最多还能用 1 小时。嫌长就把 `config/config.yaml` 的 `oauth.access_ttl` 改短，续期会更频繁。要让一家租户马上进不来，停用它。
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 )
@@ -26,6 +27,16 @@ type record struct {
 
 // TableName 返回表名 verification_code，告诉 gorm 不要按结构体名推断。
 func (record) TableName() string { return "verification_code" }
+
+// contactRecord 是表 verification_contact 的一行：一个号最近一次是什么时候发的。只有 Save 用它，不对应业务对象。
+type contactRecord struct {
+	ID      uint64 `gorm:"column:verification_contact_id;primaryKey"`
+	Contact string
+	SentAt  time.Time
+}
+
+// TableName 返回表名 verification_contact。
+func (contactRecord) TableName() string { return "verification_contact" }
 
 // toBiz 把 record 转成 biz.Code。
 func (rec record) toBiz() *biz.Code {
@@ -57,7 +68,7 @@ func toRecord(c *biz.Code) record {
 	}
 }
 
-// codeRepo 是 biz.CodeRepo 的实现：用 gorm 读写表 verification_code（表结构见 migrations/default 里模块是 verification 的迁移）。
+// codeRepo 是 biz.CodeRepo 的实现：用 gorm 读写表 verification_code、verification_contact（表结构见 migrations/default 里模块是 verification 的迁移）。
 // 错误的文字里不带手机号：它不会跟着错误进日志。
 type codeRepo struct {
 	data *Data
@@ -68,23 +79,63 @@ func NewCodeRepo(data *Data) biz.CodeRepo {
 	return &codeRepo{data: data}
 }
 
-// Save 插入验证码 c，返回填上 ID 的整条记录，不修改 c。
-func (r *codeRepo) Save(ctx context.Context, c *biz.Code) (*biz.Code, error) {
+// Save 在一个事务里先占住这个号，再插入验证码 c，返回填上 ID 的整条记录，不修改 c。
+// 离上一条不到 interval 时占不到，返回 biz.ErrTooFrequent；插入失败时事务回滚，占的也退回去。
+func (r *codeRepo) Save(ctx context.Context, c *biz.Code, interval time.Duration) (*biz.Code, error) {
 	rec := toRecord(c)
-	if err := r.data.db.WithContext(ctx).Create(&rec).Error; err != nil {
-		return nil, fmt.Errorf("verification: create code: %w", err)
+	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		ok, err := occupy(tx, c.Contact, c.CreatedAt, interval)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return biz.ErrTooFrequent
+		}
+		if err := tx.Create(&rec).Error; err != nil {
+			return fmt.Errorf("verification: create code: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return rec.toBiz(), nil
 }
 
-// FindLatestByContact 返回号 contact 最新的一条，不分用途；一条都没有返回 biz.ErrNotFound。
-func (r *codeRepo) FindLatestByContact(ctx context.Context, contact string) (*biz.Code, error) {
-	return latest(r.data.db.WithContext(ctx).Where("contact = ?", contact))
+// occupy 在事务 tx 里把号 contact 最近一次发验证码的时间改成 now，返回改没改成：离上一次不到 interval 时不改，返回 false。
+//
+// 没发过的号插入一行；已经有了就用一条带条件的 UPDATE 改。同时来的几个请求在这一行上排队，等前一个事务结束，
+// 那时时间已经改过，条件不成立，所以只有一个改得到。
+//
+// 先插入，不先 UPDATE：MySQL 上 UPDATE 不存在的行会锁住那一段空隙，几个事务都锁了再各自插入就会死锁。
+func occupy(tx *gorm.DB, contact string, now time.Time, interval time.Duration) (bool, error) {
+	res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "contact"}}, DoNothing: true}).
+		Create(&contactRecord{Contact: contact, SentAt: now})
+	if res.Error != nil {
+		return false, fmt.Errorf("verification: create contact: %w", res.Error)
+	}
+	if res.RowsAffected > 0 {
+		return true, nil
+	}
+	res = tx.Exec("UPDATE verification_contact SET sent_at = ? WHERE contact = ? AND sent_at <= ?", now, contact, now.Add(-interval))
+	if res.Error != nil {
+		return false, fmt.Errorf("verification: update contact: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }
 
-// FindLatestByPurpose 返回号 contact、用途 purpose 最新的一条；一条都没有返回 biz.ErrNotFound。
+// FindLatestByPurpose 返回号 contact、用途 purpose 最新的一条（ID 最大的）；一条都没有返回 biz.ErrNotFound。
 func (r *codeRepo) FindLatestByPurpose(ctx context.Context, contact string, purpose int8) (*biz.Code, error) {
-	return latest(r.data.db.WithContext(ctx).Where("contact = ? AND purpose = ?", contact, purpose))
+	var rec record
+	err := r.data.db.WithContext(ctx).Where("contact = ? AND purpose = ?", contact, purpose).
+		Order("verification_code_id DESC").Take(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, biz.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("verification: find latest code: %w", err)
+	}
+	return rec.toBiz(), nil
 }
 
 // TakeAttempt 用一条带条件的 UPDATE 把验证码 id 的 fail_count 加一：没用掉、fail_count 小于 maxFails 才改。
@@ -107,17 +158,4 @@ func (r *codeRepo) ReturnAttempt(ctx context.Context, id uint64) error {
 		return fmt.Errorf("verification: return attempt of code %d: %w", id, err)
 	}
 	return nil
-}
-
-// latest 返回 db 的条件选中的最新的一条（ID 最大的），没有时返回 biz.ErrNotFound。db 带着 ctx 和条件。
-func latest(db *gorm.DB) (*biz.Code, error) {
-	var rec record
-	err := db.Order("verification_code_id DESC").Take(&rec).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, biz.ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("verification: find latest code: %w", err)
-	}
-	return rec.toBiz(), nil
 }
