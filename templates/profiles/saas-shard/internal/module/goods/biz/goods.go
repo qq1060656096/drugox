@@ -49,8 +49,8 @@ type Goods struct {
 type CreateGoodsParams struct {
 	// Name 是商品名，去掉首尾空白后必填，最长 128 个字符；不要求唯一，重名时也新建一个商品。
 	Name string `json:"name" validate:"required,max=128"`
-	// Price 是单价，单位是分，不小于 0。
-	Price int64 `json:"price" validate:"min=0"`
+	// Price 是单价，单位是分，必填，不小于 0。用指针分清 0 和没有传。
+	Price *int64 `json:"price" validate:"required,min=0"`
 	// Status 是状态：1 上架，2 下架，为 0 时是上架。
 	Status int `json:"status" validate:"omitempty,oneof=1 2"`
 }
@@ -61,8 +61,8 @@ type UpdateGoodsParams struct {
 	ID uint64 `json:"-"`
 	// Name 是商品名，去掉首尾空白后必填，最长 128 个字符。
 	Name string `json:"name" validate:"required,max=128"`
-	// Price 是单价，单位是分，不小于 0。
-	Price int64 `json:"price" validate:"min=0"`
+	// Price 是单价，单位是分，必填，不小于 0。用指针分清 0 和没有传。
+	Price *int64 `json:"price" validate:"required,min=0"`
 	// Status 是状态：1 上架，2 下架，为 0 时是上架。
 	Status int `json:"status" validate:"omitempty,oneof=1 2"`
 }
@@ -96,7 +96,7 @@ func NewGoods(ctx context.Context, p CreateGoodsParams, now time.Time) (*Goods, 
 	if err := mvalid.Validate(ctx, p); err != nil {
 		return nil, err
 	}
-	return &Goods{Name: p.Name, Price: p.Price, Status: p.Status, CreatedAt: now, UpdatedAt: now}, nil
+	return &Goods{Name: p.Name, Price: *p.Price, Status: p.Status, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // GoodsRepo 是 GoodsUsecase 需要的存取接口（接口定义在使用方），data 包实现它。
@@ -158,7 +158,7 @@ func (uc *GoodsUsecase) UpdateGoods(ctx context.Context, p UpdateGoodsParams) (*
 	if err := mvalid.Validate(ctx, p); err != nil {
 		return nil, err
 	}
-	return uc.repo.Update(ctx, &Goods{ID: p.ID, Name: p.Name, Price: p.Price, Status: p.Status, UpdatedAt: uc.now()})
+	return uc.repo.Update(ctx, &Goods{ID: p.ID, Name: p.Name, Price: *p.Price, Status: p.Status, UpdatedAt: uc.now()})
 }
 
 // DeleteGoods 删除 ID 为 id 的商品，不存在时返回 ErrNotFound。

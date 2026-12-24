@@ -237,13 +237,13 @@ func TestTenantFromToken(t *testing.T) {
 	tokens := map[int]string{}
 	for id := 1; id <= 3; id++ {
 		tokens[id] = f.login(t, fmt.Sprintf("SHOP%d", id), mobile, password)
-		rec := f.serve(http.MethodPost, "/goods", tokens[id], fmt.Sprintf(`{"name":"Goods of %d"}`, id))
+		rec := f.serve(http.MethodPost, "/goods", tokens[id], fmt.Sprintf(`{"name":"Goods of %d","price":150}`, id))
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	}
 
 	assert.Equal(t, []string{"Goods of 1"}, f.names(t, "/goods", tokens[1], mtenant.Key, "3"))
 	assert.Equal(t, []string{"Goods of 1"}, f.names(t, "/goods?"+mtenant.Key+"=3", tokens[1]))
-	rec := f.serve(http.MethodPost, "/goods", tokens[1], `{"name":"More of 1"}`, mtenant.Key, "3")
+	rec := f.serve(http.MethodPost, "/goods", tokens[1], `{"name":"More of 1","price":150}`, mtenant.Key, "3")
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	location := rec.Header().Get("Location")
 
@@ -305,7 +305,7 @@ func TestPublicRoutes(t *testing.T) {
 	}](t, rec).TenantCode
 
 	token := f.login(t, tenantCode, newMobile, password)
-	rec = f.serve(http.MethodPost, "/goods", token, `{"name":"Pen"}`)
+	rec = f.serve(http.MethodPost, "/goods", token, `{"name":"Pen","price":150}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"Pen"}, f.names(t, "/goods", token))
 

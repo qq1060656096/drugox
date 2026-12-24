@@ -171,7 +171,7 @@ C=$(signin GS000003 13800000003 password-of-c | field access_token)
 
 ### Manage goods
 
-Each shop creates one item; `price` is in cents:
+Each shop creates one item; `price` is required and in cents:
 
 ```bash
 curl -s localhost:8080/goods -H "Authorization: Bearer $A" --json '{"name":"Pen of A","price":1990}'
@@ -184,7 +184,7 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $C" --json '{"name":"Umbr
 
 The goods of A and B are in the same table, so the IDs go on; C is in another business database, whose IDs start at 1 again.
 
-`PUT` replaces the whole item; `status` is 1 for on sale and 2 for off sale:
+`PUT` replaces the whole item, so `price` is required here too and leaving it out returns 422; `status` is 1 for on sale and 2 for off sale, and defaults to on sale:
 
 ```bash
 curl -s -X PUT localhost:8080/goods/1 -H "Authorization: Bearer $A" --json '{"name":"Pen of A","price":1790,"status":2}'

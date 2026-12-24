@@ -74,27 +74,28 @@ func fieldErrors(t *testing.T, err error) []string {
 var invalid = []struct {
 	name   string
 	goods  string
-	price  int64
+	price  *int64
 	status int
 	want   []string
 }{
-	{"name missing", "", 1, 0, []string{"name:required"}},
-	{"name blank", " \t ", 1, 0, []string{"name:required"}},
-	{"name too long", strings.Repeat("笔", 129), 1, 0, []string{"name:max"}},
-	{"price negative", "Pen", -1, 0, []string{"price:min"}},
-	{"status unknown", "Pen", 1, 3, []string{"status:oneof"}},
-	{"status negative", "Pen", 1, -1, []string{"status:oneof"}},
-	{"several fields", "", -1, 3, []string{"name:required", "price:min", "status:oneof"}},
+	{"name missing", "", new(int64(1)), 0, []string{"name:required"}},
+	{"name blank", " \t ", new(int64(1)), 0, []string{"name:required"}},
+	{"name too long", strings.Repeat("笔", 129), new(int64(1)), 0, []string{"name:max"}},
+	{"price missing", "Pen", nil, 0, []string{"price:required"}},
+	{"price negative", "Pen", new(int64(-1)), 0, []string{"price:min"}},
+	{"status unknown", "Pen", new(int64(1)), 3, []string{"status:oneof"}},
+	{"status negative", "Pen", new(int64(1)), -1, []string{"status:oneof"}},
+	{"several fields", "", new(int64(-1)), 3, []string{"name:required", "price:min", "status:oneof"}},
 }
 
 // TestNewGoods 检查工厂的去空白、默认状态和校验的边界；造出的商品还没有 ID。
 func TestNewGoods(t *testing.T) {
-	got, err := NewGoods(t.Context(), CreateGoodsParams{Name: "  Pen  ", Price: 150}, wantNow)
+	got, err := NewGoods(t.Context(), CreateGoodsParams{Name: "  Pen  ", Price: new(int64(150))}, wantNow)
 	require.NoError(t, err)
 	assert.Equal(t, &Goods{Name: "Pen", Price: 150, Status: StatusOnSale, CreatedAt: wantNow, UpdatedAt: wantNow}, got,
 		"trimmed, on sale by default, no ID yet")
 
-	got, err = NewGoods(t.Context(), CreateGoodsParams{Name: " " + strings.Repeat("笔", 128) + " ", Status: StatusOffSale}, wantNow)
+	got, err = NewGoods(t.Context(), CreateGoodsParams{Name: " " + strings.Repeat("笔", 128) + " ", Price: new(int64(0)), Status: StatusOffSale}, wantNow)
 	require.NoError(t, err, "the length is counted in characters after trimming, and a price of 0 is allowed")
 	assert.Equal(t, strings.Repeat("笔", 128), got.Name)
 	assert.Zero(t, got.Price)
@@ -113,12 +114,12 @@ func TestNewGoods(t *testing.T) {
 func TestUsecaseCreateGoods(t *testing.T) {
 	repo := &recordRepo{}
 	uc := newUsecase(repo)
-	got, err := uc.CreateGoods(t.Context(), CreateGoodsParams{Name: "  Pen  ", Price: 150})
+	got, err := uc.CreateGoods(t.Context(), CreateGoodsParams{Name: "  Pen  ", Price: new(int64(150))})
 	require.NoError(t, err)
 	assert.Equal(t, Goods{Name: "Pen", Price: 150, Status: StatusOnSale, CreatedAt: wantNow, UpdatedAt: wantNow}, repo.got)
 	assert.Equal(t, repo.got, *got)
 
-	_, err = uc.CreateGoods(t.Context(), CreateGoodsParams{Name: "   "})
+	_, err = uc.CreateGoods(t.Context(), CreateGoodsParams{Name: "   ", Price: new(int64(150))})
 	assert.Equal(t, []string{"name:required"}, fieldErrors(t, err))
 	assert.Equal(t, 1, repo.calls, "invalid params are not saved")
 }
@@ -127,12 +128,13 @@ func TestUsecaseCreateGoods(t *testing.T) {
 func TestUsecaseUpdateGoods(t *testing.T) {
 	repo := &recordRepo{}
 	uc := newUsecase(repo)
-	_, err := uc.UpdateGoods(t.Context(), UpdateGoodsParams{ID: 1, Name: " Pencil ", Price: 80, Status: StatusOffSale})
+	_, err := uc.UpdateGoods(t.Context(), UpdateGoodsParams{ID: 1, Name: " Pencil ", Price: new(int64(80)), Status: StatusOffSale})
 	require.NoError(t, err)
 	assert.Equal(t, Goods{ID: 1, Name: "Pencil", Price: 80, Status: StatusOffSale, UpdatedAt: wantNow}, repo.got)
 
-	_, err = uc.UpdateGoods(t.Context(), UpdateGoodsParams{ID: 1, Name: "Pencil"})
-	require.NoError(t, err)
+	_, err = uc.UpdateGoods(t.Context(), UpdateGoodsParams{ID: 1, Name: "Pencil", Price: new(int64(0))})
+	require.NoError(t, err, "a price of 0 is allowed")
+	assert.Zero(t, repo.got.Price)
 	assert.Equal(t, StatusOnSale, repo.got.Status, "on sale by default")
 
 	for _, tt := range invalid {
@@ -172,9 +174,9 @@ func TestUsecaseReturnsRepoErrors(t *testing.T) {
 	errDB := errors.New("db down")
 	uc := NewGoodsUsecase(&recordRepo{err: errDB})
 	ctx := t.Context()
-	_, err := uc.CreateGoods(ctx, CreateGoodsParams{Name: "Pen"})
+	_, err := uc.CreateGoods(ctx, CreateGoodsParams{Name: "Pen", Price: new(int64(150))})
 	assert.ErrorIs(t, err, errDB, "create")
-	_, err = uc.UpdateGoods(ctx, UpdateGoodsParams{ID: 1, Name: "Pen"})
+	_, err = uc.UpdateGoods(ctx, UpdateGoodsParams{ID: 1, Name: "Pen", Price: new(int64(150))})
 	assert.ErrorIs(t, err, errDB, "update")
 	assert.ErrorIs(t, uc.DeleteGoods(ctx, 1), errDB, "delete")
 	_, err = uc.GetGoods(ctx, 1)

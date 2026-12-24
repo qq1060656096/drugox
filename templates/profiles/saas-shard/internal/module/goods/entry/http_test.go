@@ -68,6 +68,14 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
+// priceRequired 检查响应里只有一个错误：没有传单价。
+func priceRequired(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	fields := decode[mhttpx.Problem](t, rec).Errors
+	require.Len(t, fields, 1, rec.Body.String())
+	assert.Equal(t, []string{"price", "required"}, []string{fields[0].Field, fields[0].Rule})
+}
+
 // TestHTTP 检查各个 HTTP 入口的状态码、响应和翻译后的错误提示。
 func TestHTTP(t *testing.T) {
 	tests := []struct {
@@ -114,8 +122,13 @@ func TestHTTP(t *testing.T) {
 					assert.Contains(t, rec.Body.String(), field)
 				}
 			}},
+		{name: "create free", method: http.MethodPost, target: "/goods", body: `{"name":"Sample","price":0}`, status: http.StatusCreated},
+		{name: "create without a price", method: http.MethodPost, target: "/goods", body: `{"name":"Pen"}`, status: http.StatusUnprocessableEntity,
+			check: priceRequired},
+		{name: "create price null", method: http.MethodPost, target: "/goods", body: `{"name":"Pen","price":null}`, status: http.StatusUnprocessableEntity,
+			check: priceRequired},
 		{name: "create price not an integer", method: http.MethodPost, target: "/goods", body: `{"name":"Pen","price":1.5}`, status: http.StatusBadRequest},
-		{name: "create with a tenant", method: http.MethodPost, target: "/goods", body: `{"name":"Pen","tenant_id":3}`, status: http.StatusBadRequest},
+		{name: "create with a tenant", method: http.MethodPost, target: "/goods", body: `{"name":"Pen","price":150,"tenant_id":3}`, status: http.StatusBadRequest},
 		{name: "update", method: http.MethodPut, target: "/goods/1", body: `{"name":"Renamed","price":80,"status":2}`, status: http.StatusOK,
 			check: func(t *testing.T, rec *httptest.ResponseRecorder) {
 				out := decode[service.GoodsOutput](t, rec)
@@ -123,7 +136,9 @@ func TestHTTP(t *testing.T) {
 				assert.EqualValues(t, 80, out.Price)
 				assert.Equal(t, biz.StatusOffSale, out.Status)
 			}},
-		{name: "update missing", method: http.MethodPut, target: "/goods/9", body: `{"name":"x"}`, status: http.StatusNotFound, detail: "商品不存在"},
+		{name: "update without a price", method: http.MethodPut, target: "/goods/1", body: `{"name":"Renamed"}`, status: http.StatusUnprocessableEntity,
+			check: priceRequired},
+		{name: "update missing", method: http.MethodPut, target: "/goods/9", body: `{"name":"x","price":80}`, status: http.StatusNotFound, detail: "商品不存在"},
 		{name: "delete", method: http.MethodDelete, target: "/goods/1", status: http.StatusNoContent},
 		{name: "delete missing", method: http.MethodDelete, target: "/goods/9", status: http.StatusNotFound, detail: "商品不存在"},
 	}
@@ -168,7 +183,7 @@ func TestHTTPTenants(t *testing.T) {
 		ctx := idbtest.Context(t, id)
 		for _, req := range []struct{ method, body string }{
 			{http.MethodGet, ""},
-			{http.MethodPut, `{"name":"stolen"}`},
+			{http.MethodPut, `{"name":"stolen","price":1}`},
 			{http.MethodDelete, ""},
 		} {
 			rec := serve(ctx, h, req.method, target, req.body)

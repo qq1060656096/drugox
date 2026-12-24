@@ -14,8 +14,8 @@ import (
 type CreateGoodsInput struct {
 	// Name 是商品名，去掉首尾空白后必填，最长 128 个字符；不要求唯一，重名时也新建一个商品。
 	Name string `json:"name"`
-	// Price 是单价，单位是分，不小于 0，不传时是 0。
-	Price int64 `json:"price"`
+	// Price 是单价，单位是分，必填，不小于 0。
+	Price *int64 `json:"price"`
 	// Status 是状态：1 上架，2 下架，不传时是上架。
 	Status int `json:"status"`
 }
@@ -26,8 +26,8 @@ type UpdateGoodsInput struct {
 	ID uint64 `json:"-"`
 	// Name 是商品名，去掉首尾空白后必填，最长 128 个字符。
 	Name string `json:"name"`
-	// Price 是单价，单位是分，不小于 0，不传时是 0。
-	Price int64 `json:"price"`
+	// Price 是单价，单位是分，必填，不小于 0；漏传时返回错误，不会把单价改成 0。
+	Price *int64 `json:"price"`
 	// Status 是状态：1 上架，2 下架，不传时是上架。
 	Status int `json:"status"`
 }

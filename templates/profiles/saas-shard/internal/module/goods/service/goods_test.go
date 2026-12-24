@@ -42,7 +42,7 @@ func TestListGoods(t *testing.T) {
 // TestCreateGoods 检查新建：输入转成参数交给 biz，输出是保存后的整个商品。校验的用例在 biz 的测试里。
 func TestCreateGoods(t *testing.T) {
 	svc, _ := newService(t)
-	in := &CreateGoodsInput{Name: "  Pen  ", Price: 150, Status: biz.StatusOffSale}
+	in := &CreateGoodsInput{Name: "  Pen  ", Price: new(int64(150)), Status: biz.StatusOffSale}
 	out, err := svc.CreateGoods(t.Context(), in)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(4), out.ID)
@@ -53,7 +53,7 @@ func TestCreateGoods(t *testing.T) {
 	assert.Equal(t, out.CreatedAt, out.UpdatedAt)
 	assert.Equal(t, "  Pen  ", in.Name, "the caller's input is not changed")
 
-	_, err = svc.CreateGoods(t.Context(), &CreateGoodsInput{Name: "   "})
+	_, err = svc.CreateGoods(t.Context(), &CreateGoodsInput{Name: "   ", Price: new(int64(150))})
 	var ve *mvalid.Error
 	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
 	require.Len(t, ve.Fields, 1)
@@ -64,7 +64,7 @@ func TestCreateGoods(t *testing.T) {
 func TestUpdateGetDeleteGoods(t *testing.T) {
 	svc, _ := newService(t)
 	ctx := t.Context()
-	updated, err := svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "Renamed", Price: 80, Status: biz.StatusOffSale})
+	updated, err := svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "Renamed", Price: new(int64(80)), Status: biz.StatusOffSale})
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed", updated.Name)
 	assert.EqualValues(t, 80, updated.Price)
@@ -72,11 +72,16 @@ func TestUpdateGetDeleteGoods(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, updated, got)
 
-	_, err = svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 99, Name: "x"})
+	_, err = svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 99, Name: "x", Price: new(int64(80))})
 	require.ErrorIs(t, err, biz.ErrNotFound)
-	_, err = svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1})
+	_, err = svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "Renamed"})
 	var ve *mvalid.Error
 	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
+	require.Len(t, ve.Fields, 1)
+	assert.Equal(t, "price", ve.Fields[0].Field)
+	got, err = svc.GetGoods(ctx, 1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 80, got.Price, "a missing price does not reset it to 0")
 
 	require.NoError(t, svc.DeleteGoods(ctx, 1))
 	_, err = svc.GetGoods(ctx, 1)
@@ -93,9 +98,9 @@ func TestStorageErrors(t *testing.T) {
 		var err error
 		switch op {
 		case "save":
-			_, err = svc.CreateGoods(ctx, &CreateGoodsInput{Name: "x"})
+			_, err = svc.CreateGoods(ctx, &CreateGoodsInput{Name: "x", Price: new(int64(80))})
 		case "update":
-			_, err = svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "x"})
+			_, err = svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "x", Price: new(int64(80))})
 		case "delete":
 			err = svc.DeleteGoods(ctx, 1)
 		case "find":

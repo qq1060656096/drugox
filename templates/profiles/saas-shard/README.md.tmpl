@@ -167,7 +167,7 @@ C=$(signin GS000003 13800000003 password-of-c | field access_token)
 
 ### 管商品
 
-三家各建一个商品，`price` 的单位是分：
+三家各建一个商品，`price` 必填，单位是分：
 
 ```bash
 curl -s localhost:8080/goods -H "Authorization: Bearer $A" --json '{"name":"A 的钢笔","price":1990}'
@@ -180,7 +180,7 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $C" --json '{"name":"C �
 
 A、B 的商品在同一张表里，ID 接着编；C 在另一个业务库，ID 又从 1 开始。
 
-`PUT` 整体替换，`status` 是 1 上架、2 下架：
+`PUT` 整体替换，`price` 也要传，漏传时返回 422；`status` 是 1 上架、2 下架，不传时是上架：
 
 ```bash
 curl -s -X PUT localhost:8080/goods/1 -H "Authorization: Bearer $A" --json '{"name":"A 的钢笔","price":1790,"status":2}'

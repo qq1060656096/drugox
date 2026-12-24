@@ -41,10 +41,10 @@ func TestRepo(t *testing.T) {
 	repo, _ := newRepo(t)
 	ctx := idbtest.Context(t, 1)
 
-	first := save(t, repo, ctx, biz.CreateGoodsParams{Name: "钢笔", Price: 1250})
+	first := save(t, repo, ctx, biz.CreateGoodsParams{Name: "钢笔", Price: new(int64(1250))})
 	require.NotZero(t, first.ID)
 	assert.Equal(t, &biz.Goods{ID: first.ID, Name: "钢笔", Price: 1250, Status: biz.StatusOnSale, CreatedAt: start, UpdatedAt: start}, first)
-	second := save(t, repo, ctx, biz.CreateGoodsParams{Name: "Ink", Status: biz.StatusOffSale})
+	second := save(t, repo, ctx, biz.CreateGoodsParams{Name: "Ink", Price: new(int64(0)), Status: biz.StatusOffSale})
 
 	got, err := repo.FindByID(ctx, first.ID)
 	require.NoError(t, err)
@@ -91,11 +91,11 @@ func TestTenantIsolation(t *testing.T) {
 	repo, dbs := newRepo(t)
 	ctx1, ctx2, ctx3 := idbtest.Context(t, 1), idbtest.Context(t, 2), idbtest.Context(t, 3)
 	// 1 号建两个：业务库各自从 1 开始编号，3 号自己的那个和 1 号的第一个 ID 一样，不能拿来试 3 号，用第二个
-	save(t, repo, ctx1, biz.CreateGoodsParams{Name: "one-a"})
-	mine := save(t, repo, ctx1, biz.CreateGoodsParams{Name: "one-b", Price: 100})
+	save(t, repo, ctx1, biz.CreateGoodsParams{Name: "one-a", Price: new(int64(0))})
+	mine := save(t, repo, ctx1, biz.CreateGoodsParams{Name: "one-b", Price: new(int64(100))})
 	theirs := map[uint64]*biz.Goods{
-		2: save(t, repo, ctx2, biz.CreateGoodsParams{Name: "two"}),
-		3: save(t, repo, ctx3, biz.CreateGoodsParams{Name: "three"}),
+		2: save(t, repo, ctx2, biz.CreateGoodsParams{Name: "two", Price: new(int64(0))}),
+		3: save(t, repo, ctx3, biz.CreateGoodsParams{Name: "three", Price: new(int64(0))}),
 	}
 
 	for id, ctx := range map[uint64]context.Context{2: ctx2, 3: ctx3} {
@@ -152,7 +152,7 @@ func TestUnknownTenant(t *testing.T) {
 // TestRowsWithoutTenant 检查 rows 自己也不放过没有租户的查询：带着错误，读、数、改、删都不执行。
 func TestRowsWithoutTenant(t *testing.T) {
 	repo, dbs := newRepo(t)
-	kept := save(t, repo, idbtest.Context(t, 1), biz.CreateGoodsParams{Name: "Pen"})
+	kept := save(t, repo, idbtest.Context(t, 1), biz.CreateGoodsParams{Name: "Pen", Price: new(int64(0))})
 	tx := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").WithContext(t.Context())
 
 	var recs []record
