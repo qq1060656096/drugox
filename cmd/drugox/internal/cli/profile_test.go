@@ -39,6 +39,7 @@ func TestProfiles(t *testing.T) {
 		}
 		assert.NotEqual(t, p.Name, p.title(t.Context()), p.Name)
 		assert.NotEmpty(t, p.covers(t.Context()), p.Name)
+		assert.Equal(t, p.Name == "saas-shard", p.NeedsEnv, "%s: only saas-shard has a required environment variable with every database", p.Name)
 	}
 	var names []string
 	for _, p := range profiles {
@@ -54,8 +55,8 @@ func TestProfiles(t *testing.T) {
 	assert.Equal(t, defaultProfile, p.Name, "no --profile means the default profile")
 	_, err = findProfile(t.Context(), "nope")
 	require.ErrorIs(t, err, errUnknownProfile)
-	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, hello, lite, queue, standard, standard-queue, saas`)
-	assert.Len(t, profiles, 7)
+	assert.ErrorContains(t, err, `unknown profile "nope", available: empty, hello, lite, queue, standard, standard-queue, saas, saas-shard`)
+	assert.Len(t, profiles, 8)
 	hello, err := findProfile(t.Context(), "hello")
 	require.NoError(t, err)
 	assert.True(t, hello.NoStack, "hello has no database, cache or queue")
@@ -72,11 +73,14 @@ func TestProfileCommand(t *testing.T) {
 			"                  modules: hello; takes no --db, --cache or --queue\n")
 		assert.Contains(t, out, "  lite            Basics: book management\n                  HTTP, CLI, CRUD and input validation\n                  modules: book\n")
 		for _, p := range profiles {
-			assert.Contains(t, out, fmt.Sprintf("\n  %-15s %s\n", p.Name, p.title(t.Context())), "all seven profiles are listed")
+			assert.Contains(t, out, fmt.Sprintf("\n  %-15s %s\n", p.Name, p.title(t.Context())), "all eight profiles are listed")
 		}
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "  standard-queue  Reliable events: book management, lending and availability notices\n")
 		assert.Contains(t, out, "modules: book, lending, notice; --queue database (a queue is required)")
+		assert.Contains(t, out, "  saas-shard      SaaS starter: tenant sign-up, login and goods\n"+
+			"                  a shared database plus several business databases, sign-up, tokens and tenant isolation\n"+
+			"                  modules: verification, account, tenants, oauth, goods\n")
 	}
 	_, err := run(t, "v0.1.0", "profile", "list", "extra")
 	require.Error(t, err)
@@ -109,6 +113,7 @@ func TestResolveStack(t *testing.T) {
 		{name: "saas is per tenant", profile: "saas", want: stack{DB: "sqlite", Cache: "none", Queue: "database", Profile: "saas"}},
 		{name: "saas with flags", profile: "saas", opts: newOptions{DB: "postgres", Queue: "kafka"},
 			want: stack{DB: "postgres", Cache: "none", Queue: "kafka", Profile: "saas"}},
+		{name: "saas-shard needs no services", profile: "saas-shard", want: stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "saas-shard"}},
 		{name: "queue without a queue", profile: "queue", opts: newOptions{Queue: "none"}, wantErr: `profile "queue" needs a message queue; use --queue database or --queue kafka`},
 		{name: "hello has no capabilities", profile: "hello", want: stack{DB: "none", Cache: "none", Queue: "none", Profile: "hello"}},
 		{name: "hello with a database", profile: "hello", opts: newOptions{DB: "sqlite"}, target: errNoStack,

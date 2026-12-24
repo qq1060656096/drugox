@@ -1,0 +1,7 @@
+{{- if eq .DB "mysql" -}}
+-- 开发环境的业务库，和 config/config.yaml 里 database.business.cluster_1 的 db_names 对应。
+-- docker compose 的 mysql 容器第一次启动（数据卷为空）时执行一次，之后不再执行。
+-- 新增业务库：在 MySQL 里照着 CREATE DATABASE，其余步骤见 config/config.yaml 里 database.business 的说明。
+CREATE DATABASE IF NOT EXISTS shop_biz_01 CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE IF NOT EXISTS shop_biz_02 CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+{{end -}}

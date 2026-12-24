@@ -60,12 +60,13 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 		Long: mlang.T(ctx, `Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.
 The default profile, empty, has no business modules; add them with go tool drugox module new <name> in the project.
 hello is the smallest project: HTTP, configuration, logging and translations, with one example endpoint.
-The other profiles are the book examples, listed below. drugox only provides these starting points:
-how the business works is up to the project.
+saas-shard is a starter for a SaaS, and the other profiles are the book examples; all are listed below.
+drugox only provides these starting points: how the business works is up to the project.
 Choose what the project runs on with --db, --cache and --queue; the defaults need no external services
 (SQLite, no cache, no queue), and a profile fills in the capabilities it needs. hello has no database,
 cache or queue, so it takes none of the three, and module new and migrate new do not work in it.
 The data of a project is not split by tenant; for a database per tenant, start from --profile saas.
+For many tenants sharing a few business databases, with sign-up and login, start from --profile saas-shard.
 
 By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
 the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
@@ -117,7 +118,7 @@ type projectData struct {
 	DB            string   // sqlite、mysql、postgres、sqlserver 或 oracle；没有数据库的 profile（hello）是 none，它的模板不用这几项
 	DBName        string   // 数据库给人看的名字，如 PostgreSQL
 	TestDSNEnv    string   // 数据层测试连数据库用的环境变量名，SQLite 时为空
-	TenantSchemas bool     // 租户库是 schema（PostgreSQL、Oracle），只有 profile saas 用到
+	TenantSchemas bool     // 租户库、业务库是 schema（PostgreSQL、Oracle），只有 profile saas、saas-shard 用到
 	Cache         string   // none、memory 或 redis
 	Queue         string   // none、database 或 kafka
 	Commands      []string // 发布的程序挂的自带命令，Filtered 为 false 时为 nil
@@ -207,7 +208,7 @@ func runNew(ctx context.Context, out, errOut io.Writer, opts newOptions, version
 
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
 	fmt.Fprintf(out, "  cd %s\n", shellQuote(opts.Dir))
-	if s.DB != "sqlite" || data.Compose {
+	if s.DB != "sqlite" || data.Compose || pf.NeedsEnv {
 		fmt.Fprintln(out, "  cp .env.example .env")
 	}
 	if data.Compose {

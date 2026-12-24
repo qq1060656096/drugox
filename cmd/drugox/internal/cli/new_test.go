@@ -464,8 +464,8 @@ func today() string { return time.Now().UTC().Format("20060102") }
 
 func TestNewProfiles(t *testing.T) {
 	for _, ex := range profiles[1:] {
-		if ex.NoStack {
-			continue // hello 不是图书示例，没有数据库，见 TestNewHello
+		if ex.NoStack || ex.Name == "saas-shard" {
+			continue // 这两个不是图书示例：hello 见 TestNewHello，saas-shard 见 TestNewSaaSShard
 		}
 		t.Run(ex.Name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "demo")
@@ -577,6 +577,104 @@ func TestNewProfiles(t *testing.T) {
 			assert.Contains(t, config, line, ex)
 		}
 	}
+}
+
+// TestNewSaaSShard 检查 profile saas-shard：五个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
+// 签名密钥是必填的环境变量，所以用 SQLite 时也提示复制 .env。
+func TestNewSaaSShard(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "demo")
+	out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas-shard", "--no-tidy")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Generated project demo from profile saas-shard: "+dir+" (module example.com/demo, drugox v0.1.0)\n"+
+		"  capabilities: --db sqlite --cache none --queue none\n")
+	assert.Contains(t, out, "\n  cd "+dir+"\n  cp .env.example .env\n  make init    # apply migrations; safe to repeat\n", "the signing secret is required")
+	assert.NotContains(t, out, "make up", "SQLite needs no services")
+	assert.NotContains(t, out, "make module", "the profile already has modules")
+
+	s, err := readStack(t.Context(), dir)
+	require.NoError(t, err)
+	assert.Equal(t, stack{DB: "sqlite", Cache: "none", Queue: "none", Profile: "saas-shard"}, s)
+
+	files := listFiles(t, dir)
+	main := readText(t, dir, "cmd/app/main.go")
+	modules := []string{"verification", "account", "tenants", "oauth", "goods"}
+	var registered strings.Builder
+	for _, mod := range modules {
+		assert.Contains(t, main, "\t\"example.com/demo/internal/module/"+mod+"\"\n")
+		registered.WriteString("\t\t\t" + mod + ".Module(),\n")
+		for _, f := range []string{"module.go", "entry/doc.go", "service/doc.go", "biz/doc.go", "data/doc.go", "translations/zh-CN.toml"} {
+			assert.Contains(t, files, "internal/module/"+mod+"/"+f)
+		}
+	}
+	assert.Contains(t, main, registered.String(), "modules are registered after the ones they require")
+	for _, pkg := range []string{"idb", "iauth", "icontact", "isequence"} {
+		assert.Contains(t, files, "internal/infra/"+pkg+"/doc.go")
+	}
+	assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
+	for _, f := range files {
+		assert.NotContains(t, f, "internal/module/book", "saas-shard is not a book example")
+		assert.False(t, strings.HasPrefix(f, "docker"), "%s: SQLite needs no services", f)
+		if !isText(f) {
+			continue
+		}
+		text := readText(t, dir, f)
+		markers := []string{"drugox-project", "drugox_project", "drugox/templates", "//go:build drugox_", "placeholder", "drugox:"}
+		if !strings.HasPrefix(f, "internal/module/") { // 模块里有翻译用的 {{.Name}}
+			markers = append(markers, "{{")
+		}
+		for _, s := range markers {
+			assert.NotContains(t, text, s, "%s contains %q", f, s)
+		}
+	}
+
+	config := readText(t, dir, "config/config.yaml")
+	assert.Contains(t, config, "\n  business:\n    shop_biz_01:\n")
+	assert.Contains(t, config, "\n    shop_biz_02:\n")
+	assert.Contains(t, config, "runtime/shop_biz_01.db?")
+	assert.Contains(t, config, "runtime/shop_biz_02.db?")
+	assert.Equal(t, 3, strings.Count(config, "driver: sqlite"), "one shared database and two business databases")
+	assert.Contains(t, config, "\nverification:\n  overseas_codes: []")
+	assert.Contains(t, config, "\ntenants:\n  default_time_zone: Asia/Shanghai")
+	assert.Contains(t, config, "\noauth:\n  signing_secret: \"${OAUTH_SIGNING_SECRET}\"")
+	assert.NotContains(t, config, "\ntenant:\n", "the tenant comes from the token, not from the request header")
+	assert.NotContains(t, config, "\n    tenant:\n", "no cache bin by tenant")
+	assert.NotContains(t, config, "\nqueue:")
+	assert.Regexp(t, `(?m)^OAUTH_SIGNING_SECRET=.{32,}$`, readText(t, dir, ".env.example"), "the signing secret has at least 32 bytes")
+
+	readme, readmeEn := readText(t, dir, "README.md"), readText(t, dir, "README.en.md")
+	assert.Contains(t, readme, "profile `saas-shard`")
+	assert.Contains(t, readme, "## 示例\n")
+	assert.Contains(t, readmeEn, "the profile `saas-shard`")
+	assert.Contains(t, readmeEn, "## Example\n")
+	for _, text := range []string{readme, readmeEn} {
+		assert.Contains(t, text, "```bash\ncp .env.example .env ")
+	}
+
+	t.Run("mysql", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "demo")
+		out, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", "saas-shard", "--db", "mysql", "--no-tidy")
+		require.NoError(t, err)
+		assert.Equal(t, 1, strings.Count(out, "cp .env.example .env"))
+		assert.Contains(t, out, "make up      # start MySQL")
+
+		files := listFiles(t, dir)
+		assert.Contains(t, files, "docker/mysql/01-business.sql")
+		for _, f := range []string{"docker/postgres/01-business.sql", "docker/oracle/01-business.sql", "docker/sqlserver/01-databases.sql", "docker/mysql/01-tenants.sql"} {
+			assert.NotContains(t, files, f)
+		}
+		script := readText(t, dir, "docker/mysql/01-business.sql")
+		assert.Contains(t, script, "CREATE DATABASE IF NOT EXISTS shop_biz_01 ")
+		assert.Contains(t, script, "CREATE DATABASE IF NOT EXISTS shop_biz_02 ")
+		assert.Contains(t, readText(t, dir, "docker-compose.yml"), "./docker/mysql:/docker-entrypoint-initdb.d:ro")
+		config := readText(t, dir, "config/config.yaml")
+		assert.Contains(t, config, "\n    cluster_1:\n      driver: mysql\n      dsn: \"${DB_CLUSTER1_DSN}\"")
+		assert.Contains(t, config, "\n      db_names: [shop_biz_01, shop_biz_02]\n")
+		env := readText(t, dir, ".env.example")
+		assert.Contains(t, env, "\nDB_CLUSTER1_DSN=root:drugox@tcp(127.0.0.1:13306)/?")
+		assert.Contains(t, env, "\nOAUTH_SIGNING_SECRET=")
+		assert.Equal(t, 2, strings.Count(env, "&loc=UTC&"), "the tables keep times in UTC")
+		assert.NotContains(t, env, "loc=Local")
+	})
 }
 
 // TestNewHello 检查 profile hello：只有 HTTP、配置、日志、多语言和 hello 模块，没有数据库、缓存、队列和迁移，

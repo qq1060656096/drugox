@@ -1,0 +1,135 @@
+{{- if .Compose -}}
+# 开发环境要用的服务：{{.Services}}。应用在宿主机上运行{{if .Has "serve"}}（make run）{{end}}，不放进 compose。
+# 第一次启动前 cp .env.example .env；make up 后台启动并等到服务就绪，make down 停止（数据卷保留）。
+
+services:
+{{- if eq .DB "mysql"}}
+  mysql:
+    image: mysql:9.7
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}   # 取自 .env
+      MYSQL_DATABASE: ${MYSQL_DATABASE}             # 第一次启动时创建的库
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 第一次启动（数据卷为空）时执行里面的 .sql，建业务库；之后再加业务库见 01-business.sql
+      - ./docker/mysql:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${MYSQL_PORT:-13306}:3306"
+    healthcheck:
+      # 用 TCP 连接检查：初始化期间的临时服务不监听网络，初始化完成后才算健康
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+{{- else if eq .DB "postgres"}}
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}   # postgres 用户的密码，取自 .env
+      POSTGRES_DB: ${POSTGRES_DB}               # 第一次启动时创建的库
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      # 第一次启动（数据卷为空）时执行里面的 .sql，建业务库的 schema；之后再加业务库见 01-business.sql
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${POSTGRES_PORT:-15432}:5432"
+    healthcheck:
+      # 用 TCP 连接检查：初始化期间的临时服务不监听网络，初始化完成后才算健康
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+{{- else if eq .DB "sqlserver"}}
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    # 镜像只有 amd64 的：Apple 芯片的 Mac 上 Docker Desktop 用 Rosetta 转译运行
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}   # sa 的密码，取自 .env
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+      - ./docker/sqlserver:/docker/sqlserver:ro
+    ports:
+      - "${MSSQL_PORT:-11433}:1433"
+    healthcheck:
+      # 镜像没有初始化脚本的目录：健康检查顺便执行 01-databases.sql 建库（已经有的库跳过，可以重复执行），
+      # 连得上、库都建好了才算健康
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P \"$$MSSQL_SA_PASSWORD\" -b -i /docker/sqlserver/01-databases.sql"]
+      interval: 5s
+      timeout: 10s
+      retries: 40
+      start_period: 20s
+{{- else if eq .DB "oracle"}}
+  # Oracle Database Free（gvenzl/oracle-free），库是 FREEPDB1，只给开发用
+  oracle:
+    image: gvenzl/oracle-free:23-slim
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD}         # SYS、SYSTEM 的密码，取自 .env
+      APP_USER: ${ORACLE_APP_USER}                # 第一次启动时创建的用户，公共库是它的 schema
+      APP_USER_PASSWORD: ${ORACLE_APP_PASSWORD}
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      # 第一次启动（数据卷为空）时执行里面的 .sql，建业务库的 schema；之后再加业务库见 01-business.sql
+      - ./docker/oracle:/container-entrypoint-initdb.d:ro
+    ports:
+      - "${ORACLE_PORT:-11521}:1521"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+{{- end}}
+{{- if eq .Cache "redis"}}
+
+  redis:
+    image: redis:8.8
+    ports:
+      - "${REDIS_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+{{- end}}
+{{- if eq .Queue "kafka"}}
+
+  # 单节点的 Kafka（KRaft 模式，broker 和 controller 在一个进程里），只给开发用。
+  # 宿主机上用 127.0.0.1:19092（KAFKA_PORT）。数据不挂 volume，make down 后清空，再执行 make init 重新建 topic 和消费组
+  kafka:
+    image: apache/kafka:4.3.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:${KAFKA_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # 只有一个 broker：内部 topic 的副本数都是 1
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0   # 消费者加入消费组时不等 3 秒
+      # 没有成员的消费组的位置保留 30 天（默认 7 天）：不短于死信 topic 的保留时间，死信消费组的游标才不会被清掉
+      KAFKA_OFFSETS_RETENTION_MINUTES: 43200
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "${KAFKA_PORT:-19092}:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+{{- end}}
+{{- if ne .DB "sqlite"}}
+
+volumes:
+  {{.DB}}-data:
+{{- end}}
+{{end -}}
