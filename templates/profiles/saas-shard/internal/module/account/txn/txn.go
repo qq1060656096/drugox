@@ -1,7 +1,6 @@
 package txn
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -101,15 +100,18 @@ func CreateInternal(tx *gorm.DB, in NewAccount) (*Created, error) {
 }
 
 // nextCode 领租户 tenantID 的下一个账号编号；这家还没有号段（在建第一个账号）时先建好再领。
+// 先查有没有，不靠 isequence.ErrNotDefined 判断：同时注册的几家会在 MySQL 上死锁，见 isequence.Next。
 // 两个事务同时给一家建第一个账号时，后一个返回号段的主键冲突；注册时租户也在这个事务里刚建，不会撞上。
 func nextCode(tx *gorm.DB, tenantID uint64, now time.Time) (string, error) {
-	code, err := isequence.Next(tx, tenantID, isequence.AccountCode, now)
-	if !errors.Is(err, isequence.ErrNotDefined) {
-		return code, err
-	}
-	rule := isequence.Rule{TenantID: tenantID, Name: isequence.AccountCode, PadWidth: codeWidth}
-	if err := isequence.Define(tx, rule, now); err != nil {
+	defined, err := isequence.Defined(tx, tenantID, isequence.AccountCode)
+	if err != nil {
 		return "", err
+	}
+	if !defined {
+		rule := isequence.Rule{TenantID: tenantID, Name: isequence.AccountCode, PadWidth: codeWidth}
+		if err := isequence.Define(tx, rule, now); err != nil {
+			return "", err
+		}
 	}
 	return isequence.Next(tx, tenantID, isequence.AccountCode, now)
 }

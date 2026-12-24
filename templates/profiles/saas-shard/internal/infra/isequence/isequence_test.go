@@ -157,6 +157,37 @@ func TestNextNotDefined(t *testing.T) {
 	}))
 }
 
+// TestDefined 检查只有建过的号段才算有，按租户和名字区分；同一个事务里刚建的也算。
+func TestDefined(t *testing.T) {
+	_, db := idbtest.Open(t)
+	define(t, db, accountRule(1))
+	for _, tt := range []struct {
+		name     string
+		tenantID uint64
+		sequence string
+		want     bool
+	}{
+		{"from the migration", 0, isequence.TenantCode, true},
+		{"defined", 1, isequence.AccountCode, true},
+		{"another tenant", 2, isequence.AccountCode, false},
+		{"another name", 1, isequence.TenantCode, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := isequence.Defined(db, tt.tenantID, tt.sequence)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := isequence.Define(tx, accountRule(2), now); err != nil {
+			return err
+		}
+		got, err := isequence.Defined(tx, 2, isequence.AccountCode)
+		assert.True(t, got, "defined in this transaction")
+		return err
+	}))
+}
+
 // TestNextOverWidth 检查序号超过位数时照实写，不截断，也不从头数。
 func TestNextOverWidth(t *testing.T) {
 	_, db := idbtest.Open(t)

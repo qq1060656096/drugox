@@ -62,8 +62,19 @@ func Define(tx *gorm.DB, r Rule, now time.Time) error {
 	return nil
 }
 
+// Defined 返回租户 tenantID 有没有号段 name，不加锁。领号前不知道建没建过时先用它判断，没有就 Define：
+// 不要先调 Next、看到 ErrNotDefined 再建，见 Next。
+func Defined(tx *gorm.DB, tenantID uint64, name string) (bool, error) {
+	var n int64
+	if err := tx.Model(&record{}).Where("tenant_id = ? AND name = ?", tenantID, name).Count(&n).Error; err != nil {
+		return false, fmt.Errorf("isequence: find %q of tenant %d: %w", name, tenantID, err)
+	}
+	return n > 0, nil
+}
+
 // Next 在事务 tx 里领租户 tenantID 的号段 name 的下一个编号，全平台共用的号段 tenantID 传 0。
-// 没有这个号段时返回包着 ErrNotDefined 的错误，事务还能接着用。
+// 没有这个号段时返回包着 ErrNotDefined 的错误，事务还能接着用。但是不要靠它来决定建不建，要用 Defined：
+// 改一行不存在的，MySQL 会锁住那一行该在的空隙直到事务结束，几个事务都锁着它、再各自插入就是死锁。
 //
 // 必须在事务里调：事务提交，号才算发出去；事务回滚，号退回去，下一个来领的拿到的还是它。
 // 从领号到事务结束，别人都领不了同一个号段，所以事务里不要做慢的事。

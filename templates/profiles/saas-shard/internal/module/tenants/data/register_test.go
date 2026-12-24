@@ -335,27 +335,47 @@ func TestRegisterSameContactConcurrently(t *testing.T) {
 	}
 }
 
-// TestRegisterConcurrently 检查 10 个不同的号同时注册都成功，编号是 GS000001 到 GS000010，一个不重、一个不漏。
+// TestRegisterConcurrently 检查 10 个不同的号同时注册都成功，每家都有自己的第一个账号：
+// 系统发的编号是 GS000001 往后，一个不重、一个不漏；自己填编号的不在 tenant_code 那一行排队，也不能互相等成死锁。
 func TestRegisterConcurrently(t *testing.T) {
-	rt := newRegisterTest(t)
 	const n = 10
-	var (
-		regs []*biz.Registration
-		want []string
-	)
-	for i := range n {
-		regs = append(regs, rt.registration(t, fmt.Sprintf("138000000%02d", i), ""))
-		want = append(want, fmt.Sprintf("GS%06d", i+1))
+	for _, tt := range []struct {
+		name string
+		own  func(i int) bool // 第 i 个自己填编号
+	}{
+		{"assigned codes", func(int) bool { return false }},
+		{"own codes", func(int) bool { return true }},
+		{"both", func(i int) bool { return i%2 == 0 }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rt := newRegisterTest(t)
+			var (
+				regs     []*biz.Registration
+				want     []string
+				assigned int
+			)
+			for i := range n {
+				code := ""
+				if tt.own(i) {
+					code = fmt.Sprintf("SHOP%02d", i)
+					want = append(want, code)
+				} else {
+					assigned++
+					want = append(want, fmt.Sprintf("GS%06d", assigned))
+				}
+				regs = append(regs, rt.registration(t, fmt.Sprintf("138000000%02d", i), code))
+			}
+			tenants, errs := rt.registerAll(t, regs)
+			var got []string
+			for i := range n {
+				require.NoError(t, errs[i])
+				got = append(got, tenants[i].Code)
+			}
+			assert.ElementsMatch(t, want, got)
+			assert.Equal(t, state{UsedCodes: n, LastTenant: uint64(assigned), Sequences: n + 1, Tenants: n, Accounts: n}, rt.state(t))
+			var codes []string
+			require.NoError(t, rt.db.Raw("SELECT DISTINCT code FROM tenant_account").Scan(&codes).Error)
+			assert.Equal(t, []string{"00000001"}, codes, "each tenant counts its own accounts")
+		})
 	}
-	tenants, errs := rt.registerAll(t, regs)
-	var got []string
-	for i := range n {
-		require.NoError(t, errs[i])
-		got = append(got, tenants[i].Code)
-	}
-	assert.ElementsMatch(t, want, got)
-	assert.Equal(t, state{UsedCodes: n, LastTenant: n, Sequences: n + 1, Tenants: n, Accounts: n}, rt.state(t))
-	var codes []string
-	require.NoError(t, rt.db.Raw("SELECT DISTINCT code FROM tenant_account").Scan(&codes).Error)
-	assert.Equal(t, []string{"00000001"}, codes, "each tenant counts its own accounts")
 }
