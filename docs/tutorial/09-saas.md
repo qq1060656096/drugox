@@ -133,4 +133,4 @@
 - [第 6 章 多馆运营：多租户](06-multitenancy.md)：每个租户一个库。
 - [排错](../guides/troubleshooting.md)：注册返回 503、请求返回 500 时先查什么。
 
-上一章：[第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md)
+上一章：[第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md) · 下一章：[第 10 章 企业微信机器人：用本机的 agent CLI 回答问题](10-wecom-bot.md)

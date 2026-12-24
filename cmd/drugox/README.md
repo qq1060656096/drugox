@@ -50,9 +50,9 @@ drugox new myshop --mod-path example.com/myshop
 | `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多个实例共享 | `none` |
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 
-默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库、业务库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。除了 profile `hello` 的，每个项目都有一个业务库（`database.default.default`，应用的默认库），`module new` 生成的模块的表在里面；没有租户的参数，要多租户时选 profile：`tenant-db` 每个租户一个库，`saas` 多个租户合用几个业务库，按租户选库的 `internal/infra/idb` 只有它们带。生成时没选的缓存和消息队列以后可以再加，不用重新生成项目，见[给已有的项目加缓存](#给已有的项目加缓存)和[给已有的项目加消息队列](#给已有的项目加消息队列)。
+默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库、业务库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。除了 profile `hello`、`wecom-bot` 的，每个项目都有一个业务库（`database.default.default`，应用的默认库），`module new` 生成的模块的表在里面；没有租户的参数，要多租户时选 profile：`tenant-db` 每个租户一个库，`saas` 多个租户合用几个业务库，按租户选库的 `internal/infra/idb` 只有它们带。生成时没选的缓存和消息队列以后可以再加，不用重新生成项目，见[给已有的项目加缓存](#给已有的项目加缓存)和[给已有的项目加消息队列](#给已有的项目加消息队列)。
 
-用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `empty`：没有业务模块的空项目，用 `module new` 加自己的模块。`hello` 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口 `GET /hello`，没有数据库、缓存和消息队列。`saas` 是 SaaS 项目的起点，带租户注册、登录和商品。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
+用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `empty`：没有业务模块的空项目，用 `module new` 加自己的模块。`hello` 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口 `GET /hello`，没有数据库、缓存和消息队列。`saas` 是 SaaS 项目的起点，带租户注册、登录和商品。`wecom-bot` 是企业微信的智能机器人：收到问题后执行本机的 agent CLI（如 Codex），把它的回答发回去，也没有数据库、缓存和消息队列。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
 
 ```bash
 drugox profile
@@ -74,21 +74,24 @@ profile 缺的能力会自动补上，指定了的以命令行为准，和 profi
 | `standard-queue` | 可靠事件 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 事务发件箱、事件驱动、失败补偿 | `--queue database` |
 | `tenant-db` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--queue database`，并带上租户库（每个租户一个库） |
 | `saas` | SaaS 项目的起点：租户注册、登录和商品 | 验证码（`verification`）<br>账号（`account`）<br>租户（`tenants`）<br>登录（`oauth`）<br>商品（`goods`） | 一个公共库加多个业务库、注册、token、租户隔离 | 无，带上一个公共库和两个业务库 |
+| `wecom-bot` | 企业微信机器人 | 机器人（`bot`） | 企业微信长连接、执行 agent CLI、刷新进度，不用 HTTP 服务和数据库 | 无，也不接受 `--db`、`--cache`、`--queue` |
 
-图书示例和 `saas` 的操作步骤写在生成项目的 `README.md` 里。`saas` 的每条命令都要有环境变量 `OAUTH_SIGNING_SECRET`，用 SQLite 时也要先 `cp .env.example .env`。带队列的 profile 把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。`.drugox.yaml` 的 `profile` 只记录项目是用哪个 profile 生成的，以后 `module new` 只按 `db` 和 `queue` 检查能用哪些功能。
+图书示例、`saas` 和 `wecom-bot` 的操作步骤写在生成项目的 `README.md` 里。`saas` 的每条命令都要有环境变量 `OAUTH_SIGNING_SECRET`，用 SQLite 时也要先 `cp .env.example .env`。带队列的 profile 把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。`.drugox.yaml` 的 `profile` 只记录项目是用哪个 profile 生成的，以后 `module new` 只按 `db` 和 `queue` 检查能用哪些功能。
 
-`hello` 没有数据库、缓存和消息队列，和别的 profile 有几处不同：`--db`、`--cache`、`--queue` 一个都不能写，`.drugox.yaml` 里记的是 `db: none`；项目的 `go.mod` 没有 `tool` 指令，项目里没有 `go tool drugox`，`module new`、`migrate new` 也不能用（见[添加模块和迁移](#添加模块和迁移)）。它的模块照 `internal/module/hello` 手写；要用数据库时从 `empty` 或别的 profile 开始。
+`hello` 和 `wecom-bot` 没有数据库、缓存和消息队列，和别的 profile 有几处不同：`--db`、`--cache`、`--queue` 一个都不能写，`.drugox.yaml` 里记的是 `db: none`；项目的 `go.mod` 没有 `tool` 指令，项目里没有 `go tool drugox`，`module new`、`migrate new` 也不能用（见[添加模块和迁移](#添加模块和迁移)）。模块要手写，`hello` 的照 `internal/module/hello`；要用数据库时从 `empty` 或别的带数据库的 profile 开始。
+
+`wecom-bot` 另外也没有 HTTP 服务，所以没有 `serve` 命令；没有 `Dockerfile`，因为它要执行本机装好、登录过的 CLI。自带命令只有 `lang`、`config`、`module`、`version`、`completion`，`make run` 启动的是连企业微信的 `bot run`。只在终端里问不需要企业微信，用 `make ask q="<问题>"`。从头做一遍见[教程第 10 章](../../docs/tutorial/10-wecom-bot.md)。
 
 ### 只要部分自带命令
 
-生成的应用默认有全部自带命令（`serve`、`migrate`、`queue` 等）。只用任务和命令、不希望应用暴露别的命令时，用 `--commands` 列出要留下的，或者用 `--no-commands` 一个都不留：
+除了 `wecom-bot` 的，生成的应用默认有全部自带命令（`serve`、`migrate`、`queue` 等）。只用任务和命令、不希望应用暴露别的命令时，用 `--commands` 列出要留下的，或者用 `--no-commands` 一个都不留：
 
 ```bash
 drugox new report --mod-path example.com/report --commands job,version
 drugox new agent --mod-path example.com/agent --no-commands
 ```
 
-- `--commands` 只接受真实的自带命令名：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`，用逗号分隔；`help` 总是有。列表写进 `cmd/app/main.go` 的 `BuiltinCommands`（见 [app](../../app/README.md#只挂需要的自带命令)），只记在这一个地方。两个参数不能一起用，而且只能配 `empty`：带模块的 profile（`hello`、图书示例和 `saas`）用到全部自带命令，和它们一起用会报错。
+- `--commands` 只接受真实的自带命令名：`serve`、`lang`、`config`、`module`、`route`、`job`、`migrate`、`queue`、`version`、`completion`，用逗号分隔；`help` 总是有。列表写进 `cmd/app/main.go` 的 `BuiltinCommands`（见 [app](../../app/README.md#只挂需要的自带命令)），只记在这一个地方。两个参数不能一起用，而且只能配 `empty`：只有空项目能选自带命令，别的 profile 挂哪些已经写在各自的 `cmd/app/main.go` 里，和它们一起用会报错。
 - 发布的程序（`make build`、`make docker-build`）只有列出的自带命令，模块的命令都在。`make init`、`make lang`、`make consumer` 等开发、运维用的目标带 `-tags drugox_app_all_commands` 编译，自带命令都有；`make build-ops` 编译这样的程序 `bin/<项目名>-ops`，部署时执行迁移等用。
 - 没有 `serve` 时项目没有 HTTP 服务：没有 `make run`、`.air.toml`、`http` 配置段，Dockerfile 没有默认命令，`module new` 也不生成 HTTP 接口。
 
@@ -120,7 +123,7 @@ go tool drugox cache add memory
 
 改过的文件怎么处理和 `queue add` 一样（你的修改都留着，定不了位置的打印出来由你手工做，可以重复执行），见下一节；先看会改什么用 `--dry-run`。执行完照它打印的下一步做：`.env.example` 加了变量时把它们抄进 `.env`，用 Redis 时先 `make up`。
 
-它只给没有缓存的项目加：有没有缓存看 `.drugox.yaml` 的 `cache`，是 `none`（或者没写这一行）才加；项目没有数据库（profile `hello`）时也不能用。已经用 `memory` 的项目要换成 Redis 时手工改：把 bin 的驱动改成下面这样，`REDIS_ADDR` 写在 `.env` 里，开发环境要的 `docker-compose.yml`、`Makefile` 的 `up`、`down` 目标和 `.env.example` 里 Redis 的几行，从用同样的参数加上 `--cache redis` 生成的参照项目里搬过来，最后把 `.drugox.yaml` 的 `cache` 改成 `redis`：
+它只给没有缓存的项目加：有没有缓存看 `.drugox.yaml` 的 `cache`，是 `none`（或者没写这一行）才加；项目没有数据库（profile `hello`、`wecom-bot`）时也不能用。已经用 `memory` 的项目要换成 Redis 时手工改：把 bin 的驱动改成下面这样，`REDIS_ADDR` 写在 `.env` 里，开发环境要的 `docker-compose.yml`、`Makefile` 的 `up`、`down` 目标和 `.env.example` 里 Redis 的几行，从用同样的参数加上 `--cache redis` 生成的参照项目里搬过来，最后把 `.drugox.yaml` 的 `cache` 改成 `redis`：
 
 ```yaml
 redis:
@@ -158,7 +161,7 @@ go tool drugox queue add database
 
 改过的文件也能用，你的修改都留着：它把项目的 profile 按没有队列和有队列各生成一遍，两份的差别就是要加的东西；一处修改只在它前后的行还是 drugox 生成的样子时才做，顶层的配置段和 Makefile 的目标在前后的行变了时加在文件末尾。定不了位置的修改会打印出来，由你手工做：加在哪一行后面，`-` 是要删的行，`+` 是要加的行；说明文档（`.md`）只报有几处没改。手工做完再执行一遍也没关系，已经有的不会再加一遍。先看会改什么用 `--dry-run`。
 
-它只给没有队列的项目加，不能把数据库队列换成 Kafka；项目没有数据库（profile `hello`）时也不能用。执行完照它打印的下一步做：
+它只给没有队列的项目加，不能把数据库队列换成 Kafka；项目没有数据库（profile `hello`、`wecom-bot`）时也不能用。执行完照它打印的下一步做：
 
 ```bash
 make init
@@ -170,7 +173,7 @@ make init
 
 ## 添加模块和迁移
 
-以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录。项目要有数据库：profile `hello` 的项目没有（`.drugox.yaml` 里 `db: none`），`module new`、`migrate new` 都会拒绝，并提示用 `--profile empty` 或别的带数据库的 profile 生成项目。
+以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录。项目要有数据库：profile `hello`、`wecom-bot` 的项目没有（`.drugox.yaml` 里 `db: none`），`module new`、`migrate new` 都会拒绝，并提示用 `--profile empty` 或别的带数据库的 profile 生成项目。
 
 ```bash
 go tool drugox module new order_item

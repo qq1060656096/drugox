@@ -1,7 +1,7 @@
 # {{.Name}} 开发约定
 
 本项目由 drugox 的 profile `wecom-bot` 生成：企业微信的智能机器人收到问题后，执行本机的 agent CLI，把它的回答发回去。
-没有 HTTP 服务、数据库、缓存和消息队列（`.drugox.yaml` 里 `db: none`），所以也没有 `serve` 命令、迁移目录和 `Dockerfile`。
+没有 HTTP 服务、数据库、缓存和消息队列（`.drugox.yaml` 里 `db: none`），所以也没有 `serve` 命令和迁移目录；没有 `Dockerfile`，因为它要执行本机装好、登录过的 CLI。
 
 ## 开发与验证
 
@@ -14,20 +14,51 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `cmd/app/main.go` | 入口：`options()` 的 `Modules` 里注册所有模块，`BuiltinCommands` 是挂上的自带命令 |
+| `cmd/app/main.go` | 入口：`options()` 的 `Modules` 里注册所有模块，`BuiltinCommands` 是挂上的自带命令，只有用得上的五个 |
 | `config/config.yaml` | 配置，有 `app`、`bot`、`log`、`lang` 四段；敏感值写成 `${VAR}`，值放在 `.env` |
 | `knowledge/` | 资料：agent CLI 在这个目录里运行，根据里面的文件回答 |
-| `internal/module/bot/` | 机器人模块，不分层：`module.go` 是模块的定义和配置，`cmd.go`、`run.go` 是 `bot ask` 和 `bot run` 命令，`bot.go` 是问答的规则，`texts.go` 是发给用户的文字，`translations/` 是译文 |
-| `internal/infra/iagent/` | 执行 agent CLI，拿回它的回答 |
-| `internal/infra/iwecom/` | 企业微信长连接的客户端，收消息、发回复 |
+| `internal/module/bot/` | 机器人模块，不分层，见下表 |
+| `internal/infra/iagent/` | 执行 agent CLI，拿回它的回答；只管执行一次命令，不认是哪个 CLI |
+| `internal/infra/iwecom/` | 企业微信长连接的客户端：订阅、收消息、发回复、心跳、重连；测试用的假企业微信在 `iwecomtest/` |
 | `translations/` | 项目级的译文：模块以外的界面文字，也可以覆盖 drugox 和模块的译文 |
+
+`internal/module/bot/` 的文件：
+
+| 文件 | 管什么 |
+| --- | --- |
+| `module.go` | 模块的定义，配置段 `bot` 的 `Config` 和它的检查，`Boot` 里的组装 |
+| `cmd.go` | 命令 `bot` 和 `bot ask` |
+| `run.go` | 命令 `bot run`：收到消息先判断能不能答，显示进度，发回答，重发，退出 |
+| `bot.go` | 问答的规则，两个命令都用：拼提示、记历史、排队、错误换成日志属性 |
+| `texts.go` | 发给用户的文字，每段一个函数；什么错误回复什么 |
+| `translations/zh-CN.toml` | 上面这些文字的中文译文 |
 
 ## 约定
 
-- 模块的 `Boot` 里不能连企业微信：执行每个模块命令前都会 `Boot`，在那里连上会把正在运行的 `bot run` 踢掉。
-- 配置里 `bot` 段的字段和 `internal/module/bot/module.go` 的 `Config` 一一对应，加一项时两处一起改。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
-- CLI 出错时，它的输出只写日志或打印给开发者，不发给企业微信的用户。日志里不写问题和回答的内容，也不写 Secret。
-- 面向用户的文字用 `mlang.T` 翻译，英文原文必须是字符串字面量。改了以后 `make lang`，再在 `internal/module/bot/translations/zh-CN.toml` 里填写译文。
-- 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法。
+- 模块的 `Boot` 里不能连企业微信：执行每个模块命令前都会 `Boot`，`bot ask` 也一样，而一个机器人只能有一条连接，在那里连上会把正在运行的 `bot run` 踢掉。连接由 `bot run` 自己建。
+- 被踢掉时 `bot run` 以 0 退出，不重连：这是别的进程接手了，重连会互相踢。
+- 换 agent CLI 只改 `config/config.yaml` 的 `bot.agent.command`，不为某个 CLI 写专门的代码。对 CLI 的约定只有一条：问题从标准输入传进去，标准输出就是回答。
+- 配置里 `bot` 段的字段和 `internal/module/bot/module.go` 的 `Config` 一一对应，加一项时两处一起改，README 的配置表也加一行。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
+- CLI 的输出不发给企业微信的用户，也不写日志：Codex 会在标准错误里重复问题和回答。出错时日志只记退出码和标准输出的字节数，写日志用 `errorAttrs(err)`，不要直接记 `err`。完整的原因只有 `bot ask` 打印在终端里，给开发者看。
+- 日志里不写问题和回答的内容，也不写 Secret。日志写到标准错误（`log.outputs` 的 `stream: stderr`），不要改成 `stdout`：`bot ask` 的标准输出只能有回答。
+- 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)`、`LogAttrs(ctx, ...)` 这类带 ctx 的方法。
 - 代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
 - `drugox module new`、`drugox migrate new` 在本项目里不能用：它们生成的模块和迁移要数据库。
+
+## 改界面文字
+
+发给用户的文字和命令的帮助用 `mlang.T` 翻译，英文原文必须是字符串字面量。改了以后：
+
+1. 执行 `make lang`，它从源码提取原文，更新 `internal/module/bot/translations/zh-CN.toml`。
+2. 把里面新增的空值填上译文。
+
+文字里不要带出错的原因：用户看不懂，还可能带出 CLI 的输出。
+
+## 测试
+
+`make test` 不需要企业微信和 agent CLI，也不访问外网：
+
+- 假的 CLI：测试程序自己扮演。`TestMain` 看到环境变量（`iagent` 包的是 `IAGENT_FAKE_CLI`，`bot` 模块的是 `BOT_FAKE_CLI`）就不执行测试，照它的值打印输出、出错或者一直不退出。要一种新的行为时，在 `internal/infra/iagent/fake_test.go` 的 `fake` 或 `internal/module/bot/cmd_test.go` 的 `fakeCLI` 里加一个 `case`。
+- 不用真的执行进程时，用 `bot_test.go` 的 `newTestBot` 配上 `agentFunc`（马上回答）或 `newGate()`（停住，由测试决定什么时候答完）。
+- 假的企业微信：`iwecomtest.New(t)` 在本机起一个长连接服务，`Send` 替用户发消息，`WaitFinish` 等最后的回复；断线、踢掉、拒绝订阅、不给回执用 `Disconnect`、`Kick`、`RejectSubscribe`、`IgnoreReplies`。先建它再启动 `bot run`，用法见它的包文档。
+- 排队、超时、刷新这类和时间有关的，用 `testing/synctest`，不真的等；连假企业微信的测试是真的网络，不能放进 `synctest`。

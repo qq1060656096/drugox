@@ -133,4 +133,4 @@ In chapter 6 someone opens each tenant by hand, and each tenant has its own data
 - [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md): a database per tenant.
 - [Troubleshooting](../guides/troubleshooting.md) (in Chinese): what to check first when sign-up returns 503 or requests return 500.
 
-Previous: [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md)
+Previous: [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) · Next: [Chapter 10 A WeCom bot: answering questions with an agent CLI on your machine](10-wecom-bot.en.md)

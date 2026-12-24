@@ -27,7 +27,8 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 - [第 7 章 上线](docs/tutorial/07-ship.md)：构建镜像，检查配置，执行迁移，启动服务，优雅关闭。
 - [第 8 章 接入老系统：消费已有的 Kafka](docs/tutorial/08-existing-kafka.md)：从空项目（profile `empty`）生成一个只消费消息的模块，调用内网接口，重试、死信和重放。
 - [第 9 章 SaaS 起点：注册、登录和多个业务库](docs/tutorial/09-saas.md)：公共库和业务库，注册时分库，从 token 走到业务库，加业务库，把模块放进业务库。
-- [profile](cmd/drugox/README.md#创建项目)：`drugox new --profile` 能选的八种项目。`empty` 是没有业务模块的空项目，不写 `--profile` 时就是它；`hello` 是最小的项目，只有 HTTP、配置、日志和多语言，没有数据库；`saas` 是 SaaS 项目的起点，带租户注册、登录和商品；其余五个是图书示例，按顺序从基础入门讲到多租户。运行步骤写在生成项目的 `README.md` 里。
+- [第 10 章 企业微信机器人：用本机的 agent CLI 回答问题](docs/tutorial/10-wecom-bot.md)：在终端里问，接进企业微信，换资料，换 agent CLI，上线时换账号执行 CLI。
+- [profile](cmd/drugox/README.md#创建项目)：`drugox new --profile` 能选的九种项目。`empty` 是没有业务模块的空项目，不写 `--profile` 时就是它；`hello` 是最小的项目，只有 HTTP、配置、日志和多语言，没有数据库；`saas` 是 SaaS 项目的起点，带租户注册、登录和商品；`wecom-bot` 是企业微信机器人，执行本机的 agent CLI 回答问题，没有 HTTP 服务和数据库；其余五个是图书示例，按顺序从基础入门讲到多租户。运行步骤写在生成项目的 `README.md` 里。
 
 ## 组件参考
 

@@ -3,38 +3,203 @@
 简体中文 | [English](README.en.md)
 
 用 [drugox](https://github.com/qq1060656096/drugox) 的 profile `wecom-bot` 生成的 Go 项目：企业微信的智能机器人收到问题后，
-执行本机的 agent CLI（默认是 Codex），把它的回答发回去。用长连接收发消息，不需要公网地址。
-没有 HTTP 服务、数据库、缓存和消息队列，所以没有 `serve` 命令、迁移、`docker-compose.yml` 和 `Dockerfile`。
+执行本机的 agent CLI（默认是 Codex），把它的回答发回去。
+
+```text
+问题：企业微信用户 → 智能机器人 → 长连接 → bot run → agent CLI（标准输入是问题，在 knowledge/ 里查资料）
+回答：企业微信用户 ← 智能机器人 ← 长连接 ← bot run ← agent CLI（标准输出就是回答）
+```
+
+长连接由 `bot run` 主动连到企业微信，所以不需要公网地址和回调 URL。本项目只管收发消息，怎么找资料、怎么组织回答都是 agent CLI 的事。
+没有 HTTP 服务、数据库、缓存和消息队列，所以没有 `serve` 命令、迁移和 `docker-compose.yml`；也没有 `Dockerfile`，因为它要执行本机装好、登录过的 CLI。
 
 ## 准备
 
 - Go 1.27 或更新版本。
-- 装好并登录过的 [Codex](https://developers.openai.com/codex/cli)。换成别的 CLI 时改 `config/config.yaml` 的 `bot.agent.command`。
-- 接进企业微信时要一个用长连接的智能机器人；只在终端里试时不需要。
+- 装好并登录过的 [Codex](https://developers.openai.com/codex/cli)。也可以换成别的 CLI，见[换 agent CLI](#换-agent-cli)。
+- 接进企业微信时要一个智能机器人；只在终端里试时不需要。
+
+不需要 C 编译器、Docker 或其他服务。在 macOS 和 Linux 上用，Windows 上没有验证过。
 
 ## 示例
 
-`knowledge/` 里有两篇示例文档：图书馆的借阅规则和开放时间。先在终端里问，不需要企业微信：
+`knowledge/` 里有两篇示例文档：图书馆的借阅规则 `library.md` 和开放时间 `opening-hours.md`。
+
+### 在终端里问
+
+不需要企业微信，也不用 `.env`。前两个问题的答案能在示例文档里核对，第三个文档里没有：
 
 ```bash
-make ask q="最多借几本书？"      # 即 go run ./cmd/app bot ask "最多借几本书？"
+make ask q="最多借几本书？"      # 5 本，见 knowledge/library.md
+make ask q="周一开门吗？"        # 周一闭馆，见 knowledge/opening-hours.md
+make ask q="可以借电子书吗？"    # 文档里没有，应该回答不知道
 ```
 
-再接进企业微信：把机器人的 BotID 和 Secret 填进 `.env`，启动后在单聊或群里问它。
+`make ask q="…"` 就是 `go run ./cmd/app bot ask "…"`。一次一般要几十秒，每次的措辞会有些不同。
+标准输出只有回答，“正在思考……”和日志都写到标准错误，所以可以把回答重定向到文件。
 
-```bash
-cp .env.example .env   # 填好 WECOM_BOT_ID 和 WECOM_BOT_SECRET
-make run               # 即 go run ./cmd/app bot run，一直运行，按 Ctrl+C 停止
-```
+### 接进企业微信
 
-一个机器人同时只能有一条连接：用同一个机器人再启动一个 `bot run`，先启动的那个会停止。
+1. 在企业微信里建一个智能机器人，开启 API 模式，接收消息的方式选长连接，拿到 BotID 和长连接专用的 Secret。怎么操作见官方文档：[智能机器人概述](https://developer.work.weixin.qq.com/document/path/101039)、[长连接](https://developer.work.weixin.qq.com/document/path/101463)。
+2. 把两个值填进 `.env`，启动：
+
+   ```bash
+   cp .env.example .env   # 填好 WECOM_BOT_ID 和 WECOM_BOT_SECRET
+   make run               # 即 go run ./cmd/app bot run，一直运行，按 Ctrl+C 停止
+   ```
+
+   日志里出现 `connected to wecom` 就是连上了。填错时直接退出，并报出企业微信返回的错误码。
+
+3. 在单聊里发“最多借几本书？”，再到群里发“@机器人名 周一开门吗？”。机器人马上回复“正在思考……”，每隔几秒刷新一次已用的时间，答完后同一条消息换成完整的回答。
+
+一个机器人同时只能有一条连接：用同一个机器人再启动一个 `bot run`，先启动的那个就停止。
 
 ## 改成自己的
 
-- 换资料：把 `knowledge/` 里的文件换成自己的，机器人根据这个目录里的文件回答。
-- 换要求、换 CLI、改超时和排队：改 `config/config.yaml` 的 `bot` 段，每一项都有注释。
+改了 `config/config.yaml` 和 `.env` 要重新启动 `bot run`；换资料不用，CLI 每次回答时都重新读。
 
-`--sandbox read-only` 只保证 Codex 不能写文件，它还能读到 `knowledge/` 以外的文件，包括 `.env`。给别人用之前，要让 CLI 用另一个读不到这些文件的系统账号执行。
+### 换资料
+
+把 `knowledge/` 里的文件换成自己的，CLI 在这个目录里运行。再把 `config/config.yaml` 的 `bot.instructions` 改成自己的场景：示例写的是“你是图书馆的问答助手”。
+资料放在别处时改 `bot.knowledge_dir`。
+
+不要把不能公开的内容放进去：能给机器人发消息的人，都能问出里面的内容。
+
+### 换 agent CLI
+
+只改 `bot.agent.command`，不用改代码。CLI 要满足这几条：
+
+- 问题从标准输入传进去，标准输出就是回答，过程和提示写到标准错误；
+- 不停下来等人确认；
+- 出错时退出码不是 0。退出码是 0、但标准输出是空的，也算出错。
+
+命令直接执行，不经过 shell，所以管道、`~`、`$变量` 都不能用。`config/config.yaml` 的注释里有 Claude Code 的写法，参数的意思看它自己的文档。
+换了以后先用 `make ask` 问一次，通了再启动 `bot run`。
+
+### 配置
+
+都在 `config/config.yaml` 的 `bot` 段：
+
+| 配置项 | 默认 | 意思 |
+| --- | --- | --- |
+| `knowledge_dir` | `knowledge` | 资料目录，CLI 在这里运行。相对路径以启动应用时的当前目录为准 |
+| `instructions` | 图书馆的问答助手 | 放在每个问题前面的要求 |
+| `agent.command` | Codex | 执行哪个命令，带哪些参数 |
+| `agent.timeout` | `5m` | 执行一次最多用多久，超过就结束进程；最多 `9m` |
+| `max_concurrent` | `2` | 最多同时执行几个 CLI，再多的问题排队；至少 1 |
+| `history_turns` | `5` | 每个人在每个会话里记最近几轮问答；0 表示不记 |
+| `wecom.url` | `wss://openws.work.weixin.qq.com` | 长连接的地址。私有部署的企业用自己的，写进环境变量 `WECOM_BOT_URL` |
+| `wecom.bot_id`、`wecom.secret` | 空 | 取自环境变量 `WECOM_BOT_ID`、`WECOM_BOT_SECRET`，只有 `bot run` 要用 |
+
+提示语（如“正在思考……”）用什么语言由 `lang.default_language` 决定，默认是 `zh-CN`；回答用什么语言由 `bot.instructions` 决定。
+
+## 回答的规则
+
+- **支持哪些消息**：文字，和企业微信已经转成文字的语音。图片、文件、图文混排等回复“目前只支持文字”。引用别的消息提问时，只看这条消息自己的文字。
+- **群里**：要 @ 机器人它才收得到。消息开头的 `@机器人名` 会去掉，但是只能去到第一个空白，所以机器人的名字里不要有空格，名字后面要留一个空格再写问题。
+- **接着问**：每个人在每个会话里默认记最近 5 轮，同一个群里每个人分开记，单聊和群聊也分开。只记答出来的，一个问题、一个回答各最多记 2000 个字符。存在内存里，重启后清空。
+- **排队**：默认最多同时答 2 个问题，再多的先回复“排队中，轮到了就回答”。同一个人在同一个会话里连着问，按顺序一个一个答。
+- **等多久**：企业微信要求 10 分钟内答完，排队也算在内。CLI 默认最多执行 5 分钟，超过回复“超时了，请重试”。排队最多等 9 分 30 秒减去 `agent.timeout`，默认是 4 分 30 秒，还没轮到就回复“现在太忙了，请稍后再试”。
+- **太长的回答**：一次回复最多 20480 字节，多出来的省略，末尾会写明。
+- **断线**：自己重连。正在答的问题不受影响，最后的回答没有发到时，重连后再发。
+- **停止**：按 Ctrl+C 或收到 `SIGTERM` 后，还没答完的人收到“机器人正在重启，请重新提问”；再按一次直接退出。
+
+## 出错时
+
+用户只看到“暂时答不了，请稍后再试”，看不到原因：CLI 的输出里可能有文件路径、账号这类内部信息，发出去就收不回来了。
+
+- **先在终端里问一次**：`make ask q="…"` 打印真正的原因，包括 CLI 的退出码和标准错误的最后一段。有的 CLI 把错误打在标准输出，这时只告诉你标准输出有多少字节（`bytes on stdout`），要进 `knowledge/` 目录，手工执行一次同样的命令才能看到。
+- **再看 `bot run` 的日志**：每条消息一行 `message handled`，有消息 ID、用户、用了多久和结果，不记问题、回答和 CLI 的输出。结果 `result` 是下面几种：
+
+  | `result` | 意思 |
+  | --- | --- |
+  | `answered` | 答出来了 |
+  | `failed` | CLI 出错。退出码不是 0 时，另有退出码 `exit_code` 和标准输出的字节数 `stdout_bytes`；别的原因写在 `error` 里 |
+  | `timeout` | CLI 超时 |
+  | `busy` | 排队太久，没有轮到 |
+  | `stopped` | 还没答完，`bot run` 就停止了 |
+  | `unsupported`、`empty` | 消息类型不支持、没有写问题 |
+
+- **日志里有 `final reply not delivered`**：最后的回复没有发到，用户停在“正在思考”，同一行的 `error` 是原因。断线、等不到回执时会重发，企业微信返回错误码时不重发。
+
+## 上线前
+
+### 换一个系统账号执行 CLI
+
+`--sandbox read-only` 只保证 Codex 不能写文件，它还能读到 `knowledge/` 以外的文件，包括放着 Secret 的 `.env`。能给机器人发消息的人，就可能让它把这些文件读出来。
+只把整个机器人换成单独的账号不够：CLI 和机器人是同一个账号时，照样读得到 `.env`。所以要两个账号。下面以 Linux 服务器为例，`bot` 运行机器人，`botagent` 执行 CLI，命令都在服务器上的项目目录里执行（怎么放见[用 systemd 运行](#用-systemd-运行)）：
+
+1. 建两个账号。`.env` 只让 `bot` 读；`knowledge/` 两个账号都要能读；除此以外，`botagent` 能读到的地方只放可以公开的资料：
+
+   ```bash
+   sudo useradd --system bot
+   sudo useradd --system --create-home botagent   # 要有主目录，CLI 的登录信息放在里面
+   sudo chown bot .env && sudo chmod 600 .env
+   ```
+
+2. CLI 装在 `sudo` 找得到的目录里，如 `/usr/local/bin`，再用 `botagent` 登录一次：
+
+   ```bash
+   sudo -H -u botagent codex login
+   ```
+
+3. 让 `bot` 不输密码就能用 `botagent` 执行命令。执行 `sudo visudo -f /etc/sudoers.d/botagent`，写上：
+
+   ```text
+   bot ALL=(botagent) NOPASSWD: ALL
+   ```
+
+4. 改 `config/config.yaml` 里的命令，前面加上 `sudo -u botagent timeout 290`，后面照旧：
+
+   ```yaml
+   command: [sudo, -u, botagent, timeout, "290", codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
+   ```
+
+   **一定要带 `timeout`，而且要比 `agent.timeout` 短**（`290` 是 290 秒，`agent.timeout` 是 5 分钟）。CLI 换了账号，机器人就没有权限结束它；不带 `timeout` 时，卡住的 CLI 会一直占着 `max_concurrent` 的一个位置，占满以后谁的问题都答不了。被 `timeout` 结束时，用户收到的也是“超时了，请重试”。
+
+5. 用 `bot` 检查两件事：
+
+   ```bash
+   sudo -u bot sudo -u botagent cat "$PWD/.env"          # 应该报 Permission denied
+   sudo -u bot ./bin/{{.Name}} bot ask "最多借几本书？"   # 应该正常回答
+   ```
+
+### 只运行一个 bot run
+
+一个机器人只能有一条连接，新的连接会踢掉旧的。所以同一个机器人只在一处运行一个 `bot run`，不能靠多开几个来分担；一个不够快时，把 `max_concurrent` 调大。
+开发、调试另外建一个机器人，不要用正在给别人用的那个。
+
+被踢掉的 `bot run` 自己退出，不重连，不然两边会互相踢。日志里是 `stopped: another process connected to wecom with the same bot`，退出码是 0。
+
+### 用 systemd 运行
+
+`make build` 编译出 `bin/{{.Name}}`。把 `bin/`、`config/`、`knowledge/`、`translations/` 和 `.env` 放到服务器上，如 `/srv/{{.Name}}`，再写 `/etc/systemd/system/{{.Name}}.service`：
+
+```ini
+[Unit]
+Description={{.Name}}
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=bot
+# 配置、.env 和资料目录都是相对路径，要在项目目录里启动
+WorkingDirectory=/srv/{{.Name}}
+ExecStart=/srv/{{.Name}}/bin/{{.Name}} bot run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl enable --now {{.Name}}
+journalctl -u {{.Name}} -f   # 看日志
+```
+
+要用 `Restart=on-failure`，不要用 `always`：第一次就连不上时退出码不是 0，会再启动；被踢掉时退出码是 0，说明别处接手了，不能再拉起来互相踢。
+第一次连上以后，断线由 `bot run` 自己重连，不会退出。
 
 ## 常用命令
 
@@ -42,9 +207,9 @@ make run               # 即 go run ./cmd/app bot run，一直运行，按 Ctrl+
 | --- | --- |
 | `make ask q="<问题>"` | 在终端里问一个问题 |
 | `make run` | 连上企业微信，回答问题 |
-| `make test` | 单元测试 |
+| `make test` | 单元测试，不需要企业微信和 agent CLI |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
-| `go run ./cmd/app config check` | 检查配置，打印生效的配置，Secret 会打码 |
+| `go run ./cmd/app config check` | 检查配置，打印生效的配置，Secret 会打码；`bot` 段的值在执行 `bot` 命令时才检查 |
 | `make lang` | 从源码提取界面文字，更新翻译文件 |
 | `make build` | 编译可执行文件 |
 
