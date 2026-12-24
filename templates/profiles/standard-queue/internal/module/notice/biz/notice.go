@@ -33,8 +33,8 @@ const (
 // outboxBatch 是 ListOutbox 一次最多返回的事件数，也就是发件箱一次最多发送的事件数。
 const outboxBatch = 100
 
-// Subscription 是读者对一本书的可借订阅。新订阅由 NoticeRepo.SaveSubscription 在事务里建：读者已经在等这本书时
-// 不再建，要对着库判断，所以没有工厂。
+// Subscription 是读者对一本书的可借订阅。新订阅由 NoticeRepo.SaveSubscription 建：读者已经在等这本书时
+// 不再建，由库里的唯一索引保证，所以没有工厂。
 type Subscription struct {
 	ID         uint64
 	ReaderID   uint64
@@ -58,13 +58,14 @@ type Notification struct {
 
 // OutboxEntry 是发件箱里的一条还书事件：在还书的事务里写入，提交后发到队列。
 type OutboxEntry struct {
-	ID        uint64
-	EventID   string // 还书事件 ID，唯一
-	BookID    uint64
-	CreatedAt time.Time
-	SentAt    *time.Time // 发到队列的时间，没发时为 nil
-	Attempts  int        // 发送失败的次数
-	LastError string     // 最后一次发送失败的原因
+	ID                 uint64
+	EventID            string // 还书事件 ID，唯一
+	BookID             uint64
+	LastSubscriptionID uint64 // 还书时在等这本书的订阅里最大的 ID，没人在等时是 0：这个事件只通知到它为止
+	CreatedAt          time.Time
+	SentAt             *time.Time // 发到队列的时间，没发时为 nil
+	Attempts           int        // 发送失败的次数
+	LastError          string     // 最后一次发送失败的原因
 }
 
 // Available 是一本书从没有可借变成可借的事件，NotifySubscribers 处理它。队列里的消息格式见 service.BookAvailableEvent。
@@ -73,6 +74,9 @@ type Available struct {
 	EventID string
 	// BookID 是变成可借的图书。
 	BookID uint64
+	// LastSubscriptionID 是还书时在等这本书的订阅里最大的 ID：只通知 ID 不超过它的订阅。事件可能很久以后才处理
+	// （重试、重放死信），这期间新来的订阅等的是下一次还书，不归这个事件管。
+	LastSubscriptionID uint64
 }
 
 // BookBecameAvailable 报告还书 ev 是否让这本书从没有可借变成可借（还回之后可借册数是 1），只有这时才提醒。
@@ -86,8 +90,8 @@ type NoticeRepo interface {
 	SaveSubscription(ctx context.Context, s *Subscription) (sub *Subscription, created bool, err error)
 	// ListSubscriptions 返回订阅，bookID 不为 0 时只返回这本书的，按 ID 排序。
 	ListSubscriptions(ctx context.Context, bookID uint64) ([]*Subscription, error)
-	// ListWaitingSubscriptions 返回在等图书 bookID 的订阅，按 ID 排序。
-	ListWaitingSubscriptions(ctx context.Context, bookID uint64) ([]*Subscription, error)
+	// ListWaitingSubscriptions 返回在等图书 bookID、ID 不超过 lastID 的订阅，按 ID 排序。
+	ListWaitingSubscriptions(ctx context.Context, bookID, lastID uint64) ([]*Subscription, error)
 	// SaveNotification 在一个事务里记下发给订阅 sub 的通知，并把订阅标成已通知。
 	// 这位读者已经有事件 eventID 的通知时（重复投递、重放）不再记，sent 为 false。
 	SaveNotification(ctx context.Context, sub *Subscription, eventID string) (sent bool, err error)
@@ -96,6 +100,7 @@ type NoticeRepo interface {
 	// ListNotifications 返回通知，readerID 不为 0 时只返回这位读者的，按 ID 排序。
 	ListNotifications(ctx context.Context, readerID uint64) ([]*Notification, error)
 	// AddOutbox 在还书的事务 tx 里把还书事件 ev 写进发件箱，和还书一起提交或回滚（见 event.Hook）。同一个事件只写一次。
+	// 同时记下这时在等这本书的订阅里最大的 ID（OutboxEntry.LastSubscriptionID）。
 	AddOutbox(tx *gorm.DB, ev event.Return) error
 	// ListPendingOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
 	ListPendingOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error)
@@ -132,7 +137,7 @@ type Drill struct {
 }
 
 // NoticeUsecase 是可借提醒的业务规则：订阅（参数在这里校验）、还书时写发件箱、给在等的读者发提醒（去重、补发失败的读者）。
-// “已经在等就不再订阅”和通知的去重要对着库里的数据判断，由 NoticeRepo 在事务里完成。
+// “已经在等就不再订阅”和通知的去重要对着库里的数据判断，由 NoticeRepo 靠唯一索引完成。
 // 方法和 service 里调用它的方法同名：service 收 Input 的，这里收同名的 Params；service 直接收 id 的，这里也直接收 id。
 type NoticeUsecase struct {
 	repo  NoticeRepo
@@ -195,10 +200,11 @@ func (uc *NoticeUsecase) RecordReturn(tx *gorm.DB, ev event.Return) error {
 	return uc.repo.AddOutbox(tx, ev)
 }
 
-// NotifySubscribers 处理可借事件 av：给在等这本书的每位读者发提醒（模拟：记一条通知、写一行日志）。attempt 是
+// NotifySubscribers 处理可借事件 av：给还书时在等这本书的每位读者发提醒（模拟：记一条通知、写一行日志）。attempt 是
 // 这条消息第几次处理。已经通知过的读者跳过；有读者发送失败时记下原因、返回错误，重试和重放死信时只补发失败的读者。
+// 还书之后才来的订阅（ID 比 av.LastSubscriptionID 大）不通知：它们等的是下一次还书，旧事件重放时不能把它们结束掉。
 func (uc *NoticeUsecase) NotifySubscribers(ctx context.Context, av *Available, attempt int) error {
-	subs, err := uc.repo.ListWaitingSubscriptions(ctx, av.BookID)
+	subs, err := uc.repo.ListWaitingSubscriptions(ctx, av.BookID, av.LastSubscriptionID)
 	if err != nil {
 		return err
 	}

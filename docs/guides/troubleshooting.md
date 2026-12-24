@@ -112,6 +112,8 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 数据库做队列后端时，队列的表由迁移建。先执行 `migrate up`（`make init` 里有）。
 
+执行过 `migrate up` 还报这个错，而且队列库和业务库配成了同一个库（`DB_QUEUE_DSN` 和 `DB_DSN` 一样）：这是早先版本的问题，迁移记录不分组，业务迁移执行过序号 1，队列的迁移就被当成执行过而跳过。升级 drugox 后再执行一次 `migrate up`（不带 `--group`）就会补上，见 [mmigrate：记录表](../../mmigrate/README.md#记录表)。
+
 ### 处理失败的消息去哪了
 
 处理函数返回错误时原地重试，一共处理 `attempts` 次；用完后按消费组的 `on_exhausted`：`dead_letter` 进死信，用 `queue dead-letter list`、`show`、`replay`、`skip` 处理；`drop` 记日志后丢弃。见 [mqueue：失败处理](../../mqueue/README.md#失败处理)。

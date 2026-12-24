@@ -204,6 +204,29 @@ func TestE2EQueueAndJob(t *testing.T) {
 		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "count=0")
 	})
 
+	t.Run("queue tables in the business database", func(t *testing.T) {
+		t.Parallel()
+		// 队列库和业务库配成同一个库：两个分组的迁移都从序号 1 开始，各记各的进度，队列的表不会因为业务迁移
+		// 执行过同一个序号而被跳过
+		p := newProject(t, "--queue", "database")
+		p.moduleNew("order", "--with-queue")
+		p.edit("config/config.yaml", "runtime/queue.db?", "runtime/app.db?")
+		p.init()
+		p.init()
+		p.build()
+		status := p.app("migrate", "status")
+		assert.Regexp(t, `(?m)^default\.default\s+sqlite\s+000001\s+000001\s+-$`, status)
+		assert.Regexp(t, `(?m)^queue\.default\s+sqlite\s+000001\s+000001\s+-$`, status)
+
+		decode[product](t, p.app("order", "create", "--name", "Desk"))
+		c := p.consume()
+		waitFor(t, time.Minute, func() (bool, string) {
+			lag := tableSum(t, p.app("queue", "consumer", "lag"), "order.audit", "LAG")
+			return lag == 0, fmt.Sprintf("lag %d\n%s", lag, c.output())
+		})
+		assert.Regexp(t, `msg="order created" channel=order id=1 name=Desk`, c.output())
+	})
+
 	t.Run("tenant databases by hand with database queue", func(t *testing.T) {
 		t.Parallel()
 		p := newProject(t, "--profile", "saas")

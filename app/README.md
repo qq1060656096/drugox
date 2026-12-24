@@ -191,7 +191,7 @@ app: invalid module: modules[1] name "cache" is a core config section
 app: invalid module: modules[3] duplicate module name "user", first registered at modules[2]
 ```
 
-64 和迁移文件名里模块名的最大长度、迁移记录表 `mmigrate_history` 的 `module` 列宽度一致，见[数据库迁移](#数据库迁移)。
+64 和迁移文件名里模块名的最大长度、迁移记录表 `mmigrate_applied` 的 `module` 列宽度一致，见[数据库迁移](#数据库迁移)。
 
 ### 模块依赖
 

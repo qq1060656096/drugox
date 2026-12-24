@@ -71,13 +71,14 @@ type NotificationOutput struct {
 
 // OutboxEntryOutput 是返回给调用方的发件箱里的一条事件。
 type OutboxEntryOutput struct {
-	ID        uint64     `json:"id"`
-	EventID   string     `json:"event_id"`
-	BookID    uint64     `json:"book_id"`
-	CreatedAt time.Time  `json:"created_at"`
-	SentAt    *time.Time `json:"sent_at"`
-	Attempts  int        `json:"attempts"`
-	LastError string     `json:"last_error"`
+	ID                 uint64     `json:"id"`
+	EventID            string     `json:"event_id"`
+	BookID             uint64     `json:"book_id"`
+	LastSubscriptionID uint64     `json:"last_subscription_id"`
+	CreatedAt          time.Time  `json:"created_at"`
+	SentAt             *time.Time `json:"sent_at"`
+	Attempts           int        `json:"attempts"`
+	LastError          string     `json:"last_error"`
 }
 
 // CreateSubscriptionOutput 是 CreateSubscription 的输出：订阅，嵌入的 SubscriptionOutput 在 JSON 里平铺。
@@ -179,7 +180,7 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for i, e := range entries {
-		value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID})
+		value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID, LastSubscriptionID: e.LastSubscriptionID})
 		if err != nil {
 			return i, err
 		}
@@ -206,9 +207,12 @@ type BookAvailableEvent struct {
 	EventID string `json:"event_id" validate:"required"`
 	// BookID 是变成可借的图书。
 	BookID uint64 `json:"book_id" validate:"required"`
+	// LastSubscriptionID 是还书时在等这本书的订阅里最大的 ID，没人在等时是 0：只通知 ID 不超过它的订阅，
+	// 事件重试、重放死信时不会碰还书之后才来的订阅。
+	LastSubscriptionID uint64 `json:"last_subscription_id"`
 }
 
-// HandleBookAvailable 处理一条可借事件（biz.NoticeUsecase.NotifySubscribers）：给在等这本书的每位读者发提醒。
+// HandleBookAvailable 处理一条可借事件（biz.NoticeUsecase.NotifySubscribers）：给还书时在等这本书的每位读者发提醒。
 // attempt 是这条消息第几次处理（mqueue.TopicMessage 的 Attempt），演练开关按它模拟失败。消费者（entry.Consumer）
 // 把消息解码后调用它。事件不合法时返回 *mvalid.Error，由 entry 转成直接进死信；有读者发送失败时返回错误，
 // 由队列重试或进死信，重试和重放死信时只补发失败的读者。
@@ -216,7 +220,7 @@ func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailab
 	if err := mvalid.Validate(ctx, ev); err != nil {
 		return err
 	}
-	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID}, attempt)
+	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID, LastSubscriptionID: ev.LastSubscriptionID}, attempt)
 }
 
 // ReturnHook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱

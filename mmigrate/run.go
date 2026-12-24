@@ -20,7 +20,7 @@ type Status struct {
 	Target mdb.Target
 	// Driver 是目标库的方言，即选迁移文件用的驱动名，如 mysql。
 	Driver string
-	// Version 是已经执行到的序号，即记录表里最大的序号，0 表示还没执行过。
+	// Version 是 Target 的分组已经执行到的序号，即记录表里这个分组最大的序号，0 表示还没执行过。
 	Version int
 	// Latest 是迁移文件里最大的序号。Version 比它大表示数据库比代码新（如滚动发布时的旧实例）。
 	Latest int
@@ -63,11 +63,8 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 	for _, tk := range tasks {
 		version := 0
 		err := m.pin(ctx, tk.target, func(tx *gorm.DB) error {
-			exists, err := hasHistory(tx, tk.driver)
-			if err != nil || !exists {
-				return err
-			}
-			version, err = appliedVersion(tx)
+			var err error
+			version, err = appliedVersion(tx, tk.driver, tk.target.Group)
 			return err
 		})
 		if err != nil {
@@ -87,14 +84,19 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 // 重复执行时也能看出每个库都已经是最新的。
 func (m *Migrator) up(ctx context.Context, tk task) error {
 	return m.pin(ctx, tk.target, func(tx *gorm.DB) error {
-		if err := ensureHistory(tx, tk.driver); err != nil {
-			return fmt.Errorf("mmigrate: create %s on %s: %w", historyTable, tk, err)
+		t := tk.target
+		imported, err := ensureHistory(tx, tk.driver, t.Group)
+		if err != nil {
+			return fmt.Errorf("mmigrate: prepare %s on %s: %w", historyTable, tk, err)
 		}
-		version, err := appliedVersion(tx)
+		if imported > 0 {
+			m.logger.InfoContext(ctx, "mmigrate imported the records of "+legacyTable,
+				"group", t.Group, "conn", t.Conn, "database", t.Database, "count", imported)
+		}
+		version, err := appliedVersion(tx, tk.driver, t.Group)
 		if err != nil {
 			return fmt.Errorf("mmigrate: up %s: %w", tk, err)
 		}
-		t := tk.target
 		if version > len(tk.steps) {
 			m.logger.WarnContext(ctx, "mmigrate skipped: database is ahead of files",
 				"group", t.Group, "conn", t.Conn, "database", t.Database, "version", version, "latest", len(tk.steps))
@@ -110,7 +112,7 @@ func (m *Migrator) up(ctx context.Context, tk task) error {
 				return fmt.Errorf("mmigrate: up %s: %w", tk, err)
 			}
 			start := time.Now()
-			if err := apply(tx, transactional[tk.driver] && !s.noTransaction, s); err != nil {
+			if err := apply(tx, transactional[tk.driver] && !s.noTransaction, t.Group, s); err != nil {
 				return fmt.Errorf("mmigrate: up %s version %0*d (%s): %w", tk, versionDigits, s.version, s.file, err)
 			}
 			m.logger.InfoContext(ctx, "mmigrate applied",
@@ -121,16 +123,16 @@ func (m *Migrator) up(ctx context.Context, tk task) error {
 	})
 }
 
-// apply 逐条执行迁移 s 的语句，再插入记录。inTx 为 true 时把这些放在一个事务里，失败时整个回滚；
+// apply 逐条执行分组 group 的迁移 s 的语句，再插入记录。inTx 为 true 时把这些放在一个事务里，失败时整个回滚；
 // 否则（MySQL、Oracle 或文件写了 NoTransaction）失败时前面执行过的语句已经生效，记录不插入。
-func apply(tx *gorm.DB, inTx bool, s step) error {
+func apply(tx *gorm.DB, inTx bool, group string, s step) error {
 	run := func(tx *gorm.DB) error {
 		for i, stmt := range s.statements {
 			if err := tx.Exec(stmt).Error; err != nil {
 				return fmt.Errorf("statement %d: %w", i+1, err)
 			}
 		}
-		if err := record(tx, s); err != nil {
+		if err := record(tx, group, s); err != nil {
 			return fmt.Errorf("record in %s: %w", historyTable, err)
 		}
 		return nil

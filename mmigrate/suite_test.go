@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"slices"
@@ -70,6 +71,8 @@ func runSuite(t *testing.T, b backend) {
 	t.Run("skip unconfigured group", func(t *testing.T) { testSkipUnconfiguredGroup(t, b) })
 	t.Run("statement block", func(t *testing.T) { testStatementBlock(t, b) })
 	t.Run("failure and rerun", func(t *testing.T) { testFailureAndRerun(t, b) })
+	t.Run("groups sharing a database", func(t *testing.T) { testSharedDatabase(t, b) })
+	t.Run("legacy history", func(t *testing.T) { testLegacyHistory(t, b) })
 }
 
 // testContext 返回一分钟后超时的 ctx，避免测试卡住。
@@ -92,14 +95,52 @@ func openManager(t *testing.T, cfg mdb.Config) *mdb.Manager {
 // singleDatabase 建一个空库，返回只有 default.default（直接连到这个库）的 Manager。
 func singleDatabase(t *testing.T, b backend) *mdb.Manager {
 	t.Helper()
-	var dsn string
-	if b.newDSN != nil {
-		dsn = b.newDSN(t)
-	} else {
-		dsn = targetDSN(t, b, b.newDatabase(t))
-	}
-	return openManager(t, mdb.Config{"default": {"default": {Driver: b.driver, DSN: dsn}}})
+	return openManager(t, mdb.Config{"default": {"default": {Driver: b.driver, DSN: singleDSN(t, b)}}})
 }
+
+// singleDSN 建一个空库，返回直接连到它的 DSN。
+func singleDSN(t *testing.T, b backend) string {
+	t.Helper()
+	if b.newDSN != nil {
+		return b.newDSN(t)
+	}
+	return targetDSN(t, b, b.newDatabase(t))
+}
+
+// 两个分组共用一个库的用例里，另一个分组的名字和它的目标。
+const sharedGroup = "queue"
+
+var sharedTarget = mdb.Target{Group: sharedGroup, Conn: "default"}
+
+// sharedDatabase 建一个空库，返回 default.default 和 queue.default 都直接连到这个库的 Manager，
+// 像业务库和队列库配成同一个库的项目。
+func sharedDatabase(t *testing.T, b backend) *mdb.Manager {
+	t.Helper()
+	conn := mdb.ConnConfig{Driver: b.driver, DSN: singleDSN(t, b)}
+	return openManager(t, mdb.Config{"default": {"default": conn}, sharedGroup: {"default": conn}})
+}
+
+// sharedMigrations 返回两个分组的迁移目录：default 有 n 个迁移（最多 3 个），queue 有 1 个，各建一张表，
+// 两个分组都从序号 1 开始。
+func sharedMigrations(n int) fstest.MapFS {
+	fsys := fstest.MapFS{"queue/000001_20261201_create_shared_q.queue._.sql": {Data: []byte("CREATE TABLE shared_q (id INTEGER);\n")}}
+	for i, table := range []string{"shared_a", "shared_b", "shared_c"}[:n] {
+		name := fmt.Sprintf("default/%06d_2026120%d_create_%s.shop._.sql", i+1, i+1, table)
+		fsys[name] = &fstest.MapFile{Data: []byte("CREATE TABLE " + table + " (id INTEGER);\n")}
+	}
+	return fsys
+}
+
+// legacyRow 是早先的记录表 mmigrate_history 的一行：没有分组，序号是主键。
+type legacyRow struct {
+	Version   int       `gorm:"primaryKey;autoIncrement:false"`
+	Module    string    `gorm:"size:64;not null"`
+	Name      string    `gorm:"size:255;not null"`
+	AppliedAt time.Time `gorm:"not null"`
+}
+
+// TableName 返回早先的记录表名。
+func (legacyRow) TableName() string { return legacyTable }
 
 // targetDSN 用 mdb 的驱动生成直接连到库 database 的 DSN。
 func targetDSN(t *testing.T, b backend, database string) string {
@@ -209,18 +250,18 @@ func assertTables(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, 
 	})
 }
 
-// assertHistory 断言目标 tg 的记录表里已执行的迁移正好是 want（<模块> <日期>_<名字>，按序号）。
+// assertHistory 断言目标 tg 的记录表里它的分组已执行的迁移正好是 want（<模块> <日期>_<名字>，按序号）。
 // want 为空时表示没有记录，包括记录表还不存在。
 func assertHistory(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, tg mdb.Target, want ...string) {
 	t.Helper()
 	in(t, ctx, m, tg, func(tx *gorm.DB) {
-		exists, err := hasHistory(tx, b.driver)
+		exists, err := hasTable(tx, b.driver, historyTable)
 		require.NoError(t, err)
 		var got []string
 		if exists {
 			var rows []historyRow
 			// 列名交给 gorm 加引号，Oracle 上的列名是建表时的小写
-			require.NoError(t, tx.Select("version", "module", "name").
+			require.NoError(t, tx.Select("version", "module", "name").Where(&historyRow{Group: tg.Group}).
 				Order(clause.OrderByColumn{Column: clause.Column{Name: "version"}}).Find(&rows).Error)
 			for i, r := range rows {
 				assert.Equal(t, i+1, r.Version, tg)
@@ -319,7 +360,7 @@ func testStatusAndNewMigration(t *testing.T, b backend) {
 	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Latest: 2, Pending: []int{1, 2},
 		PendingFiles: []string{"000001_20261210_create_users.user." + b.driver + ".sql", "000002_20261211_add_users_email.user._.sql"}}}, statuses)
 	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
-		exists, err := hasHistory(tx, b.driver)
+		exists, err := hasTable(tx, b.driver, historyTable)
 		require.NoError(t, err)
 		assert.False(t, exists)
 	})
@@ -434,4 +475,73 @@ func testFailureAndRerun(t *testing.T, b backend) {
 	require.NoError(t, fixed.Up(ctx, Filter{}))
 	assertHistory(t, ctx, b, mgr, defaultTarget, "broken 20261210_create_broken_ok", "broken 20261211_create_broken_bad")
 	assertTables(t, ctx, b, mgr, defaultTarget, []string{"broken_ok", "broken_partial", "broken_bad"}, nil)
+}
+
+// testSharedDatabase 验证两个分组的目标是同一个库时各看各的进度：两个分组都从序号 1 开始，一个分组执行过的
+// 迁移不会让另一个分组的被跳过。
+func testSharedDatabase(t *testing.T, b backend) {
+	ctx := testContext(t)
+	mgr := sharedDatabase(t, b)
+	m, _ := newMigrator(mgr, sharedMigrations(2))
+
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assertTables(t, ctx, b, mgr, defaultTarget, []string{"shared_a", "shared_b", "shared_q", historyTable}, []string{legacyTable})
+	assertHistory(t, ctx, b, mgr, defaultTarget, "shop 20261201_create_shared_a", "shop 20261202_create_shared_b")
+	assertHistory(t, ctx, b, mgr, sharedTarget, "queue 20261201_create_shared_q")
+	statuses, err := m.Status(ctx, Filter{})
+	require.NoError(t, err)
+	assert.Equal(t, []Status{
+		{Target: defaultTarget, Driver: b.driver, Version: 2, Latest: 2},
+		{Target: sharedTarget, Driver: b.driver, Version: 1, Latest: 1},
+	}, statuses)
+
+	// default 加了第 3 个迁移：只有它待执行，queue 不受影响
+	m, logs := newMigrator(mgr, sharedMigrations(3))
+	statuses, err = m.Status(ctx, Filter{Group: "default"})
+	require.NoError(t, err)
+	assert.Equal(t, []int{3}, statuses[0].Pending)
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assert.Equal(t, 1, strings.Count(logs.String(), "mmigrate applied"), logs)
+	assert.NotContains(t, logs.String(), "ahead of files")
+	assertTables(t, ctx, b, mgr, defaultTarget, []string{"shared_c"}, nil)
+	assertHistory(t, ctx, b, mgr, sharedTarget, "queue 20261201_create_shared_q")
+}
+
+// testLegacyHistory 验证早先的记录表 mmigrate_history（不分组）：Status 按它算进度；第一次 Up 把它的记录记到
+// 先执行的分组名下，当时被跳过的另一个分组的迁移这次执行；早先的表留着。
+func testLegacyHistory(t *testing.T, b backend) {
+	ctx := testContext(t)
+	mgr := sharedDatabase(t, b)
+	// 升级前的样子：default 的两个迁移执行过，记在不分组的表里；queue 的迁移因为序号 1 已经有记录被跳过了
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		require.NoError(t, tx.Migrator().CreateTable(&legacyRow{}))
+		for i, table := range []string{"shared_a", "shared_b"} {
+			require.NoError(t, tx.Exec("CREATE TABLE "+table+" (id INTEGER)").Error)
+			require.NoError(t, tx.Create(&legacyRow{Version: i + 1, Module: "shop", Name: fmt.Sprintf("2026120%d_create_%s", i+1, table), AppliedAt: time.Now().UTC()}).Error)
+		}
+	})
+	m, logs := newMigrator(mgr, sharedMigrations(2))
+
+	// Status 只读：还没有新的记录表，两个分组都按早先的表算，和升级前一样
+	statuses, err := m.Status(ctx, Filter{})
+	require.NoError(t, err)
+	assert.Equal(t, []Status{
+		{Target: defaultTarget, Driver: b.driver, Version: 2, Latest: 2},
+		{Target: sharedTarget, Driver: b.driver, Version: 2, Latest: 1},
+	}, statuses)
+	assertTables(t, ctx, b, mgr, defaultTarget, []string{legacyTable}, []string{historyTable, "shared_q"})
+
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assert.Contains(t, logs.String(), "mmigrate imported the records of mmigrate_history")
+	assert.Contains(t, logs.String(), "count=2")
+	assert.Equal(t, 1, strings.Count(logs.String(), "mmigrate applied"), "only the queue migration runs\n%s", logs)
+	assertTables(t, ctx, b, mgr, defaultTarget, []string{"shared_q", historyTable, legacyTable}, nil)
+	assertHistory(t, ctx, b, mgr, defaultTarget, "shop 20261201_create_shared_a", "shop 20261202_create_shared_b")
+	assertHistory(t, ctx, b, mgr, sharedTarget, "queue 20261201_create_shared_q")
+
+	// 再执行一次：什么都不做，也不再搬
+	m, logs = newMigrator(mgr, sharedMigrations(2))
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assert.Equal(t, 2, strings.Count(logs.String(), "mmigrate up to date"), logs)
+	assert.NotContains(t, logs.String(), "imported")
 }

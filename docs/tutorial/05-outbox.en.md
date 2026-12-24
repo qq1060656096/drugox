@@ -47,6 +47,7 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 
 6. Read the code: per-reader deduplication. The consumer group `notice.notifier` handles an event by calling `NotifySubscribers` in `biz`:
    - it notifies only subscriptions still waiting for the book, and after sending it records the notification and marks the subscription as notified in one transaction (`SaveNotification`). So on redelivery, readers already notified get nothing more.
+   - it handles only the subscriptions that were waiting at the return. The return stores the highest ID among the subscriptions waiting for the book in the event (`last_subscription_id`), and handling leaves subscriptions with a higher ID alone: an event may be handled much later (a retry, a replayed dead letter), and a subscription made in the meantime waits for the next return. If the old event closed it, its reader would miss the notice of that next return.
    - when sending to some reader fails, it returns an error and the whole message is retried or goes to the dead letter queue. On retry or replay only the readers not yet notified remain.
 
 7. Add a background job to your own module:
@@ -65,6 +66,7 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 - **mqueue does not send inside transactions**: the business makes sure nothing is lost between the write and the send with a local outbox table, for the reasons in [mqueue: what it does not do](../../mqueue/README.md#不做的事) (in Chinese).
 - **Writing and scheduling jobs**: job names, logs, and crontab and Kubernetes CronJob setups, see [mjob](../../mjob/README.md), [app: module jobs](../../app/README.md#模块任务) and [app: job list and job run](../../app/README.md#job-list-和-job-run) (in Chinese).
 - **Job processes in production**: each scheduled run starts a process that exits when done, see [Deployment: processes](../guides/deploy.md#进程) (in Chinese).
+- **One waiting subscription per reader**: subscribing again returns the existing one. This does not rely on checking first and inserting afterwards, since two requests arriving together would both find nothing; it relies on the unique index `uk_subscriptions_waiting` (`reader_id`, `book_id`, `closed_id`): `closed_id` is 0 while waiting and becomes the subscription's own ID once notified, so at most one subscription is waiting and any number are closed. See `SaveSubscription` in `data`.
 - **Events in the outbox**: `go run ./cmd/app notice outbox --all` also lists events already sent; `sent_at` is when each was sent.
 
 ## Related concepts

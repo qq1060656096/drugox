@@ -22,7 +22,7 @@ var (
 	ErrUnmetRequirement = errors.New("app: unmet module requirement")
 )
 
-// maxModuleName 是模块名的最大长度，和迁移文件名里模块名的最大长度、迁移记录表 mmigrate_history 的 module 列宽度一致。
+// maxModuleName 是模块名的最大长度，和迁移文件名里模块名的最大长度、迁移记录表 mmigrate_applied 的 module 列宽度一致。
 const maxModuleName = 64
 
 // moduleNameRe 是合法的模块名：小写字母开头，只包含小写字母、数字、下划线。

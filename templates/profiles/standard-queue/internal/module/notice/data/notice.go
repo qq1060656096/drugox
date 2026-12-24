@@ -19,10 +19,13 @@ import (
 const maxErrorLen = 500
 
 type subscriptionRecord struct {
-	ID         uint64
-	ReaderID   uint64
-	BookID     uint64
-	Status     string
+	ID       uint64
+	ReaderID uint64
+	BookID   uint64
+	Status   string
+	// ClosedID 在等时是 0，通知后是订阅自己的 ID。唯一索引 (reader_id, book_id, closed_id) 让每位读者对一本书
+	// 最多有一条在等的订阅，已通知的不限。只在 data 里用，不给 biz。
+	ClosedID   uint64
 	Attempts   int
 	LastError  string
 	CreatedAt  time.Time
@@ -32,8 +35,10 @@ type subscriptionRecord struct {
 func (subscriptionRecord) TableName() string { return "subscriptions" }
 
 func (rec subscriptionRecord) toBiz() *biz.Subscription {
-	sub := biz.Subscription(rec)
-	return &sub
+	return &biz.Subscription{
+		ID: rec.ID, ReaderID: rec.ReaderID, BookID: rec.BookID, Status: rec.Status,
+		Attempts: rec.Attempts, LastError: rec.LastError, CreatedAt: rec.CreatedAt, NotifiedAt: rec.NotifiedAt,
+	}
 }
 
 type notificationRecord struct {
@@ -53,13 +58,14 @@ func (rec notificationRecord) toBiz() *biz.Notification {
 }
 
 type outboxRecord struct {
-	ID        uint64
-	EventID   string
-	BookID    uint64
-	CreatedAt time.Time
-	SentAt    *time.Time
-	Attempts  int
-	LastError string
+	ID                 uint64
+	EventID            string
+	BookID             uint64
+	LastSubscriptionID uint64
+	CreatedAt          time.Time
+	SentAt             *time.Time
+	Attempts           int
+	LastError          string
 }
 
 func (outboxRecord) TableName() string { return "notice_outbox" }
@@ -78,6 +84,8 @@ type noticeRepo struct {
 func NewNoticeRepo(data *Data) biz.NoticeRepo { return &noticeRepo{data: data} }
 
 // SaveSubscription 让读者订阅一本书的可借提醒。读者已经在等这本书时返回原来的订阅，created 为 false。
+// 不先查再插：直接插入，已经有在等的订阅时被唯一索引 uk_subscriptions_waiting 挡住（什么都不做），
+// 所以同一位读者同时提交几次也只有一条。
 func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) (sub *biz.Subscription, created bool, err error) {
 	readerID, bookID := s.ReaderID, s.BookID
 	err = r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -91,20 +99,18 @@ func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) 
 		} else if err != nil {
 			return err
 		}
-		var rec subscriptionRecord
-		err := tx.Where("reader_id = ? AND book_id = ? AND status = ?", readerID, bookID, biz.StatusWaiting).First(&rec).Error
-		if err == nil {
-			sub = rec.toBiz()
-			return nil
+		rec := subscriptionRecord{ReaderID: readerID, BookID: bookID, Status: biz.StatusWaiting, CreatedAt: now()}
+		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reader_id"}, {Name: "book_id"}, {Name: "closed_id"}}, DoNothing: true}).Create(&rec)
+		if res.Error != nil {
+			return res.Error
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		created = res.RowsAffected > 0
+		// 刚建的和原来就在等的都从库里读出来：没插入时 rec 里没有 ID
+		var waiting subscriptionRecord
+		if err := tx.Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID).First(&waiting).Error; err != nil {
 			return err
 		}
-		rec = subscriptionRecord{ReaderID: readerID, BookID: bookID, Status: biz.StatusWaiting, CreatedAt: now()}
-		if err := tx.Create(&rec).Error; err != nil {
-			return err
-		}
-		sub, created = rec.toBiz(), true
+		sub = waiting.toBiz()
 		return nil
 	})
 	if err != nil {
@@ -133,10 +139,10 @@ func (r *noticeRepo) ListSubscriptions(ctx context.Context, bookID uint64) ([]*b
 	return out, nil
 }
 
-// ListWaitingSubscriptions 返回在等图书 bookID 的订阅，按 ID 排序。
-func (r *noticeRepo) ListWaitingSubscriptions(ctx context.Context, bookID uint64) ([]*biz.Subscription, error) {
+// ListWaitingSubscriptions 返回在等图书 bookID、ID 不超过 lastID 的订阅，按 ID 排序。
+func (r *noticeRepo) ListWaitingSubscriptions(ctx context.Context, bookID, lastID uint64) ([]*biz.Subscription, error) {
 	var recs []subscriptionRecord
-	err := r.data.db.WithContext(ctx).Where("book_id = ? AND status = ?", bookID, biz.StatusWaiting).Order("id").Find(&recs).Error
+	err := r.data.db.WithContext(ctx).Where("book_id = ? AND status = ? AND id <= ?", bookID, biz.StatusWaiting, lastID).Order("id").Find(&recs).Error
 	if err != nil {
 		return nil, fmt.Errorf("notice: list waiting subscriptions: %w", err)
 	}
@@ -147,7 +153,8 @@ func (r *noticeRepo) ListWaitingSubscriptions(ctx context.Context, bookID uint64
 	return out, nil
 }
 
-// SaveNotification 在一个事务里记下发给订阅 sub 的通知，并把订阅标成已通知。
+// SaveNotification 在一个事务里记下发给订阅 sub 的通知，并把订阅标成已通知（closed_id 改成自己的 ID，
+// 读者可以再订阅这本书）。
 // 这位读者已经有这个事件的通知时（重复投递、重放）不再记，sent 为 false。
 func (r *noticeRepo) SaveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (sent bool, err error) {
 	err = r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -159,7 +166,7 @@ func (r *noticeRepo) SaveNotification(ctx context.Context, sub *biz.Subscription
 		}
 		sent = res.RowsAffected > 0
 		return tx.Model(&subscriptionRecord{}).Where("id = ? AND status = ?", sub.ID, biz.StatusWaiting).
-			Updates(map[string]any{"status": biz.StatusNotified, "notified_at": t}).Error
+			Updates(map[string]any{"status": biz.StatusNotified, "notified_at": t, "closed_id": gorm.Expr("id")}).Error
 	})
 	if err != nil {
 		return false, fmt.Errorf("notice: notify reader %d: %w", sub.ReaderID, err)
@@ -191,9 +198,16 @@ func (r *noticeRepo) ListNotifications(ctx context.Context, readerID uint64) ([]
 }
 
 // AddOutbox 在还书的事务 tx 里把还书事件写进发件箱，和还书一起提交或回滚。同一个事件只写一次。
+// 同时记下这时在等这本书的订阅里最大的 ID：事件只通知到它为止，之后才来的订阅等下一次还书。
 func (r *noticeRepo) AddOutbox(tx *gorm.DB, ev event.Return) error {
-	rec := outboxRecord{EventID: EventID(ev.LoanID), BookID: ev.BookID, CreatedAt: now()}
-	err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(&rec).Error
+	var last uint64
+	err := tx.Model(&subscriptionRecord{}).Where("book_id = ? AND status = ?", ev.BookID, biz.StatusWaiting).
+		Select("COALESCE(MAX(id), 0)").Scan(&last).Error
+	if err != nil {
+		return fmt.Errorf("notice: add to outbox: %w", err)
+	}
+	rec := outboxRecord{EventID: EventID(ev.LoanID), BookID: ev.BookID, LastSubscriptionID: last, CreatedAt: now()}
+	err = tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(&rec).Error
 	if err != nil {
 		return fmt.Errorf("notice: add to outbox: %w", err)
 	}

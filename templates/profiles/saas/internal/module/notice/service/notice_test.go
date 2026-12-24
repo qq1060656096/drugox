@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -276,4 +277,110 @@ func TestTenants(t *testing.T) {
 
 	err = la.deliver(idbtest.WithTenant(t.Context(), "zzz"), 0, 1)
 	assert.ErrorIs(t, err, idb.ErrUnknownTenant)
+}
+
+// TestReplayOldEvent 检查旧事件重放时只补发还书时在等的读者：之后才来的订阅等的是下一次还书，
+// 旧事件不能把它结束掉，否则下一次还书时这位读者收不到提醒。
+func TestReplayOldEvent(t *testing.T) {
+	_, db := idbtest.Open(t, bookdata.Tenancy)
+	ctx := idbtest.Context(t, bookdata.Tenancy)
+	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
+	l.setDrill(biz.Drill{ReaderIDs: []uint64{l.readers[1]}})
+
+	// 第一次还书：读者 0 收到提醒，读者 1 一直失败，消息进死信
+	_, err := l.lending.ReturnBook(ctx, l.loan)
+	require.NoError(t, err)
+	var ev BookAvailableEvent
+	require.NoError(t, json.Unmarshal(l.producer.sent[0].Value, &ev))
+	first := l.subscriptions(t, ctx)
+	assert.Equal(t, first[1].ID, ev.LastSubscriptionID, "the event carries the last subscription waiting at the return")
+	for attempt := 1; attempt <= 3; attempt++ {
+		require.Error(t, l.deliver(ctx, 0, attempt))
+	}
+	assert.Equal(t, [3]int{1, 0, 0}, l.notified(t, ctx))
+
+	// 书又被借走，读者 0 再订阅：这是一条新的订阅，等的是下一次还书
+	loan, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[2], BookID: l.book})
+	require.NoError(t, err)
+	again, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[0], BookID: l.book})
+	require.NoError(t, err)
+	require.True(t, again.Created)
+	assert.Greater(t, again.ID, ev.LastSubscriptionID)
+
+	// 故障排除后重放死信：只补发读者 1，读者 0 的新订阅还在等
+	l.setDrill(biz.Drill{})
+	require.NoError(t, l.deliver(ctx, 0, 4), "replaying the dead letter")
+	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
+	subs := l.subscriptions(t, ctx)
+	require.Len(t, subs, 3)
+	assert.Equal(t, []string{"notified", "notified", "waiting"}, []string{subs[0].Status, subs[1].Status, subs[2].Status})
+
+	// 第二次还书：读者 0 的新订阅收到提醒
+	_, err = l.lending.ReturnBook(ctx, loan.ID)
+	require.NoError(t, err)
+	require.NoError(t, l.deliver(ctx, 1, 1))
+	assert.Equal(t, [3]int{2, 1, 0}, l.notified(t, ctx))
+
+	// 没人在等时还书：事件不通知任何人，之后才来的订阅不受它影响
+	loan, err = l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[2], BookID: l.book})
+	require.NoError(t, err)
+	_, err = l.lending.ReturnBook(ctx, loan.ID)
+	require.NoError(t, err)
+	late, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[1], BookID: l.book})
+	require.NoError(t, err)
+	require.NoError(t, l.deliver(ctx, 2, 1))
+	assert.Equal(t, [3]int{2, 1, 0}, l.notified(t, ctx))
+	subs = l.subscriptions(t, ctx)
+	assert.Equal(t, [2]any{late.ID, "waiting"}, [2]any{subs[len(subs)-1].ID, subs[len(subs)-1].Status})
+}
+
+// TestSubscribeOnce 检查同一位读者同时订阅同一本书几次，只有一条在等的订阅；收到提醒之后可以再订阅，
+// 以前的记录都留着。
+func TestSubscribeOnce(t *testing.T) {
+	_, db := idbtest.Open(t, bookdata.Tenancy)
+	ctx := idbtest.Context(t, bookdata.Tenancy)
+	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
+
+	const n = 8
+	outs, errs := make([]*CreateSubscriptionOutput, n), make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			outs[i], errs[i] = l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[2], BookID: l.book})
+		})
+	}
+	wg.Wait()
+	created := 0
+	for i := range n {
+		require.NoError(t, errs[i])
+		assert.Equal(t, outs[0].ID, outs[i].ID, "every call returns the same subscription")
+		if outs[i].Created {
+			created++
+		}
+	}
+	assert.Equal(t, 1, created)
+	assert.Len(t, l.subscriptions(t, ctx), 3, "one subscription for each of the three readers")
+
+	// 每还一次书、收到提醒之后再订阅：是一条新的订阅，结束的订阅有几条都可以
+	loan := l.loan
+	for round := 1; round <= 2; round++ {
+		_, err := l.lending.ReturnBook(ctx, loan)
+		require.NoError(t, err)
+		require.NoError(t, l.deliver(ctx, round-1, 1))
+		borrowed, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[1], BookID: l.book})
+		require.NoError(t, err)
+		loan = borrowed.ID
+		for i, want := range []bool{true, false} {
+			out, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[0], BookID: l.book})
+			require.NoError(t, err)
+			assert.Equal(t, want, out.Created, "round %d call %d", round, i)
+		}
+	}
+	statuses := map[string]int{}
+	for _, s := range l.subscriptions(t, ctx) {
+		if s.ReaderID == l.readers[0] {
+			statuses[s.Status]++
+		}
+	}
+	assert.Equal(t, map[string]int{"notified": 2, "waiting": 1}, statuses)
 }

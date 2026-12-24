@@ -47,6 +47,7 @@
 
 6. 读代码：按读者去重。消费组 `notice.notifier` 处理事件时调用 `biz` 的 `NotifySubscribers`：
    - 只给还在等这本书的订阅发提醒，发完在一个事务里记下通知，并把订阅标成已通知（`SaveNotification`）。所以重复投递时，已经通知过的读者不会再收到。
+   - 只管还书时就在等的订阅。还书时把在等这本书的订阅里最大的 ID 记进事件（`last_subscription_id`），处理时不碰 ID 比它大的：事件可能很久以后才处理（重试、重放死信），这期间新来的订阅等的是下一次还书，被旧事件结束掉的话，下一次还书时就收不到提醒了。
    - 有读者发送失败时返回错误，整条消息重试，或者进死信。重试、重放时只剩还没通知到的读者。
 
 7. 给自己的模块加一个后台任务：
@@ -65,6 +66,7 @@
 - **mqueue 不做事务内发送**：写库和发送之间不丢，由业务用本地的发件箱表解决，原因见 [mqueue：不做的事](../../mqueue/README.md#不做的事)。
 - **任务怎么写、怎么定时执行**：任务名、日志、crontab 和 K8s CronJob 的写法，见 [mjob](../../mjob/README.md)、[app：模块任务](../../app/README.md#模块任务)、[app：job list 和 job run](../../app/README.md#job-list-和-job-run)。
 - **部署时的任务进程**：定时任务每次启动一个进程，跑完就退出，见[部署和运维：进程](../guides/deploy.md#进程)。
+- **一位读者只有一条在等的订阅**：重复订阅返回原来的那条。这不靠“先查有没有、再插入”，两个同时到的请求都会查到没有；靠的是唯一索引 `uk_subscriptions_waiting`（`reader_id`、`book_id`、`closed_id`）：在等的订阅 `closed_id` 是 0，通知后改成自己的 ID，所以在等的最多一条，结束的不限。见 `data` 的 `SaveSubscription`。
 - **发件箱里的事件**：`go run ./cmd/app notice outbox --all` 也列出已经发出去的事件，`sent_at` 是发出的时间。
 
 ## 相关概念

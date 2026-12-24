@@ -76,7 +76,7 @@ func ExampleMigrator() {
 	}
 	defer db.Close()
 
-	// 迁移目录下每个子目录是一个分组；每个库一张记录表 mmigrate_history。
+	// 迁移目录下每个子目录是一个分组；每个库一张记录表 mmigrate_applied。
 	// 实际项目里迁移目录用 embed 嵌入程序，见包文档
 	m := mmigrate.New(db, os.DirFS("migrations"))
 

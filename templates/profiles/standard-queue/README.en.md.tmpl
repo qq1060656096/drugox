@@ -64,7 +64,9 @@ takes its available copies from 0 to 1, the background sends each subscriber a s
 3. consumer group `notice.notifier` sends a notice to each reader waiting for the book.
 
 A reader gets one notice per event: repeated deliveries skip readers already notified, a message with failed readers is
-retried or goes to the dead letter topic, and retries and replays only send to the readers that failed. The code is in
+retried or goes to the dead letter topic, and retries and replays only send to the readers that failed. A subscription made
+after the return waits for the next return, and a reader has one waiting subscription per book: subscribing again
+returns it. The code is in
 `internal/module/notice`, lending in `internal/module/lending`; the settings are the `notice` and `queue` sections of
 `config/config.yaml`.
 
