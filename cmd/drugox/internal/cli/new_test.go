@@ -611,6 +611,29 @@ func TestNewSaaSShard(t *testing.T) {
 		assert.Contains(t, files, "internal/infra/"+pkg+"/doc.go")
 	}
 	assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
+
+	// 公共库五个迁移、业务库一个，各从 1 编号，只有项目用的那种数据库的文件
+	checkMigrations := func(t *testing.T, dir, driver string) {
+		t.Helper()
+		for group, want := range map[string][]string{
+			"default":  {"sequence", "verification", "account", "tenants", "oauth"},
+			"business": {"goods"},
+		} {
+			var got []string
+			for i, name := range migrationFiles(t, dir, group) {
+				f, ok := mmigrate.ParseFile(name)
+				require.True(t, ok, name)
+				assert.Equal(t, i+1, f.Version, name)
+				assert.Equal(t, driver, f.Driver, name)
+				got = append(got, f.Module)
+			}
+			assert.Equal(t, want, got, "modules of the migrations in the group %s", group)
+		}
+		assert.Empty(t, migrationFiles(t, dir, "queue"), "no database queue")
+	}
+	checkMigrations(t, dir, "sqlite")
+	assert.Contains(t, files, "migrations/schema_test.go")
+
 	for _, f := range files {
 		assert.NotContains(t, f, "internal/module/book", "saas-shard is not a book example")
 		assert.False(t, strings.HasPrefix(f, "docker"), "%s: SQLite needs no services", f)
@@ -656,6 +679,7 @@ func TestNewSaaSShard(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, strings.Count(out, "cp .env.example .env"))
 		assert.Contains(t, out, "make up      # start MySQL")
+		checkMigrations(t, dir, "mysql")
 
 		files := listFiles(t, dir)
 		assert.Contains(t, files, "docker/mysql/01-business.sql")

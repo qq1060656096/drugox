@@ -103,6 +103,8 @@ var only = map[string][]string{
 	"docker/mysql/01-business.sql.tmpl":    {"saas-shard"},
 	"docker/oracle/01-business.sql.tmpl":   {"saas-shard"},
 	"docker/postgres/01-business.sql.tmpl": {"saas-shard"},
+	// 公共库和业务库的约束、默认值的测试
+	"migrations/schema_test.go": {"saas-shard"},
 	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库
 	"internal/infra/idb/": {"saas", "saas-shard"},
 	// 注册、登录用的基础库：密码和 token、整理手机号、发号
