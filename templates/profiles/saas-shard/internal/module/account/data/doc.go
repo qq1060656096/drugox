@@ -1,5 +1,8 @@
-// Package data 是账号模块的数据层：读写公共库的表 tenant_account，实现 biz 定义的存取接口。
-// 各个租户的账号在同一张表里，每条读写都按 ctx 里的租户过滤 tenant_id。
+// Package data 是账号模块的数据层：data.go 里是仓储共用的 Data（公共库）和 Tenancy，account.go 的 accountRepo
+// 实现 biz.AccountRepo，通过 internal/infra/idb 读公共库的表 tenant_account。
 //
-// 现在只有架子，还没有代码。
+// 各个租户的账号在同一张表里，idb 不会替查询加 tenant_id 的条件，所以本包的读写都从 rows 开始，
+// 它按 ctx 里的租户过滤；认不出租户时返回包着 idb.ErrUnknownTenant 的错误。
+//
+// 新建账号不在本包：别的模块在自己的事务里建，见 txn 包。
 package data

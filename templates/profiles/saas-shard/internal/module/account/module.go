@@ -1,15 +1,22 @@
 // Package account 是账号模块：管公共库的表 tenant_account，也就是各个租户里的账号，按 tenant_id 分租户。
-// 它没有自己的接口和命令，给别的模块用：注册租户（tenants 模块）时建第一个账号，登录（oauth 模块）时找账号。
+// 它没有自己的接口和命令，给别的模块用：
+//
+//   - 找账号：NewUsecase 返回的 biz.AccountUsecase，登录（oauth 模块）时按登录名找，鉴权时按 id 找；
+//   - 建账号：txn 包的 CreateInternal，注册租户（tenants 模块）时在它的事务里建第一个账号。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。
-// 现在只有架子，还没有接口和命令。
 package account
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 
 	"github.com/qq1060656096/drugox/app"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/account/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/account/data"
 )
 
 // translations 是本模块的翻译文件，用 make lang 更新（子包里的文字也写在这里）。
@@ -25,4 +32,14 @@ func Module() app.Module {
 		Name:         "account",
 		Translations: tr,
 	}
+}
+
+// NewUsecase 用应用的公共库创建找账号的 AccountUsecase，登录、鉴权的模块在自己的 Boot 里调用。
+// 应用没配数据库时返回错误。
+func NewUsecase(a *app.App) (*biz.AccountUsecase, error) {
+	if a.DB == nil {
+		return nil, errors.New("account: database must be configured (see config/config.yaml)")
+	}
+	d := data.NewData(idb.New(a.DB, data.Tenancy))
+	return biz.NewAccountUsecase(data.NewAccountRepo(d)), nil
 }
