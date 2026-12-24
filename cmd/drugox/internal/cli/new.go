@@ -70,11 +70,12 @@ work in them.
 The data of a project is not split by tenant; for a database per tenant, start from --profile tenant-db.
 For many tenants sharing a few business databases, with sign-up and login, start from --profile saas.
 
-By default the app has all the built-in commands (serve, migrate, queue and the others). With --commands
-the app you build and ship has only the listed ones, and with --no-commands none: only the modules'
-commands. make init and the other development targets build with -tags drugox_app_all_commands, which brings
-all of them back; make build-ops builds such a binary for migrations in deployment. Without serve the
-project has no HTTP server: no make run, no http config, and module new generates no HTTP interface.
+By default the app has all the built-in commands (serve, migrate, queue and the others), except in
+wecom-bot, which has only some of them. With --commands the app you build and ship has only the listed
+ones, and with --no-commands none: only the modules' commands. make init and the other development
+targets build with -tags drugox_app_all_commands, which brings all of them back; make build-ops builds
+such a binary for migrations in deployment. Without serve the project has no HTTP server: no make run,
+no http config, and module new generates no HTTP interface.
 
 The project depends on the released drugox module and pins this command as a go tool, so
 go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
