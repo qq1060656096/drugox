@@ -450,7 +450,7 @@ func TestQueueConsumerCreateUndeclared(t *testing.T) {
 		assert.Equal(t, "created consumer group order.refund on connection main: start offsets set on 2 partitions\n", out)
 		assert.Equal(t, "consumer group order.refund is not in the queue section, so the application cannot run it; "+
 			"run this again with --save-config to add it and register a handler for it in code, "+
-			"or generate both with go tool drugox module new <name> --consume <topic>\n", errOut)
+			"or add both to a module with go tool drugox module consumer add <module> --topic <topic> --group order.refund\n", errOut)
 		out, _ = f.mustRun(t, refund()...)
 		assert.Equal(t, "consumer group order.refund on connection main: no start offsets to set, its partitions have them or it is running\n", out,
 			"running it again changes nothing")
@@ -537,6 +537,7 @@ func TestQueueConsumerCreateSaveConfig(t *testing.T) {
 			"added consumer group group2 to connection main in "+cfg+"\n", out)
 		assert.Equal(t, "the application does not start until a module registers a handler for consumer group group2, "+
 			`add this to its Consumers: {Connection: "main", GroupID: "group2", Handler: ...}`+"\n"+
+			"or generate the handler and register it with go tool drugox module consumer add <module> --topic topic1 --group group2\n"+
 			"messages are dropped when the attempts are used up; to keep them, change on_exhausted to dead_letter "+
 			"and add a dead letter topic and group\n", errOut)
 		assert.Equal(t, base+added, config(t))

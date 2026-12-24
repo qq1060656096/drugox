@@ -54,7 +54,7 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 | 路径 | 内容 |
 | --- | --- |
 | `module/internal/module/product/` | 样板模块，生成时把 `product` 的各个词形改成新模块名的（`Product` → `OrderItem`、`productRepo` → `orderItemRepo`、`products` → `order_items`）。各层照 Kratos 命名：`data.NewData`、`NewProductRepo`，`biz.ProductUsecase`，`service.ProductService`。各层的类型：`service` 的 `CreateProduct` 收 `*CreateProductInput`、返回 `*ProductOutput`；`biz` 的 `CreateProduct` 收 `CreateProductParams`、返回业务对象 `*Product`，校验和默认值在 `biz`；`data` 收发 `biz.Product`，表的行 `record` 只在 `data` 里 |
-| `module/internal/module/product/_templates/` | 不复制，里面是要合并进项目 `config/config.yaml` 的片段：队列的 topic、生产者、消费组。`module new` 带 `--with-queue`、`--consume` 时把它们插进已有项目的配置 |
+| `module/internal/module/product/_templates/` | 不复制，里面是要合并进项目 `config/config.yaml` 的片段：队列的 topic、生产者、消费组。`module new` 带 `--with-queue`、`--consume` 和 `module consumer add` 时把它们插进已有项目的配置 |
 | `module/migrations/default/` | 样板的建表迁移，SQLite、MySQL、PostgreSQL、SQL Server、Oracle 各一份，生成时接在项目里 `default` 分组的后面 |
 | `module/internal/infra/idbtest/` | 给样板的数据层测试建临时库、执行迁移，和 profile 里的是同一份；只为了让样板在本仓库里能编译、能测试，不复制到项目（项目里已经有自己的一份） |
 
@@ -65,7 +65,7 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 - Go 文件开头的 `//go:build` 只用选数据库的标签 `drugox_mysql`、`drugox_postgres`、`drugox_sqlserver`、`drugox_oracle` 时，生成器按项目的数据库求值：为假时不复制，为真时复制并去掉这一行。都不带这些标签时是 SQLite，所以 SQLite 的文件写成 `!drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle`。
 - 迁移每种数据库一份，生成时只取项目数据库的那份，序号照旧，日期换成当天；模块的迁移在 `migrations/default/`（`tenant-db` 的在 `migrations/tenant/`，`saas` 的 `goods` 在 `migrations/business/`），`migrations/queue/` 是数据库队列的表，只有用数据库队列的项目要。
 - `hello` 和 `wecom-bot` 没有数据库：它们的模板不按数据库、缓存、队列和自带命令取舍，生成时 `.drugox.yaml` 里记 `db: none`，`module new`、`migrate new` 看到它就拒绝。
-- 样板里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 时只打开 `consume`。源码是这些功能都打开时的样子，条件为假的那段（如 `drugox:else` 后面的）是注释掉的，生成时选中就去掉一层注释。profile 里不用功能标记。
+- 样板里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 和 `module consumer add` 时只打开 `consume`（后者还按几处固定的写法改 `entry/consumer.go` 和两个测试，见 `cmd/drugox/internal/cli/module_consumer.go` 的 `sample` 开头的常量，样板改了那几处时一起改）。源码是这些功能都打开时的样子，条件为假的那段（如 `drugox:else` 后面的）是注释掉的，生成时选中就去掉一层注释。profile 里不用功能标记。
 - 占位词 `drugox-project`、`drugox_project` 换成项目名和库名。
 
 完整说明见包文档：`go doc ./templates`。

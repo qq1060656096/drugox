@@ -323,8 +323,8 @@ other = "什么都不改：打印每个文件和其中的条目会怎样变"
 ["config file"]
 other = "配置文件"
 
-["consumer group {{.GroupID}} is not in the queue section, so the application cannot run it; run this again with --save-config to add it and register a handler for it in code, or generate both with go tool drugox module new <name> --consume <topic>"]
-other = "消费组 {{.GroupID}} 不在 queue 段里，应用运行不了它；加上 --save-config 再执行一遍就会加进去，再在代码里给它注册处理函数；或者用 go tool drugox module new <name> --consume <topic> 一起生成"
+["consumer group {{.GroupID}} is not in the queue section, so the application cannot run it; run this again with --save-config to add it and register a handler for it in code, or add both to a module with go tool drugox module consumer add <module> --topic <topic> --group {{.GroupID}}"]
+other = "消费组 {{.GroupID}} 不在 queue 段里，应用运行不了它；加上 --save-config 再执行一遍就会加进去，再在代码里给它注册处理函数；或者用 go tool drugox module consumer add <模块> --topic <topic> --group {{.GroupID}} 把两样一起加到一个模块里"
 
 ["consumer group {{.GroupID}} on connection {{.Connection}}: no start offsets to set, its partitions have them or it is running"]
 other = "连接 {{.Connection}} 上的消费组 {{.GroupID}} 没有要定的起始位置：分区都已经有了，或者消费组正在运行"
@@ -407,6 +407,9 @@ other = "只看 queue 段里的这个连接"
 
 ["only this database, one of a connection's db_names"]
 other = "只处理这个库，它是某个连接的 db_names 之一"
+
+["or generate the handler and register it with go tool drugox module consumer add <module> --topic {{.Topic}} --group {{.GroupID}}"]
+other = "或者用 go tool drugox module consumer add <模块> --topic {{.Topic}} --group {{.GroupID}} 生成处理函数并注册"
 
 ["partitions of a topic that is not declared"]
 other = "没有声明的 topic 的分区数"

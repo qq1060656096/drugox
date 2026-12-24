@@ -202,6 +202,23 @@ func TestE2EQueueAndJob(t *testing.T) {
 		assert.Contains(t, p.app("job", "run", "order:purge_inactive"), "count=0")
 		decode[product](t, p.app("order", "get", "1"))
 		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "count=0")
+
+		// 已有的模块后来要处理一个 topic：先用应用的命令建好消费组、存进配置，这时应用还不能启动；
+		// module consumer add 补上处理函数，从最早的消息开始处理
+		s.stop()
+		p.app("queue", "consumer", "create", "product.stats", "--connection", "main", "--topic", "order.created", "--auto-offset-reset", "earliest", "--save-config")
+		config = p.read("config/config.yaml")
+		assert.Contains(t, p.appFails("queue", "consumer", "run", "--all"), "product.stats")
+		run(t, p.dir, "go", "tool", "drugox", "module", "consumer", "add", "product", "--topic", "order.created", "--group", "product.stats")
+		assert.Equal(t, config, p.read("config/config.yaml"), "the group in the config keeps its settings")
+		p.check()
+		p.build()
+		c = p.consume()
+		waitFor(t, time.Minute, func() (bool, string) {
+			lag := tableSum(t, p.app("queue", "consumer", "lag"), "product.stats", "LAG")
+			return lag == 0, fmt.Sprintf("lag %d\n%s", lag, c.output())
+		})
+		assert.Equal(t, 2, strings.Count(c.output(), `msg="product message handled"`), c.output())
 	})
 
 	t.Run("queue tables in the business database", func(t *testing.T) {

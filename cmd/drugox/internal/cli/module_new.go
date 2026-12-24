@@ -794,14 +794,15 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 			map[string]any{"File": templates.MainFile, "Err": p.registerErr, "Code": manual}))
 	}
 	if opts.usesQueue() {
-		printQueueConfig(ctx, out, p, opts)
+		printQueueConfig(ctx, out, p.queue, p.queueErr, opts.NoSaveConfig, opts.DryRun)
 	}
 	if opts.DryRun {
 		return // 什么都没生成，没有下一步
 	}
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
 	if opts.Consume != "" {
-		printConsumeSteps(ctx, out, p, opts)
+		// 消费组名和样板 product 的一致
+		printConsumeSteps(ctx, out, consumeSteps{dir: p.dir, topic: opts.Consume, group: p.name + ".consumer", foreign: p.foreign, sender: opts.sender})
 		return
 	}
 	if opts.Queue {
@@ -830,29 +831,41 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		map[string]any{"Name": p.name}))
 }
 
-// printConsumeSteps 把 --consume 生成的模块的下一步写到 out。topic 可能是别的系统在 Kafka 上建的时候，
-// 不用 make init：它会把名字写错的 topic 也建出来，要先对照 topic list，再按名字建死信 topic 和消费组。
-func printConsumeSteps(ctx context.Context, out io.Writer, p *modulePlan, opts moduleNewOptions) {
-	group := p.name + ".consumer" // 和样板 product 的消费组名一致
-	vars := map[string]any{"Topic": opts.Consume, "File": templates.ConfigFile, "Dir": p.dir}
-	if p.foreign {
-		fmt.Fprintf(out, "  go run ./cmd/app queue topic list %s   # %s\n", opts.Consume,
+// consumeSteps 是加了一个消费者之后写下一步要用的信息。
+type consumeSteps struct {
+	dir     string // 模块目录，相对项目根目录
+	topic   string // 消费的 topic
+	group   string // 消费组
+	sender  string // 项目里发这个 topic 的模块，消息的 ID 是数字，见 topicSender
+	foreign bool   // topic 可能是别的系统在 Kafka 上建的
+	drop    bool   // 消费组丢弃失败的消息，没有死信 topic
+}
+
+// printConsumeSteps 把 module new --consume、module consumer add 的下一步写到 out。topic 可能是别的系统在 Kafka 上
+// 建的时候，不用 make init：它会把名字写错的 topic 也建出来，要先对照 topic list，再按名字建死信 topic 和消费组。
+func printConsumeSteps(ctx context.Context, out io.Writer, s consumeSteps) {
+	vars := map[string]any{"Topic": s.topic, "File": templates.ConfigFile, "Dir": s.dir}
+	if s.foreign {
+		fmt.Fprintf(out, "  go run ./cmd/app queue topic list %s   # %s\n", s.topic,
 			mlang.T(ctx, "set its partitions and retention in {{.File}} to the actual ones; missing means that the name is wrong", vars))
-		fmt.Fprintf(out, "  go run ./cmd/app queue topic create %s.dlq   # %s\n", group,
+		fmt.Fprintf(out, "  go run ./cmd/app queue topic create %s.dlq   # %s\n", s.group,
 			mlang.T(ctx, "only the dead letter topic; --all, which make init uses, would also create {{.Topic}} if the name is wrong", vars))
-		fmt.Fprintf(out, "  go run ./cmd/app queue consumer create %s   # %s\n", group,
+		fmt.Fprintf(out, "  go run ./cmd/app queue consumer create %s   # %s\n", s.group,
 			mlang.T(ctx, "messages written from now on are handled"))
 	} else {
 		fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "create the topics and the consumer group"))
 	}
-	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
+	fmt.Fprintf(out, "  go test ./%s/...\n", s.dir)
 	fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the messages; until you write the handling, they are only validated and logged"))
-	if opts.sender != "" {
-		vars["Sender"] = path.Join(templates.ModuleRoot, opts.sender)
+	switch {
+	case s.sender != "":
+		vars["Sender"] = path.Join(templates.ModuleRoot, s.sender)
 		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write what to do with a message in {{.Dir}}/service/event.go; its id is a number, as {{.Sender}} sends it ({"id":1}): add the other fields you need from {{.Sender}}/service/event.go`, vars))
-		return
+	case s.drop:
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64, or they all fail to decode and are dropped`, vars))
+	default:
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64, or they all fail to decode and go to the dead letter topic`, vars))
 	}
-	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64, or they all fail to decode and go to the dead letter topic`, vars))
 }
 
 // topicSender 返回项目 root 里发 topic 的模块：topic 是 <模块>.created，模块的 service/event.go 里
@@ -888,30 +901,30 @@ func topicSender(root, topic string) string {
 	return ""
 }
 
-// printQueueConfig 把加进配置文件的 topic、生产者和消费组写到 out；--no-save-config 或没能自动加时
-// 写出要手工加的内容，没能自动加时还说明原因。
-func printQueueConfig(ctx context.Context, out io.Writer, p *modulePlan, opts moduleNewOptions) {
-	if opts.NoSaveConfig {
+// printQueueConfig 把加进配置文件的 topic、生产者和消费组 q 写到 out；--no-save-config（noSave）或没能自动加
+// （queueErr 是原因）时写出要手工加的内容，没能自动加时还说明原因。--dry-run（dryRun）时说成会做的事。
+func printQueueConfig(ctx context.Context, out io.Writer, q queueConfig, queueErr error, noSave, dryRun bool) {
+	if noSave {
 		fmt.Fprintln(out, mlang.T(ctx, "Not saved to {{.File}} (--no-save-config); the app does not start until its configuration has these under the queue connection {{.Conn}}:",
 			map[string]any{"File": templates.ConfigFile, "Conn": templates.QueueConnection}))
-		fmt.Fprint(out, p.queue.snippet())
+		fmt.Fprint(out, q.snippet())
 		return
 	}
-	if p.queueErr != nil {
+	if queueErr != nil {
 		fmt.Fprintln(out, mlang.T(ctx, "Could not add the queue settings to {{.File}} ({{.Err}}); the app does not start until you add these under the queue connection {{.Conn}}:",
-			map[string]any{"File": templates.ConfigFile, "Err": p.queueErr, "Conn": templates.QueueConnection}))
-		fmt.Fprint(out, p.queue.snippet())
+			map[string]any{"File": templates.ConfigFile, "Err": queueErr, "Conn": templates.QueueConnection}))
+		fmt.Fprint(out, q.snippet())
 		return
 	}
 	vars := map[string]any{"File": templates.ConfigFile, "Conn": templates.QueueConnection}
-	if opts.DryRun {
+	if dryRun {
 		fmt.Fprintln(out, mlang.T(ctx, "Would add to the queue connection {{.Conn}} in {{.File}}:", vars))
 	} else {
 		fmt.Fprintln(out, mlang.T(ctx, "Added to the queue connection {{.Conn}} in {{.File}}:", vars))
 	}
 	for _, sec := range queueSections {
-		// names 在 planQueueConfig 里已经检查过，不会出错
-		if names, _ := p.queue.names(sec); len(names) > 0 {
+		// addQueueConfig 已经检查过，不会出错
+		if names, _ := q.names(sec); len(names) > 0 {
 			fmt.Fprintf(out, "  + %s: %s\n", sec, strings.Join(names, ", "))
 		}
 	}

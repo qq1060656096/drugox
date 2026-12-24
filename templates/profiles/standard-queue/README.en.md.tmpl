@@ -184,6 +184,10 @@ created event of a `--with-queue` module of this project (e.g. `--consume order.
 other topic. Check it against a real message first: when the type differs, every message fails to decode and
 goes straight to the dead letter topic. The consumer group is `receipt.consumer`; messages it cannot
 handle go to the dead letter topic `receipt.consumer.dlq`.
+
+To handle a topic in a module that already exists, use `go tool drugox module consumer add <module> --topic <topic>`:
+it adds the same code to that module and keeps the existing code. The consumer group is `<module>.<topic>` unless
+`--group` names it; a group that is already in the configuration only gets its handler.
 {{- if eq .Queue "kafka"}}
 When another system created the topic in Kafka, do not use `make init`, which would also create a topic whose
 name is wrong; create the dead letter topic and the consumer group by name, as the next steps printed by the

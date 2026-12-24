@@ -35,21 +35,19 @@ go tool drugox module new order_ref --no-register --with-queue
 
 ## 只处理消息，不发消息
 
-消息是别的系统写的，或者由别的模块发，目标模块只要一个消费者时，换一种参照：
+消息是别的系统写的，或者由别的模块发，目标模块只要处理它时，不用参照，用命令加：
 
 ```bash
-go tool drugox module new order_ref --no-register --consume <topic>
+go tool drugox module consumer add order --topic <topic> --group order.<用途>
 ```
 
-它没有表和生产者，要移的更少：
+它在目标模块里加上 `entry/consumer.go` 的方法、`service/event.go` 的消息类型和 `Handle<事件>`、`module.go` 的注册、两个测试，以及 `config/config.yaml` 里的 topic、消费组和死信；已有的代码不变。先加 `--dry-run` 看会改哪些文件。加完后：
 
-| 参照里 | 放到目标模块 |
-| --- | --- |
-| `config/config.yaml` 队列连接 `main` 下新加的 topic、消费组 | 不删，就地改名：消费组 `order_ref.consumer` 改成 `<目标模块>.<用途>`，死信 topic 和 `dead_letter_group_id` 跟着改；`<topic>` 的名字不改 |
-| `module.go` 的常量 `connection`、`groupConsumer` 和 `Consumers` | `module.go`；目标已有 `Consumers` 时往列表里加一项 |
-| `service/event.go`：`ErrRejected`、`OrderRefEvent`、`HandleOrderRef` | `service/event.go`，事件和方法按消息的含义改名 |
-| `entry/consumer.go`：`Consumer`、`NewConsumer`、方法 `OrderRef`、`consumeError` | `entry/consumer.go`；目标已有 `Consumer` 时只加方法，`consumeError` 里加上 `service.ErrRejected` |
-| `service/event_test.go`、`entry/consumer_test.go` | 对应的测试文件 |
+- 照一条实际的消息改 `service/event.go` 里消息类型的字段，尤其是 `id` 是数字还是字符串：类型不对时每条消息都解码失败。
+- 收到消息后要做的事写在 `Handle<事件>` 里：校验和业务规则放在 `biz`，这里只调用 usecase；再试也不会成功的错误用 `ErrRejected` 包一层。
+- `biz` 里有再试也不会成功的错误（如 `biz.ErrNotFound`）时，加进 `entry/consumer.go` 的 `consumeError`，和 `ErrRejected` 一样返回 `mqueue.Permanent`。
+- 输出里说没能自动注册时，把它打印的常量和 `Consumers` 加进 `module.go`，其中 `svc` 是 `Boot` 里创建的那个 service。
+- 报错说名字已经有了时，模块已经处理这个 topic，或者这个名字另有用处：不要改名绕过去，先看已有的处理函数，再和用户确认。
 {{- if eq .Queue "kafka"}}
 
 topic 是别的系统在 Kafka 上建的时候：`config/config.yaml` 里的 `partitions`、`retention` 照 `queue topic list <topic>` 列出的实际值填；**不要执行 `make init`**，它会把名字写错的 topic 也建出来，用 `queue topic create <死信 topic>` 和 `queue consumer create <消费组>` 按名字建。

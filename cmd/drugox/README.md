@@ -199,7 +199,7 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 
 `--with-queue` 的模块，收到事件后要做的事写在 `service/event.go` 里，如 `HandleOrderCreated`。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两件事都要成功时用发件箱，做法见 profile `standard-queue`。`--with-job` 的任务用 `job run` 执行一次，定时执行交给 crontab 或 K8s CronJob，见 [mjob](../../mjob/README.md)。
 
-模块已经有了、后来要再发一种事件或再加一个消费组时，没有命令，照下一节手工加，见[给已有的模块加事件](#给已有的模块加事件)。
+模块已经有了、后来要再处理一个 topic 的消息时，见[给已有的模块加消费处理](#给已有的模块加消费处理)；要再发一种事件时没有命令，手工加，见[给已有的模块加事件](#给已有的模块加事件)。
 
 生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 profile `lite` 里图书的 ISBN。
 
@@ -225,9 +225,36 @@ go tool drugox migrate new order_item add_status
 
 这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/default/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
 
+### 给已有的模块加消费处理
+
+模块已经在用了，后来要处理一个 topic 的消息，如别的模块发的事件，或者老系统写在 Kafka 里的消息：
+
+```bash
+go tool drugox module consumer add book --topic order.created                      # 消费组是 book.order.created
+go tool drugox module consumer add book --topic order.created --group book.stats   # 自己起消费组的名字
+go tool drugox module consumer add book --topic order.created --dry-run            # 什么都不改，只打印会做的事
+```
+
+代码和 `module new --consume` 生成的一样，只是加在已有的模块里，名字按 topic 起（`order.created` 是 `OrderCreated`）：
+
+| 文件 | 加上什么 |
+| --- | --- |
+| `entry/consumer.go` | 方法 `OrderCreated`：解码消息，调用 service。模块原来没有消费者时，连同 `Consumer`、`NewConsumer`、`consumeError` 新建这个文件 |
+| `service/event.go` | 消息的类型 `OrderCreatedEvent` 和 `HandleOrderCreated`，收到消息后要做的事写在这里 |
+| `module.go` | 常量 `groupOrderCreated`，在 `Consumers` 里把消费组交给处理函数 |
+| `entry/consumer_test.go`、`service/event_test.go` | 两个方法的测试 |
+| `config/config.yaml` | 队列连接 `main` 下的 topic、消费组和它的死信 topic |
+
+- **只加不改**：已有的代码和注释都留着。唯一会加进已有函数里的，是模块自己的 `consumeError` 还没有判断 `service.ErrRejected` 时补上这一条。要加的名字模块里已经有了（如已经处理过这个 topic）时报错，什么都不改。
+- **消费组已经在配置里**：比如先用 `go run ./cmd/app queue consumer create group3 --connection main --topic topic2 --auto-offset-reset earliest --save-config` 建好了，这时执行 `module consumer add book --topic topic2 --group group3` 只补处理函数，配置不动。消费组要正好只订阅这个 topic：订阅了几个时，处理函数会收到所有这些 topic 的消息，要手工写成按 `msg.Topic` 分开解码。
+- **由哪个 service 处理**：模块已经有消费者时用同一个，否则用 `Module` 函数里的 `var svc *service.BookService`。`Module` 里没有或者有几个这样的变量时（如 profile `saas` 的 `goods`、`tenants`），代码照样生成，要加进 `module.go` 的几行打印出来，由你手工加；`service` 包里没有合适的 service 时，新建一个和模块同名的。
+- **消息的 `id`**：按数字还是字符串解码，规则和 `module new --consume` 一样，见[添加模块和迁移](#添加模块和迁移)。
+- **`--no-save-config`**：不改也不检查 `config/config.yaml`，改为打印要加的配置。
+- 只支持队列连接 `main`，不连接队列。加完后执行 `make init` 建出 topic 和消费组；topic 可能是别的系统在 Kafka 上建的时候，照命令打印的下一步按名字建。
+
 ### 给已有的模块加事件
 
-模块已经在用了，后来要在某件事发生后再发一条消息，比如订单模块原来只发 `order.created`，现在付款后还要发 `order.paid`，由一个新的消费组 `order.points` 给买家加积分。`module new` 只在生成模块时加队列，已有的模块手工加，要动的就是 `--with-queue` 生成的那几处。项目要有消息队列，没有时先[给已有的项目加消息队列](#给已有的项目加消息队列)。
+模块已经在用了，后来要在某件事发生后再发一条消息，比如订单模块原来只发 `order.created`，现在付款后还要发 `order.paid`，由一个新的消费组 `order.points` 给买家加积分。`module new` 只在生成模块时加队列，已有的模块手工加，要动的就是 `--with-queue` 生成的那几处。其中消费的一半（下面的第 4、5 步，和配置里的消费组）也可以用上一节的命令加，再把事件的字段改成一样。项目要有消息队列，没有时先[给已有的项目加消息队列](#给已有的项目加消息队列)。
 
 下面的名字照 `--with-queue` 生成的代码写；模块原来没有队列时，文件和函数还没有，先生成一个参照模块（`go tool drugox module new order_ref --no-register --with-queue --no-save-config`，不注册、不改配置，要加的配置打印出来），把对应的文件抄过来再改名，用完删掉 `internal/module/order_ref` 和它的迁移文件。
 
@@ -257,7 +284,7 @@ go tool drugox migrate new order_item add_status
 
 ## 预演
 
-会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`migrate new` 打印会建的文件名；`cache add`、`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
+会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`module consumer add` 列出会新建和修改的文件，以及会加的配置；`migrate new` 打印会建的文件名；`cache add`、`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
 
 ## 退出码
 

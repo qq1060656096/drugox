@@ -104,6 +104,8 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
   drugox new <dir>              generate a new project from a profile, with the chosen capabilities
   drugox profile [list]         list the profiles
   drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)
+  drugox module consumer add <module>
+                                add the handling of a topic's messages to an existing module
   drugox migrate new <module> <name>
                                 create migration files in a project's migrations directory
   drugox cache add <memory|redis>

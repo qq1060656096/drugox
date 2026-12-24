@@ -13,17 +13,26 @@ other = "--commands 至少要写一个自带命令；一个都不要时用 --no-
 ["--consume generates only a consumer, without a table; it cannot be used with {{.Flags}}"]
 other = "--consume 只生成消费者，没有表，不能和 {{.Flags}} 一起用"
 
+["--group is empty; leave it out to use <module>.<topic>"]
+other = "--group 是空的；要用 <模块>.<topic> 时不写这个参数"
+
 ["--profile {{.Name}} cannot be used with --commands or --no-commands: only the empty profile can choose its built-in commands"]
 other = "--profile {{.Name}} 不能和 --commands、--no-commands 一起用：只有空项目 empty 能选自带命令"
 
 ["--queue {{.Queue}} (a queue is required)"]
 other = "--queue {{.Queue}}（需要消息队列）"
 
+["--topic is required: the topic to consume"]
+other = "--topic 必填：要消费的 topic"
+
 ["<dir>"]
 other = "<目录>"
 
 ["<lang>"]
 other = "<语言>"
+
+["<module>"]
+other = "<模块>"
 
 ["<module> <name>"]
 other = "<模块> <名字>"
@@ -36,6 +45,12 @@ other = "给生成时没有缓存的项目加上缓存"
 
 ["Add a message queue to a project generated without one"]
 other = "给生成时没有消息队列的项目加上队列"
+
+["Add the handling of a topic's messages to an existing module"]
+other = "给已有的模块加一个 topic 的消费处理"
+
+["Added the handling of topic {{.Topic}} to module {{.Name}}, consumer group {{.Group}}"]
+other = "已给模块 {{.Name}} 加上 topic {{.Topic}} 的消费处理，消费组 {{.Group}}"
 
 ["Added the {{.Kind}} cache to this project ({{.File}} now says cache: {{.Kind}})"]
 other = "已给这个项目加上缓存 {{.Kind}}（{{.File}} 里现在是 cache: {{.Kind}}）"
@@ -58,8 +73,17 @@ other = "基础入门：图书管理"
 ["Changed files:"]
 other = "修改的文件："
 
+["Consumer group {{.Group}} was already in {{.Config}}; its settings are left as they are"]
+other = "消费组 {{.Group}} 已经在 {{.Config}} 里，它的配置没有动"
+
+["Consumer in {{.File}} has no field svc func() *service.XxxService, which the new method needs; add the handling by hand"]
+other = "{{.File}} 里的 Consumer 没有新方法要用的字段 svc func() *service.XxxService；请手工加处理"
+
 ["Could not add the queue settings to {{.File}} ({{.Err}}); the app does not start until you add these under the queue connection {{.Conn}}:"]
 other = "没能把队列配置加进 {{.File}}（{{.Err}}）；在队列连接 {{.Conn}} 下手工加上下面这些，不加的话应用启动不了："
+
+["Could not register the consumer group in {{.File}} ({{.Err}}); the app does not start until you add these there, where svc is the {{.Service}} that Boot creates:"]
+other = "没能在 {{.File}} 里自动注册消费组（{{.Err}}）；把下面的内容手工加进去应用才能启动，其中 svc 是 Boot 创建的 {{.Service}}："
 
 ["Could not register the module in {{.File}} ({{.Err}}); add it manually: {{.Code}}"]
 other = "无法在 {{.File}} 里注册模块（{{.Err}}），请手动加上：{{.Code}}"
@@ -100,6 +124,9 @@ other = "HTTP、CLI、CRUD、参数校验"
 ["HTTP, configuration, logging and translations, without a database"]
 other = "HTTP、配置、日志、多语言，不带数据库"
 
+["Its on_exhausted is drop: a message that keeps failing is logged and dropped; to keep such messages, change it to dead_letter and set dead_letter_topic and dead_letter_group_id"]
+other = "它的 on_exhausted 是 drop：一直处理失败的消息记一条日志后丢弃；要留着这些消息时，改成 dead_letter，并填上 dead_letter_topic 和 dead_letter_group_id"
+
 ["Language: {{.Lang}} ({{.From}})"]
 other = "语言：{{.Lang}}（{{.From}}）"
 
@@ -114,6 +141,9 @@ other = "管理当前项目的缓存"
 
 ["Manage the database migrations of the current project"]
 other = "管理当前项目的数据库迁移"
+
+["Manage the message consumers of a module"]
+other = "管理模块的消费者"
 
 ["Manage the message queue of the current project"]
 other = "管理当前项目的消息队列"
@@ -169,6 +199,9 @@ other = "在项目根目录（go.mod 所在的目录）执行。它在 migration
 ["Run it in the project root as go tool drugox cache add memory (or redis), when the project was generated\nwithout a cache (.drugox.yaml says cache: none) and a module now needs one. memory keeps the entries in the\nprocess; redis shares them between instances.\n\nIt makes the project what drugox new would have generated with --cache: the driver of the cache bin default\nin config/config.yaml and cache in .drugox.yaml; for redis also the redis section of config/config.yaml, the\nRedis variables in .env.example, the Redis service in docker-compose.yml and the up and down targets in the\nMakefile; and the notes in AGENTS.md and README.md. No module is changed: the module that needs the cache\nuses it in its data package, see AGENTS.md.\n\nFiles you have edited keep your edits: a change is made only where the lines around it are still what\ndrugox generated. A change that cannot be placed is printed for you to make by hand, and running the\ncommand again after that is safe: what is already there is not added twice.\n\nExamples:\n  go tool drugox cache add memory\n  go tool drugox cache add redis --dry-run"]
 other = "在项目根目录执行 go tool drugox cache add memory（或 redis）：项目生成时没有缓存\n（.drugox.yaml 里是 cache: none），后来有模块要用时。memory 存在进程里；redis 多个实例共享。\n\n它把项目补成 drugox new 带 --cache 时会生成的样子：config/config.yaml 里缓存 bin default 的驱动，\n.drugox.yaml 里的 cache；redis 还有 config/config.yaml 的 redis 段、.env.example 里 Redis 的变量、\ndocker-compose.yml 里的 Redis 和 Makefile 的 up、down 目标；以及 AGENTS.md、README.md 里的说明。\n模块都不动：哪个模块要缓存，就在它的 data 包里用，见 AGENTS.md。\n\n你改过的文件，改动都留着：一处修改只在它前后的行还是 drugox 生成的样子时才做。定不了位置的修改会打印出来，\n由你手工做；做完再执行一遍这个命令也没关系，已经有的不会再加一遍。\n\n示例：\n  go tool drugox cache add memory\n  go tool drugox cache add redis --dry-run"
 
+["Run it in the project root as go tool drugox module consumer add <module> --topic <topic>. The project needs\na queue (drugox new --queue, or later go tool drugox queue add).\n\nIt adds to internal/module/<module>:\n\n  entry/consumer.go   a method that decodes a message and calls the service\n  service/event.go    the message type and the method that handles it: what to do with a message is yours to\n                      write there\n  module.go           the consumer group with its handler, in Consumers\n  tests for both methods\n\nA file that exists keeps its code and comments: declarations are only added. When a name to add is already\ntaken in the module, nothing is changed. When module.go does not have the usual form, the lines to add to it\nare printed instead.\n\n--group is the consumer group, <module>.<topic> by default. A group that config/config.yaml already has, e.g.\none saved with go run ./cmd/app queue consumer create --save-config, keeps its settings and only gets its\nhandler. A new one is added to the queue connection main with its dead letter topic <group>.dlq, and so is the\ntopic when the configuration does not declare it. This command does not connect to the queue.\n\nWith --no-save-config it leaves config/config.yaml alone and prints the queue settings to add instead. With\n--dry-run nothing is changed: it prints what it would do."]
+other = "在项目根目录执行 go tool drugox module consumer add <模块> --topic <topic>。项目要有消息队列\n（drugox new --queue，或者后来执行 go tool drugox queue add）。\n\n它给 internal/module/<模块> 加上：\n\n  entry/consumer.go   解码消息、调用 service 的方法\n  service/event.go    消息的类型和处理它的方法：收到消息后要做的事由你写在这里\n  module.go           在 Consumers 里把消费组交给处理函数\n  两个方法的测试\n\n已有的文件，代码和注释都留着，只往里加声明。要加的名字模块里已经有了时，什么都不改。module.go 不是通常的写法时，\n改为打印要加进去的代码。\n\n--group 是消费组，默认是 <模块>.<topic>。config/config.yaml 里已经有的消费组，比如用\ngo run ./cmd/app queue consumer create --save-config 存进去的，配置不动，只补上处理函数。没有的加到队列连接 main 下，\n连同它的死信 topic <消费组>.dlq；配置里没有声明这个 topic 时也一起加上。这个命令不连接队列。\n\n加 --no-save-config 时不改 config/config.yaml，改为打印要加的队列配置。加 --dry-run 时什么都不改，只打印会做的事。"
+
 ["Run it in the project root as go tool drugox module new <name>: the project's go.mod pins drugox as a\ntool, so the module is generated by the same drugox version the project depends on.\n\nIt generates internal/module/<name>: a table with HTTP create, read, update, delete and pagination, command\nline create and read, input validation, translations and tests. Flags add features and can be combined:\n\n  --with-queue        after each create, send a created event to the message queue; the module's own\n                      consumer group handles it, retries on failure and moves it to a dead letter topic when\n                      the attempts run out. The project needs a queue (drugox new --queue, or later\n                      go tool drugox queue add); the topics, the producer and the consumer group are added\n                      to the queue connection main in config/config.yaml\n  --with-job          the job <name>:purge_inactive deletes the records inactive for more than 30 days in\n                      batches; run it with go run ./cmd/app job run <name>:purge_inactive\n\nThe generated module is not split by tenant: its table is in the default database.\n\nWith --consume <topic> it generates only a consumer instead: no table, HTTP interface, command line or\nproducer, and none of the flags above. Use it to handle messages that another module or another system\nwrites. The consumer group <name>.consumer decodes and validates each message; what to do with it is yours to\nwrite in the module's service package. Failures are retried and move to the dead letter topic\n<name>.consumer.dlq when the attempts run out. The topic, unless the configuration already declares it, the\ndead letter topic and the consumer group are added to the queue connection main in config/config.yaml. This\ncommand does not connect to the queue: for a topic that already exists, set partitions and retention there to\nwhat go run ./cmd/app queue topic list <topic> shows.\n\nIt follows BuiltinCommands in cmd/app/main.go (drugox new --commands): when the app has no serve command it\ngenerates no HTTP interface; --with-job needs the job command there, --with-queue and --consume the queue\ncommand.\n\nIt adds the module's migration after the existing ones in migrations/default/ and registers the module in\ncmd/app/main.go. Apart from the queue settings of --with-queue and --consume, it does not change the\nconfiguration; it never changes other modules or existing migrations. With --no-save-config it leaves\nconfig/config.yaml alone and prints the queue settings to add instead, e.g. when the configuration the app\nruns with is kept elsewhere. With --dry-run nothing is changed: it prints the files it would generate and\nwhat it would change in cmd/app/main.go and config/config.yaml.\n\nWhat it needs comes from the project: the module path in go.mod, db and queue in .drugox.yaml, and\nconfig/config.yaml (the database group default; not checked with --no-save-config, and not needed with\n--consume).\nFiles are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run\nremoves what it left and starts again.\n\nThe name may only use lowercase letters, digits and underscores, e.g. order_item."]
 other = "在项目根目录执行 go tool drugox module new <名字>：项目的 go.mod 把 drugox 固定为 tool，\n所以模块由项目依赖的同一个 drugox 版本生成。\n\n它生成 internal/module/<名字>：一张表，HTTP 增删改查和分页、命令行新建和查询、输入校验、翻译和测试。\n用参数加上功能，参数可以组合：\n\n  --with-queue        每次新建后把新建事件发到消息队列，模块自己的消费组处理它，失败时重试，\n                      次数用完进死信。项目要有队列（drugox new --queue，或者以后用\n                      go tool drugox queue add 加）；topic、生产者和消费组加在 config/config.yaml 的\n                      队列连接 main 下\n  --with-job          任务 <名字>:purge_inactive 分批删除停用超过 30 天的记录，\n                      用 go run ./cmd/app job run <名字>:purge_inactive 执行\n\n生成的模块不分租户：表在默认库里。\n\n加 --consume <topic> 时只生成一个消费者：没有表、HTTP 接口、命令行和生产者，也不能和上面的参数一起用。\n用来处理别的模块、别的系统写的消息。消费组 <名字>.consumer 解码并检查每条消息，收到消息后要做的事由你写在\n模块的 service 包里；失败时重试，次数用完进死信 topic <名字>.consumer.dlq。topic（配置里已经有时不加）、\n死信 topic 和消费组加在 config/config.yaml 的队列连接 main 下。这个命令不连接队列：topic 已经存在时，\n照 go run ./cmd/app queue topic list <topic> 列出的填 partitions 和 retention。\n\n它按 cmd/app/main.go 的 BuiltinCommands（drugox new --commands）生成：应用没有 serve 命令时不生成\nHTTP 接口；--with-job 要求那里有 job 命令，--with-queue、--consume 要求有 queue 命令。\n\n它把模块的迁移接在 migrations/default/ 已有迁移的后面，并在 cmd/app/main.go 里注册模块。\n除了 --with-queue、--consume 加的队列配置，它不改配置；它从不改其他模块和已有的迁移。加 --no-save-config 时不动 config/config.yaml，改为打印要加的队列配置，\n适合应用实际用的配置放在别处的项目。加 --dry-run 时什么都不改，只打印\n会生成的文件，以及会对 cmd/app/main.go 和 config/config.yaml 做的修改。\n\n需要的信息来自项目：go.mod 里的模块路径，.drugox.yaml 里的 db 和 queue，以及\nconfig/config.yaml（数据库分组 default；--no-save-config 时不检查，--consume 用不到）。\n文件先写到 .drugox/tmp，最后再移到位。中途中断时，下次执行会先清掉上次留下的文件再重新开始。\n\n名字只能用小写字母、数字和下划线，如 order_item。"
 
@@ -219,6 +252,9 @@ other = "警告：{{.Msg}}"
 
 ["WeCom bot: answers questions with an agent CLI on this machine"]
 other = "企业微信机器人：用本机的 agent CLI 回答问题"
+
+["Would add the handling of topic {{.Topic}} to module {{.Name}}, consumer group {{.Group}}"]
+other = "会给模块 {{.Name}} 加上 topic {{.Topic}} 的消费处理，消费组 {{.Group}}"
 
 ["Would add the {{.Kind}} cache to this project"]
 other = "会给这个项目加上缓存 {{.Kind}}"
@@ -317,6 +353,9 @@ other = "业务库：sqlite、mysql、postgres、sqlserver 或 oracle（默认 s
 ["cache: none, memory or redis (default none)"]
 other = "缓存：none、memory 或 redis（默认 none）"
 
+["cannot add to {{.File}}: {{.Err}}; add the handling by hand"]
+other = "没法往 {{.File}} 里加：{{.Err}}；请手工加处理"
+
 ["cannot find the user config directory: {{.Err}}"]
 other = "找不到用户配置目录：{{.Err}}"
 
@@ -343,6 +382,24 @@ other = "什么都不改：打印会删除什么"
 
 ["change nothing: print what would be saved"]
 other = "什么都不改：打印会保存什么"
+
+["consumeError in {{.File}} is left as it is: make it return mqueue.Permanent for service.ErrRejected, or the messages rejected with it are retried"]
+other = "{{.File}} 里的 consumeError 没有动：让它对 service.ErrRejected 返回 mqueue.Permanent，否则用它拒绝的消息会一直重试到次数用完"
+
+["consumer group (default <module>.<topic>)"]
+other = "消费组（默认是 <模块>.<topic>）"
+
+["consumer group {{.Group}} already has a handler in {{.File}}"]
+other = "消费组 {{.Group}} 在 {{.File}} 里已经有处理函数"
+
+["consumer group {{.Group}} in {{.File}} subscribes to several topics ({{.Topics}}), and its handler gets the messages of all of them; write one by hand that decodes by msg.Topic, or use another --group"]
+other = "{{.File}} 里的消费组 {{.Group}} 订阅了几个 topic（{{.Topics}}），它的处理函数会收到所有这些 topic 的消息；请手工写一个按 msg.Topic 分开解码的，或者用 --group 换一个消费组"
+
+["consumer group {{.Group}} in {{.File}} subscribes to {{.Topics}}, not to {{.Topic}}; use that topic, or another --group"]
+other = "{{.File}} 里的消费组 {{.Group}} 订阅的是 {{.Topics}}，不是 {{.Topic}}；请换成它订阅的 topic，或者用 --group 换一个消费组"
+
+["consumer group {{.Group}} is under the queue connection {{.Conn}} in {{.File}}, and this command only works with the connection {{.Main}}; add its handler by hand"]
+other = "消费组 {{.Group}} 在 {{.File}} 的队列连接 {{.Conn}} 下，这个命令只支持连接 {{.Main}}；请手工加它的处理函数"
 
 ["copy the lines added to .env.example into .env"]
 other = "把 .env.example 里新加的几行抄进 .env"
@@ -371,11 +428,14 @@ other = "生成后不执行 go mod tidy"
 ["do not save the module's settings to config/config.yaml or check it; print the settings to add instead"]
 other = "不把模块的设置存进 config/config.yaml，也不检查它；改为打印要加的设置"
 
+["do not save the queue settings to config/config.yaml or check it; print the settings to add instead"]
+other = "不把队列配置存进 config/config.yaml，也不检查它；改为打印要加的配置"
+
 ["drugox is a development build and has no release version; set --drugox-version or --replace"]
 other = "drugox 是开发构建，没有发布版本；请设置 --drugox-version 或 --replace"
 
-["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project from a profile, with the chosen capabilities\n  drugox profile [list]         list the profiles\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox cache add <memory|redis>\n                                add a cache to a project generated without one\n  drugox queue add <database|kafka>\n                                add a message queue to a project generated without one\n  drugox lang                   show or set the language of drugox\n  drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)\n  drugox version                print the version (also drugox -v, drugox --version)"]
-other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的 profile 和能力生成新项目\n  drugox profile [list]         列出 profile\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox cache add <memory|redis>\n                                给生成时没有缓存的项目加上缓存\n  drugox queue add <database|kafka>\n                                给生成时没有消息队列的项目加上队列\n  drugox lang                   查看或设置 drugox 的语言\n  drugox completion <shell>     生成 shell 的补全脚本（bash、zsh、fish 或 powershell）\n  drugox version                打印版本（也可以用 drugox -v、drugox --version）"
+["drugox is the command line of the drugox scaffold:\n  drugox new <dir>              generate a new project from a profile, with the chosen capabilities\n  drugox profile [list]         list the profiles\n  drugox module new <name>      generate a new module in a project (run it as go tool drugox module new)\n  drugox module consumer add <module>\n                                add the handling of a topic's messages to an existing module\n  drugox migrate new <module> <name>\n                                create migration files in a project's migrations directory\n  drugox cache add <memory|redis>\n                                add a cache to a project generated without one\n  drugox queue add <database|kafka>\n                                add a message queue to a project generated without one\n  drugox lang                   show or set the language of drugox\n  drugox completion <shell>     generate the shell completion script (bash, zsh, fish or powershell)\n  drugox version                print the version (also drugox -v, drugox --version)"]
+other = "drugox 是 drugox 脚手架的命令行：\n  drugox new <目录>             按选择的 profile 和能力生成新项目\n  drugox profile [list]         列出 profile\n  drugox module new <名字>      在项目里生成新模块（用 go tool drugox module new 执行）\n  drugox module consumer add <模块>\n                                给已有的模块加一个 topic 的消费处理\n  drugox migrate new <模块> <名字>\n                                在项目的 migrations 目录创建迁移文件\n  drugox cache add <memory|redis>\n                                给生成时没有缓存的项目加上缓存\n  drugox queue add <database|kafka>\n                                给生成时没有消息队列的项目加上队列\n  drugox lang                   查看或设置 drugox 的语言\n  drugox completion <shell>     生成 shell 的补全脚本（bash、zsh、fish 或 powershell）\n  drugox version                打印版本（也可以用 drugox -v、drugox --version）"
 
 ["drugox scaffold: generate projects and modules"]
 other = "drugox 脚手架：生成项目和模块"
@@ -470,6 +530,9 @@ other = "队列 \"{{.Value}}\" 不合法，可选：{{.Choices}}"
 ["invalid topic \"{{.Topic}}\" in --consume: use letters, digits, '.', '_' and '-', at most 249 characters"]
 other = "--consume 的 topic \"{{.Topic}}\" 不合法：只能用字母、数字、'.'、'_' 和 '-'，最多 249 个字符"
 
+["invalid {{.Flag}} \"{{.Value}}\": use letters, digits, '.', '_' and '-', at most 249 characters"]
+other = "{{.Flag}} 的值 \"{{.Value}}\" 不合法：只能用字母、数字、.、_ 和 -，最长 249 个字符"
+
 ["language of the output, such as en or zh-CN (default: the system language)"]
 other = "输出的语言，如 en、zh-CN（默认是系统语言）"
 
@@ -496,6 +559,12 @@ other = "go.mod 里没有找到 module 路径"
 
 ["module path of the new project (default: <dir>)"]
 other = "新项目的 module 路径（默认等于<目录>）"
+
+["module {{.Name}} not found: {{.File}} does not exist; generate it with go tool drugox module new {{.Name}}"]
+other = "没有模块 {{.Name}}：{{.File}} 不存在；用 go tool drugox module new {{.Name}} 生成它"
+
+["module {{.Name}} not found: {{.File}} does not exist; the modules of this project are {{.Names}}"]
+other = "没有模块 {{.Name}}：{{.File}} 不存在；这个项目的模块有 {{.Names}}"
 
 ["modules: {{.Modules}}"]
 other = "模块：{{.Modules}}"
@@ -584,6 +653,9 @@ other = "{{.Var}} 环境变量"
 ["then change the fields in biz, data, service and the migration; once the migration is applied, add new ones with go tool drugox migrate new {{.Name}} <name>"]
 other = "然后修改 biz、data、service 和迁移里的字段；迁移执行过之后，用 go tool drugox migrate new {{.Name}} <名字> 新增迁移"
 
+["then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({\"id\":\"1\"}): if the messages have a number there ({\"id\":1}), change the field to uint64, or they all fail to decode and are dropped"]
+other = "然后在 {{.Dir}}/service/event.go 里写上消息的字段和收到消息后要做的事；id 现在按字符串解码（{\"id\":\"1\"}）：消息里是数字（{\"id\":1}）时把字段改成 uint64，否则每条消息都解码失败，直接丢弃"
+
 ["then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({\"id\":\"1\"}): if the messages have a number there ({\"id\":1}), change the field to uint64, or they all fail to decode and go to the dead letter topic"]
 other = "然后在 {{.Dir}}/service/event.go 里写上消息的字段和收到消息后要做的事；id 现在按字符串解码（{\"id\":\"1\"}）：消息里是数字（{\"id\":1}）时把字段改成 uint64，否则每条消息都解码失败，直接进死信"
 
@@ -598,6 +670,9 @@ other = "这个项目已经有消息队列（{{.File}} 里是 queue: {{.Queue}}�
 
 ["this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox cache add {{.Kind}} in the project to use the project's version"]
 other = "这个项目依赖的 drugox 是 {{.Project}}，而这个命令是 {{.Version}}；在项目里执行 go tool drugox cache add {{.Kind}}，用项目的版本"
+
+["this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module consumer add {{.Name}} in the project to use the project's version"]
+other = "这个项目依赖的 drugox 是 {{.Project}}，而这个命令是 {{.Version}}；在项目里执行 go tool drugox module consumer add {{.Name}}，用项目的版本"
 
 ["this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module new {{.Name}} in the project to use the project's version"]
 other = "项目依赖 drugox {{.Project}}，这个命令是 drugox {{.Version}}；在项目里执行 go tool drugox module new {{.Name}}，用项目的版本"
@@ -616,6 +691,12 @@ other = "这个项目没有数据库（{{.File}} 里写着 db: none），module 
 
 ["this project has no database ({{.File}} says db: none), so it has no migrations; to use a database, generate a project with drugox new --profile empty or another profile that has one"]
 other = "这个项目没有数据库（{{.File}} 里写着 db: none），所以没有迁移；要用数据库，用 drugox new --profile empty 或别的带数据库的 profile 生成项目"
+
+["this project has no message queue, and none can be added because it has no database ({{.File}} says db: none); generate a project with drugox new --profile empty --queue database (or kafka)"]
+other = "这个项目没有消息队列，也加不了，因为它没有数据库（{{.File}} 里是 db: none）；请用 drugox new --profile empty --queue database（或 kafka）生成项目"
+
+["topic to consume (required)"]
+other = "要消费的 topic（必填）"
 
 ["transactional outbox, event-driven processing and failure compensation"]
 other = "事务发件箱、事件驱动、失败补偿"
@@ -647,6 +728,9 @@ other = "{{.File}} 已经存在，内容不一样，没有动"
 ["{{.File}} already has {{.Name}} in {{.Section}} of the queue connection {{.Conn}}; choose another module name"]
 other = "{{.File}} 的队列连接 {{.Conn}} 的 {{.Section}} 里已经有 {{.Name}}；换一个模块名"
 
+["{{.File}} already has {{.Name}}: the module already handles this topic, or uses the name for something else; add another handler by hand"]
+other = "{{.File}} 里已经有 {{.Name}}：模块已经处理这个 topic，或者这个名字另有用处；请手工加另一个处理函数"
+
 ["{{.File}} already imports module {{.Name}}"]
 other = "{{.File}} 已经导入了模块 {{.Name}}"
 
@@ -655,6 +739,9 @@ other = "{{.File}} 的 database.{{.Group}} 里没有连接：模块的数据存�
 
 ["{{.File}} has profile: {{.Profile}}, so the project was generated by drugox v0.3.0 or earlier; module new needs db in {{.File}}, and the project layout has changed since then: see docs/guides/upgrade.md in the drugox repository to upgrade the project"]
 other = "{{.File}} 里写的是 profile: {{.Profile}}，项目是 drugox v0.3.0 或更早的版本生成的；module new 需要 {{.File}} 里有 db，而且之后项目的结构变了：升级项目的步骤见 drugox 仓库的 docs/guides/upgrade.md"
+
+["{{.File}} is in package {{.Package}}; no test is added to it"]
+other = "{{.File}} 属于包 {{.Package}}，没有往里加测试"
 
 ["{{.File}} is not in the project; skipped"]
 other = "项目里没有 {{.File}}，跳过"
