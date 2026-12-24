@@ -106,7 +106,8 @@ func helpContext(lctx context.Context, modules []Module) context.Context {
 //	queue topic create     创建应用（不 Boot），建出给了名字的 topic（没有声明的照命令行建，可以加进配置文件），
 //	                       或者所有声明了、还不存在的 topic（--all）
 //	queue consumer list    创建应用（不 Boot），列出消费组和它们用到的 topic
-//	queue consumer create  创建应用（不 Boot），给还没有起始位置的消费组和死信消费组定下起始位置（配置里没有的照命令行建）
+//	queue consumer create  创建应用（不 Boot），给还没有起始位置的消费组和死信消费组定下起始位置（配置里没有的照命令行建，
+//	                       可以加进配置文件）
 //	queue consumer lag     创建应用（不 Boot），列出消费组在各分区上的积压
 //	queue consumer run     启动应用（不启动 HTTP），运行给了 group_id 的消费组或所有消费组（--all）的消费者，收到 SIGINT、SIGTERM 后平滑停止
 //	queue dead-letter      查看（list、show）、重新处理（replay，启动应用）、跳过（skip）消费组的死信
@@ -311,7 +312,7 @@ func bindApp(c *cobra.Command, a *App, opts *Options) {
 // 命令里 mlang.T(cmd.Context(), ...) 因此按 lang.default_language 翻译，和 HTTP 请求没协商出语言时一致。
 func withApp(cmd *cobra.Command, a *App, opts Options, fn func() error) (err error) {
 	ctx := cmd.Context()
-	if err := a.init(opts); err != nil {
+	if err := a.init(opts, true); err != nil {
 		return err
 	}
 	defer func() {

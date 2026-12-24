@@ -324,7 +324,7 @@ topic 是别的系统建的、消息是别的系统写的，也照常消费：mq
 | `queue topic list` | 列出声明的 topic：配置的分区数、保留时间，后端里的实际值，状态 `ok`、`missing`、`partitions_mismatch`、`retention_mismatch`。只有 `missing` 时非零退出 |
 | `queue topic create` | 建出还不存在的 topic，已有的不动；没声明的按 `--partitions`、`--retention` 建，`--save-config` 再加进配置文件 |
 | `queue consumer list` | 列出消费组、订阅的 topic、`on_exhausted`、死信 topic、死信消费组。和 `topic list` 一起是运维要建的全部东西 |
-| `queue consumer create` | 给消费组和死信消费组定下起始位置，已有的不动；配置里没有的按 `--topic`、`--auto-offset-reset` 建 |
+| `queue consumer create` | 给消费组和死信消费组定下起始位置，已有的不动；配置里没有的按 `--topic`、`--auto-offset-reset` 建，`--save-config` 再加进配置文件 |
 | `queue consumer lag` | 各分区已提交的位置和积压 |
 | `queue consumer run` | 运行消费者 |
 | `queue dead-letter list/show/replay/skip` | 见[死信](#死信) |

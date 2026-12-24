@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -167,8 +169,10 @@ func TestQueueTopicCreateUndeclared(t *testing.T) {
 	})
 
 	t.Run("create without saving", func(t *testing.T) {
-		out, _ := f.mustRun(t, refunded()...)
+		out, errOut := f.mustRun(t, refunded()...)
 		assert.Equal(t, "created topic order.refunded on connection main\n", out)
+		assert.Equal(t, "topic order.refunded is not declared in the config, so the application cannot use it; "+
+			"run this again with --save-config to add it\n", errOut)
 		unchanged(t)
 	})
 
@@ -223,6 +227,37 @@ func TestQueueTopicCreateOneConnection(t *testing.T) {
 
     producers:
 `)
+
+	// drugox queue add 刚加上的连接只有 connection，没有 topics
+	base := baseConfig(t) + fmt.Sprintf(`queue:
+  - name: main
+    connection:
+      driver: memory
+      store: %q   # 消息存在内存里
+`, newStore(t))
+	cfg, env = writeConfig(t, base)
+	opts = Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+	out, errOut, err := executeOptions(t, testContext(t), opts, "queue", "topic", "create", "order.refunded", "order.paid",
+		"--partitions", "3", "--retention", "7h", "--save-config")
+	require.NoError(t, err)
+	assert.Empty(t, errOut)
+	assert.Equal(t, "created topic order.refunded on connection main\n"+
+		"created topic order.paid on connection main\n"+
+		"added topic order.refunded to connection main in "+cfg+"\n"+
+		"added topic order.paid to connection main in "+cfg+"\n", out)
+	b, err = os.ReadFile(cfg)
+	require.NoError(t, err)
+	assert.Equal(t, base+`    topics:
+      - name: order.refunded
+        partitions: 3
+        retention: 7h
+      - name: order.paid
+        partitions: 3
+        retention: 7h
+`, string(b))
+	out, _, err = executeOptions(t, testContext(t), opts, "queue", "topic", "list")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"order.paid", "main", "3", "7h", "3", "7h", "ok"}, table(out)[2], "both topics are declared now")
 
 	cfg, env = writeConfig(t, baseConfig(t)+fmt.Sprintf(`queue:
   - name: main
@@ -384,7 +419,9 @@ func TestQueueConsumerCreateUndeclared(t *testing.T) {
 
 	t.Run("flags", func(t *testing.T) {
 		_, _, err := f.run(t, "consumer", "create", "--all", "--topic", "order.created")
-		assert.EqualError(t, err, "app: --topic and --auto-offset-reset are for consumer groups given by group id, not --all")
+		assert.EqualError(t, err, "app: --topic, --auto-offset-reset and --save-config are for consumer groups given by group id, not --all")
+		_, _, err = f.run(t, "consumer", "create", "--all", "--save-config")
+		assert.EqualError(t, err, "app: --topic, --auto-offset-reset and --save-config are for consumer groups given by group id, not --all")
 		_, _, err = f.run(t, "consumer", "create", "order.refund")
 		assert.EqualError(t, err, `app: consumer group "order.refund" is not in the queue section, give --topic and --auto-offset-reset to create it`)
 		_, _, err = f.run(t, "consumer", "create", "order.refund", "--connection", "main", "--topic", "order.created")
@@ -409,19 +446,24 @@ func TestQueueConsumerCreateUndeclared(t *testing.T) {
 	})
 
 	t.Run("create", func(t *testing.T) {
-		out, _ := f.mustRun(t, refund()...)
+		out, errOut := f.mustRun(t, refund()...)
 		assert.Equal(t, "created consumer group order.refund on connection main: start offsets set on 2 partitions\n", out)
+		assert.Equal(t, "consumer group order.refund is not in the queue section, so the application cannot run it; "+
+			"run this again with --save-config to add it and register a handler for it in code, "+
+			"or generate both with go tool drugox module new <name> --consume <topic>\n", errOut)
 		out, _ = f.mustRun(t, refund()...)
 		assert.Equal(t, "consumer group order.refund on connection main: no start offsets to set, its partitions have them or it is running\n", out,
 			"running it again changes nothing")
 
-		out, _ = f.mustRun(t, "consumer", "create", "order.inventory.dead-letter", "--connection", "main",
+		out, errOut = f.mustRun(t, "consumer", "create", "order.inventory.dead-letter", "--connection", "main",
 			"--topic", "order.inventory.dlq", "--auto-offset-reset", "earliest")
 		assert.Equal(t, "created consumer group order.inventory.dead-letter on connection main: start offset set on 1 partition\n", out,
 			"a dead letter group can be created on its own")
-		out, _ = f.mustRun(t, "consumer", "create", "order.inventory")
+		assert.Empty(t, errOut, "the dead letter group of a group in the config is not run, so there is nothing to add")
+		out, errOut = f.mustRun(t, "consumer", "create", "order.inventory")
 		assert.Equal(t, "created consumer group order.inventory on connection main: start offsets set on 2 partitions\n", out,
 			"the dead letter group already has its offset")
+		assert.Empty(t, errOut)
 		out, _ = f.mustRun(t, "consumer", "create", "audit", "--topic", "audit.log", "--auto-offset-reset", "earliest")
 		assert.Equal(t, "created consumer group audit on connection events: start offset set on 1 partition\n", out,
 			"a group in the config takes flags that match it")
@@ -429,7 +471,115 @@ func TestQueueConsumerCreateUndeclared(t *testing.T) {
 
 	b, err := os.ReadFile(f.opts.ConfigFile)
 	require.NoError(t, err)
-	assert.Equal(t, string(original), string(b), "consumer create never changes the config file")
+	assert.Equal(t, string(original), string(b), "consumer create does not change the config file without --save-config")
+}
+
+func TestQueueConsumerCreateSaveConfig(t *testing.T) {
+	// drugox queue add 刚加上的连接，加了一个 topic，还没有消费组
+	base := baseConfig(t) + sqliteDatabase(t) + fmt.Sprintf(`queue:
+  - name: main
+    connection: {driver: memory, store: %q}
+    topics:
+      - {name: topic1, partitions: 3, retention: 7h}
+`, newStore(t))
+	cfg, env := writeConfig(t, base)
+	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+	run := func(t *testing.T, args ...string) (string, string, error) {
+		t.Helper()
+		return executeOptions(t, testContext(t), opts, append([]string{"queue"}, args...)...)
+	}
+	create := func(group, topic string, extra ...string) []string {
+		return append([]string{"consumer", "create", group, "--topic", topic, "--auto-offset-reset", "earliest", "--save-config"}, extra...)
+	}
+	config := func(t *testing.T) string {
+		t.Helper()
+		b, err := os.ReadFile(cfg)
+		require.NoError(t, err)
+		return string(b)
+	}
+	const added = `    consumers:
+      - group_id: group2
+        topics: [topic1]
+        auto_offset_reset: earliest
+        session_timeout: 45s
+        auto_commit_interval: 1s
+        handle_timeout: 30s
+        attempts: 5
+        backoff: 1s
+        on_exhausted: drop
+`
+	_, _, err := run(t, "topic", "create", "topic1")
+	require.NoError(t, err)
+	_, _, err = run(t, "topic", "create", "topic2", "--partitions", "1", "--retention", "7h")
+	require.NoError(t, err)
+
+	t.Run("undeclared topic", func(t *testing.T) {
+		out, _, err := run(t, create("group2", "topic1,topic2")...)
+		assert.EqualError(t, err, `app: consumer group "group2" cannot be added to the config, its topic topic2 is not declared on connection main; `+
+			"declare it first with queue topic create topic2 --connection main --partitions <n> --retention <duration> --save-config")
+		assert.Empty(t, out, "nothing is created in the backend")
+		assert.Equal(t, base, config(t))
+	})
+
+	t.Run("dry-run", func(t *testing.T) {
+		out, errOut, err := run(t, create("group2", "topic1", "--dry-run")...)
+		require.NoError(t, err)
+		assert.Empty(t, out)
+		assert.Equal(t, "skipped connection main: driver memory has no SQL to print\n"+
+			"would add consumer group group2 to connection main in "+cfg+":\n"+added, errOut)
+		assert.Equal(t, base, config(t))
+	})
+
+	t.Run("save", func(t *testing.T) {
+		out, errOut, err := run(t, create("group2", "topic1")...)
+		require.NoError(t, err)
+		assert.Equal(t, "created consumer group group2 on connection main: start offsets set on 3 partitions\n"+
+			"added consumer group group2 to connection main in "+cfg+"\n", out)
+		assert.Equal(t, "the application does not start until a module registers a handler for consumer group group2, "+
+			`add this to its Consumers: {Connection: "main", GroupID: "group2", Handler: ...}`+"\n"+
+			"messages are dropped when the attempts are used up; to keep them, change on_exhausted to dead_letter "+
+			"and add a dead letter topic and group\n", errOut)
+		assert.Equal(t, base+added, config(t))
+	})
+
+	t.Run("the config is valid and needs a handler", func(t *testing.T) {
+		out, errOut, err := run(t, create("group2", "topic1")...)
+		require.NoError(t, err)
+		assert.Contains(t, out, "no start offsets to set")
+		assert.Empty(t, errOut, "the group is in the config now, there is nothing to add")
+		assert.Equal(t, base+added, config(t))
+
+		_, _, err = run(t, create("group3", "topic1", "--dry-run")...)
+		assert.NoError(t, err, "commands that do not boot work before the handler is written")
+		for _, args := range [][]string{{"queue", "consumer", "run", "--all"}, {"route", "list"}} {
+			_, _, err = executeOptions(t, testContext(t), opts, args...)
+			assert.ErrorIs(t, err, mqueue.ErrInvalidConsumer, "%v boots the application", args)
+		}
+		withMigrations := opts
+		withMigrations.Migrations = fstest.MapFS{"local/000001_20261224_create_a.m._.sql": {Data: []byte("CREATE TABLE a (id INTEGER);")}}
+		out, _, err = executeOptions(t, testContext(t), withMigrations, "migrate", "status")
+		assert.NoError(t, err)
+		assert.Contains(t, out, "local")
+
+		withHandler := opts
+		withHandler.Modules = []Module{{Name: "m", Consumers: func(*App) []Consumer {
+			return []Consumer{{Connection: "main", GroupID: "group2", Handler: func(context.Context, mqueue.TopicMessage) error { return nil }}}
+		}}}
+		_, _, err = executeOptions(t, testContext(t), withHandler, "route", "list")
+		assert.NoError(t, err, "the application boots once a module registers the handler")
+	})
+
+	t.Run("dead letters", func(t *testing.T) {
+		f := newQueueFixture(t)
+		f.mustRun(t, "topic", "create", "--all")
+		want := `app: consumer group "%s" reads the dead letters of consumer group order.inventory and cannot be added to the config, leave out --save-config`
+		_, _, err := f.run(t, "consumer", "create", "order.inventory.dead-letter", "--connection", "main",
+			"--topic", "order.created", "--auto-offset-reset", "earliest", "--save-config")
+		assert.EqualError(t, err, fmt.Sprintf(want, "order.inventory.dead-letter"))
+		_, _, err = f.run(t, "consumer", "create", "other", "--connection", "main",
+			"--topic", "order.inventory.dlq", "--auto-offset-reset", "earliest", "--save-config")
+		assert.EqualError(t, err, fmt.Sprintf(want, "other"))
+	})
 }
 
 func TestQueueCommandsInChinese(t *testing.T) {

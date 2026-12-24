@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
@@ -18,43 +19,133 @@ import (
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
-// errNoPlace 表示在配置文件里找不到能自动加 topic 的地方：没有这个连接，或者 topics 的写法不是改得了的那种。
-var errNoPlace = errors.New("no place to add the topic")
+// errNoPlace 表示在配置文件里找不到能自动加 topic、消费组的地方：没有这个连接，或者列表的写法不是改得了的那种。
+var errNoPlace = errors.New("no place to add the item")
 
 // itemPrefix 匹配列表项第一行开头的缩进和 "- "。
 var itemPrefix = regexp.MustCompile(`^ *- +$`)
 
-// saveTopics 实现 queue topic create 的 --save-config：把 targets 加进配置文件 file 里各自连接的 topics，
-// 加完一次写回，每个打印一行结果；file 里已经有的不再加。dryRun 为 true 时不写，把要加的行打到 stderr。
-// 加不了的（如 topics 写成了 []）报错，提示手动加的内容，别的照样加。file 为空或 targets 为空时什么都不做。
+// configField 是要加进配置的列表项里的一项，value 是 string、int 或 []string。
+type configField struct {
+	key   string
+	value any
+}
+
+// topicFields 返回 topic 在配置里的各项。
+func topicFields(spec mqueue.TopicSpec) []configField {
+	return []configField{
+		{"name", spec.Name},
+		{"partitions", spec.Partitions},
+		{"retention", shortDuration(spec.Retention)},
+	}
+}
+
+// groupFields 返回消费组在配置里的各项。命令行只给出 group_id、topic 和 auto_offset_reset，其余的项配置里都必填，
+// 写上和 drugox module new 生成的一样的值；这样建的消费组没有死信消费组，所以次数用完后丢弃。
+func groupFields(g mqueue.GroupInfo) []configField {
+	return []configField{
+		{"group_id", g.GroupID},
+		{"topics", g.Topics},
+		{"auto_offset_reset", string(g.AutoOffsetReset)},
+		{"session_timeout", "45s"},
+		{"auto_commit_interval", "1s"},
+		{"handle_timeout", "30s"},
+		{"attempts", 5},
+		{"backoff", "1s"},
+		{"on_exhausted", string(mqueue.ExhaustedDrop)},
+	}
+}
+
+// saveRules 是 saveItems 怎么加一种项：加在连接的哪个列表里，每一项怎么写，各种情况的文字。文字都已经翻译，
+// 参数里有 Name（项的名字）、Connection、File，noPlace 的还有 Item（要手动加的内容）。
+type saveRules[T any] struct {
+	section  string
+	fields   func(T) []configField // 第一项是名字
+	noPlace  func(vars map[string]any) string
+	wouldAdd func(vars map[string]any) string
+	added    func(vars map[string]any) string
+}
+
+// saveTopics 实现 queue topic create 的 --save-config，见 saveItems。
 func saveTopics(lctx context.Context, cmd *cobra.Command, file string, targets []topicTarget, dryRun bool) error {
+	_, err := saveItems(lctx, cmd, file, targets, saveRules[mqueue.TopicSpec]{
+		section: "topics",
+		fields:  topicFields,
+		noPlace: func(vars map[string]any) string {
+			return mlang.T(lctx, "app: cannot find where to add topic {{.Name}} in {{.File}}, add it to the topics of connection {{.Connection}} by hand: {{.Item}}", vars)
+		},
+		wouldAdd: func(vars map[string]any) string {
+			return mlang.T(lctx, "would add topic {{.Name}} to connection {{.Connection}} in {{.File}}:", vars)
+		},
+		added: func(vars map[string]any) string {
+			return mlang.T(lctx, "added topic {{.Name}} to connection {{.Connection}} in {{.File}}", vars)
+		},
+	}, dryRun)
+	return err
+}
+
+// saveGroups 实现 queue consumer create 的 --save-config，见 saveItems。加进去的消费组还没有处理函数，应用启动不了，
+// 在 stderr 提示要注册什么，以及次数用完的消息会被丢弃。
+func saveGroups(lctx context.Context, cmd *cobra.Command, file string, targets []groupTarget, dryRun bool) error {
+	added, err := saveItems(lctx, cmd, file, targets, saveRules[mqueue.GroupInfo]{
+		section: "consumers",
+		fields:  groupFields,
+		noPlace: func(vars map[string]any) string {
+			return mlang.T(lctx, "app: cannot find where to add consumer group {{.Name}} in {{.File}}, add it to the consumers of connection {{.Connection}} by hand: {{.Item}}", vars)
+		},
+		wouldAdd: func(vars map[string]any) string {
+			return mlang.T(lctx, "would add consumer group {{.Name}} to connection {{.Connection}} in {{.File}}:", vars)
+		},
+		added: func(vars map[string]any) string {
+			return mlang.T(lctx, "added consumer group {{.Name}} to connection {{.Connection}} in {{.File}}", vars)
+		},
+	}, dryRun)
+	for _, t := range added {
+		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
+			"the application does not start until a module registers a handler for consumer group {{.GroupID}}, add this to its Consumers: {{.Consumer}}",
+			map[string]any{"GroupID": t.item.GroupID,
+				"Consumer": fmt.Sprintf("{Connection: %q, GroupID: %q, Handler: ...}", t.conn.Name(), t.item.GroupID)}))
+	}
+	if len(added) > 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
+			"messages are dropped when the attempts are used up; to keep them, change on_exhausted to dead_letter and add a dead letter topic and group"))
+	}
+	return err
+}
+
+// saveItems 把 targets 加进配置文件 file 里各自连接的列表 r.section，加完一次写回，每个打印一行结果，返回加上的；
+// file 里已经有的不再加。dryRun 为 true 时不写，把要加的行打到 stderr，不返回加上的。
+// 加不了的（如列表写成了 []）报错，提示手动加的内容，别的照样加。file 为空或 targets 为空时什么都不做。
+func saveItems[T any](lctx context.Context, cmd *cobra.Command, file string, targets []createTarget[T], r saveRules[T], dryRun bool) ([]createTarget[T], error) {
 	if file == "" || len(targets) == 0 {
-		return nil
+		return nil, nil
 	}
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var errs []error
-	var added []topicTarget
+	var added []createTarget[T]
+	varsOf := func(t createTarget[T]) map[string]any {
+		return map[string]any{"Name": r.fields(t.item)[0].value, "Connection": t.conn.Name(), "File": file}
+	}
 	for _, t := range targets {
-		vars := map[string]any{"Name": t.item.Name, "Connection": t.conn.Name(), "File": file}
-		out, lines, err := addTopic(data, t.conn.Name(), t.item)
+		fields, vars := r.fields(t.item), varsOf(t)
+		out, lines, err := addItem(data, t.conn.Name(), r.section, fields)
 		switch {
 		case errors.Is(err, errNoPlace):
-			vars["Topic"] = flowTopic(t.item)
-			errs = append(errs, errors.New(mlang.T(lctx,
-				"app: cannot find where to add topic {{.Name}} in {{.File}}, add it to the topics of connection {{.Connection}} by hand: {{.Topic}}", vars)))
+			vars["Item"] = flowItem(fields)
+			errs = append(errs, errors.New(r.noPlace(vars)))
 			continue
 		case err != nil:
 			vars["Error"] = err.Error()
-			return errors.Join(append(errs, errors.New(mlang.T(lctx, "app: cannot add topics to {{.File}}: {{.Error}}", vars)))...)
+			return nil, errors.Join(append(errs, errors.New(mlang.T(lctx, "app: cannot change {{.File}}: {{.Error}}", vars)))...)
 		case len(lines) == 0:
 			continue // 文件里已经有了
 		}
 		data = out
 		if dryRun {
-			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "would add topic {{.Name}} to connection {{.Connection}} in {{.File}}:", vars))
+			fmt.Fprintln(cmd.ErrOrStderr(), r.wouldAdd(vars))
 			for _, l := range lines {
 				fmt.Fprintln(cmd.ErrOrStderr(), l)
 			}
@@ -64,58 +155,65 @@ func saveTopics(lctx context.Context, cmd *cobra.Command, file string, targets [
 	}
 	if len(added) > 0 {
 		if err := writeAtomic(file, data); err != nil {
-			return errors.Join(append(errs, err)...)
+			return nil, errors.Join(append(errs, err)...)
 		}
 		for _, t := range added {
-			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "added topic {{.Name}} to connection {{.Connection}} in {{.File}}",
-				map[string]any{"Name": t.item.Name, "Connection": t.conn.Name(), "File": file}))
+			fmt.Fprintln(cmd.OutOrStdout(), r.added(varsOf(t)))
 		}
 	}
-	return errors.Join(errs...)
+	return added, errors.Join(errs...)
 }
 
-// addTopic 在配置文件的内容 data 里，给 queue 段名为 conn 的连接的 topics 末尾加上 spec，返回改好的内容和加上的行。
-// 已经有这个 topic 时原样返回 data，加上的行为空。只在原文里插入几行，照最后一项的缩进和写法（一行的 {...} 或分行）写，
-// 注释、空行和别的内容都不动。topics 不是分行写的、至少有一项的列表，或者改完后读出来不对时返回 errNoPlace；
+// addItem 在配置文件的内容 data 里，给 queue 段名为 conn 的连接的列表 section（topics 或 consumers）末尾加上由 fields 组成的一项，
+// fields 的第一项是名字，返回改好的内容和加上的行。已经有同名的项时原样返回 data，加上的行为空。
+// 只在原文里插入几行，照最后一项的缩进和写法（一行的 {...} 或分行）写，注释、空行和别的内容都不动。
+// 连接还没有这个列表时（如 drugox queue add 刚加上的连接）在连接的最后加上它。
+// 连接写成一行的 {...}、列表不是分行写的、至少有一项的，或者改完后读出来不对时返回 errNoPlace；
 // data 不是合法的 YAML 时返回解析的错误。
-func addTopic(data []byte, conn string, spec mqueue.TopicSpec) ([]byte, []string, error) {
-	topics, err := topicsNode(data, conn)
+func addItem(data []byte, conn, section string, fields []configField) ([]byte, []string, error) {
+	c, err := connectionNode(data, conn)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, item := range topics.Content {
-		if n := mapValue(item, "name"); n != nil && n.Value == spec.Name {
-			return data, nil, nil
-		}
-	}
-	if topics.Style&yaml.FlowStyle != 0 || len(topics.Content) == 0 {
-		return nil, nil, errNoPlace
-	}
-	last := topics.Content[len(topics.Content)-1]
 	lines := strings.SplitAfter(string(data), "\n")
-	if last.Line < 1 || last.Line > len(lines) || last.Column < 1 || last.Column-1 > len(lines[last.Line-1]) {
-		return nil, nil, errNoPlace
-	}
-	prefix := lines[last.Line-1][:last.Column-1]
-	if !itemPrefix.MatchString(prefix) {
-		return nil, nil, errNoPlace // 如 "-" 单独占一行的项
-	}
-	var added []string
-	if last.Style&yaml.FlowStyle != 0 {
-		added = []string{prefix + flowTopic(spec)}
-	} else {
-		indent := strings.Repeat(" ", len(prefix))
-		added = []string{
-			prefix + "name: " + yamlString(spec.Name),
-			indent + "partitions: " + strconv.Itoa(spec.Partitions),
-			indent + "retention: " + shortDuration(spec.Retention),
+	var added []string // 要加的行
+	var end int        // 加在第几行（从 1 起）之后
+	if list := mapValue(c, section); list == nil {
+		// 用 << 合并进来的连接可能在别处写了这个列表，这里再写一个会盖掉它
+		if c.Style&yaml.FlowStyle != 0 || mapValue(c, "<<") != nil {
+			return nil, nil, errNoPlace
 		}
+		indent := strings.Repeat(" ", c.Content[0].Column-1)
+		added = append([]string{indent + section + ":"}, blockItem(indent+"  - ", fields)...)
+		end = lastLine(c)
+	} else {
+		for _, item := range list.Content {
+			if n := mapValue(item, fields[0].key); n != nil && n.Value == fields[0].value {
+				return data, nil, nil
+			}
+		}
+		if list.Kind != yaml.SequenceNode || list.Style&yaml.FlowStyle != 0 || len(list.Content) == 0 {
+			return nil, nil, errNoPlace
+		}
+		last := list.Content[len(list.Content)-1]
+		if last.Line < 1 || last.Line > len(lines) || last.Column < 1 || last.Column-1 > len(lines[last.Line-1]) {
+			return nil, nil, errNoPlace
+		}
+		prefix := lines[last.Line-1][:last.Column-1]
+		if !itemPrefix.MatchString(prefix) {
+			return nil, nil, errNoPlace // 如 "-" 单独占一行的项
+		}
+		if last.Style&yaml.FlowStyle != 0 {
+			added = []string{prefix + flowItem(fields)}
+		} else {
+			added = blockItem(prefix, fields)
+		}
+		end = lastLine(last)
 	}
 	eol := "\n"
 	if strings.HasSuffix(lines[0], "\r\n") {
 		eol = "\r\n"
 	}
-	end := lastLine(last) // 插在最后一项的最后一行之后
 	var b strings.Builder
 	for _, l := range lines[:end] {
 		b.WriteString(l)
@@ -130,15 +228,15 @@ func addTopic(data []byte, conn string, spec mqueue.TopicSpec) ([]byte, []string
 		b.WriteString(l)
 	}
 	out := []byte(b.String())
-	if !hasTopic(out, conn, spec) {
+	if !hasItem(out, conn, section, fields) {
 		return nil, nil, errNoPlace
 	}
 	return out, added, nil
 }
 
-// topicsNode 返回 data 里 queue 段名为 conn 的连接的 topics。data 不是合法的 YAML 时返回解析的错误；
-// 找不到这个连接、它没有 topics 或 topics 不是列表时返回 errNoPlace。
-func topicsNode(data []byte, conn string) (*yaml.Node, error) {
+// connectionNode 返回 data 里 queue 段名为 conn 的连接。data 不是合法的 YAML 时返回解析的错误；
+// 找不到这个连接时返回 errNoPlace。
+func connectionNode(data []byte, conn string) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
@@ -152,35 +250,37 @@ func topicsNode(data []byte, conn string) (*yaml.Node, error) {
 	}
 	for _, c := range queue.Content {
 		if n := mapValue(c, "name"); n != nil && n.Value == conn {
-			topics := mapValue(c, "topics")
-			if topics == nil || topics.Kind != yaml.SequenceNode {
-				return nil, errNoPlace
-			}
-			return topics, nil
+			return c, nil
 		}
 	}
 	return nil, errNoPlace
 }
 
-// hasTopic 检查 data 里连接 conn 的 topics 有名字、分区数、保留时间都和 spec 一样的一项。
-func hasTopic(data []byte, conn string, spec mqueue.TopicSpec) bool {
-	topics, err := topicsNode(data, conn)
+// hasItem 检查 data 里连接 conn 的列表 section 有各项都和 fields 一样的一项。
+func hasItem(data []byte, conn, section string, fields []configField) bool {
+	c, err := connectionNode(data, conn)
 	if err != nil {
 		return false
 	}
-	for _, item := range topics.Content {
-		var t struct {
-			Name       string `yaml:"name"`
-			Partitions int    `yaml:"partitions"`
-			Retention  string `yaml:"retention"`
-		}
-		if item.Decode(&t) != nil || t.Name != spec.Name {
-			continue
-		}
-		d, err := time.ParseDuration(t.Retention)
-		return err == nil && t.Partitions == spec.Partitions && d == spec.Retention
+	list := mapValue(c, section)
+	if list == nil || list.Kind != yaml.SequenceNode {
+		return false
 	}
-	return false
+	want := make(map[string]any, len(fields))
+	for _, f := range fields {
+		want[f.key] = f.value
+		if names, ok := f.value.([]string); ok {
+			values := make([]any, len(names)) // YAML 的列表解码出来是 []any
+			for i, n := range names {
+				values[i] = n
+			}
+			want[f.key] = values
+		}
+	}
+	return slices.ContainsFunc(list.Content, func(item *yaml.Node) bool {
+		var got map[string]any
+		return item.Decode(&got) == nil && reflect.DeepEqual(got, want)
+	})
 }
 
 // mapValue 返回映射 n 里 key 对应的值，n 不是映射或没有这个 key 时返回 nil。
@@ -205,9 +305,39 @@ func lastLine(n *yaml.Node) int {
 	return end
 }
 
-// flowTopic 把 spec 写成一行：{name: ..., partitions: ..., retention: ...}。
-func flowTopic(spec mqueue.TopicSpec) string {
-	return fmt.Sprintf("{name: %s, partitions: %d, retention: %s}", yamlString(spec.Name), spec.Partitions, shortDuration(spec.Retention))
+// blockItem 把 fields 写成分行的列表项，prefix 是第一行开头的缩进和 "- "。
+func blockItem(prefix string, fields []configField) []string {
+	lines := make([]string, len(fields))
+	for i, f := range fields {
+		lines[i] = prefix + f.String()
+		prefix = strings.Repeat(" ", len(prefix))
+	}
+	return lines
+}
+
+// flowItem 把 fields 写成一行：{name: ..., partitions: ..., retention: ...}。
+func flowItem(fields []configField) string {
+	items := make([]string, len(fields))
+	for i, f := range fields {
+		items[i] = f.String()
+	}
+	return "{" + strings.Join(items, ", ") + "}"
+}
+
+// String 把 f 写成 YAML 的 key: value，列表写成一行的 [a, b]。
+func (f configField) String() string {
+	switch v := f.value.(type) {
+	case string:
+		return f.key + ": " + yamlString(v)
+	case []string:
+		items := make([]string, len(v))
+		for i, s := range v {
+			items[i] = yamlString(s)
+		}
+		return f.key + ": [" + strings.Join(items, ", ") + "]"
+	default:
+		return fmt.Sprintf("%s: %v", f.key, v)
+	}
 }
 
 // yamlString 把 s 写成 YAML 的字符串，读回来还是 s 的才不加引号（如 123、true 要加）。

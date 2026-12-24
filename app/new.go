@@ -54,15 +54,25 @@ var builtinTranslations = []struct {
 // 中途失败时关闭已经创建的组件。
 func New(opts Options) (*App, error) {
 	a := new(App)
-	if err := a.init(opts); err != nil {
+	if err := a.init(opts, true); err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
-// init 按 New 的步骤初始化 a，失败时关闭已经创建的组件。
+// newWithoutHandlers 同 New，但配置里的消费组可以还没有模块注册处理函数。给只 New 不 Boot、不调用处理函数的管理命令
+// （migrate、queue 的大部分子命令）用：queue consumer create --save-config 先把消费组加进配置，处理函数写好之前还能用它们。
+func newWithoutHandlers(opts Options) (*App, error) {
+	a := new(App)
+	if err := a.init(opts, false); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// init 按 New 的步骤初始化 a，失败时关闭已经创建的组件。needHandlers 为 false 时不检查配置里的消费组都有处理函数。
 // 模块命令先拿到未初始化的 *App，执行时才调用 init。
-func (a *App) init(opts Options) (err error) {
+func (a *App) init(opts Options, needHandlers bool) (err error) {
 	src, s, err := loadConfig(opts)
 	if err != nil {
 		return err
@@ -100,7 +110,7 @@ func (a *App) init(opts Options) (err error) {
 			return err
 		}
 	}
-	if err := a.newQueue(s.queue); err != nil {
+	if err := a.newQueue(s.queue, needHandlers); err != nil {
 		return err
 	}
 	return a.newRouter(s.tenant)

@@ -187,9 +187,9 @@ func consumerListCommand(lctx context.Context, opts *Options) *cobra.Command {
 }
 
 // consumerCreateCommand 返回 queue consumer create。它会改后端，要建哪些必须写明：给 group_id，或者 --all。
-// 配置里没有的消费组照 --topic、--auto-offset-reset 建，不加进配置文件：配置里的消费组要有代码里注册的处理函数。
+// 配置里没有的消费组照 --topic、--auto-offset-reset 建，--save-config 再把它加进配置文件；加进去后要在代码里注册处理函数，应用才能启动。
 func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
-	var all, dryRun bool
+	var all, save, dryRun bool
 	var conn string
 	var ng newGroup
 	cmd := &cobra.Command{
@@ -200,17 +200,21 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 			"auto_offset_reset latest the end at this moment; one of the two is required. The dead letter\n"+
 			"group of a group is created with it, at the earliest dead letter. A group that is not in the\n"+
 			"queue section is created with --topic and --auto-offset-reset on the connection given by\n"+
-			"--connection, which may be left out when there is only one; it has no dead letter group, and\n"+
-			"it is not added to the config file, as a group there needs a handler registered in code.\n"+
+			"--connection, which may be left out when there is only one; it has no dead letter group.\n"+
+			"--save-config also adds it to the consumers of that connection in the config file, with\n"+
+			"on_exhausted drop and the usual timeouts, and leaves the rest of the file as it is; its\n"+
+			"topics must be declared there. The application then does not start until a module registers\n"+
+			"a handler for the group.\n"+
 			"Partitions that already have an offset, and Kafka groups that are running, are left as they\n"+
 			"are, so it can run on every deployment. Every group is tried; the command fails if the\n"+
 			"backend refused one or a topic is missing.\n"+
 			"With --dry-run nothing is changed: the SQL for database connections is printed for a DBA\n"+
-			"to run, the offsets are worked out when it runs; other connections are skipped.\n"+
+			"to run, the offsets are worked out when it runs; other connections are skipped, and what\n"+
+			"--save-config would add goes to stderr.\n"+
 			"The application is created but not booted."),
 		Example: "  queue consumer create --all\n" +
 			"  queue consumer create order.inventory\n" +
-			"  queue consumer create order.refund --connection main --topic order.refunded --auto-offset-reset earliest\n" +
+			"  queue consumer create order.refund --connection main --topic order.refunded --auto-offset-reset earliest --save-config\n" +
 			"  queue consumer create --all --dry-run",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ng.topicsSet = cmd.Flags().Changed("topic")
@@ -220,8 +224,8 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				return errors.New(mlang.T(lctx, "app: --all and group ids cannot be used together"))
 			case !all && len(args) == 0:
 				return errors.New(mlang.T(lctx, "app: say which consumer groups to create with their group ids or --all"))
-			case all && (ng.topicsSet || ng.resetSet):
-				return errors.New(mlang.T(lctx, "app: --topic and --auto-offset-reset are for consumer groups given by group id, not --all"))
+			case all && (ng.topicsSet || ng.resetSet || save):
+				return errors.New(mlang.T(lctx, "app: --topic, --auto-offset-reset and --save-config are for consumer groups given by group id, not --all"))
 			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
 				targets, err := groupsToCreate(lctx, m, args, conn, ng)
@@ -232,7 +236,14 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no consumer groups configured"))
 					return nil
 				}
-				return createGroups(lctx, cmd, targets, dryRun)
+				var file string
+				if save {
+					if err := checkSaveGroups(lctx, targets); err != nil {
+						return err
+					}
+					file = cmp.Or(opts.ConfigFile, defaultConfigFile)
+				}
+				return createGroups(lctx, cmd, targets, file, dryRun)
 			})
 		},
 	}
@@ -241,7 +252,9 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 		mlang.T(lctx, "topics a consumer group that is not in the queue section subscribes to; repeat it or separate with commas"))
 	cmd.Flags().StringVar(&ng.reset, "auto-offset-reset", "",
 		mlang.T(lctx, "where a consumer group that is not in the queue section starts: earliest or latest"))
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, mlang.T(lctx, "change nothing: print the SQL for database connections"))
+	cmd.Flags().BoolVar(&save, "save-config", false, mlang.T(lctx, "add the consumer groups that are not in the queue section to the config file"))
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
+		mlang.T(lctx, "change nothing: print the SQL for database connections and what --save-config would add"))
 	connectionFlag(lctx, cmd, &conn)
 	return cmd
 }
@@ -326,10 +339,10 @@ func consumerRunCommand(lctx context.Context, opts *Options, a *App) *cobra.Comm
 	return cmd
 }
 
-// withQueue 创建 App（不 Boot）后用 a.Queue 调用 fn，结束后用 http.shutdown_timeout 调用 Shutdown。
+// withQueue 创建 App（见 newWithoutHandlers，不 Boot）后用 a.Queue 调用 fn，结束后用 http.shutdown_timeout 调用 Shutdown。
 // 没配 queue 段时返回包装 errQueueNotConfigured 的错误，消息用 lctx 翻译。
 func withQueue(lctx context.Context, cmd *cobra.Command, opts *Options, fn func(*mqueue.Manager) error) (err error) {
-	a, err := New(*opts)
+	a, err := newWithoutHandlers(*opts)
 	if err != nil {
 		return err
 	}
@@ -459,7 +472,7 @@ func pickGroups(lctx context.Context, m *mqueue.Manager, names []string, connNam
 	})
 }
 
-// registeredConsumer 返回消费组 g 注册的消费者。New 已经对照过配置（mqueue.Manager.CheckConsumers），每个消费组都有。
+// registeredConsumer 返回消费组 g 注册的消费者。应用 Boot 之前已经对照过配置（mqueue.Manager.CheckConsumers），每个消费组都有。
 func registeredConsumer(g queueTarget[mqueue.GroupInfo]) *mqueue.Consumer {
 	for _, c := range g.conn.Consumers() {
 		if c.GroupID() == g.item.GroupID {
@@ -591,6 +604,9 @@ func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, con
 	})
 }
 
+// groupTarget 是 queue consumer create 要建的一个消费组。
+type groupTarget = createTarget[mqueue.GroupInfo]
+
 // newGroup 是 queue consumer create 的 --topic、--auto-offset-reset：配置里没有的消费组照它建，配置里有的要和配置一样。
 type newGroup struct {
 	topics    []string
@@ -601,7 +617,7 @@ type newGroup struct {
 
 // groupsToCreate 找出 queue consumer create 要建的消费组：names 为空（--all）时是配置里的全部，connName 不为空时只有那个连接上的；
 // 否则按 pickToCreate 的规则，配置里没有的照 --topic、--auto-offset-reset 建，没有死信消费组。
-func groupsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, ng newGroup) ([]createTarget[mqueue.GroupInfo], error) {
+func groupsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, ng newGroup) ([]groupTarget, error) {
 	if len(names) == 0 {
 		picked, err := pickGroups(lctx, m, nil, connName)
 		return inConfig(picked), err
@@ -741,7 +757,7 @@ func pickToCreate[T any](lctx context.Context, m *mqueue.Manager, names []string
 }
 
 // createTopics 实现 queue topic create：逐个建出 targets 里还不存在的，每个打印一行结果；全部试完后返回失败的那些的错误。
-// file 不为空（--save-config）时再把建好或已经存在的、没有声明的 topic 加进配置文件 file。
+// file 不为空（--save-config）时再把建好或已经存在的、没有声明的 topic 加进配置文件 file，为空时在 stderr 提示它们没有加进配置。
 // dryRun 为 true 时什么都不改，只打印数据库连接上要执行的 SQL，要加进配置文件的内容打到 stderr。
 func createTopics(lctx context.Context, cmd *cobra.Command, targets []topicTarget, file string, dryRun bool) error {
 	var save []topicTarget
@@ -772,29 +788,39 @@ func createTopics(lctx context.Context, cmd *cobra.Command, targets []topicTarge
 		} else {
 			fmt.Fprintln(cmd.OutOrStdout(), mlang.T(lctx, "topic {{.Name}} already exists on connection {{.Connection}}", data))
 		}
-		if file != "" && !t.declared {
+		switch {
+		case t.declared:
+		case file != "":
 			ok = append(ok, t)
+		default:
+			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
+				"topic {{.Name}} is not declared in the config, so the application cannot use it; run this again with --save-config to add it", data))
 		}
 	}
 	return errors.Join(append(errs, saveTopics(lctx, cmd, file, ok, false))...)
 }
 
 // createGroups 实现 queue consumer create：逐个给 targets 定下起始位置，配置里的消费组连同死信消费组，每个打印一行结果；
-// 全部试完后返回失败的那些的错误。dryRun 为 true 时不改后端，只打印数据库连接上要执行的 SQL。
-func createGroups(lctx context.Context, cmd *cobra.Command, targets []createTarget[mqueue.GroupInfo], dryRun bool) error {
+// 全部试完后返回失败的那些的错误。file 不为空（--save-config）时再把建好的、配置里没有的消费组加进配置文件 file；
+// 为空时在 stderr 提示应用运行不了它们，它是配置里某个消费组的死信消费组时不提示。
+// dryRun 为 true 时什么都不改，只打印数据库连接上要执行的 SQL，要加进配置文件的内容打到 stderr。
+func createGroups(lctx context.Context, cmd *cobra.Command, targets []groupTarget, file string, dryRun bool) error {
 	// spec 返回配置里没有的消费组 g 的参数
 	spec := func(g mqueue.GroupInfo) mqueue.GroupSpec {
 		return mqueue.GroupSpec{GroupID: g.GroupID, Topics: g.Topics, AutoOffsetReset: g.AutoOffsetReset}
 	}
 	if dryRun {
-		return writeSQL(lctx, cmd, targets, func(t createTarget[mqueue.GroupInfo]) ([]string, error) {
+		err := writeSQL(lctx, cmd, targets, func(t groupTarget) ([]string, error) {
 			if t.declared {
 				return t.conn.CreateGroupSQL(t.item.GroupID)
 			}
 			return t.conn.CreateGroupSpecSQL(spec(t.item))
 		})
+		save := slices.DeleteFunc(slices.Clone(targets), func(t groupTarget) bool { return t.declared })
+		return errors.Join(err, saveGroups(lctx, cmd, file, save, true))
 	}
 	var errs []error
+	var ok []groupTarget // 要加进配置文件、后端里也已经定下了位置的
 	for _, t := range targets {
 		var n, dead int
 		var err error
@@ -811,6 +837,49 @@ func createGroups(lctx context.Context, cmd *cobra.Command, targets []createTarg
 		printGroupCreated(lctx, cmd, t.item.GroupID, t.conn.Name(), n)
 		if dead > 0 {
 			printGroupCreated(lctx, cmd, t.item.DeadLetterGroupID, t.conn.Name(), dead)
+		}
+		isDeadLetter := slices.ContainsFunc(t.conn.Groups(), func(g mqueue.GroupInfo) bool {
+			return g.DeadLetterGroupID == t.item.GroupID
+		})
+		switch {
+		case t.declared:
+		case file != "":
+			ok = append(ok, t)
+		case !isDeadLetter:
+			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
+				"consumer group {{.GroupID}} is not in the queue section, so the application cannot run it; run this again with --save-config to add it and register a handler for it in code, or generate both with go tool drugox module new <name> --consume <topic>",
+				map[string]any{"GroupID": t.item.GroupID}))
+		}
+	}
+	return errors.Join(append(errs, saveGroups(lctx, cmd, file, ok, false))...)
+}
+
+// checkSaveGroups 检查 targets 里配置里没有的消费组加进配置后配置仍然合法，在改动后端之前调用：订阅的 topic 都在连接上声明过；
+// 不是配置里别的消费组的死信消费组，也不订阅死信 topic。所有错误一次返回。
+func checkSaveGroups(lctx context.Context, targets []groupTarget) error {
+	var errs []error
+	for _, t := range targets {
+		if t.declared {
+			continue
+		}
+		vars := map[string]any{"Name": t.item.GroupID, "Connection": t.conn.Name()}
+		groups := t.conn.Groups()
+		if i := slices.IndexFunc(groups, func(g mqueue.GroupInfo) bool {
+			return g.DeadLetterGroupID == t.item.GroupID || g.DeadLetterTopic != "" && slices.Contains(t.item.Topics, g.DeadLetterTopic)
+		}); i >= 0 {
+			vars["Owner"] = groups[i].GroupID
+			errs = append(errs, errors.New(mlang.T(lctx,
+				`app: consumer group "{{.Name}}" reads the dead letters of consumer group {{.Owner}} and cannot be added to the config, leave out --save-config`, vars)))
+			continue
+		}
+		specs := t.conn.TopicSpecs()
+		for _, topic := range t.item.Topics {
+			if slices.ContainsFunc(specs, func(s mqueue.TopicSpec) bool { return s.Name == topic }) {
+				continue
+			}
+			vars["Topic"] = topic
+			errs = append(errs, errors.New(mlang.T(lctx,
+				`app: consumer group "{{.Name}}" cannot be added to the config, its topic {{.Topic}} is not declared on connection {{.Connection}}; declare it first with queue topic create {{.Topic}} --connection {{.Connection}} --partitions <n> --retention <duration> --save-config`, vars)))
 		}
 	}
 	return errors.Join(errs...)

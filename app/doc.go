@@ -72,7 +72,8 @@
 //
 //	New        读取配置 → 检查顶层段名 → 解码并一次校验所有段 → 创建 mlog（不改 slog 的默认 logger）
 //	           → 创建 mlang，依次加载 mhttpx、mvalid、app、各模块、项目 translations/ 的翻译（后加载的覆盖先加载的）
-//	           → 按需创建 mdb、mredis、mcache → 按需创建 mqueue，调用模块的 Consumers 注册消费者并对照配置 → 装配路由。
+//	           → 按需创建 mdb、mredis、mcache → 按需创建 mqueue，调用模块的 Consumers 注册消费者并对照配置
+//	           （migrate 和 queue 里不 Boot 的命令不对照，处理函数没写好时也能用）→ 装配路由。
 //	           中途失败时关闭已经创建的组件。
 //	Boot       Ping 数据库和 Redis → 按注册顺序调用模块 Boot → 按注册顺序调用模块 Routes。
 //	Run        在 http.addr 上启动 HTTP 服务，阻塞到 ctx 取消（返回 nil）或服务出错。
@@ -144,9 +145,10 @@
 //	                                          一个消费组（默认所有）一行，列出各分区加在一起的积压、待处理的死信条数和最早一条的时间
 //	queue consumer list [group_id...] [--connection]
 //	                                          列出消费组（group_id、连接、订阅的 topic、次数用完后怎么办、死信 topic、死信消费组）；不读后端
-//	queue consumer create (--all | group_id...) [--connection] [--topic] [--auto-offset-reset] [--dry-run]
+//	queue consumer create (--all | group_id...) [--connection] [--topic] [--auto-offset-reset] [--save-config] [--dry-run]
 //	                                          给消费组和它的死信消费组在每个分区上定下起始位置，已经有位置的不动，可以重复执行；
-//	                                          配置里没有的按 --topic、--auto-offset-reset 建，不加进配置文件。--dry-run 同上
+//	                                          配置里没有的按 --topic、--auto-offset-reset 建，--save-config 再把它加进配置文件，之后要在代码里
+//	                                          注册处理函数，应用才能启动。--dry-run 同上
 //	queue consumer lag [group_id...] [--connection]
 //	                                          列出消费组（默认所有）在各分区上已提交的位置和积压
 //	queue consumer run (--all | group_id...) [--connection]

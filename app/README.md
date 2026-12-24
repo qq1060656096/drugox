@@ -647,7 +647,7 @@ Flags:
 | `queue topic list` | 列出声明的 topic，对照配置和后端里的实际值 | 是，不 `Boot` |
 | `queue topic create` | 建出写了名字的 topic（没声明的照命令行建，可以加进配置文件），或者用 `--all` 建出所有声明了、还不存在的 topic | 是，不 `Boot` |
 | `queue consumer list` | 列出配置里的消费组 | 是，不 `Boot` |
-| `queue consumer create` | 给消费组定下起始位置，已有的不动；配置里没有的照命令行建 | 是，不 `Boot` |
+| `queue consumer create` | 给消费组定下起始位置，已有的不动；配置里没有的照命令行建，可以加进配置文件 | 是，不 `Boot` |
 | `queue consumer lag` | 列出消费组在各分区上的积压 | 是，不 `Boot` |
 | `queue consumer run` | 运行消费者，收到 SIGINT、SIGTERM 后平滑停止 | 是，不启动 HTTP |
 | `queue dead-letter list` | 列出各消费组待处理的死信条数 | 是，不 `Boot` |
@@ -909,13 +909,15 @@ created topic order.inventory.dlq on connection main
 ```
 
 - 没有“允不允许建”的开关，能不能建由后端的权限决定。后端拒绝时接着建别的，最后命令失败。
-- 配置里还没有声明的 topic 用 `--partitions`、`--retention` 给出分区数和保留时间，建在 `--connection` 指明的连接上（只有一个连接时可以不写）。加 `--save-config` 时再把它加进 `--config` 指定的配置文件里这个连接的 `topics` 末尾，照最后一项的写法和缩进写，文件里的注释、空行和别的内容都不动：
+- 配置里还没有声明的 topic 用 `--partitions`、`--retention` 给出分区数和保留时间，建在 `--connection` 指明的连接上（只有一个连接时可以不写）。加 `--save-config` 时再把它加进 `--config` 指定的配置文件里这个连接的 `topics` 末尾，照最后一项的写法和缩进写，文件里的注释、空行和别的内容都不动；连接还没有 `topics` 时（如 `drugox queue add` 刚加上的连接）在连接的最后加上它：
 
   ```text
   $ go run ./cmd/shop queue topic create order.refunded --connection main --partitions 6 --retention 168h --save-config
   created topic order.refunded on connection main
   added topic order.refunded to connection main in config/config.yaml
   ```
+
+  不加 `--save-config` 时只在后端里建，配置文件不变，在标准错误提示这个 topic 还没有声明：应用只能收发配置里声明的 topic。之后加上 `--save-config` 再执行一遍就会写进配置。
 
   已经声明过的 topic 不用写这两个参数，写了就要和配置一样。`topics` 写成 `[...]`、是空列表这类没法自动加的写法时命令失败，错误里给出要手动加的那一项。
 - `--dry-run` 什么都不改：在标准输出打印数据库连接上要执行的 SQL，可以直接存成文件交给 DBA 执行；Kafka 连接跳过，在标准错误打印 `skipped connection <连接>: driver kafka has no SQL to print`；有 `--save-config` 时要加进配置文件的那几行也打到标准错误。
@@ -949,7 +951,20 @@ created consumer group order.refund on connection main: start offsets set on 6 p
 ```
 
 - 这样建的消费组没有死信消费组。要单独给一个死信消费组定下起始位置，就把它当作订阅死信 topic、从 `earliest` 开始的消费组来建。
-- 它不加进配置文件，没有 `--save-config`：配置里的消费组要有代码里注册的处理函数，只往配置里加一项会让应用启动失败。
+- 不加 `--save-config` 时配置文件不变，应用运行不了这样建的消费组，命令在标准错误提示这一点；已配置的消费组的死信消费组不提示。
+- 加 `--save-config` 时再把它加进配置文件里这个连接的 `consumers` 末尾，写法和 `topic create` 一样。命令行没有的项写成常用的值：
+
+  ```text
+  $ go run ./cmd/shop queue consumer create order.refund --connection main --topic order.refunded --auto-offset-reset earliest --save-config
+  created consumer group order.refund on connection main: start offsets set on 6 partitions
+  added consumer group order.refund to connection main in config/config.yaml
+  the application does not start until a module registers a handler for consumer group order.refund, add this to its Consumers: {Connection: "main", GroupID: "order.refund", Handler: ...}
+  messages are dropped when the attempts are used up; to keep them, change on_exhausted to dead_letter and add a dead letter topic and group
+  ```
+
+  - 配置里的消费组要有代码里注册的处理函数，注册之前 `serve`、`queue consumer run` 等要 `Boot` 的命令都启动失败，`migrate` 和 `queue` 里不 `Boot` 的命令照常能用。想把处理函数和配置（连同死信）一起生成，用 `go tool drugox module new <name> --consume <topic>`，消费组名是 `<name>.consumer`。
+  - 次数用完后怎么办写的是 `on_exhausted: drop`：这样建的消费组没有死信消费组。
+  - 订阅的 topic 要先在配置里声明，没有时命令失败、什么都不建，先执行 `queue topic create <topic> ... --save-config`。读别的消费组的死信的消费组不能加进配置。
 - 配置里有的消费组不用写这两个参数，写了就要和配置一样。
 
 `--dry-run` 和 `topic create` 一样。部署时先建消费组再启动，用 `latest` 的消费组才不会漏掉启动前那段时间的消息。
