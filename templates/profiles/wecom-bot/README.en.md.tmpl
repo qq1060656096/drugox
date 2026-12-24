@@ -73,7 +73,7 @@ Change only `bot.agent.command`; no code changes. The CLI must do the following:
 - never stop to ask for confirmation;
 - exit with a code other than 0 on failure. Exiting with 0 and an empty standard output counts as a failure too.
 
-The command is run directly, without a shell, so pipes, `~` and `$variables` do not work. After switching, ask one question with `make ask` first, and start `bot run` only when that works.
+The command is run directly, without a shell, so pipes, `~` and `$variables` do not work. When you need them, write a script, make `command` run it, and start the CLI with `exec` at the end of the script: without `exec`, a timeout ends only the script and leaves the CLI running in the background. After switching, ask one question with `make ask` first, and start `bot run` only when that works.
 
 A comment in `config/config.yaml` has the command for Claude Code; see its own documentation for what the flags mean. Version 2.1.355 accepts these flags, but a normal answer has not been verified yet. It prints its errors to standard output, so when there is no answer, run the same command by hand to see them (see [When something goes wrong](#when-something-goes-wrong)):
 
