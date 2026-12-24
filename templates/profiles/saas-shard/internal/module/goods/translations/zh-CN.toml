@@ -1,0 +1,8 @@
+["Goods not found"]
+other = "商品不存在"
+
+["Invalid ID"]
+other = "ID 不合法"
+
+["Query parameter {{.Name}} must be an integer"]
+other = "查询参数 {{.Name}} 必须是整数"
