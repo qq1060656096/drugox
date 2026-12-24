@@ -2,9 +2,13 @@ package entry
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mhttpx"
+	"github.com/qq1060656096/drugox/mlog"
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/infra/iauth"
@@ -106,6 +111,35 @@ func TestRequireLogin(t *testing.T) {
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got), rec.Body.String())
 		assert.Equal(t, want, got)
 	}
+}
+
+// TestRequireLoginLogsTenant 检查登录后处理请求时记的日志带着租户：是 token 里的那一家，不是请求头写的，而且只带一次。
+func TestRequireLoginLogsTenant(t *testing.T) {
+	f := newFixture(t)
+	tenantID := f.addTenant(t, gsCode)
+	zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
+	other := f.addTenant(t, "GS000002")
+	file := filepath.Join(t.TempDir(), "app.log")
+	logger, err := mlog.New(mlog.Config{Outputs: []mlog.OutputConfig{{Driver: "file", Format: "json", Options: map[string]any{"path": file}}}})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, logger.Close()) })
+
+	r := newMux(t)
+	r.With(mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
+		Get(whoPath, mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("boom") }))
+	req := httptest.NewRequest(http.MethodGet, whoPath, nil)
+	req.Header.Set("Authorization", "Bearer "+f.accessToken(tenantID, zhang, time.Now()))
+	req.Header.Set(mtenant.Key, strconv.FormatUint(other, 10))
+	rec := serve(r, req)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+
+	logged, err := os.ReadFile(file)
+	require.NoError(t, err)
+	var line map[string]any
+	require.NoError(t, json.Unmarshal(logged, &line), string(logged)) // 只有一行：错误日志
+	assert.Equal(t, strconv.FormatUint(tenantID, 10), line[mtenant.Key])
+	assert.Equal(t, 1, strings.Count(string(logged), `"`+mtenant.Key+`"`), string(logged))
+	assert.Equal(t, rec.Header().Get("X-Request-ID"), line["request_id"])
 }
 
 // TestRequireLoginRejected 检查每一种进不来的情况：状态码、业务错误码、翻译后的说明和 WWW-Authenticate，

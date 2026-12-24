@@ -134,7 +134,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；分租户的模块的命令用 `--tenant-id`（`idb.Flags` 加的参数）；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：`saas` 的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
 2. **经过**：service、biz 不碰租户，只把 ctx 传下去；entry 把认不出租户的错误 `idb.ErrUnknownTenant` 转成自己的输出（HTTP 400、命令行的错误）。
 3. **落库**：分租户的模块的 data 层通过 `idb` 读写，`idb` 按 `Tenancy` 选库：`TenantRows` 用共享业务库；`TenantDBs` 用 mdb 切到 `tenant_<租户 ID>` 库。`idb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，照 `idb` 包文档改出来的仓储，读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `idb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
-4. **缓存和日志**：分租户的模块要用缓存时用按租户隔离的缓存 bin `tenant`，key 里自动带上租户 ID；请求和消息的日志都带着 `x-tenant-id`。
+4. **缓存和日志**：分租户的模块要用缓存时用按租户隔离的缓存 bin `tenant`，key 里自动带上租户 ID；处理请求和消息时记的日志都带着 `x-tenant-id`，访问日志在识别租户的外面记，用 `request_id` 和它们对上。
 
 发消息时 ctx 里的租户 ID 随消息带走，所以消费者处理时还在同一个租户下。
 
@@ -151,6 +151,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 1. **进来**：要登录的模块在自己的 `Routes` 里挂 `oauth.RequireLogin`。它验 access token 的签名，查公共库里的租户和账号还能不能用，再用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。项目没有 `tenant` 段，不挂 mtenant 的中间件。
 2. **经过**：和 `saas` 一样，service、biz 不碰租户，只把 ctx 传下去。
 3. **落库**：`idb` 按 ctx 里的租户 ID 查公共库的 `tenant.db_name`，切到那个业务库。一个库里有好几家，所以仓储的读写都要从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`。租户记的库不在本进程的配置里时返回 `idb.ErrDatabaseNotConfigured`，和认不出租户的 `idb.ErrUnknownTenant` 分开：前者是部署漏了配置。
+4. **日志**：登录后处理请求时记的日志（错误、SQL 等）都带着 `x-tenant-id`；访问日志在鉴权外面记，没有租户，用 `request_id` 和它们对上。
 
 注册时怎么分业务库、怎么把自己的模块放进业务库，见[教程第 9 章](tutorial/09-saas-shard.md)。
 

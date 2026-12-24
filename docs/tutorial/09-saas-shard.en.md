@@ -59,7 +59,7 @@ In chapter 6 someone opens each tenant by hand, and each tenant has its own data
 
    ```text
    Authorization: Bearer <access token>
-     → oauth.RequireLogin   verify the signature, check the tenant and the account, put the tenant ID into ctx
+     → oauth.RequireLogin   verify the signature, check the tenant and the account, put the tenant ID into ctx and the log fields
      → entry → service → biz
      → rows() in data       add the condition tenant_id = current tenant
      → Use of idb.DB        look up tenant.db_name in the shared database and switch to that business database

@@ -59,7 +59,7 @@
 
    ```text
    Authorization: Bearer <access token>
-     → oauth.RequireLogin   验签名，查租户和账号能不能用，把租户 ID 放进 ctx
+     → oauth.RequireLogin   验签名，查租户和账号能不能用，把租户 ID 放进 ctx 和日志字段
      → entry → service → biz
      → data 的 rows()       加上条件 tenant_id = 当前租户
      → idb.DB 的 Use        按租户 ID 查公共库的 tenant.db_name，切到那个业务库
