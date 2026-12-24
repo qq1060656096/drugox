@@ -2,7 +2,8 @@
 
 // 端到端测试：用编译出的 drugox 在临时目录生成项目（--replace 到本仓库，第一次运行要下载依赖），
 // 在项目里 build、vet、test，再编译应用，按项目 README 的步骤走一遍业务，检查需求文档每个场景的结果。
-// 不写 --profile 的项目是空项目 empty；只有 saas 的项目分租户（有 internal/infra/idb、--tenant-id、x-tenant-id）。
+// 不写 --profile 的项目是空项目 empty；只有 saas 和 saas-shard 的项目分租户（有 internal/infra/idb）：
+// saas 按 --tenant-id、x-tenant-id 认租户，saas-shard 要先注册、登录，按 access token 认。
 // 只用 SQLite 和数据库队列，要 Kafka 的 TestE2EExistingKafka 用测试进程里的 kfake，不需要外部服务；
 // MySQL、Redis、Kafka 的组合只编译和跑单元测试（TestE2EMatrix）。
 //
@@ -416,6 +417,10 @@ func TestE2EMatrix(t *testing.T) {
 		{[]string{"--profile", "standard-queue", "--db", "sqlserver", "--cache", "redis", "--queue", "database"}, [][]string{{"product", "--with-job"}}},
 		{[]string{"--profile", "saas", "--db", "sqlserver"}, [][]string{{"product", "--with-queue"}}},
 		{[]string{"--profile", "saas", "--db", "oracle"}, [][]string{{"product", "--with-queue", "--with-job"}}},
+		{[]string{"--profile", "saas-shard", "--db", "mysql", "--cache", "redis", "--queue", "kafka"}, [][]string{{"product"}}},
+		{[]string{"--profile", "saas-shard", "--db", "postgres"}, [][]string{{"product"}}},
+		{[]string{"--profile", "saas-shard", "--db", "sqlserver"}, [][]string{{"product"}}},
+		{[]string{"--profile", "saas-shard", "--db", "oracle"}, [][]string{{"product"}}},
 		{[]string{"--profile", "standard", "--db", "oracle", "--cache", "redis", "--queue", "kafka"},
 			[][]string{{"product", "--with-queue", "--with-job"}}},
 	}
