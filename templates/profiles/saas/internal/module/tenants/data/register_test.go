@@ -1,8 +1,10 @@
 package data
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
@@ -251,6 +254,47 @@ func TestRegisterDuplicate(t *testing.T) {
 			assert.Equal(t, before, rt.state(t))
 		})
 	}
+}
+
+// TestRegisterDuplicateNotLogged 检查插入撞上唯一键时 SQL 日志里什么都没有：不然那条插入的 SQL、
+// 数据库报的错（如 MySQL 的 Duplicate entry）会把手机号带进日志。
+func TestRegisterDuplicateNotLogged(t *testing.T) {
+	const mobile = "13800000001"
+	rt := newRegisterTest(t)
+	reg := rt.registration(t, mobile, "ACME")
+	insertTenant(t, rt.db, tenantRow("ACME"), nil)
+	var log bytes.Buffer
+	rt.repo.data = NewData(rt.db.Session(&gorm.Session{Logger: logger.NewSlogLogger(
+		slog.New(slog.NewTextHandler(&log, nil)), logger.Config{LogLevel: logger.Warn})}))
+	rt.hideDuplicates(t)
+
+	_, err := rt.repo.Register(t.Context(), reg)
+	require.Equal(t, biz.ErrCodeTaken, err)
+	require.NoError(t, rt.db.Exec("UPDATE tenant SET registrant_contact = ?", mobile).Error)
+	_, err = rt.repo.Register(t.Context(), reg)
+	require.Equal(t, biz.ErrContactRegistered, err)
+	assert.Empty(t, log.String())
+}
+
+// TestRegisterDuplicateLookupFails 检查插入撞上唯一键、回滚后又查不了库时，返回的是查库的错误，不是插入的错误：
+// 插入的错误里可能带着手机号，会跟着进日志。
+func TestRegisterDuplicateLookupFails(t *testing.T) {
+	const mobile = "13800000001"
+	rt := newRegisterTest(t)
+	reg := rt.registration(t, mobile, "")
+	insertTenant(t, rt.db, tenantRow("OTHER"), nil)
+	require.NoError(t, rt.db.Exec("UPDATE tenant SET registrant_contact = ?", mobile).Error)
+	rt.hideDuplicates(t)
+	require.NoError(t, rt.db.Callback().Query().Before("gorm:query").Register("test:fail_lookup", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); !inTx {
+			_ = tx.AddError(errStorage)
+		}
+	}))
+
+	tenant, err := rt.repo.Register(t.Context(), reg)
+	assert.Nil(t, tenant)
+	require.ErrorIs(t, err, errStorage)
+	assert.NotContains(t, err.Error(), mobile)
 }
 
 // TestRegisterSimilarCodes 检查自己填的编号带横线、和系统发的只差横线时，各算各的：系统照样发得出号，按编号也只查到自己那家。

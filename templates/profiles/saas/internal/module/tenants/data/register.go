@@ -2,12 +2,12 @@ package data
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
@@ -71,7 +71,9 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 				return err
 			}
 		}
-		if err := tx.Create(&rec).Error; err != nil {
+		// 这一条不写 SQL 日志：撞上唯一键不算故障，日志里的 SQL 和数据库报的错却都可能带着手机号。
+		// 别的错误会返回，由调用方记
+		if err := tx.Session(&gorm.Session{Logger: logger.Discard}).Create(&rec).Error; err != nil {
 			insertFailed = true
 			return fmt.Errorf("tenants: create tenant: %w", err)
 		}
@@ -90,9 +92,8 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 		return rec.toBiz(), nil
 	}
 	if insertFailed {
-		// 这时又查不了库的话，还是返回插入的错误
-		dup := taken(db, reg)
-		if errors.Is(dup, biz.ErrContactRegistered) || errors.Is(dup, biz.ErrCodeTaken) {
+		// 这时又查不了库的话返回查库的错误，不返回插入的：数据库报的唯一键冲突里可能带着手机号，会跟着进日志
+		if dup := taken(db, reg); dup != nil {
 			return nil, dup
 		}
 	}
