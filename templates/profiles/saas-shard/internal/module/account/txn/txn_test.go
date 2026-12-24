@@ -22,7 +22,8 @@ import (
 var createdAt = time.Date(2026, 1, 1, 8, 30, 15, 123456000, time.UTC)
 
 // stored 是从表 tenant_account 读回来的一行。列在这里另写一遍，不用 txn 包插入用的 record：
-// 那边写错了列，这里能查出来。库里可以是 NULL 的列用指针，NULL 读出来是 nil。
+// 那边写错了列，这里能查出来。库里可以是 NULL 的列用指针，NULL 读出来是 nil；
+// 文字列在 Oracle 上读出来是空字符串，要查是不是 NULL 时用 IS NULL。
 type stored struct {
 	AccountID           uint64
 	TenantID            uint64
@@ -143,9 +144,14 @@ func TestCreateInternalWithoutOptional(t *testing.T) {
 	row := load(t, db, mustCreate(t, db, byName(1, "Wang")).ID)
 	assert.Equal(t, "wang", row.LoginName, "stored in lower case")
 	assert.Equal(t, biz.LoginNameCustom, row.LoginNameType)
-	assert.Nil(t, row.PasswordHash, "password_hash is NULL")
-	assert.Nil(t, row.VerifiedContactType, "verified_contact_type is NULL")
-	assert.Nil(t, row.VerifiedContact, "verified_contact is NULL")
+	// 让数据库判断是不是 NULL，不看读回来的指针：Oracle 的驱动把 NULL 的文字列读成空字符串
+	for _, column := range []string{"password_hash", "verified_contact_type", "verified_contact"} {
+		var n int64
+		require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
+			return tx.Table("tenant_account").Where("account_id = ? AND "+column+" IS NULL", row.AccountID).Count(&n).Error
+		}))
+		assert.EqualValues(t, 1, n, "%s is NULL", column)
+	}
 
 	mustCreate(t, db, byName(1, "li"))
 	assert.EqualValues(t, 2, count(t, db, 1))
