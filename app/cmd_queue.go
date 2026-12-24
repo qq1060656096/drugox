@@ -130,7 +130,8 @@ func topicCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				return errors.New(mlang.T(lctx, "app: --partitions, --retention and --save-config are for topics given by name, not --all"))
 			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				targets, err := topicsToCreate(lctx, m, args, conn, nt)
+				configFile := cmp.Or(opts.ConfigFile, defaultConfigFile)
+				targets, err := topicsToCreate(lctx, m, args, conn, configFile, nt)
 				if err != nil {
 					return err
 				}
@@ -140,7 +141,7 @@ func topicCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				}
 				var file string
 				if save {
-					file = cmp.Or(opts.ConfigFile, defaultConfigFile)
+					file = configFile
 				}
 				return createTopics(lctx, cmd, targets, file, dryRun)
 			})
@@ -228,7 +229,8 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				return errors.New(mlang.T(lctx, "app: --topic, --auto-offset-reset and --save-config are for consumer groups given by group id, not --all"))
 			}
 			return withQueue(lctx, cmd, opts, func(m *mqueue.Manager) error {
-				targets, err := groupsToCreate(lctx, m, args, conn, ng)
+				configFile := cmp.Or(opts.ConfigFile, defaultConfigFile)
+				targets, err := groupsToCreate(lctx, m, args, conn, configFile, ng)
 				if err != nil {
 					return err
 				}
@@ -241,7 +243,7 @@ func consumerCreateCommand(lctx context.Context, opts *Options) *cobra.Command {
 					if err := checkSaveGroups(lctx, targets); err != nil {
 						return err
 					}
-					file = cmp.Or(opts.ConfigFile, defaultConfigFile)
+					file = configFile
 				}
 				return createGroups(lctx, cmd, targets, file, dryRun)
 			})
@@ -429,11 +431,37 @@ func pick[T any](m *mqueue.Manager, names []string, connName string,
 	return out, nil
 }
 
-// noConnectionText 返回配置里没有连接 conn 时的错误信息。
-func noConnectionText(lctx context.Context) func(conn string) string {
+// noConnectionText 返回配置里没有连接 conn 时的错误信息，列出 m 里已有的连接。
+func noConnectionText(lctx context.Context, m *mqueue.Manager) func(conn string) string {
 	return func(conn string) string {
-		return mlang.T(lctx, `app: connection "{{.Connection}}" is not in the queue section`, map[string]any{"Connection": conn})
+		return mlang.T(lctx, `app: connection "{{.Connection}}" is not in the queue section, the connections are: {{.Connections}}`,
+			map[string]any{"Connection": conn, "Connections": connectionNames(m)})
 	}
+}
+
+// newConnectionText 同 noConnectionText，给按名字建 topic、消费组的命令用：用户可能要用新的连接，
+// 所以再给出各种驱动的连接配置，照着拷贝到配置文件 file 里。
+func newConnectionText(lctx context.Context, m *mqueue.Manager, file string) func(conn string) string {
+	return func(conn string) string {
+		return mlang.T(lctx, "app: connection \"{{.Connection}}\" is not in the queue section, the connections are: {{.Connections}}\n"+
+			"to use a new connection, copy one of these to the end of the queue section in {{.File}}, change the values and run this again\n"+
+			"Kafka:\n"+
+			"{{.Kafka}}\n"+
+			"a database in the database section that has the queue tables:\n"+
+			"{{.Database}}",
+			map[string]any{"Connection": conn, "Connections": connectionNames(m), "File": file,
+				"Kafka": kafkaConnection(conn), "Database": databaseConnection(conn)})
+	}
+}
+
+// connectionNames 返回 m 里各连接的名字，按配置的顺序，用逗号分隔；一个连接都没有时返回 "-"。
+func connectionNames(m *mqueue.Manager) string {
+	conns := m.Connections()
+	names := make([]string, len(conns))
+	for i, c := range conns {
+		names[i] = c.Name()
+	}
+	return cmp.Or(strings.Join(names, ", "), "-")
 }
 
 // pickTopics 按 pick 的规则找出命令行里给的 topic。
@@ -450,7 +478,7 @@ func pickTopics(lctx context.Context, m *mqueue.Manager, names []string, connNam
 			return mlang.T(lctx, `app: topic "{{.Name}}" is declared on several connections ({{.Connections}}), say which one with --connection`,
 				map[string]any{"Name": name, "Connections": conns})
 		},
-		noConnection: noConnectionText(lctx),
+		noConnection: noConnectionText(lctx, m),
 	})
 }
 
@@ -468,7 +496,7 @@ func pickGroups(lctx context.Context, m *mqueue.Manager, names []string, connNam
 			return mlang.T(lctx, `app: consumer group "{{.Name}}" is on several connections ({{.Connections}}), say which one with --connection`,
 				map[string]any{"Name": name, "Connections": conns})
 		},
-		noConnection: noConnectionText(lctx),
+		noConnection: noConnectionText(lctx, m),
 	})
 }
 
@@ -563,8 +591,8 @@ type newTopic struct {
 type topicTarget = createTarget[mqueue.TopicSpec]
 
 // topicsToCreate 找出 queue topic create 要建的 topic：names 为空（--all）时是声明的全部，connName 不为空时只有那个连接上的；
-// 否则按 pickToCreate 的规则，没有声明的照 --partitions、--retention 建。
-func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, nt newTopic) ([]topicTarget, error) {
+// 否则按 pickToCreate 的规则，没有声明的照 --partitions、--retention 建。file 是配置文件，只写在错误信息里。
+func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName, file string, nt newTopic) ([]topicTarget, error) {
 	if len(names) == 0 {
 		picked, err := pickTopics(lctx, m, nil, connName)
 		return inConfig(picked), err
@@ -601,6 +629,7 @@ func topicsToCreate(lctx context.Context, m *mqueue.Manager, names []string, con
 			return mlang.T(lctx, `app: topic "{{.Name}}" is not declared, say which connection to create it on with --connection`,
 				map[string]any{"Name": name})
 		},
+		noConnection: newConnectionText(lctx, m, file),
 	})
 }
 
@@ -616,8 +645,8 @@ type newGroup struct {
 }
 
 // groupsToCreate 找出 queue consumer create 要建的消费组：names 为空（--all）时是配置里的全部，connName 不为空时只有那个连接上的；
-// 否则按 pickToCreate 的规则，配置里没有的照 --topic、--auto-offset-reset 建，没有死信消费组。
-func groupsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName string, ng newGroup) ([]groupTarget, error) {
+// 否则按 pickToCreate 的规则，配置里没有的照 --topic、--auto-offset-reset 建，没有死信消费组。file 是配置文件，只写在错误信息里。
+func groupsToCreate(lctx context.Context, m *mqueue.Manager, names []string, connName, file string, ng newGroup) ([]groupTarget, error) {
 	if len(names) == 0 {
 		picked, err := pickGroups(lctx, m, nil, connName)
 		return inConfig(picked), err
@@ -656,6 +685,7 @@ func groupsToCreate(lctx context.Context, m *mqueue.Manager, names []string, con
 			return mlang.T(lctx, `app: consumer group "{{.Name}}" is not in the queue section, say which connection to create it on with --connection`,
 				map[string]any{"Name": name})
 		},
+		noConnection: newConnectionText(lctx, m, file),
 	})
 }
 
@@ -688,6 +718,8 @@ type createRules[T any] struct {
 	missing   func(name string) string        // 配置里没有，命令行也没给全参数
 	notOnConn func(name, conn string) string  // --connection 指明的连接上没有，命令行也没给全参数
 	needConn  func(name string) string        // 配置里没有，有几个连接，没有用 --connection 指明在哪个上建
+	// noConnection 用在配置里没有 --connection 指明的连接时。
+	noConnection func(conn string) string
 }
 
 // pickToCreate 找出 create 命令要建的项。每个名字按 pick 的规则在配置里找，找到的要通过 r.match；
@@ -698,7 +730,7 @@ func pickToCreate[T any](lctx context.Context, m *mqueue.Manager, names []string
 	if connName != "" {
 		c, err := m.Connection(connName)
 		if err != nil {
-			return nil, clilang.WrapError(noConnectionText(lctx)(connName), err)
+			return nil, clilang.WrapError(r.noConnection(connName), err)
 		}
 		on = c
 	}

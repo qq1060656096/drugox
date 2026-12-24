@@ -881,6 +881,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 
 - 会改动后端或运行消费者的命令（`topic create`、`consumer create`、`consumer run`）必须写名字或 `--all`，不能都写，漏写名字不会变成全部；只读的命令不写名字时列出全部。
 - 名字按配置找：只有一个连接上有就是它；几个连接上都有时用 `--connection` 指明，否则报错。`--connection` 不写名字时只看这个连接。
+- `--connection` 只能写配置里已有的连接，写了别的名字时报错，列出已有的连接。`topic create`、`consumer create` 按名字建时，错误里还给出 Kafka 和数据库两种连接的配置：拷贝一种到配置文件的 `queue` 段末尾，改成实际的值，再执行一遍。命令自己不加连接；两个连接用同一个库时，topic 和消息是共用的。
 - 表格空的格子写 `-`，可以按空白分列。
 
 `queue topic list [topic...]` 列出声明的 topic，对照配置的要求和后端里的实际值：

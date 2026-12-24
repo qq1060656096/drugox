@@ -56,6 +56,33 @@ func groupFields(g mqueue.GroupInfo) []configField {
 	}
 }
 
+// kafkaConnection 返回 queue 段里名为 name 的 Kafka 连接的配置，可以直接拷贝到 drugox 生成的配置文件里，地址等要改成实际的值。
+func kafkaConnection(name string) string {
+	return connectionItem(name, []configField{
+		{"driver", "kafka"},
+		{"bootstrap_servers", "127.0.0.1:9092"},
+		{"client_id", name},
+		{"security_protocol", "PLAINTEXT"},
+	})
+}
+
+// databaseConnection 同 kafkaConnection，返回数据库队列的连接，分组和连接写的是 drugox 生成的项目里队列用的库。
+func databaseConnection(name string) string {
+	return connectionItem(name, []configField{
+		{"driver", "database"},
+		{"database_group", "queue"},
+		{"database_connection", "default"},
+		{"poll_interval", "200ms"},
+	})
+}
+
+// connectionItem 把连接写成 queue 段里的一项，options 是它的 connection 块。要分行写：
+// 写成一行的 {...} 时，--save-config 没法往里加 topic 和消费组。
+func connectionItem(name string, options []configField) string {
+	lines := []string{"  - " + configField{"name", name}.String(), "    connection:"}
+	return strings.Join(append(lines, blockItem("      ", options)...), "\n")
+}
+
 // saveRules 是 saveItems 怎么加一种项：加在连接的哪个列表里，每一项怎么写，各种情况的文字。文字都已经翻译，
 // 参数里有 Name（项的名字）、Connection、File，noPlace 的还有 Item（要手动加的内容）。
 type saveRules[T any] struct {

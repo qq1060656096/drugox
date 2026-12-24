@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -71,7 +72,10 @@ func TestQueueTopicCommands(t *testing.T) {
 		assert.EqualError(t, err, `app: topic "audit.log" is not declared on connection main, give --partitions and --retention to create it`)
 		_, _, err = f.run(t, "topic", "list", "--connection", "kafka")
 		require.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
-		assert.EqualError(t, err, `app: connection "kafka" is not in the queue section`)
+		assert.EqualError(t, err, `app: connection "kafka" is not in the queue section, the connections are: main, events`)
+		_, _, err = f.run(t, "topic", "create", "--all", "--connection", "kafka")
+		assert.EqualError(t, err, `app: connection "kafka" is not in the queue section, the connections are: main, events`,
+			"--all creates what is declared, so there is nothing to say about new connections")
 
 		out, _, err := f.run(t, "topic", "list")
 		require.Error(t, err)
@@ -196,6 +200,53 @@ func TestQueueTopicCreateUndeclared(t *testing.T) {
 		out, _ = f.mustRun(t, refunded("--save-config")...)
 		assert.Equal(t, "topic order.refunded already exists on connection main\n", out, "running it again changes nothing")
 	})
+}
+
+// TestQueueCreateOnNewConnection 检查按名字建 topic、消费组时，指明的连接不在配置里会给出连接的配置，
+// 照着拷贝到配置文件末尾后同一条命令就能执行。
+func TestQueueCreateOnNewConnection(t *testing.T) {
+	const kafka = `  - name: audit
+    connection:
+      driver: kafka
+      bootstrap_servers: 127.0.0.1:9092
+      client_id: audit
+      security_protocol: PLAINTEXT`
+	const database = `  - name: audit
+    connection:
+      driver: database
+      database_group: queue
+      database_connection: default
+      poll_interval: 200ms`
+
+	dsn := filepath.Join(t.TempDir(), "queue.db") + "?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL"
+	config := baseConfig(t) + fmt.Sprintf("database:\n  queue:\n    default: {driver: sqlite, dsn: %q}\n", dsn) +
+		fmt.Sprintf("queue:\n  - name: main\n    connection: {driver: memory, store: %q}\n", newStore(t))
+	createTopic := []string{"queue", "topic", "create", "order.refunded", "--connection", "audit",
+		"--partitions", "3", "--retention", "7h", "--save-config", "--dry-run"}
+	createGroup := []string{"queue", "consumer", "create", "order.refund", "--connection", "audit",
+		"--topic", "order.refunded", "--auto-offset-reset", "earliest"}
+
+	cfg, env := writeConfig(t, config)
+	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+	for _, args := range [][]string{createTopic, createGroup} {
+		_, _, err := executeOptions(t, testContext(t), opts, args...)
+		require.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
+		assert.EqualError(t, err, `app: connection "audit" is not in the queue section, the connections are: main`+"\n"+
+			"to use a new connection, copy one of these to the end of the queue section in "+cfg+", change the values and run this again\n"+
+			"Kafka:\n"+kafka+"\n"+
+			"a database in the database section that has the queue tables:\n"+database)
+	}
+
+	for name, item := range map[string]string{"kafka": kafka, "database": database} {
+		t.Run(name+" connection copied to the config file", func(t *testing.T) {
+			cfg, env := writeConfig(t, config+item+"\n")
+			opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+			_, errOut, err := executeOptions(t, testContext(t), opts, createTopic...)
+			require.NoError(t, err)
+			assert.Contains(t, errOut, "would add topic order.refunded to connection audit in "+cfg+":\n"+
+				"    topics:\n      - name: order.refunded\n", "topics can be saved to the copied connection")
+		})
+	}
 }
 
 func TestQueueTopicCreateOneConnection(t *testing.T) {
