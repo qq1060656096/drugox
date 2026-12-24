@@ -156,13 +156,15 @@ Running the whole bot as a separate user is not enough: as long as the CLI and t
    bot ALL=(botagent) NOPASSWD: ALL
    ```
 
-4. Change the command in `config/config.yaml`: put `sudo -u botagent timeout 290` in front and keep the rest:
+4. Change the command in `config/config.yaml`: put `sudo -u botagent timeout -k 5 290` in front and keep the rest:
 
    ```yaml
-   command: [sudo, -u, botagent, timeout, "290", codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
+   command: [sudo, -u, botagent, timeout, -k, "5", "290", codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
    ```
 
-   **Always include `timeout`, and make it shorter than `agent.timeout`** (`290` is 290 seconds, `agent.timeout` is 5 minutes). Once the CLI runs as another user, the bot is not allowed to end it; without `timeout`, a CLI that hangs keeps one of the `max_concurrent` places, and when all are taken nobody gets an answer. When `timeout` ends the CLI, the user gets "Timed out, please try again" as well.
+   This tells the CLI to exit after 290 seconds, and kills it when it is still there 5 seconds later. **Always include `timeout` and `-k`, and keep the two times together shorter than `agent.timeout`** (5 minutes by default). Once the CLI runs as another user, the bot is not allowed to end it. It can only end `sudo`, and that does not always end the CLI: version 1.9.5 in Debian 11 does not pass the signal to exit on to the CLI; and when the CLI ignores that signal, the bot can only kill `sudo`, which leaves the CLI running in the background with any version, and they pile up.
+
+   After 290 seconds the user gets "Timed out, please try again" as well. When the CLI has to be killed, the user gets "Unable to answer right now, please try again later", and the log says `exit_code=-1`.
 
 5. Check two things as `bot`:
 

@@ -252,6 +252,11 @@ func TestRunContext(t *testing.T) {
 		r.waitDelay = 100 * time.Millisecond
 		require.ErrorIs(t, cancelRunning(t, r), context.Canceled)
 	})
+	t.Run("child of a killed cli keeps stdout open", func(t *testing.T) {
+		r := newRunner(t, "stubborn-parent")
+		r.waitDelay = 100 * time.Millisecond
+		require.ErrorIs(t, cancelRunning(t, r), context.Canceled, "must not wait for the child")
+	})
 	t.Run("deadline of the caller comes first", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()

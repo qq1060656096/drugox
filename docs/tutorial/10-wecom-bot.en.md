@@ -109,7 +109,7 @@ First you get an answer in the terminal, then you connect the bot to WeCom, and 
    | the same one as the bot, even one created just for it | yes: the bot itself has to read `.env` |
    | another one, with `.env` readable only by the bot's user | no |
 
-   Running it as another user only takes a change in the configuration: put `sudo -u botagent timeout 290` in front of the command. Do not leave out `timeout`: once the CLI runs as another user, the bot is not allowed to end it. Without `timeout`, a CLI that hangs keeps one of the `max_concurrent` places; there are only two by default, and when both are taken nobody gets an answer. 290 seconds is shorter than the 5 minutes of `bot.agent.timeout`, so the CLI is ended by its own `timeout` first, and the user gets "超时了，请重试" (timed out, please try again).
+   Running it as another user only takes a change in the configuration: put `sudo -u botagent timeout -k 5 290` in front of the command. It tells the CLI to exit after 290 seconds, and kills it when it is still there 5 seconds later. Do not leave this part out: once the CLI runs as another user, the bot is not allowed to end it. It can only end `sudo`, and CLIs that hang stay in the background and pile up. 290 seconds is shorter than the 5 minutes of `bot.agent.timeout`, so the CLI is ended by its own `timeout` first, and the user gets "超时了，请重试" (timed out, please try again).
 
    With systemd, use `Restart=on-failure`, not `always`. When a new connection kicks it out, `bot run` exits with 0, which means another process has taken over, and starting it again would make the two kick each other out; when the first connection fails, the exit code is not 0 and it is started again.
 

@@ -104,17 +104,19 @@ func fake(mode string) int {
 		}
 		time.Sleep(hang)
 	case "orphan": // 回答完就退出，留下一个占着标准输出的子进程
-		exe, err := os.Executable()
-		if err != nil {
-			return fakeError(err)
-		}
-		child := exec.Command(exe)
-		child.Env = append(os.Environ(), fakeEnv+"=hold-stdout")
-		child.Stdout = os.Stdout
-		if err := child.Start(); err != nil {
+		if err := startHoldStdout(); err != nil {
 			return fakeError(err)
 		}
 		fmt.Print("answer")
+	case "stubborn-parent": // 不理 SIGTERM，还有一个占着标准输出的子进程，像 sudo 和它用另一个账号执行的 CLI
+		signal.Ignore(syscall.SIGTERM)
+		if err := startHoldStdout(); err != nil {
+			return fakeError(err)
+		}
+		if err := writeStarted(); err != nil {
+			return fakeError(err)
+		}
+		time.Sleep(hang)
 	case "hold-stdout": // 占着标准输出，不停地写空行，直到对方把管道关掉、写不进去
 		for {
 			if _, err := os.Stdout.WriteString("\n"); err != nil {
@@ -126,6 +128,18 @@ func fake(mode string) int {
 		return fakeError(fmt.Errorf("unknown mode %q", mode))
 	}
 	return 0
+}
+
+// startHoldStdout 启动一个扮演 hold-stdout 的子进程，不等它结束。
+func startHoldStdout() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	child := exec.Command(exe)
+	child.Env = append(os.Environ(), fakeEnv+"=hold-stdout")
+	child.Stdout = os.Stdout
+	return child.Start()
 }
 
 // fakeError 把假 CLI 自己出的错打到标准错误，返回一个测试里不会用到的退出码。

@@ -30,7 +30,7 @@ const (
 	// retryInterval 是最后的回复没有发到时，隔多久再发一次。
 	retryInterval = 3 * time.Second
 	// overdueLimit 是从第一次回复算起，最多等 Bot.Ask 多久。正常情况下它在 answerLimit 之后几秒内一定返回；
-	// 只有 CLI 结束不了时（如用 sudo 换了账号，又没有带 timeout）才会超过，这时不再等，告诉用户超时了。
+	// 只有 CLI 怎么都结束不了时才会超过，这时不再等，告诉用户超时了。
 	overdueLimit = answerLimit + 15*time.Second
 	// seenTTL 是一条消息处理过以后，多久之内再收到都不处理。
 	seenTTL = 10 * time.Minute

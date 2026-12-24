@@ -112,7 +112,8 @@ func (r *Runner) Check() error {
 //
 // 超过 Config.Timeout 返回 ErrTimeout；ctx 取消或到期时返回的错误包着 ctx.Err()，用 errors.Is 判断。
 // 这两种情况都先发 SIGTERM，5 秒后还没退出就强制结束，进程退出后才返回。
-// 没有权限结束的进程（如用 sudo 换了账号执行的）只能等它自己退出，所以这样的命令要自己带上 timeout，
+// 结束的只是 Command 这一个进程，它启动的子进程不一定跟着结束，如用 sudo 换了账号执行的 CLI：有的版本的 sudo
+// 不转 SIGTERM，强制结束 sudo 时更没有机会转，CLI 就留在后台。所以这样的命令要自己带上 timeout -k，
 // 时间设得比 Config.Timeout 短；被它结束时返回的是 *ExitError，不是 ErrTimeout。
 func (r *Runner) Run(ctx context.Context, prompt string) (string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, r.cfg.Timeout, ErrTimeout)

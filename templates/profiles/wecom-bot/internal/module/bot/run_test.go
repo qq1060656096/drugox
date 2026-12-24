@@ -578,7 +578,7 @@ func TestStopping(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			exit := make(chan struct{})
 			r, f := newFakeResponder(newTestBot(agentFunc(func(context.Context, string) (string, error) {
-				<-exit // 不理 ctx，像用 sudo 换了账号执行的 CLI
+				<-exit // 不理 ctx，像怎么都结束不了的 CLI
 				return "too late", nil
 			})))
 			ctx, cancel := context.WithCancel(langContext(t, "zh-CN"))

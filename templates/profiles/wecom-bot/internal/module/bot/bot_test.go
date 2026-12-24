@@ -541,6 +541,7 @@ func TestErrorText(t *testing.T) {
 		{"timeout", iagent.ErrTimeout, timeout, "Timed out, please try again"},
 		{"wrapped timeout", fmt.Errorf("ask: %w", iagent.ErrTimeout), timeout, "Timed out, please try again"},
 		{"timeout command", &iagent.ExitError{Code: 124, Stderr: "private"}, timeout, "Timed out, please try again"},
+		{"timeout command had to kill", &iagent.ExitError{Code: -1, Stderr: "private"}, failed, "Unable to answer right now, please try again later"},
 		{"deadline", fmt.Errorf("iagent: %w", context.DeadlineExceeded), timeout, "Timed out, please try again"},
 		{"canceled", fmt.Errorf("iagent: %w", context.Canceled), restarting, "The bot is restarting, please ask again"},
 		{"exit code", &iagent.ExitError{Code: 1, Stderr: "private"}, failed, "Unable to answer right now, please try again later"},

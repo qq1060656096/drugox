@@ -154,13 +154,15 @@ make ask q="可以借电子书吗？"    # 文档里没有，应该回答不知�
    bot ALL=(botagent) NOPASSWD: ALL
    ```
 
-4. 改 `config/config.yaml` 里的命令，前面加上 `sudo -u botagent timeout 290`，后面照旧：
+4. 改 `config/config.yaml` 里的命令，前面加上 `sudo -u botagent timeout -k 5 290`，后面照旧：
 
    ```yaml
-   command: [sudo, -u, botagent, timeout, "290", codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
+   command: [sudo, -u, botagent, timeout, -k, "5", "290", codex, exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --ignore-user-config, "-"]
    ```
 
-   **一定要带 `timeout`，而且要比 `agent.timeout` 短**（`290` 是 290 秒，`agent.timeout` 是 5 分钟）。CLI 换了账号，机器人就没有权限结束它；不带 `timeout` 时，卡住的 CLI 会一直占着 `max_concurrent` 的一个位置，占满以后谁的问题都答不了。被 `timeout` 结束时，用户收到的也是“超时了，请重试”。
+   意思是满 290 秒就让 CLI 退出，再过 5 秒还不退出就强制结束。**`timeout` 和 `-k` 都不能省，两个时间加起来要比 `agent.timeout` 短**（默认是 5 分钟）。CLI 换了账号，机器人就没有权限结束它，能结束的只有 `sudo`，而 `sudo` 不一定能让 CLI 跟着结束：Debian 11 的 1.9.5 收到退出的信号不转给 CLI；CLI 不理这个信号时，机器人只能强制结束 `sudo`，哪个版本都会把 CLI 留在后台，越积越多。
+
+   满 290 秒时，用户收到的也是“超时了，请重试”。到了要强制结束那一步，收到的是“暂时答不了，请稍后再试”，日志里是 `exit_code=-1`。
 
 5. 用 `bot` 检查两件事：
 

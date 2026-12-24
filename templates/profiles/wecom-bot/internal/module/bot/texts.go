@@ -94,7 +94,7 @@ func errorText(ctx context.Context, err error) string {
 
 // isTimeout 判断 CLI 是不是因为超时没有答完。
 //
-// 正式使用时 CLI 换一个账号执行，机器人没有权限结束它，所以命令写成 sudo -u <账号> timeout 290 codex …，
+// 正式使用时 CLI 换一个账号执行，机器人没有权限结束它，所以命令写成 sudo -u <账号> timeout -k 5 290 codex …，
 // 时间比 bot.agent.timeout 短。先到时间的是 timeout，它结束 CLI 后以 124 退出，iagent 看到的是退出码不是 0，
 // 不是 iagent.ErrTimeout，对用户来说这两种是一回事。
 func isTimeout(err error) bool {
