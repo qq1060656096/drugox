@@ -35,7 +35,7 @@ var (
 	ErrStale = errors.New("oauth: refresh token already used or revoked")
 )
 
-// 登录、续期不成的几种情况，TokenUsecase 返回它们，入口按它们给调用方不同的错误码。
+// 登录、续期不成的几种情况，TokenUsecase 返回它们，入口按它们给调用方不同的错误码；账号、租户不能用的那三个 AuthUsecase 也返回。
 // 少了必填的项不在这里，返回的是 *mvalid.Error。
 var (
 	// ErrUnsupportedGrantType 表示 grant_type 不认识。

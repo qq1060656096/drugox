@@ -1,4 +1,4 @@
-// Package oauth 是登录模块：登录、续期、退出，管公共库的表 tenant_refresh_token。
+// Package oauth 是登录模块：登录、续期、退出、鉴权，管公共库的表 tenant_refresh_token。
 //
 //   - POST /oauth/token：用租户编号、登录名、密码登录，或者用 refresh token 续期，拿到一对 token。
 //     access token 是签名的 JWT，里面带着账号和租户，验它不用查 refresh token；refresh token 是随机字符串，库里只存哈希。
@@ -7,11 +7,42 @@
 // 每次登录开一条链，续期把旧的 refresh token 换成同一条链上的新的；旧的又被拿来用时当成被偷了，整条链作废，
 // 并在日志通道 oauth 里记一条警告。
 //
-// 登录时要找账号、看租户能不能用，所以依赖 account 和 tenants 模块。
+// # 鉴权
+//
+// 别的模块的接口要登录后才能用时，挂上 RequireLogin 返回的中间件：Requires 写上 oauth，Boot 里取中间件，
+// Routes 里先 r.Use，再注册路由。它只管这个模块自己的路由分组，每个模块都要自己挂：
+//
+//	var (
+//		h            *entry.HTTP
+//		requireLogin func(http.Handler) http.Handler
+//	)
+//	return app.Module{
+//		Name:     "goods",
+//		Requires: []string{"oauth"}, // main.go 里 oauth 要注册在前面
+//		Boot: func(_ context.Context, a *app.App) (err error) {
+//			// 组装 h
+//			requireLogin, err = oauth.RequireLogin(a)
+//			return err
+//		},
+//		Routes: func(r chi.Router, _ *app.App) {
+//			r.Use(requireLogin)
+//			h.Routes(r)
+//		},
+//	}
+//
+// 过了中间件，ctx 里就有当前租户（idb 按它选库，mtenant.ID 取）和账号（mhttpx.AccountFromContext 取）。
+// 租户只从 token 来，请求头里写什么都不算。没过的响应 401 或 403，见 entry.RequireLogin。
+//
+// 每个请求都查一次租户和账号，所以停用以后下一次请求就进不来；不查退没退出，退出后 access token 还能用到它过期。
+// 只管有没有登录，不管角色和权限。
+//
+// # 依赖和配置
+//
+// 登录、鉴权要找账号、看租户能不能用，所以依赖 account 和 tenants 模块。
 // 配置段 oauth（config/config.yaml）：signing_secret 是 access token 的签名密钥，
 // access_ttl、refresh_ttl 是 access token、refresh token 多久过期，见 Config。
 //
-// 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。在 Boot 里按 data → biz → service 组装。
+// 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。在 Boot 和 RequireLogin 里按 data → biz → service 组装。
 package oauth
 
 import (
@@ -20,6 +51,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -90,30 +122,57 @@ func Module() app.Module {
 		Requires:     []string{"account", "tenants"}, // 这些模块在 main.go 里要注册在前面
 		Translations: tr,
 		Boot: func(_ context.Context, a *app.App) error {
-			cfg, err := loadConfig(a)
-			if err != nil {
-				return err
-			}
-			signer, err := iauth.NewTokenSigner([]byte(cfg.SigningSecret), cfg.AccessTTL)
-			if err != nil {
-				return err
-			}
-			// 找账号、找租户用那两个模块的业务规则，不直接查它们的表；没配数据库时这里就返回错误
-			accounts, err := account.NewUsecase(a)
-			if err != nil {
-				return err
-			}
-			tenantUC, err := tenants.NewUsecase(a)
+			d, err := newDeps(a)
 			if err != nil {
 				return err
 			}
 			repo := data.NewRefreshTokenRepo(data.NewData(a.DB.MustDefault()))
-			uc := biz.NewTokenUsecase(repo, accounts, tenantUC, signer, cfg.RefreshTTL, a.Log.Channel(moduleName))
+			uc := biz.NewTokenUsecase(repo, d.accounts, d.tenants, d.signer, d.cfg.RefreshTTL, a.Log.Channel(moduleName))
 			svc = service.NewTokenService(uc)
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
 	}
+}
+
+// RequireLogin 返回要求登录的中间件，别的模块在自己的 Boot 里取、在 Routes 里挂，写法见包文档；
+// 它做什么、没过时响应什么见 entry.RequireLogin。配置段 oauth 不合格、没配数据库时返回错误。
+func RequireLogin(a *app.App) (func(http.Handler) http.Handler, error) {
+	d, err := newDeps(a)
+	if err != nil {
+		return nil, err
+	}
+	return entry.RequireLogin(service.NewAuthService(biz.NewAuthUsecase(d.accounts, d.tenants, d.signer))), nil
+}
+
+// deps 是登录（Module 的 Boot）和鉴权（RequireLogin）都要用的东西，用 newDeps 准备。
+type deps struct {
+	cfg      Config
+	signer   *iauth.TokenSigner
+	accounts biz.Accounts
+	tenants  biz.Tenants
+}
+
+// newDeps 读配置，建签名器，取找账号、找租户的业务规则：用 account、tenants 模块的，不直接查它们的表。
+// 先检查配置，再看有没有数据库，哪一样不行就返回错误。
+func newDeps(a *app.App) (*deps, error) {
+	cfg, err := loadConfig(a)
+	if err != nil {
+		return nil, err
+	}
+	signer, err := iauth.NewTokenSigner([]byte(cfg.SigningSecret), cfg.AccessTTL)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := account.NewUsecase(a)
+	if err != nil {
+		return nil, err
+	}
+	tenantUC, err := tenants.NewUsecase(a)
+	if err != nil {
+		return nil, err
+	}
+	return &deps{cfg: cfg, signer: signer, accounts: accounts, tenants: tenantUC}, nil
 }
 
 // loadConfig 读配置段 oauth 并检查：三项都要合格（见 Config.Validate），

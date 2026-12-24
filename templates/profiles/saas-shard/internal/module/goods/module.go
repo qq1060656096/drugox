@@ -2,8 +2,8 @@
 // 表 goods 在业务库里，每个业务库各有一张，按 tenant_id 分租户，互相看不到。
 // 不叫 product：项目的说明用 go tool drugox module new product 演示怎么生成模块，会重名。
 //
-// 接口要登录后才能用，当前租户由 oauth 模块的鉴权从 token 里得到，所以依赖 oauth 模块。
-// 接口写好了（见 entry 包），现在还没有挂出去：等 oauth 模块有了鉴权中间件再挂，见 Module 里的说明。没有命令行。
+// 入口只有 HTTP（见 entry 包），没有命令行。接口都要登录后才能用：Routes 里先挂 oauth 模块的鉴权中间件，
+// 当前租户由它从 token 里得到，所以依赖 oauth 模块。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。
 // 表结构见项目迁移目录里模块是 goods 的迁移（migrations/business/）。
@@ -14,6 +14,9 @@ import (
 	"embed"
 	"errors"
 	"io/fs"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/qq1060656096/drugox/app"
 
@@ -22,6 +25,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/goods/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/goods/entry"
 	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/goods/service"
+	"github.com/qq1060656096/drugox/templates/profiles/saas-shard/internal/module/oauth"
 )
 
 // translations 是本模块的翻译文件，用 make lang 更新（子包里的文字也写在这里）。
@@ -33,6 +37,10 @@ var translations embed.FS
 func Module() app.Module {
 	// app 要求 Translations 的根目录下直接是 <语言>.toml；目录名是合法路径，fs.Sub 不会出错
 	tr, _ := fs.Sub(translations, "translations")
+	var (
+		h            *entry.HTTP
+		requireLogin func(http.Handler) http.Handler
+	)
 	return app.Module{
 		Name:         "goods",
 		Requires:     []string{"oauth"}, // 这些模块在 main.go 里要注册在前面
@@ -41,12 +49,18 @@ func Module() app.Module {
 			if a.DB == nil {
 				return errors.New("goods: database must be configured (see config/config.yaml)")
 			}
+			mw, err := oauth.RequireLogin(a)
+			if err != nil {
+				return err
+			}
+			requireLogin = mw
 			d := data.NewData(idb.New(a.DB, data.Tenancy))
-			svc := service.NewGoodsService(biz.NewGoodsUsecase(data.NewGoodsRepo(d)))
-			// 接口先组装好，不挂路由：现在还没有鉴权，挂出去就是没登录也能进。
-			// 等 oauth 模块有了鉴权中间件，把它存到 Boot 外面的变量，在 Module 的 Routes 字段里先挂中间件，再注册这些接口
-			_ = entry.NewHTTP(svc)
+			h = entry.NewHTTP(service.NewGoodsService(biz.NewGoodsUsecase(data.NewGoodsRepo(d))))
 			return nil
+		},
+		Routes: func(r chi.Router, _ *app.App) {
+			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
+			h.Routes(r)
 		},
 	}
 }

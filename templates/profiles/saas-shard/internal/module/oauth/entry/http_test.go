@@ -114,9 +114,9 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newRouter 用业务规则 uc 组装 service 和 HTTP 接口，返回挂好请求编号、语言协商两个中间件的路由。
+// newMux 返回挂好请求编号、语言协商两个中间件的路由，上面还没有接口。
 // 和 app 一样先加载 mhttpx、mvalid 的翻译，再加载本模块的翻译（测试的当前目录是 entry/）；默认语言是 zh-CN。
-func newRouter(t *testing.T, uc *biz.TokenUsecase) http.Handler {
+func newMux(t *testing.T) *chi.Mux {
 	t.Helper()
 	tr, err := mlang.New(mlang.Config{SourceLanguage: "en", DefaultLanguage: "zh-CN", Languages: []string{"en", "zh-CN"}})
 	require.NoError(t, err)
@@ -125,6 +125,13 @@ func newRouter(t *testing.T, uc *biz.TokenUsecase) http.Handler {
 	require.NoError(t, tr.Load(os.DirFS("../translations")))
 	r := chi.NewRouter()
 	r.Use(mhttpx.RequestID, tr.Middleware)
+	return r
+}
+
+// newRouter 用业务规则 uc 组装 service 和 HTTP 接口，注册在 newMux 的路由上。
+func newRouter(t *testing.T, uc *biz.TokenUsecase) http.Handler {
+	t.Helper()
+	r := newMux(t)
 	NewHTTP(service.NewTokenService(uc)).Routes(r)
 	return r
 }
@@ -134,7 +141,8 @@ type fixture struct {
 	router http.Handler
 	db     *gorm.DB           // 临时公共库，测试直接往表里插行、改行、读行用
 	clock  *clock             // 业务规则用的钟
-	signer *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token
+	signer *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token、签 access token
+	auth   *biz.AuthUsecase   // 鉴权的业务规则，用的是真的时间，不是 clock
 	log    *bytes.Buffer      // 业务规则写的日志，一行一条 JSON
 }
 
@@ -154,6 +162,7 @@ func newFixture(t *testing.T) *fixture {
 	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(data.NewData(db)), accounts, tenantUC, signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
 	f.router = newRouter(t, uc)
+	f.auth = biz.NewAuthUsecase(accounts, tenantUC, signer)
 	return f
 }
 

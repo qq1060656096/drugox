@@ -128,6 +128,21 @@ func TestLoadConfig(t *testing.T) {
 	assert.Equal(t, Config{SigningSecret: secret32, AccessTTL: time.Hour, RefreshTTL: 720 * time.Hour}, cfg)
 }
 
+// TestRequireLoginInvalidConfig 检查配置不对、没配数据库时 RequireLogin 返回错误，用它的模块就启动失败。
+func TestRequireLoginInvalidConfig(t *testing.T) {
+	for _, tt := range []struct{ name, secret, want string }{
+		{"secret of 31 bytes", secret31, "oauth.signing_secret"},
+		{"no database", secret32, "database must be configured"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mw, err := RequireLogin(&app.App{Config: source(t, tt.secret, "1h", "720h")})
+			require.ErrorContains(t, err, tt.want)
+			assert.NotContains(t, err.Error(), tt.secret, "the secret is not in the error")
+			assert.Nil(t, mw)
+		})
+	}
+}
+
 // TestModule 检查模块装得起来：用应用的默认库、配置和日志 Boot，Routes 挂上两个接口，请求能一路走到库。
 // 这里没挂语言协商和请求 ID 两个中间件，所以句子是英文原文、request_id 是空的；各种情况的测试在 entry 包。
 func TestModule(t *testing.T) {
