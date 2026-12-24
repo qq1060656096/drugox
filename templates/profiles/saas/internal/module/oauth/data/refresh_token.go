@@ -22,6 +22,7 @@ type record struct {
 	ExpiresAt time.Time
 	UsedAt    *time.Time // nil 写成 NULL，下面的指针也是
 	RevokedAt *time.Time
+	// 表里还有一列 reuse_count，只有 Rotate 的 UPDATE 写它，插入时用默认值 0，所以不在这里
 	// 时间由 biz 给，关掉 gorm 的自动填：不然忘了给时，gorm 会悄悄填上它自己取的当前时间
 	CreatedAt time.Time `gorm:"autoCreateTime:false"`
 }
@@ -88,18 +89,29 @@ func (r *refreshTokenRepo) FindByHash(ctx context.Context, hash string) (*biz.Re
 	return rec.toBiz(), nil
 }
 
-// Rotate 在一个事务里把 oldID 这张标成在 usedAt 用过，再插入 next，返回 next 填上 ID 的整条记录。
+// Rotate 在一个事务里用掉 oldID 这张，再插入 next，返回 next 填上 ID 的整条记录。
 //
-// 标的那条 UPDATE 带着条件“没用过、没作废”，没改到行就返回 biz.ErrStale，事务回滚，next 没有存。
-// 两个请求同时拿同一张续期时，后到的 UPDATE 等前一个事务结束，那时条件已经不成立，所以只有一个成功。
-func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, usedAt time.Time, next *biz.RefreshToken) (*biz.RefreshToken, error) {
+// 先当它没用过来标；没改到行，再当它用过还不到 grace，把 reuse_count 加一；还没改到就返回 biz.ErrStale，事务回滚，next 没有存。
+// 两个请求同时拿同一张续期时，后到的 UPDATE 等前一个事务结束，那时已经用过了，走的是第二条。
+//
+// 用过的那次也要改这一行，不能查一下就插入：改了才占得住它，同时在作废这条链的 RevokeChain 要等这个事务结束，
+// 不会漏掉刚插入的那一张。
+func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, now time.Time, grace time.Duration, next *biz.RefreshToken) (*biz.RefreshToken, error) {
 	var saved *biz.RefreshToken
 	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		res := tx.Exec(
 			"UPDATE tenant_refresh_token SET used_at = ? WHERE refresh_token_id = ? AND used_at IS NULL AND revoked_at IS NULL",
-			usedAt, oldID)
+			now, oldID)
 		if res.Error != nil {
 			return fmt.Errorf("oauth: mark refresh token %d used: %w", oldID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			res = tx.Exec(
+				"UPDATE tenant_refresh_token SET reuse_count = reuse_count + 1 WHERE refresh_token_id = ? AND used_at > ? AND revoked_at IS NULL",
+				oldID, now.Add(-grace))
+			if res.Error != nil {
+				return fmt.Errorf("oauth: reuse refresh token %d: %w", oldID, res.Error)
+			}
 		}
 		if res.RowsAffected == 0 {
 			return biz.ErrStale

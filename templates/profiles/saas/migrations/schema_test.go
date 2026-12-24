@@ -111,7 +111,7 @@ func TestTables(t *testing.T) {
 		{shared, "tenant_refresh_token", "token_hash", row{
 			"token_hash": hash, "tenant_id": int64(7), "account_id": int64(9), "chain_id": "01JFVZ3N8Q4R5S6T7V8W9X0Y1Z",
 			"expires_at": now.AddDate(0, 0, 30), "used_at": now.Add(time.Hour), "revoked_at": now.Add(2 * time.Hour), "created_at": now,
-		}, nil},
+		}, map[string]int64{"reuse_count": 0}},
 		{business, "goods", "name", row{
 			"tenant_id": int64(7), "name": "苹果", "created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"price": 0, "status": 1}},

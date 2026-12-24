@@ -122,7 +122,7 @@ In chapter 6 someone opens each tenant by hand, and each tenant has its own data
 ## Expand your understanding
 
 - **What to add before going live**: an SMS service, your own signing key, locking after wrong passwords, limits per IP and cleaning up expired data. The profile does none of these; see the "Before you go live" section of the generated project's `README.en.md`.
-- **How the front end refreshes tokens**: a refresh token works only once, and presenting a used one again revokes the whole login. The front end must make sure only one refresh request runs at a time.
+- **How the front end refreshes tokens**: a refresh token works only once. Presenting it again within 10 seconds gives another new pair, which covers two tabs refreshing at once and automatic retries; after that it revokes the whole login. The front end must make sure only one refresh request runs at a time.
 - **Signed in does not mean allowed**: `oauth.RequireLogin` only checks that someone is signed in and which shop they belong to, not what the account may do. Roles and permissions are up to the project; get the current account with `mhttpx.AccountFromContext`, see [mhttpx: authentication](../../mhttpx/README.md#鉴权) (in Chinese).
 - **Adding a business database in production**: how to migrate only the new database, see [Deployment: databases for new tenants](../guides/deploy.md#新租户的库) (in Chinese).
 - **How several business databases share one connection pool**: see [mdb: multi-tenancy](../../mdb/README.md#多租户) (in Chinese).

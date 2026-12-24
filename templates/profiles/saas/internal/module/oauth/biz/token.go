@@ -28,10 +28,16 @@ const (
 	GrantRefreshToken = "refresh_token"
 )
 
+// ReuseGrace 是 refresh token 第一次用掉以后，多久之内还能再拿来续期，从第一次用掉的时候算，再用不会往后延。
+//
+// 开着两个标签页同时续期，或者响应丢了自动重试，都会把同一张拿来用两次，这不是被偷了。
+// 代价是偷到的人在这段时间里拿来用也发现不了，所以不要调长。
+const ReuseGrace = 10 * time.Second
+
 var (
 	// ErrNotFound 表示没有这张 refresh token，RefreshTokenRepo 的实现按哈希找不到时返回它。
 	ErrNotFound = errors.New("oauth: refresh token not found")
-	// ErrStale 表示这张 refresh token 已经用过或者作废了，RefreshTokenRepo.Rotate 没能把它标成用过时返回它。
+	// ErrStale 表示这张 refresh token 换不了新的：作废了，或者用过而且过了宽限期，RefreshTokenRepo.Rotate 返回它。
 	ErrStale = errors.New("oauth: refresh token already used or revoked")
 )
 
@@ -49,7 +55,7 @@ var (
 	ErrTenantDisabled = errors.New("oauth: tenant disabled")
 	// ErrTenantExpired 表示租户到期了。
 	ErrTenantExpired = errors.New("oauth: tenant expired")
-	// ErrRefreshTokenInvalid 表示这张 refresh token 不能用了：不认识、过期了、作废了，或者已经用过。
+	// ErrRefreshTokenInvalid 表示这张 refresh token 不能用了：不认识、过期了、作废了，或者用过而且过了 ReuseGrace。
 	ErrRefreshTokenInvalid = errors.New("oauth: refresh token invalid")
 )
 
@@ -69,7 +75,7 @@ type RefreshToken struct {
 	ChainID string
 	// ExpiresAt 是过期时间。
 	ExpiresAt time.Time
-	// UsedAt 是拿去续期用掉的时间，nil 表示还没用。
+	// UsedAt 是第一次拿去续期用掉的时间，nil 表示还没用；在 ReuseGrace 里再用不改它。
 	UsedAt *time.Time
 	// RevokedAt 是作废的时间，nil 表示没作废。
 	RevokedAt *time.Time
@@ -98,9 +104,10 @@ type RefreshTokenRepo interface {
 	Save(ctx context.Context, t *RefreshToken) (*RefreshToken, error)
 	// FindByHash 按哈希找，用过的、作废的、过期的也返回；找不到返回 ErrNotFound。
 	FindByHash(ctx context.Context, hash string) (*RefreshToken, error)
-	// Rotate 在一个事务里把 oldID 这张标成在 usedAt 用过，并保存 next，返回 next 填上 ID 的整条记录，不修改 next。
-	// 标的时候带条件“没用过、没作废”，没改到就什么都不存，返回 ErrStale：同一张同时来续两次，只有一个成功。
-	Rotate(ctx context.Context, oldID uint64, usedAt time.Time, next *RefreshToken) (*RefreshToken, error)
+	// Rotate 在一个事务里用掉 oldID 这张，并保存 next，返回 next 填上 ID 的整条记录，不修改 next。
+	// 没用过的标成在 now 用过；用过还不到 grace 的也能换，原来的 UsedAt 不改。
+	// 作废了的、用过已经到 grace 的、没有这一张的，什么都不存，返回 ErrStale。
+	Rotate(ctx context.Context, oldID uint64, now time.Time, grace time.Duration, next *RefreshToken) (*RefreshToken, error)
 	// RevokeChain 把链 chainID 上还没作废的都标成在 now 作废，用过的、没用过的一起。
 	// 正好有别的请求在这条链上续期时，它换出来的那张也要作废，返回以后这条链上没有能用的。
 	RevokeChain(ctx context.Context, chainID string, now time.Time) error
@@ -276,11 +283,12 @@ func (uc *TokenUsecase) passwordLogin(ctx context.Context, tenantCode, username,
 // refresh 用 refresh token 续期：把这一张标成用过，在同一条链上换一对新的。按顺序判断：
 //
 //  1. 找不到这一张、过期了、已经作废：什么都不改，返回 ErrRefreshTokenInvalid；
-//  2. 已经用过：用过的又被拿来用，当成被偷了，记一条警告日志，作废整条链，返回 ErrRefreshTokenInvalid；
+//  2. 用过，而且过了 ReuseGrace：当成被偷了，记一条警告日志，作废整条链，返回 ErrRefreshTokenInvalid；
 //  3. 账号找不到（包括已经删了）、账号停用：什么都不改，返回 ErrAccountDisabled；
 //  4. 租户找不到、租户停用：什么都不改，返回 ErrTenantDisabled；
 //  5. 租户到期：什么都不改，返回 ErrTenantExpired；
-//  6. 都正常：换一对新的。别的请求抢先把这一张用掉了，返回 ErrRefreshTokenInvalid，不作废这条链。
+//  6. 都正常：换一对新的。用过还不到 ReuseGrace 的也在这里，再发一对，前面发的那对照样能用。
+//     判断完到换之间这条链被作废了（如正好在退出），返回 ErrRefreshTokenInvalid。
 //
 // 新的 refresh token 重新算有效期，不沿用旧的过期时间；新的 access token 里是账号和租户现在的情况，
 // 比如登录之后登录名改了，续期拿到的是新的登录名。
@@ -296,7 +304,7 @@ func (uc *TokenUsecase) refresh(ctx context.Context, plain string) (*TokenPair, 
 	if !old.ExpiresAt.After(now) || old.RevokedAt != nil {
 		return nil, ErrRefreshTokenInvalid
 	}
-	if old.UsedAt != nil {
+	if old.UsedAt != nil && !old.UsedAt.Add(ReuseGrace).After(now) {
 		// 不带 token 和它的哈希：看日志的人不该拿到能查出 token 的东西
 		uc.log.WarnContext(ctx, "used refresh token presented again, revoking its chain",
 			mtenant.Key, tenantKey(old.TenantID), "account_id", old.AccountID, "chain_id", old.ChainID)
@@ -328,7 +336,7 @@ func (uc *TokenUsecase) refresh(ctx context.Context, plain string) (*TokenPair, 
 	}
 
 	next, pair := uc.issue(tenant, account, old.ChainID, now)
-	_, err = uc.repo.Rotate(ctx, old.ID, now, next)
+	_, err = uc.repo.Rotate(ctx, old.ID, now, ReuseGrace, next)
 	if errors.Is(err, ErrStale) {
 		return nil, ErrRefreshTokenInvalid
 	}

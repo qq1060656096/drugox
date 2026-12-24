@@ -227,9 +227,13 @@ R1=$(signin GS000001 13800000001 password-of-a | field refresh_token)
 R2=$(renew "$R1" | field refresh_token)
 ```
 
-用过的 `R1` 又拿来续期，会当成 token 被偷了：这次登录换出来的 refresh token 全部作废，`R2` 也不能再用。
+用掉后 10 秒内又拿 `R1` 来续期，会再发一对新的，`R2` 也照样能用：开着两个标签页同时续期、响应丢了自动重试，都会这样。
+
+过了 10 秒再拿来，会当成 token 被偷了：这次登录换出来的 refresh token 全部作废，`R2` 也不能再用。
 
 ```bash
+renew "$R1" | field refresh_token   # 10 秒内：又是一个新的
+sleep 10
 renew "$R1"
 # {"error":"invalid_grant","error_description":"登录已失效，请重新登录","code":"REFRESH_TOKEN_INVALID","request_id":"..."}
 renew "$R2"
@@ -238,7 +242,7 @@ renew "$R2"
 
 `make run` 的日志里会有一条警告 `msg="used refresh token presented again, revoking its chain"`。只作废这一次登录，同一个账号在别处的登录不受影响。
 
-**前端不要并发续期**：几个请求同时发现 access token 过期时，只让其中一个去续期，别的等它的结果。各续各的，后到的那个用的是已经换掉的 refresh token，用户就要重新登录。
+**前端不要并发续期**：几个请求同时发现 access token 过期时，只让其中一个去续期，别的等它的结果。各续各的，晚到超过 10 秒的那个用的是已经换掉的 refresh token，用户就要重新登录。这 10 秒是 `internal/module/oauth/biz` 的 `ReuseGrace`，偷到 token 的人在这段时间里拿来用也发现不了，不要调长。
 
 ### 退出
 

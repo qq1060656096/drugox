@@ -4,8 +4,8 @@
 //     access token 是签名的 JWT，里面带着账号和租户，验它不用查 refresh token；refresh token 是随机字符串，库里只存哈希。
 //   - POST /oauth/revoke：退出，作废这次登录的 refresh token。已经发出的 access token 还能用到它过期。
 //
-// 每次登录开一条链，续期把旧的 refresh token 换成同一条链上的新的；旧的又被拿来用时当成被偷了，整条链作废，
-// 并在日志通道 oauth 里记一条警告。
+// 每次登录开一条链，续期把旧的 refresh token 换成同一条链上的新的。旧的用掉后 10 秒内还能再换（biz.ReuseGrace）：
+// 两个标签页同时续期、网络不好自动重试都会这样。过了 10 秒又被拿来用时当成被偷了，整条链作废，并在日志通道 oauth 里记一条警告。
 //
 // # 鉴权
 //

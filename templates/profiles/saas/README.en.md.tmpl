@@ -231,9 +231,13 @@ R1=$(signin GS000001 13800000001 password-of-a | field refresh_token)
 R2=$(renew "$R1" | field refresh_token)
 ```
 
-When the used `R1` is presented again, it is treated as stolen: every refresh token that came from this login is revoked, and `R2` stops working too.
+Presenting `R1` again within 10 seconds of its first use gives another new pair, and `R2` keeps working. This covers two open tabs refreshing at the same time, or a retry after a lost response.
+
+After those 10 seconds it is treated as stolen: every refresh token that came from this login is revoked, and `R2` stops working too.
 
 ```bash
+renew "$R1" | field refresh_token   # within 10 seconds: another new one
+sleep 10
 renew "$R1"
 # {"error":"invalid_grant","error_description":"Login has expired, please sign in again","code":"REFRESH_TOKEN_INVALID","request_id":"..."}
 renew "$R2"
@@ -242,7 +246,7 @@ renew "$R2"
 
 The log of `make run` has the warning `msg="used refresh token presented again, revoking its chain"`. Only this login is revoked; other logins of the same account are not affected.
 
-**The front end must not refresh concurrently**: when several requests find the access token expired at the same time, let one of them refresh and have the others wait for its result. If each refreshes on its own, the later one presents a refresh token that has already been replaced, and the user has to sign in again.
+**The front end must not refresh concurrently**: when several requests find the access token expired at the same time, let one of them refresh and have the others wait for its result. If each refreshes on its own, one that arrives more than 10 seconds late presents a refresh token that has already been replaced, and the user has to sign in again. The 10 seconds are `ReuseGrace` in `internal/module/oauth/biz`; a stolen token used within that time goes unnoticed, so do not make it longer.
 
 ### Sign out
 

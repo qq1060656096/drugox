@@ -775,7 +775,34 @@ func TestRefresh(t *testing.T) {
 	assert.True(t, r2.ExpiresAt.Equal(refreshedAt.Add(refreshTTL)), "R2 expires refresh_ttl after it is issued, not when R1 would")
 }
 
-// TestRefreshReplay 检查用过的 R1 又被拿来用：REFRESH_TOKEN_INVALID，这条链上的行都作废了，再拿哪一张都不行；
+// TestRefreshReuseGrace 检查 R1 用掉后，宽限期里又拿来续期：再发一对新的，前一对 R2 照样能续；日志里什么都没有。
+// 正好到宽限期再拿来，REFRESH_TOKEN_INVALID，两次换出来的都作废。
+func TestRefreshReuseGrace(t *testing.T) {
+	f := newFixture(t)
+	tenantID := f.addTenant(t, gsCode)
+	f.addAccount(t, tenantID, zhangMobile, zhangPassword)
+
+	first := tokens(t, f.login(gsCode, zhangMobile, zhangPassword))
+	second := tokens(t, f.refresh(first.RefreshToken))
+	f.clock.Advance(biz.ReuseGrace - time.Microsecond)
+	retried := tokens(t, f.refresh(first.RefreshToken))
+	assert.NotEqual(t, second.RefreshToken, retried.RefreshToken)
+	assert.Equal(t, f.claims(t, first).ChainID, f.claims(t, retried).ChainID, "the same chain")
+
+	third := tokens(t, f.refresh(second.RefreshToken))
+	fourth := tokens(t, f.refresh(retried.RefreshToken))
+	assert.Len(t, f.rows(t), 5)
+	assert.Empty(t, f.log.String())
+
+	f.clock.Advance(time.Microsecond)
+	failed(t, f.refresh(first.RefreshToken), "invalid_grant", "REFRESH_TOKEN_INVALID")
+	assert.Contains(t, f.log.String(), "used refresh token presented again")
+	for _, out := range []service.TokenOutput{third, fourth} {
+		failed(t, f.refresh(out.RefreshToken), "invalid_grant", "REFRESH_TOKEN_INVALID")
+	}
+}
+
+// TestRefreshReplay 检查用过的 R1 过了宽限期又被拿来用：REFRESH_TOKEN_INVALID，这条链上的行都作废了，再拿哪一张都不行；
 // 同一个账号另一次登录的链不受影响，照常能续。日志里正好多一条警告，有租户、账号、链的编号，没有 token 和它的哈希。
 func TestRefreshReplay(t *testing.T) {
 	f := newFixture(t)
@@ -932,8 +959,8 @@ func TestRefreshLoginNameChanged(t *testing.T) {
 	assert.Equal(t, zhang.ID, claims.AccountID)
 }
 
-// TestRefreshConcurrent 检查两个 goroutine 同时拿同一张没用过的续期：正好一个成功、一个 REFRESH_TOKEN_INVALID，
-// 库里只多出一行。
+// TestRefreshConcurrent 检查两个 goroutine 同时拿同一张没用过的续期（如开着两个标签页）：都成功，各拿一对新的，
+// 两对之后都能再续。
 func TestRefreshConcurrent(t *testing.T) {
 	f := newFixture(t)
 	tenantID := f.addTenant(t, gsCode)
@@ -954,17 +981,12 @@ func TestRefreshConcurrent(t *testing.T) {
 	close(gate)
 	wg.Wait()
 
-	var won int
+	assert.Len(t, f.rows(t), 3, "R1 and the two new tokens")
+	f.clock.Advance(time.Hour)
 	for _, rec := range recs {
-		if rec.Code == http.StatusOK {
-			tokens(t, rec)
-			won++
-			continue
-		}
-		failed(t, rec, "invalid_grant", "REFRESH_TOKEN_INVALID")
+		tokens(t, f.refresh(tokens(t, rec).RefreshToken))
 	}
-	assert.Equal(t, 1, won, "exactly one of the two gets a new pair")
-	assert.Len(t, f.rows(t), 2, "R1 and the one new token")
+	assert.Empty(t, f.log.String())
 }
 
 // TestRevoke 检查拿没用过的 refresh token 退出：200，没有内容；这条链都作废了；之后续不了期；另一条链不受影响。

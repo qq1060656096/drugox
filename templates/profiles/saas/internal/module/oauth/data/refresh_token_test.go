@@ -1,7 +1,6 @@
 package data
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -16,6 +15,9 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 )
 
+// grace 是测试里传给 Rotate 的宽限期。
+const grace = 10 * time.Second
+
 // issuedAt 是测试里发 refresh token 的时刻，精确到微秒：各种数据库的时间列都存得下。
 var issuedAt = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
 
@@ -29,6 +31,7 @@ type row struct {
 	ChainID        string
 	ExpiresAt      time.Time
 	UsedAt         *time.Time
+	ReuseCount     int
 	RevokedAt      *time.Time
 	CreatedAt      time.Time
 }
@@ -102,6 +105,7 @@ func TestRefreshTokenRepoSaveAndFind(t *testing.T) {
 	sameTime(t, in.ExpiresAt, &got.ExpiresAt, "expires_at")
 	sameTime(t, issuedAt, &got.CreatedAt, "created_at")
 	assert.Nil(t, got.UsedAt, "used_at is NULL")
+	assert.Zero(t, got.ReuseCount)
 	assert.Nil(t, got.RevokedAt, "revoked_at is NULL")
 
 	found, err := repo.FindByHash(ctx, hashN(1))
@@ -133,8 +137,8 @@ func TestRefreshTokenRepoSaveAndFind(t *testing.T) {
 	assert.EqualValues(t, 2, count(t, db))
 }
 
-// TestRefreshTokenRepoRotate 检查续期时的那一步：把旧的标成用过、存下新的；旧的已经用过、已经作废、根本没有这一张时
-// 返回 biz.ErrStale，什么都不存。
+// TestRefreshTokenRepoRotate 检查续期时的那一步：把旧的标成用过、存下新的；旧的用过而且过了宽限期、已经作废、
+// 根本没有这一张时返回 biz.ErrStale，什么都不存。
 func TestRefreshTokenRepoRotate(t *testing.T) {
 	_, db := idbtest.Open(t)
 	repo := NewRefreshTokenRepo(NewData(db))
@@ -144,7 +148,7 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 
 	usedAt := issuedAt.Add(time.Hour)
 	in := newToken(2, chain)
-	next, err := repo.Rotate(ctx, old.ID, usedAt, in)
+	next, err := repo.Rotate(ctx, old.ID, usedAt, grace, in)
 	require.NoError(t, err)
 	assert.Zero(t, in.ID, "the caller's token is not changed")
 	require.NotZero(t, next.ID)
@@ -153,6 +157,7 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 	got := load(t, db, old.ID)
 	sameTime(t, usedAt, got.UsedAt, "used_at of the old one")
 	assert.Nil(t, got.RevokedAt, "using it does not revoke it")
+	assert.Zero(t, got.ReuseCount, "the first use is not a reuse")
 	found, err := repo.FindByHash(ctx, hashN(2))
 	require.NoError(t, err)
 	assert.Equal(t, next.ID, found.ID)
@@ -160,29 +165,74 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 	assert.Nil(t, found.UsedAt)
 	assert.Nil(t, found.RevokedAt)
 
-	// 用过的再拿来换：ErrStale，新的没存，原来用掉的时间也没变
-	again, err := repo.Rotate(ctx, old.ID, usedAt.Add(time.Hour), newToken(3, chain))
+	// 用过的过了宽限期再拿来换，正好到也算过：ErrStale，新的没存，原来用掉的时间也没变
+	again, err := repo.Rotate(ctx, old.ID, usedAt.Add(grace), grace, newToken(3, chain))
 	require.ErrorIs(t, err, biz.ErrStale)
 	assert.Nil(t, again)
 	_, err = repo.FindByHash(ctx, hashN(3))
 	require.ErrorIs(t, err, biz.ErrNotFound, "nothing is saved when the old one is stale")
 	sameTime(t, usedAt, load(t, db, old.ID).UsedAt, "used_at is not overwritten")
+	assert.Zero(t, load(t, db, old.ID).ReuseCount)
 
 	// 没用过但是作废了的：也不能换，used_at 还是空
 	require.NoError(t, repo.RevokeChain(ctx, chain, usedAt))
-	_, err = repo.Rotate(ctx, next.ID, usedAt.Add(time.Hour), newToken(4, chain))
+	_, err = repo.Rotate(ctx, next.ID, usedAt.Add(time.Hour), grace, newToken(4, chain))
 	require.ErrorIs(t, err, biz.ErrStale)
 	assert.Nil(t, load(t, db, next.ID).UsedAt)
 
 	// 根本没有这一张
-	_, err = repo.Rotate(ctx, next.ID+100, usedAt, newToken(5, chain))
+	_, err = repo.Rotate(ctx, next.ID+100, usedAt, grace, newToken(5, chain))
 	require.ErrorIs(t, err, biz.ErrStale)
 	assert.EqualValues(t, 2, count(t, db))
 }
 
-// TestRefreshTokenRepoRotateConcurrently 检查好几个请求同时拿同一张没用过的去换：正好一个成功，别的都是 biz.ErrStale，
-// 库里只多出一行。
+// TestRefreshTokenRepoRotateReuse 检查宽限期里用过的还能再换，换几次都行：每次都存下一张新的，都能用；
+// 第一次用掉的时间不变，所以宽限期不会越用越长；作废以后就不能换了。
+func TestRefreshTokenRepoRotateReuse(t *testing.T) {
+	_, db := idbtest.Open(t)
+	repo := NewRefreshTokenRepo(NewData(db))
+	ctx := t.Context()
+	chain := ulid.Make().String()
+	old := save(t, repo, newToken(0, chain))
+
+	usedAt := issuedAt.Add(time.Hour)
+	for i, at := range []time.Time{usedAt, usedAt, usedAt.Add(grace - time.Microsecond)} {
+		next, err := repo.Rotate(ctx, old.ID, at, grace, newToken(i+1, chain))
+		require.NoError(t, err, "use %d", i+1)
+		got := load(t, db, next.ID)
+		assert.Equal(t, chain, got.ChainID)
+		assert.Nil(t, got.UsedAt)
+		assert.Nil(t, got.RevokedAt)
+		sameTime(t, usedAt, load(t, db, old.ID).UsedAt, "used_at is the first use")
+		assert.Equal(t, i, load(t, db, old.ID).ReuseCount)
+	}
+	assert.EqualValues(t, 4, count(t, db))
+
+	require.NoError(t, repo.RevokeChain(ctx, chain, usedAt))
+	_, err := repo.Rotate(ctx, old.ID, usedAt, grace, newToken(4, chain))
+	require.ErrorIs(t, err, biz.ErrStale, "revoked")
+	assert.Equal(t, 2, load(t, db, old.ID).ReuseCount)
+	assert.EqualValues(t, 4, count(t, db))
+}
+
+// TestRefreshTokenRepoRotateConcurrently 检查好几个请求同时拿同一张没用过的去换：有宽限期时都成功，各存一张新的；
+// 没有宽限期时正好一个成功，别的都是 biz.ErrStale，库里只多出一行。
 func TestRefreshTokenRepoRotateConcurrently(t *testing.T) {
+	t.Run("within the grace", func(t *testing.T) {
+		won, saved := rotateConcurrently(t, grace)
+		assert.Equal(t, 8, won)
+		assert.EqualValues(t, 9, saved, "the old one and eight new tokens")
+	})
+	t.Run("no grace", func(t *testing.T) {
+		won, saved := rotateConcurrently(t, 0)
+		assert.Equal(t, 1, won, "exactly one wins")
+		assert.EqualValues(t, 2, saved, "the old one and the one new token")
+	})
+}
+
+// rotateConcurrently 让 8 个请求在同一时刻拿同一张没用过的去换，返回几个成功、最后库里有几行；没成功的只能是 biz.ErrStale。
+func rotateConcurrently(t *testing.T, grace time.Duration) (won int, saved int64) {
+	t.Helper()
 	_, db := idbtest.Open(t)
 	repo := NewRefreshTokenRepo(NewData(db))
 	ctx := t.Context()
@@ -192,24 +242,18 @@ func TestRefreshTokenRepoRotateConcurrently(t *testing.T) {
 	errs := make([]error, 8)
 	var wg sync.WaitGroup
 	for i := range errs {
-		wg.Go(func() { _, errs[i] = repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), newToken(i+1, chain)) })
+		wg.Go(func() { _, errs[i] = repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), grace, newToken(i+1, chain)) })
 	}
 	wg.Wait()
 
-	var won, stale int
 	for _, err := range errs {
-		switch {
-		case err == nil:
+		if err == nil {
 			won++
-		case errors.Is(err, biz.ErrStale):
-			stale++
-		default:
-			t.Errorf("unexpected error: %v", err)
+			continue
 		}
+		require.ErrorIs(t, err, biz.ErrStale)
 	}
-	assert.Equal(t, 1, won, "exactly one wins")
-	assert.Equal(t, len(errs)-1, stale, "the others are stale")
-	assert.EqualValues(t, 2, count(t, db), "the old one and the one new token")
+	return won, count(t, db)
 }
 
 // TestRefreshTokenRepoRotateRollsBack 检查续期时新的那一张存不进去（哈希和已有的重复），整个事务回滚：
@@ -221,14 +265,14 @@ func TestRefreshTokenRepoRotateRollsBack(t *testing.T) {
 	chain := ulid.Make().String()
 	old := save(t, repo, newToken(1, chain))
 
-	next, err := repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), newToken(1, chain))
+	next, err := repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), grace, newToken(1, chain))
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, biz.ErrStale)
 	assert.Nil(t, next)
 	assert.Nil(t, load(t, db, old.ID).UsedAt, "the old one is not used")
 	assert.EqualValues(t, 1, count(t, db))
 
-	_, err = repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), newToken(2, chain))
+	_, err = repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), grace, newToken(2, chain))
 	require.NoError(t, err)
 }
 
@@ -269,18 +313,29 @@ func TestRefreshTokenRepoRevokeChain(t *testing.T) {
 }
 
 // TestRefreshTokenRepoRevokeWhileRotating 检查作废一条链的同时正好有人在这条链上续期：不管谁先谁后，
-// 结束后这条链上没有还能用的。
+// 结束后这条链上没有还能用的。拿没用过的续期、拿宽限期里用过的续期都一样。
 func TestRefreshTokenRepoRevokeWhileRotating(t *testing.T) {
+	t.Run("unused", func(t *testing.T) { revokeWhileRotating(t, false) })
+	t.Run("used within the grace", func(t *testing.T) { revokeWhileRotating(t, true) })
+}
+
+// revokeWhileRotating 做 10 轮：每轮新开一条链，同时续期和作废，检查链上没有还能用的。used 为 true 时拿来续期的那张已经用过一次。
+func revokeWhileRotating(t *testing.T, used bool) {
+	t.Helper()
 	_, db := idbtest.Open(t)
 	repo := NewRefreshTokenRepo(NewData(db))
 	ctx := t.Context()
 	now := issuedAt.Add(time.Hour)
 	for i := range 10 {
 		chain := ulid.Make().String()
-		old := save(t, repo, newToken(2*i, chain))
+		old := save(t, repo, newToken(3*i, chain))
+		if used {
+			_, err := repo.Rotate(ctx, old.ID, now, grace, newToken(3*i+2, chain))
+			require.NoError(t, err)
+		}
 		var rotateErr, revokeErr error
 		var wg sync.WaitGroup
-		wg.Go(func() { _, rotateErr = repo.Rotate(ctx, old.ID, now, newToken(2*i+1, chain)) })
+		wg.Go(func() { _, rotateErr = repo.Rotate(ctx, old.ID, now, grace, newToken(3*i+1, chain)) })
 		wg.Go(func() { revokeErr = repo.RevokeChain(ctx, chain, now) })
 		wg.Wait()
 		require.NoError(t, revokeErr)
@@ -306,7 +361,7 @@ func TestRefreshTokenRepoStorageErrors(t *testing.T) {
 	assert.Nil(t, saved)
 	found, findErr := repo.FindByHash(ctx, hashN(1))
 	assert.Nil(t, found)
-	next, rotateErr := repo.Rotate(ctx, 1, issuedAt, newToken(2, chain))
+	next, rotateErr := repo.Rotate(ctx, 1, issuedAt, grace, newToken(2, chain))
 	assert.Nil(t, next)
 	for name, err := range map[string]error{
 		"Save": saveErr, "FindByHash": findErr, "Rotate": rotateErr, "RevokeChain": repo.RevokeChain(ctx, chain, issuedAt),

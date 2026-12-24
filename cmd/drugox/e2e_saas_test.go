@@ -3,6 +3,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"io"
@@ -166,15 +167,19 @@ func TestE2ESaaS(t *testing.T) {
 	})
 	assert.NotRegexp(t, accessLog+itoa(tenantID(t, appDB, c))+`\b`, s.output())
 
-	// 续期：新的一对都能用。旧的 refresh token 再用一次当成被偷了，这次登录换出来的都不能再续
+	// 续期：新的一对都能用。旧的 refresh token 刚用掉就再用一次，也换得到；过了宽限期再用当成被偷了，这次登录换出来的都不能再续。
+	// 把用掉的时间改早，不用真的等
 	first := login(t, s.url, b)
 	second := refresh(t, s.url, first)
+	retried := refresh(t, s.url, first)
 	renewed := *b
 	renewed.token = second
 	assertOwnGoods(t, s.url, &renewed)
 	third := refresh(t, s.url, second)
+	updateOne(t, appDB, "UPDATE tenant_refresh_token SET used_at = ? WHERE token_hash = ?", time.Now().UTC().Add(-time.Minute), fmt.Sprintf("%x", sha256.Sum256([]byte(first.RefreshToken))))
 	assertRefreshFails(t, s.url, first)
 	assertRefreshFails(t, s.url, third)
+	assertRefreshFails(t, s.url, retried)
 	// 只作废那一次登录，B 最开始的登录还能续
 	b.token = refresh(t, s.url, b.token)
 	assertOwnGoods(t, s.url, b)

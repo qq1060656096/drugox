@@ -54,6 +54,7 @@ type fakeRepo struct {
 	revokeErr error                    // RevokeChain 返回它
 	saved     []*RefreshToken          // Save 收到的
 	rotated   []uint64                 // Rotate 收到的 oldID
+	grace     time.Duration            // Rotate 最近一次收到的 grace
 	revoked   []string                 // RevokeChain 收到的链的编号
 }
 
@@ -73,8 +74,9 @@ func (r *fakeRepo) FindByHash(_ context.Context, hash string) (*RefreshToken, er
 	return t, nil
 }
 
-func (r *fakeRepo) Rotate(_ context.Context, oldID uint64, _ time.Time, next *RefreshToken) (*RefreshToken, error) {
+func (r *fakeRepo) Rotate(_ context.Context, oldID uint64, _ time.Time, grace time.Duration, next *RefreshToken) (*RefreshToken, error) {
 	r.rotated = append(r.rotated, oldID)
+	r.grace = grace
 	return next, r.rotateErr
 }
 
@@ -347,7 +349,7 @@ func TestPasswordLoginDummyPassword(t *testing.T) {
 	}
 }
 
-// TestRefreshStale 检查续期的最后一步被别的请求抢先了（Rotate 返回 ErrStale）：返回 ErrRefreshTokenInvalid，不作废这条链。
+// TestRefreshStale 检查续期的最后一步发现换不了（Rotate 返回 ErrStale，如正好在退出）：返回 ErrRefreshTokenInvalid，不作废这条链。
 func TestRefreshStale(t *testing.T) {
 	repo := &fakeRepo{tokens: stored(issued()), rotateErr: ErrStale}
 	accounts := &fakeAccounts{account: newAccount(t)}
@@ -359,6 +361,78 @@ func TestRefreshStale(t *testing.T) {
 	assert.Equal(t, []uint64{5}, repo.rotated, "it did try to rotate")
 	assert.Empty(t, repo.revoked, "losing the race does not revoke the chain")
 	assert.Equal(t, "7", accounts.tenantID, "the account is looked up in the tenant of the refresh token")
+}
+
+// TestRefreshReuseGrace 检查用过的又拿来续期：还不到 ReuseGrace 时照常发一对新的，在同一条链上，不作废、不记日志；
+// 正好到 ReuseGrace 就当成被偷了。用掉的时间比现在还晚（几台机器的时钟差一点）也算没到。
+func TestRefreshReuseGrace(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		usedAt time.Time
+		ok     bool
+	}{
+		{"just used", testNow, true},
+		{"used by a server whose clock is ahead", testNow.Add(time.Second), true},
+		{"right before the grace ends", testNow.Add(-ReuseGrace + time.Microsecond), true},
+		{"when the grace ends", testNow.Add(-ReuseGrace), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			token := issued()
+			token.UsedAt = &tt.usedAt
+			repo := &fakeRepo{tokens: stored(token)}
+			uc, signer := newUsecase(t, repo, &fakeAccounts{account: newAccount(t)}, fakeTenants{tenant: newTenant()})
+			var log bytes.Buffer
+			uc.log = slog.New(slog.NewJSONHandler(&log, nil))
+
+			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			if !tt.ok {
+				require.ErrorIs(t, err, ErrRefreshTokenInvalid)
+				assert.Nil(t, pair)
+				assert.Empty(t, repo.rotated)
+				assert.Equal(t, []string{token.ChainID}, repo.revoked)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotEqual(t, testPlain, pair.RefreshToken)
+			claims, err := signer.Verify(pair.AccessToken, testNow)
+			require.NoError(t, err)
+			assert.Equal(t, token.ChainID, claims.ChainID, "the same chain")
+			assert.Equal(t, []uint64{token.ID}, repo.rotated)
+			assert.Equal(t, ReuseGrace, repo.grace)
+			assert.Empty(t, repo.revoked)
+			assert.Empty(t, log.String())
+		})
+	}
+}
+
+// TestRefreshReuseGraceState 检查宽限期里也要看账号和租户：停用了、到期了的不发新的。
+func TestRefreshReuseGraceState(t *testing.T) {
+	disabledAccount, disabledTenant, expiredTenant := newAccount(t), newTenant(), newTenant()
+	disabledAccount.Status = accountbiz.StatusDisabled
+	disabledTenant.Status = tenantsbiz.StatusDisabled
+	expiredTenant.ExpiresAt = &testNow
+	for _, tt := range []struct {
+		name    string
+		account *accountbiz.Account
+		tenant  *tenantsbiz.Tenant
+		want    error
+	}{
+		{"account disabled", disabledAccount, newTenant(), ErrAccountDisabled},
+		{"tenant disabled", newAccount(t), disabledTenant, ErrTenantDisabled},
+		{"tenant expired", newAccount(t), expiredTenant, ErrTenantExpired},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			token := issued()
+			token.UsedAt = &testNow
+			repo := &fakeRepo{tokens: stored(token)}
+			uc, _ := newUsecase(t, repo, &fakeAccounts{account: tt.account}, fakeTenants{tenant: tt.tenant})
+			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			require.ErrorIs(t, err, tt.want)
+			assert.Nil(t, pair)
+			assert.Empty(t, repo.rotated)
+			assert.Empty(t, repo.revoked)
+		})
+	}
 }
 
 // TestRefreshDeadAndUsed 检查判断的顺序：过期的、作废的排在“用过”前面，这样的就算用过，也什么都不改，不去作废整条链。

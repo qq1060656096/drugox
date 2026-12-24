@@ -7,7 +7,8 @@ CREATE TABLE tenant_refresh_token (
     account_id       INTEGER  NOT NULL,                 -- 账号 ID，对应 tenant_account.account_id
     chain_id         TEXT     NOT NULL,                 -- ULID，26 个字符；每次登录开一条链，续期都在这条链上
     expires_at       DATETIME NOT NULL,                 -- 过期时间（UTC），发出后 30 天
-    used_at          DATETIME,                          -- 续期用掉的时间（UTC），没用时为 NULL
+    used_at          DATETIME,                          -- 第一次续期用掉的时间（UTC），没用时为 NULL
+    reuse_count      INTEGER  NOT NULL DEFAULT 0,       -- 第一次用掉后，宽限期（10 秒）内又拿来续期几次；改它也是为了占住这一行
     revoked_at       DATETIME,                          -- 作废的时间（UTC），没作废时为 NULL
     created_at       DATETIME NOT NULL                  -- 发出时间（UTC）
 );
