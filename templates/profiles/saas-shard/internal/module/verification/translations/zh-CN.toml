@@ -1,0 +1,8 @@
+["Invalid mobile number"]
+other = "手机号格式不对"
+
+["Mobile numbers from this region are not supported yet"]
+other = "暂不支持这个地区的手机号"
+
+["Too many attempts, try again later"]
+other = "操作太频繁，请稍后再试"
