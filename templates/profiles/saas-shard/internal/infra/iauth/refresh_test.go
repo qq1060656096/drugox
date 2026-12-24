@@ -22,7 +22,10 @@ func TestNewRefreshToken(t *testing.T) {
 	assert.NotEqual(t, plain1, plain2)
 	assert.NotEqual(t, hash1, hash2)
 
-	for _, tc := range []struct{ plain, hash string }{{plain1, hash1}, {plain2, hash2}} {
+	for _, tc := range []struct{ plain, hash string }{
+		{plain1, hash1},
+		{plain2, hash2},
+	} {
 		assert.Len(t, tc.plain, 43)
 		raw, err := base64.RawURLEncoding.DecodeString(tc.plain)
 		require.NoError(t, err)
