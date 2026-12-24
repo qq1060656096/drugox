@@ -1,3 +1,6 @@
+["(The answer is too long, the rest is left out)"]
+other = "（回答太长，后面省略了）"
+
 ["Answer questions with an agent CLI, in the terminal or in WeCom"]
 other = "用 agent CLI 回答问题，在终端里或在企业微信里"
 
@@ -9,3 +12,33 @@ other = "连上企业微信，回答用户的问题，一直运行"
 
 ["Connect to WeCom over a WebSocket and answer the questions sent to the bot, in single and\ngroup chats, until SIGINT or SIGTERM; a second signal exits at once.\nIt needs WECOM_BOT_ID and WECOM_BOT_SECRET, set in .env or in the environment, and the agent\nCLI in bot.agent.command of config/config.yaml.\nA bot has only one connection at a time: when another process connects with the same bot, this\none stops."]
 other = "用长连接连上企业微信，在单聊和群里回答发给机器人的问题，收到 SIGINT 或 SIGTERM 后停止，\n再收到一次信号时直接退出。\n要先在 .env 或环境变量里设置 WECOM_BOT_ID 和 WECOM_BOT_SECRET，并装好 config/config.yaml 里\nbot.agent.command 用的 agent CLI。\n一个机器人同时只能有一条连接：别的进程用同一个机器人连上时，这个进程就停止。"
+
+["In the queue, waiting for other questions to be answered"]
+other = "排队中，轮到了就回答"
+
+["Only text is supported for now"]
+other = "目前只支持文字"
+
+["The bot is restarting, please ask again"]
+other = "机器人正在重启，请重新提问"
+
+["The question is empty, please write what you want to ask"]
+other = "问题是空的，请写上要问的内容"
+
+["Thinking..."]
+other = "正在思考……"
+
+["Thinking... {{.Seconds}}s"]
+other = "正在思考……已用 {{.Seconds}} 秒"
+
+["Timed out, please try again"]
+other = "超时了，请重试"
+
+["Too busy right now, please try again later"]
+other = "现在太忙了，请稍后再试"
+
+["Unable to answer right now, please try again later"]
+other = "暂时答不了，请稍后再试"
+
+["bot.wecom.bot_id or bot.wecom.secret is empty, set WECOM_BOT_ID and WECOM_BOT_SECRET in .env"]
+other = "bot.wecom.bot_id 或 bot.wecom.secret 是空的，请在 .env 里填好 WECOM_BOT_ID 和 WECOM_BOT_SECRET"

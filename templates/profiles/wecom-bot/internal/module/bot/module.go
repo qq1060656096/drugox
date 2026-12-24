@@ -5,7 +5,7 @@
 //	module.go  模块的定义和配置段 bot 的 Config
 //	cmd.go     bot 命令和 bot ask：在终端里问，不需要企业微信
 //	run.go     bot run：连上企业微信，收消息、回复，一直运行
-//	bot.go     问答的规则
+//	bot.go     问答的规则：拼提示、记历史、排队
 //	texts.go   发给用户的文字
 //
 // 执行 CLI 用 internal/infra/iagent，收发企业微信的消息用 internal/infra/iwecom。
@@ -14,6 +14,8 @@ package bot
 import (
 	"context"
 	"embed"
+	"errors"
+	"fmt"
 	"io/fs"
 	"time"
 
@@ -66,6 +68,27 @@ type WeComConfig struct {
 	Secret string `mapstructure:"secret"`
 }
 
+// Validate 检查配置，有问题的项一次都列出来，每条以配置的路径开头。
+//
+// 这里不检查的有三项：资料目录在不在，由 iagent.New 检查；CLI 装没装，由 Bot.Check 检查；
+// BotID 和 Secret 只有 bot run 要用，由它自己检查。
+func (c Config) Validate() error {
+	var errs []error
+	if len(c.Agent.Command) == 0 || c.Agent.Command[0] == "" {
+		errs = append(errs, errors.New("bot.agent.command: must not be empty"))
+	}
+	if c.Agent.Timeout <= 0 || c.Agent.Timeout > maxAgentTimeout {
+		errs = append(errs, fmt.Errorf("bot.agent.timeout: must be greater than 0 and at most %s, got %s", maxAgentTimeout, c.Agent.Timeout))
+	}
+	if c.MaxConcurrent < 1 {
+		errs = append(errs, fmt.Errorf("bot.max_concurrent: must be at least 1, got %d", c.MaxConcurrent))
+	}
+	if c.HistoryTurns < 0 {
+		errs = append(errs, fmt.Errorf("bot.history_turns: must be at least 0, got %d", c.HistoryTurns))
+	}
+	return errors.Join(errs...)
+}
+
 // Module 返回 bot 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
 func Module() app.Module {
 	// app 要求 Translations 的根目录下直接是 <语言>.toml；目录名是合法路径，fs.Sub 不会出错
@@ -81,15 +104,20 @@ func Module() app.Module {
 			if err := a.Config.Decode(moduleName, &cfg); err != nil {
 				return err
 			}
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
 			runner, err := iagent.New(iagent.Config{
 				Command: cfg.Agent.Command,
 				Dir:     cfg.KnowledgeDir,
 				Timeout: cfg.Agent.Timeout,
+				DropEnv: []string{"WECOM_BOT_ID", "WECOM_BOT_SECRET"}, // CLI 用不到，不让它看到
 			})
 			if err != nil {
-				return err
+				// 命令和时间 Validate 检查过了，剩下的是资料目录不对
+				return fmt.Errorf("bot.knowledge_dir: %w", err)
 			}
-			b = newBot(cfg, runner, a.Log.Channel(moduleName))
+			b = newBot(cfg, runner, runner.Check, a.Log.Channel(moduleName))
 			return nil
 		},
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
