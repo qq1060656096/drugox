@@ -1,0 +1,20 @@
+["Account is disabled"]
+other = "账号已停用"
+
+["Login has expired, please sign in again"]
+other = "登录已失效，请重新登录"
+
+["Missing or invalid parameter"]
+other = "参数缺失或不对"
+
+["Tenant has expired"]
+other = "租户已到期"
+
+["Tenant is disabled"]
+other = "租户已停用"
+
+["Unsupported grant type"]
+other = "不支持这种 grant_type"
+
+["Wrong login name or password"]
+other = "登录名或密码不对"

@@ -1,5 +1,7 @@
-// Package biz 是登录模块的业务层：核对密码、签发和续期 token、退出的规则，以及存取 refresh token 的接口。
-// 不依赖 HTTP 和数据库。
+// Package biz 是登录模块的业务层：业务对象 RefreshToken 和造它的工厂 NewRefreshToken、参数 IssueTokenParams 和 RevokeParams、
+// 存取接口 RefreshTokenRepo，以及业务规则 TokenUsecase（用密码登录、用 refresh token 续期、退出）。
 //
-// 现在只有架子，还没有代码。
+// 校验、整理登录名，以及先验密码再看状态、旧的 refresh token 又拿来用就作废整条链这些规则都在这一层。
+// 它不依赖 HTTP 和数据库：RefreshTokenRepo 由 data 包实现；账号、租户从接口 Accounts、Tenants 找，
+// 由 account、tenants 模块的业务规则直接满足。
 package biz
