@@ -440,14 +440,17 @@ func noConnectionText(lctx context.Context, m *mqueue.Manager) func(conn string)
 }
 
 // newConnectionText 同 noConnectionText，给按名字建 topic、消费组的命令用：用户可能要用新的连接，
-// 所以再给出各种驱动的连接配置，照着拷贝到配置文件 file 里。
+// 所以再给出各种驱动的连接配置，照着拷贝到配置文件 file 里。配置前写上 queue: 一行，看得出加在哪一段；
+// 文件里已经有这个键，再拷贝一遍会重复，所以在这一行注明。
 func newConnectionText(lctx context.Context, m *mqueue.Manager, file string) func(conn string) string {
 	return func(conn string) string {
 		return mlang.T(lctx, "app: connection \"{{.Connection}}\" is not in the queue section, the connections are: {{.Connections}}\n"+
 			"to use a new connection, copy one of these to the end of the queue section in {{.File}}, change the values and run this again\n"+
 			"Kafka:\n"+
+			"queue:  # already in the file, copy only the lines below\n"+
 			"{{.Kafka}}\n"+
 			"a database in the database section that has the queue tables:\n"+
+			"queue:  # already in the file, copy only the lines below\n"+
 			"{{.Database}}",
 			map[string]any{"Connection": conn, "Connections": connectionNames(m), "File": file,
 				"Kafka": kafkaConnection(conn), "Database": databaseConnection(conn)})

@@ -233,8 +233,10 @@ func TestQueueCreateOnNewConnection(t *testing.T) {
 		require.ErrorIs(t, err, mqueue.ErrConnectionNotFound)
 		assert.EqualError(t, err, `app: connection "audit" is not in the queue section, the connections are: main`+"\n"+
 			"to use a new connection, copy one of these to the end of the queue section in "+cfg+", change the values and run this again\n"+
-			"Kafka:\n"+kafka+"\n"+
-			"a database in the database section that has the queue tables:\n"+database)
+			"Kafka:\n"+
+			"queue:  # already in the file, copy only the lines below\n"+kafka+"\n"+
+			"a database in the database section that has the queue tables:\n"+
+			"queue:  # already in the file, copy only the lines below\n"+database)
 	}
 
 	for name, item := range map[string]string{"kafka": kafka, "database": database} {

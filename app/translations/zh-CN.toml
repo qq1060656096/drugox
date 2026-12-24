@@ -223,8 +223,8 @@ other = "在 {{.File}} 里找不到加 topic {{.Name}} 的位置，请手动加�
 ["app: connection \"{{.Connection}}\" is not in the queue section, the connections are: {{.Connections}}"]
 other = "queue 段里没有连接 \"{{.Connection}}\"，已有的连接：{{.Connections}}"
 
-["app: connection \"{{.Connection}}\" is not in the queue section, the connections are: {{.Connections}}\nto use a new connection, copy one of these to the end of the queue section in {{.File}}, change the values and run this again\nKafka:\n{{.Kafka}}\na database in the database section that has the queue tables:\n{{.Database}}"]
-other = "queue 段里没有连接 \"{{.Connection}}\"，已有的连接：{{.Connections}}\n要用新的连接，把下面的一种拷贝到 {{.File}} 的 queue 段末尾，改成实际的值，再执行一遍\nKafka：\n{{.Kafka}}\n数据库（database 段里已经建好队列表的库）：\n{{.Database}}"
+["app: connection \"{{.Connection}}\" is not in the queue section, the connections are: {{.Connections}}\nto use a new connection, copy one of these to the end of the queue section in {{.File}}, change the values and run this again\nKafka:\nqueue:  # already in the file, copy only the lines below\n{{.Kafka}}\na database in the database section that has the queue tables:\nqueue:  # already in the file, copy only the lines below\n{{.Database}}"]
+other = "queue 段里没有连接 \"{{.Connection}}\"，已有的连接：{{.Connections}}\n要用新的连接，把下面的一种拷贝到 {{.File}} 的 queue 段末尾，改成实际的值，再执行一遍\nKafka：\nqueue:  # 文件里已经有这一行，只拷贝下面的\n{{.Kafka}}\n数据库（database 段里已经建好队列表的库）：\nqueue:  # 文件里已经有这一行，只拷贝下面的\n{{.Database}}"
 
 ["app: consumer group \"{{.Name}}\" cannot be added to the config, its topic {{.Topic}} is not declared on connection {{.Connection}}; declare it first with queue topic create {{.Topic}} --connection {{.Connection}} --partitions <n> --retention <duration> --save-config"]
 other = "消费组 \"{{.Name}}\" 不能加进配置：它订阅的 topic {{.Topic}} 没有在连接 {{.Connection}} 上声明；先执行 queue topic create {{.Topic}} --connection {{.Connection}} --partitions <n> --retention <duration> --save-config"
