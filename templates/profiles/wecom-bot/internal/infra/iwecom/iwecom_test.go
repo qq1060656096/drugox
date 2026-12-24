@@ -1,10 +1,13 @@
 package iwecom
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,6 +151,42 @@ func TestRunFirstConnectionFails(t *testing.T) {
 		require.ErrorIs(t, err, websocket.ErrBadStatus)
 		assert.ErrorContains(t, err, "iwecom: connect: ")
 	})
+}
+
+// TestRunHandshakeHeaderNames 检查握手请求头的大小写：企业微信的服务器只认 Sec-WebSocket-Key 这一种写法，别的返回 404。
+// net/http 的服务端会把收到的名字统一写法，看不出原来的，所以这里直接读连接。
+func TestRunHandshakeHeaderNames(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	received := make(chan []string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		var names []string
+		for r := bufio.NewReader(conn); ; {
+			line, err := r.ReadString('\n')
+			if err != nil || line == "\r\n" {
+				break
+			}
+			if name, _, ok := strings.Cut(line, ": "); ok {
+				names = append(names, name)
+			}
+		}
+		received <- names
+		_, _ = io.WriteString(conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+	}()
+
+	_, handle := collect()
+	r := start(t, newClient(t, "ws://"+ln.Addr().String(), discard), handle)
+	names := receive(t, received)
+	require.ErrorContains(t, r.wait(), "got 404")
+	assert.Contains(t, names, "Sec-WebSocket-Key")
+	assert.Contains(t, names, "Sec-WebSocket-Version")
+	assert.NotContains(t, names, "Sec-Websocket-Key", "each header is sent once")
 }
 
 func TestRunDeliversMessages(t *testing.T) {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -180,7 +182,7 @@ func (c *Client) keepConnected(ctx context.Context, receive func(m *Message)) er
 func (c *Client) connect(ctx context.Context, receive func(m *Message)) (*session, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, c.connectTimeout)
 	defer cancel()
-	ws, _, err := websocket.Dial(dialCtx, c.cfg.URL, nil)
+	ws, _, err := websocket.Dial(dialCtx, c.cfg.URL, &websocket.DialOptions{HTTPClient: dialClient})
 	if err != nil {
 		return nil, fmt.Errorf("iwecom: connect: %w", err)
 	}
@@ -192,6 +194,26 @@ func (c *Client) connect(ctx context.Context, receive func(m *Message)) (*sessio
 	c.session.Store(s)
 	s.start(receive, c.pingInterval, c.ackTimeout)
 	return s, nil
+}
+
+// dialClient 是建立连接时发握手请求的 HTTP 客户端。
+var dialClient = &http.Client{Transport: standardNames{}}
+
+// standardNames 按 WebSocket 标准里的写法发握手的请求头：Sec-WebSocket-Key，不是 Sec-Websocket-Key。
+//
+// HTTP 的头本来不分大小写，net/http 会统一成后一种。但是企业微信的服务器只认前一种，收到后一种时返回 404。
+type standardNames struct{}
+
+// RoundTrip 改好请求头的名字，再用 http.DefaultTransport 发送。
+func (standardNames) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context()) // RoundTripper 不能改收到的请求
+	for name, values := range req.Header {
+		if rest, ok := strings.CutPrefix(name, "Sec-Websocket-"); ok {
+			delete(req.Header, name)
+			req.Header["Sec-WebSocket-"+rest] = values // 不能用 Set，它会改回去
+		}
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // ReplyStream 回复 reqID 对应的那条消息。content 是全文：同一个 streamID 再发一次就刷新上一次的内容，
