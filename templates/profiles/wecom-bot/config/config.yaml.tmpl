@@ -44,7 +44,7 @@ log:
   outputs:                      # 输出列表，每个输出都写所有日志；加 channels: [order] 时只写这些通道的
     - driver: console           # 输出到控制台
       format: text              # 格式：text / json
-      stream: stdout            # 输出流：stdout / stderr
+      stream: stderr            # 输出流：stdout / stderr；bot ask 的标准输出只有回答，所以日志写到标准错误
     # 可选：取消下面三行的注释，同时写入文件。多进程运行时，每个进程要用不同的路径。
     # - driver: file            # 按大小自动切分
     #   format: json
