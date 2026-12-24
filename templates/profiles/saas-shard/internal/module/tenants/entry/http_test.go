@@ -186,6 +186,9 @@ func TestRegisterTenantInvalid(t *testing.T) {
 			{Field: "tenant_code", Rule: "min", Message: "租户编号不能全是空白"},
 			{Field: "password", Rule: "max", Message: "密码太长，最多 72 个字节（一个汉字占 3 个字节）"},
 		}},
+		{"full-width tenant code", requestBody(t, "13800000001", code, map[string]string{"tenant_code": "ＧＳ００００６５"}), []mvalid.FieldError{
+			{Field: "tenant_code", Rule: "format", Message: "租户编号只能用半角的英文字母、数字和横线"},
+		}},
 		{"wrong code", requestBody(t, "13800000001", wrong, nil), []mvalid.FieldError{
 			{Field: "code", Rule: "invalid", Message: "验证码不对或已过期"},
 		}},

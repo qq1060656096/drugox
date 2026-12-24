@@ -37,6 +37,7 @@ const (
 	ruleInvalid  = "invalid"  // code 不对、过期了，或者用掉了
 	ruleMin      = "min"      // 太短：password 不到 8 个字符，tenant_code 填的全是空白
 	ruleMax      = "max"      // 太长：password 超过 72 个字节
+	ruleFormat   = "format"   // tenant_code 里有半角字母、数字、横线以外的字符
 	ruleReserved = "reserved" // tenant_code 是留给系统发的样子
 	ruleTimeZone = "timezone" // time_zone 不是认得的地区名
 )
@@ -47,6 +48,13 @@ const maxTimeZoneChars = 64
 // reservedCode 匹配系统发的租户编号的样子：GS 加数字，要先用 NormalizeCode 整理。
 // 前缀 GS 定在建表 sequence 的迁移里，那边改了这里跟着改。
 var reservedCode = regexp.MustCompile(`^GS[0-9]+$`)
+
+// codeChars 匹配只有半角字母、数字和横线的租户编号，空串也匹配，要先用 NormalizeCode 整理。
+//
+// 只看 reservedCode 不够：MySQL、SQL Server 默认的排序规则比较时不分全角半角，全角的 ＧＳ０００００１ 不匹配 reservedCode，
+// 在库里却和 GS000001 相同。放它进来，系统发到这个号时就会撞上唯一键，事务回滚又把号退回去，
+// 以后每次发的都是它，不自己填编号的就都注册不了。
+var codeChars = regexp.MustCompile(`^[0-9A-Z-]*$`)
 
 // RegisterTenantParams 是 RegisterUsecase.RegisterTenant 和 NewRegistration 的参数。json 标签名是校验错误里的字段名，
 // 和 HTTP 请求体的一样。没写 validate 标签的项由 NewRegistration 自己检查。
@@ -59,7 +67,7 @@ type RegisterTenantParams struct {
 	TenantName string `json:"tenant_name" validate:"required,max=64"`
 	// Password 是第一个账号的密码，必填，原样使用，不去空白；长短的规则见 iauth.PasswordProblem。
 	Password string `json:"password"`
-	// TenantCode 是自己填的租户编号，用 NormalizeCode 整理后 1 到 32 个字符，不能是 GS 加数字；空串表示由系统发一个。
+	// TenantCode 是自己填的租户编号，用 NormalizeCode 整理后 1 到 32 个半角字母、数字或横线，不能是 GS 加数字；空串表示由系统发一个。
 	TenantCode string `json:"tenant_code" validate:"max=32"`
 	// TimeZone 是租户的时区，写地区名，如 Asia/Shanghai，见 CheckTimeZone；空串表示用默认的。
 	TimeZone string `json:"time_zone"`
@@ -120,6 +128,8 @@ func NewRegistration(ctx context.Context, p RegisterTenantParams, defaultTimeZon
 	switch {
 	case filledCode && p.TenantCode == "":
 		fail("tenant_code", ruleMin, mlang.T(ctx, "Tenant code cannot be blank"))
+	case !codeChars.MatchString(p.TenantCode):
+		fail("tenant_code", ruleFormat, mlang.T(ctx, "Tenant code can only contain half-width letters, digits and hyphens"))
 	case reservedCode.MatchString(p.TenantCode):
 		fail("tenant_code", ruleReserved, mlang.T(ctx, "Tenant code cannot be GS followed by digits, such codes are assigned by the system"))
 	}

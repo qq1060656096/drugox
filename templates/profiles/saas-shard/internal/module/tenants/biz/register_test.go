@@ -110,6 +110,17 @@ func TestNewRegistrationInvalid(t *testing.T) {
 		{"tenant code like a short system one", func(p *RegisterTenantParams) { p.TenantCode = " Gs1 " }, []string{"tenant_code:reserved"}},
 		{"tenant code only starts with GS", func(p *RegisterTenantParams) { p.TenantCode = "GS" }, nil},
 		{"tenant code GS and more than digits", func(p *RegisterTenantParams) { p.TenantCode = "GS1A" }, nil},
+		{"tenant code letters, digits and hyphens", func(p *RegisterTenantParams) { p.TenantCode = "-Az09-" }, nil},
+		// 全角的 GS 加数字：MySQL、SQL Server 比较时当成半角的，放进来就占了系统还没发的号
+		{"tenant code full-width like a system one", func(p *RegisterTenantParams) { p.TenantCode = "ＧＳ００００６５" }, []string{"tenant_code:format"}},
+		{"tenant code full-width digit", func(p *RegisterTenantParams) { p.TenantCode = "GS00006５" }, []string{"tenant_code:format"}},
+		{"tenant code letter with an accent", func(p *RegisterTenantParams) { p.TenantCode = "acmé" }, []string{"tenant_code:format"}},
+		{"tenant code Chinese", func(p *RegisterTenantParams) { p.TenantCode = "商店" }, []string{"tenant_code:format"}},
+		{"tenant code space inside", func(p *RegisterTenantParams) { p.TenantCode = "GS 000065" }, []string{"tenant_code:format"}},
+		{"tenant code invisible character", func(p *RegisterTenantParams) { p.TenantCode = "GS\u200b000065" }, []string{"tenant_code:format"}},
+		{"tenant code underscore", func(p *RegisterTenantParams) { p.TenantCode = "acme_1" }, []string{"tenant_code:format"}},
+		// ſ 转成大写是半角的 S，整理后就是系统发的样子
+		{"tenant code turns into a system one", func(p *RegisterTenantParams) { p.TenantCode = "gſ000065" }, []string{"tenant_code:reserved"}},
 		{"time zone Local", func(p *RegisterTenantParams) { p.TimeZone = "Local" }, []string{"time_zone:timezone"}},
 		{"time zone unknown", func(p *RegisterTenantParams) { p.TimeZone = "Asia/Nowhere" }, []string{"time_zone:timezone"}},
 		{"time zone offset", func(p *RegisterTenantParams) { p.TimeZone = "+08:00" }, []string{"time_zone:timezone"}},

@@ -31,6 +31,9 @@ other = "让一个业务库开始收新租户"
 ["Stop assigning new tenants to a business database; existing tenants are not affected"]
 other = "让一个业务库不再收新租户，已有的租户不受影响"
 
+["Tenant code can only contain half-width letters, digits and hyphens"]
+other = "租户编号只能用半角的英文字母、数字和横线"
+
 ["Tenant code cannot be GS followed by digits, such codes are assigned by the system"]
 other = "租户编号不能是 GS 加数字，这种编号由系统分配"
 

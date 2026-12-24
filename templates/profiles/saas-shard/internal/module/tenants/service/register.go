@@ -16,7 +16,7 @@ type RegisterTenantInput struct {
 	TenantName string `json:"tenant_name"`
 	// Password 是第一个账号的密码，8 个字符以上、72 个字节以内。
 	Password string `json:"password"`
-	// TenantCode 是自己填的租户编号，1 到 32 个字符，不分大小写，不能是 GS 加数字；不填时由系统发一个。
+	// TenantCode 是自己填的租户编号，1 到 32 个半角字母、数字或横线，不分大小写，不能是 GS 加数字；不填时由系统发一个。
 	TenantCode string `json:"tenant_code"`
 	// TimeZone 是租户的时区，写地区名，如 Asia/Shanghai；不填时用配置 tenants.default_time_zone。
 	TimeZone string `json:"time_zone"`

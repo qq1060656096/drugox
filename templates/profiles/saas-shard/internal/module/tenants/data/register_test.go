@@ -251,6 +251,26 @@ func TestRegisterDuplicate(t *testing.T) {
 	}
 }
 
+// TestRegisterSimilarCodes 检查自己填的编号带横线、和系统发的只差横线时，各算各的：系统照样发得出号，按编号也只查到自己那家。
+// 哪些字符算相同由库的排序规则决定，有的规则比较时几乎不看横线，所以要连着库测。
+func TestRegisterSimilarCodes(t *testing.T) {
+	rt := newRegisterTest(t)
+	want := make(map[string]uint64) // 编号对应的租户 ID
+	for i, code := range []string{"GS-000001", "GS000001-", "-GS000001", "GS00000-1", "GS000001A", "GS00000L", "GSO00001", ""} {
+		reg := rt.registration(t, fmt.Sprintf("1380000%04d", i), code)
+		tenant, err := rt.repo.Register(t.Context(), reg)
+		require.NoError(t, err, "%q", code)
+		want[tenant.Code] = tenant.ID
+	}
+	require.Contains(t, want, "GS000001", "the system still assigns its own code")
+	require.Len(t, want, 8)
+	for code, id := range want {
+		got, err := NewTenantRepo(NewData(rt.db)).FindByCode(t.Context(), code)
+		require.NoError(t, err, code)
+		assert.Equal(t, id, got.ID, code)
+	}
+}
+
 // TestRegisterPickDatabase 检查只从收新租户、而且在配置里的业务库里挑，挑中哪个就写进 db_name。
 func TestRegisterPickDatabase(t *testing.T) {
 	rt := newRegisterTest(t)
