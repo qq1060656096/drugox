@@ -85,12 +85,26 @@ func (s *ProductService) HandleProductCreated(ctx context.Context, ev *ProductCr
 // 消费者就不再重试，直接放进死信。
 var ErrRejected = errors.New("product: message rejected")
 
+//drugox:if uintid
+
+// // ProductEvent 是 topic shop.product.changed 里一条消息的内容，JSON 格式。照实际的消息改：只声明用得到的字段，
+// // 其他字段会忽略。json 标签名也是校验错误里的字段名。
+// type ProductEvent struct {
+// 	// ID 是发消息的模块里那条记录的 ID，和它的新建事件一样是数字（{"id":1}），重复收到同一条消息时用它判断。
+// 	ID uint64 `json:"id" validate:"required"`
+// }
+
+//drugox:else
+
 // ProductEvent 是 topic shop.product.changed 里一条消息的内容，JSON 格式。照实际的消息改：只声明用得到的字段，
 // 其他字段会忽略。json 标签名也是校验错误里的字段名。
 type ProductEvent struct {
-	// ID 是业务 ID，如订单号，重复收到同一条消息时用它判断。
+	// ID 是业务 ID，如订单号，重复收到同一条消息时用它判断。这里按字符串（{"id":"1"}）解码：
+	// 实际的消息里是数字（{"id":1}）时改成 uint64，否则每条消息都解码失败，直接进死信。
 	ID string `json:"id" validate:"required"`
 }
+
+//drugox:end
 
 // HandleProduct 处理一条消息，返回 nil 就算处理成功。消费者（entry.Consumer）把消息解码后调用它。
 //

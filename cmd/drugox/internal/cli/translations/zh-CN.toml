@@ -551,8 +551,11 @@ other = "{{.Var}} 环境变量"
 ["then change the fields in biz, data, service and the migration; once the migration is applied, add new ones with go tool drugox migrate new {{.Name}} <name>"]
 other = "然后修改 biz、data、service 和迁移里的字段；迁移执行过之后，用 go tool drugox migrate new {{.Name}} <名字> 新增迁移"
 
-["then write the fields of the message and what to do with it in {{.Dir}}/service/event.go"]
-other = "然后在 {{.Dir}}/service/event.go 里写上消息的字段和收到消息后要做的事"
+["then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({\"id\":\"1\"}): if the messages have a number there ({\"id\":1}), change the field to uint64, or they all fail to decode and go to the dead letter topic"]
+other = "然后在 {{.Dir}}/service/event.go 里写上消息的字段和收到消息后要做的事；id 现在按字符串解码（{\"id\":\"1\"}）：消息里是数字（{\"id\":1}）时把字段改成 uint64，否则每条消息都解码失败，直接进死信"
+
+["then write what to do with a message in {{.Dir}}/service/event.go; its id is a number, as {{.Sender}} sends it ({\"id\":1}): add the other fields you need from {{.Sender}}/service/event.go"]
+other = "然后在 {{.Dir}}/service/event.go 里写收到消息后要做的事；消息的 id 是数字，和 {{.Sender}} 发的一样（{\"id\":1}）：要用别的字段时，照 {{.Sender}}/service/event.go 加"
 
 ["this project already has a message queue ({{.File}} says queue: {{.Queue}}); queue add only adds one to a project that has none"]
 other = "这个项目已经有消息队列（{{.File}} 里是 queue: {{.Queue}}）；queue add 只给没有队列的项目加"

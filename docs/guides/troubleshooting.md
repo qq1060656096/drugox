@@ -80,6 +80,10 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 `migrate up` 出错就停。PostgreSQL、SQLite、SQL Server 上失败的迁移整个回滚，改好迁移文件重新执行即可；MySQL、Oracle 的 DDL 自动提交，失败前执行过的语句已经生效，先手工修好数据库，再改好迁移文件重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。已经执行过的迁移不要改，改表结构用 `go tool drugox migrate new` 新增迁移。
 
+### SQLite 报 `database is locked`，接口偶尔返回 500
+
+几个进程（两个 `serve`，或者 `serve` 加消费者、命令行）同时写同一个 SQLite 文件，而事务是先查后写的，如图书示例登记时先查 ISBN 再插入：两个事务都读过之后，后写的那个不等待、直接失败。在 `config/config.yaml` 里业务库的连接串后面加 `&_txlock=immediate`，让事务一开始就排队拿写锁；新生成的项目已经带着它。原因见 [mdb：SQLite](../../mdb/README.md#sqlite)。写入多到排队超过 `_busy_timeout`（5 秒）时还是会报这个错，这时该换 MySQL 或 PostgreSQL 了。
+
 ### 几个实例启动时同时执行迁移，有的报错
 
 `migrate up` 不加锁。只在部署流程里单独执行一次，不要写进每个副本的启动命令，见[部署和运维](deploy.md#部署顺序)。

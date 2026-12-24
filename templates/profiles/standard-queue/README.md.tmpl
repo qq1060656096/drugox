@@ -160,7 +160,9 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 ```
 
 `--consume` 后面是要消费的 topic，如别的系统写的，或者本项目里别的模块发的。它只生成消费者：没有表、迁移、命令行{{if .Has "serve"}}、HTTP 接口{{end}}和生产者，
-不能和上面的参数一起用。消息的字段和收到消息后要做的事写在 `internal/module/receipt/service/event.go`；消费组是 `receipt.consumer`，处理不了的进死信 `receipt.consumer.dlq`。
+不能和上面的参数一起用。消息的字段和收到消息后要做的事写在 `internal/module/receipt/service/event.go`：生成的事件只有一个 `id`，
+本项目里 `--with-queue` 的模块发的新建事件（如 `--consume order.created`）是数字，别的 topic 按字符串，类型和实际的消息不一样时
+每条消息都解码失败、直接进死信，所以先对照一条实际的消息核对；消费组是 `receipt.consumer`，处理不了的进死信 `receipt.consumer.dlq`。
 {{- if eq .Queue "kafka"}}
 topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
 {{- end}}

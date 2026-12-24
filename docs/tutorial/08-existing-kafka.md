@@ -424,7 +424,7 @@
 - **上线前就到期的订单**：消费组建好之前的消息不处理。想把 Kafka 里还留着的都处理一遍，在建消费组之前把 `auto_offset_reset` 改成 `earliest`。
 - **处理得快一点**：一个分区一次只处理一条，同时调用接口的数量最多是 topic 的分区数。接口慢时先让接口变快；增加分区会改变 key 对应的分区，要和商城商量。
 - **接口长时间停机**：次数用完的消息会一条条进死信，恢复后用 `queue dead-letter replay receipt.consumer --all` 重放。知道要停很久时，直接停掉消费者，消息留在 Kafka 里，恢复后再启动，只要不超过 topic 的保留时间。
-- **消费同一个项目里的消息**：`--consume` 也能用在自己的 topic 上，如 `--consume order.created`；topic 已经在配置里时不会重复加。
+- **消费同一个项目里的消息**：`--consume` 也能用在自己的 topic 上，如 `--consume order.created`；topic 已经在配置里时不会重复加。`order` 是 `module new --with-queue` 生成的模块时，生成的事件的 `id` 和它发的一样是数字（`uint64`），不用像第 6 步那样自己改类型。
 - **接替原来的消费者、只读账号、事务消息、大消息**：见 [mqueue：消费已有的 Kafka](../../mqueue/README.md#消费已有的-kafka)。
 
 ## 相关概念

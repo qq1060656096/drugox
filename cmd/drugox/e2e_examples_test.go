@@ -113,6 +113,39 @@ func TestE2ELite(t *testing.T) {
 	all := decode[list[book]](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/books", nil))
 	require.Len(t, all.Items, 1)
 	assert.Equal(t, "Clean Code (2nd)", all.Items[0].Title)
+
+	// 两个实例写同一个 SQLite 库：登记是先查 ISBN 再写的事务，连接串里的 _txlock=immediate 让它们排队，
+	// 没有它时后拿到写锁的事务会失败（database is locked），请求返回 500
+	s2 := p.serve()
+	const clients, each = 8, 10
+	codes := make([][]int, clients)
+	var wg sync.WaitGroup
+	for i := range clients {
+		wg.Go(func() {
+			url := []string{s.url, s2.url}[i%2] + "/books"
+			for k := range each {
+				n := isbn13(1000000 + i*100 + k)
+				code, _ := call(t, http.MethodPost, url, map[string]any{"isbn": n, "title": n})
+				codes[i] = append(codes[i], code)
+			}
+		})
+	}
+	wg.Wait()
+	for i := range codes {
+		assert.Equal(t, slices.Repeat([]int{http.StatusCreated}, each), codes[i], "client %d", i)
+	}
+	all = decode[list[book]](t, expect(t, http.StatusOK, http.MethodGet, s2.url+"/books?size=1", nil))
+	assert.EqualValues(t, 1+clients*each, all.Total)
+}
+
+// isbn13 返回以 978 开头、后面是 n 的合法 ISBN-13：最后一位是校验位。
+func isbn13(n int) string {
+	digits := fmt.Sprintf("978%09d", n)
+	sum := 0
+	for i, c := range digits {
+		sum += int(c-'0') * (1 + 2*(i%2))
+	}
+	return fmt.Sprintf("%s%d", digits, (10-sum%10)%10)
 }
 
 // TestE2EQueue 验证图书批量导入，再在同一个项目里加 product：不用为它配置任何队列资源。

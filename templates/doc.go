@@ -38,7 +38,8 @@
 //
 // 样板的可选功能（Features）用标记写在 module/ 的源码里，生成时按打开的功能留下或去掉：
 // module new 打开 crud，再按 --with-queue、--with-job 打开对应的功能，http 按项目发布的程序有没有 serve
-// （cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume。profile 里不用功能标记。
+// （cmd/app/main.go 的 BuiltinCommands）打开；--consume 时只打开 consume，topic 是本项目的模块发的新建事件时
+// 再打开 uintid。profile 里不用功能标记。
 // 标记写在行注释里（Go 是 //，SQL 是 --，TOML、YAML 是 #，注释符号后可以有一个空格），条件的写法同 //go:build：
 //
 //	//drugox:file queue                    第一行：条件为假时不生成这个文件
@@ -142,12 +143,16 @@ const (
 	FeatureConsume = "consume"
 	// FeatureJob 是 --with-job：清理停用记录的后台任务。
 	FeatureJob = "job"
+	// FeatureUintID 和 FeatureConsume 一起用：消息的 ID 是数字（uint64）而不是字符串。--consume 的 topic 是本项目里
+	// --with-queue 的模块发的新建事件时打开，两边的类型才一致；别的系统写的消息不打开，ID 按字符串解码。
+	FeatureUintID = "uintid"
 )
 
 // Features 是所有可选功能。
-var Features = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob}
+var Features = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob, FeatureUintID}
 
-// SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能的模块。
+// SourceFeatures 是源码里打开的功能：样板 product 的源码就是带着这些功能的模块。FeatureUintID 不在里面：
+// 源码里只消费的那部分按字符串解码 ID，数字的写法是注释掉的。
 var SourceFeatures = []string{FeatureCRUD, FeatureHTTP, FeatureQueue, FeatureConsume, FeatureJob}
 
 // ProfileImportPath 返回 profile name 里 Go 导入路径的前缀，生成时换成新项目的 module 路径。

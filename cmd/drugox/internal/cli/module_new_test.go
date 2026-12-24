@@ -605,6 +605,12 @@ func TestModuleNewConsume(t *testing.T) {
 		for _, s := range []string{"migration", "make init   ", "curl", "receipt create"} {
 			assert.NotContains(t, out, s)
 		}
+		// 别的系统写的消息：ID 按字符串解码，输出里提醒核对
+		event := readText(t, module, "service/event.go")
+		assert.Contains(t, event, "\tID string `json:\"id\" validate:\"required\"`\n")
+		assert.NotContains(t, event, "ID uint64")
+		assert.Contains(t, readText(t, module, "service/event_test.go"), `&ReceiptEvent{ID: "7"}`)
+		assert.Contains(t, out, `internal/module/receipt/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64`)
 
 		// 第二个消费者处理同一个 topic：topic 已经在配置里，只加死信 topic 和消费组
 		_, err = moduleNew(t, dir, moduleNewOptions{Name: "points", Consume: topic}, "v0.1.0")
@@ -624,6 +630,30 @@ func TestModuleNewConsume(t *testing.T) {
 		assert.Contains(t, out, "  + topics: receipt.consumer.dlq\n  + consumers: receipt.consumer\n")
 		assert.Contains(t, out, "  make init      # create the topics and the consumer group\n", "every topic is this app's own")
 		assert.NotContains(t, out, "queue topic list")
+		// order 的新建事件的 ID 是 uint64，订阅它的模块用同样的类型，否则第一条消息就解码失败进死信
+		module := filepath.Join(dir, "internal/module/receipt")
+		event := readText(t, module, "service/event.go")
+		assert.Contains(t, event, "\tID uint64 `json:\"id\" validate:\"required\"`\n")
+		assert.NotContains(t, event, "ID string")
+		assert.NotRegexp(t, `(?m)^\s*// //`, event, "nothing is left commented out")
+		assert.Contains(t, readText(t, module, "service/event_test.go"), "&ReceiptEvent{ID: 7}")
+		assert.Contains(t, out, `its id is a number, as internal/module/order sends it ({"id":1}): add the other fields you need from internal/module/order/service/event.go`)
+		assert.NotContains(t, out, "decoded as a string")
+	})
+	t.Run("topic sender", func(t *testing.T) {
+		dir := newProject(t, "--queue", "database")
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order", Queue: true}, "v0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, "order", topicSender(dir, "order.created"))
+		for _, topic := range []string{"order.audit", "order", "other.created", "mall.order.created", "..created", "Order.created"} {
+			assert.Empty(t, topicSender(dir, topic), topic)
+		}
+		// 模块的事件被改成别的类型后，不再当成数字
+		file := "internal/module/order/service/event.go"
+		writeText(t, dir, file, strings.Replace(readText(t, dir, file), "ID uint64 `json", "ID string `json", 1))
+		assert.Empty(t, topicSender(dir, "order.created"), "the event's ID is no longer a uint64")
+		writeText(t, dir, file, "package")
+		assert.Empty(t, topicSender(dir, "order.created"), "a file that does not parse")
 	})
 	t.Run("no save config", func(t *testing.T) {
 		dir := newProject(t, "--queue", "kafka")

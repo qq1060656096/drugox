@@ -95,7 +95,11 @@ func TestHandleProduct(t *testing.T) {
 	//drugox:else
 	// svc := NewProductService()
 	//drugox:end
+	//drugox:if uintid
+	// require.NoError(t, svc.HandleProduct(t.Context(), &ProductEvent{ID: 7}))
+	//drugox:else
 	require.NoError(t, svc.HandleProduct(t.Context(), &ProductEvent{ID: "7"}))
+	//drugox:end
 
 	err := svc.HandleProduct(t.Context(), &ProductEvent{})
 	ve, ok := errors.AsType[*mvalid.Error](err)

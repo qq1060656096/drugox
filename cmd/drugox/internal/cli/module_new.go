@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"maps"
@@ -56,6 +59,7 @@ type moduleNewOptions struct {
 	Job          bool   // --with-job：分批清理停用记录的后台任务
 	Consume      string // --consume：要消费的 topic，不为空时只生成消费者，不能和 Plural、上面两个功能一起用
 	NoHTTP       bool   // 项目发布的程序没有 serve，不生成 HTTP 接口：不是参数，按 cmd/app/main.go 的 BuiltinCommands
+	sender       string // --consume 的 topic 是项目里这个模块发的新建事件，消息的 ID 是数字：不是参数，见 topicSender
 }
 
 // usesQueue 判断模块是否用到消息队列，要在配置里加 topic 和消费组。
@@ -64,6 +68,9 @@ func (o moduleNewOptions) usesQueue() bool { return o.Queue || o.Consume != "" }
 // features 返回参数打开的可选功能，见 templates.Features。
 func (o moduleNewOptions) features() featureSet {
 	if o.Consume != "" {
+		if o.sender != "" {
+			return newFeatureSet(templates.FeatureConsume, templates.FeatureUintID)
+		}
 		return newFeatureSet(templates.FeatureConsume)
 	}
 	on := []string{templates.FeatureCRUD}
@@ -263,6 +270,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 		return err
 	}
 
+	opts.sender = topicSender(root, opts.Consume)
 	declared, err := topicDeclared(root, opts)
 	if err != nil {
 		return err
@@ -839,7 +847,45 @@ func printConsumeSteps(ctx context.Context, out io.Writer, p *modulePlan, opts m
 	}
 	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
 	fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: handle the messages; until you write the handling, they are only validated and logged"))
-	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "then write the fields of the message and what to do with it in {{.Dir}}/service/event.go", vars))
+	if opts.sender != "" {
+		vars["Sender"] = path.Join(templates.ModuleRoot, opts.sender)
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write what to do with a message in {{.Dir}}/service/event.go; its id is a number, as {{.Sender}} sends it ({"id":1}): add the other fields you need from {{.Sender}}/service/event.go`, vars))
+		return
+	}
+	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64, or they all fail to decode and go to the dead letter topic`, vars))
+}
+
+// topicSender 返回项目 root 里发 topic 的模块：topic 是 <模块>.created，模块的 service/event.go 里
+// 新建事件（以 CreatedEvent 结尾的结构体）的 ID 是 uint64，也就是 module new --with-queue 生成的样子。
+// 不是这样时返回空串：消息可能是别的系统写的，或者模块的事件被改成了别的类型。
+func topicSender(root, topic string) string {
+	name, ok := strings.CutSuffix(topic, ".created")
+	if !ok || !moduleNameRe.MatchString(name) {
+		return ""
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, filepath.FromSlash(templates.ModuleRoot), name, "service", "event.go"), nil, parser.SkipObjectResolution)
+	if err != nil {
+		return ""
+	}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			ts := spec.(*ast.TypeSpec)
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok || !strings.HasSuffix(ts.Name.Name, "CreatedEvent") {
+				continue
+			}
+			for _, f := range st.Fields.List {
+				if len(f.Names) == 1 && f.Names[0].Name == "ID" && isIdent(f.Type, "uint64") {
+					return name
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // printQueueConfig 把加进配置文件的 topic、生产者和消费组写到 out；--no-save-config 或没能自动加时

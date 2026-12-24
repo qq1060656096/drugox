@@ -44,7 +44,8 @@ database:
     default:
       driver: sqlite
       # WAL 让读不挡写；busy_timeout 让几个进程（serve、命令行、消费者）写同一个文件时排队等待
-      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000"
+      # _txlock=immediate 让事务一开始就排队拿写锁：先查后写的事务不会因为别的进程刚写过而失败（database is locked）
+      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
 {{- else}}
     default:
@@ -66,11 +67,11 @@ database:
     # SQLite 每个租户一个文件，连接名就是库名。新租户：照着加一个连接，再执行 make init 建表。
     tenant_a:
       driver: sqlite
-      dsn: "runtime/tenant_a.db?_journal_mode=WAL&_busy_timeout=5000"
+      dsn: "runtime/tenant_a.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1
     tenant_b:
       driver: sqlite
-      dsn: "runtime/tenant_b.db?_journal_mode=WAL&_busy_timeout=5000"
+      dsn: "runtime/tenant_b.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1
 {{- else}}
 {{- if eq .DB "postgres"}}

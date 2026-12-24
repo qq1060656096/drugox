@@ -451,13 +451,14 @@ database:
   local:
     default:
       driver: sqlite
-      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000"
+      dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 4
 ```
 
 - SQLite 一个文件就是一个库，不能切换：sqlite 连接配了 `db_names` 时 `Validate` 报错，`AddDatabase` 返回 `ErrUseNotSupported`，只能用 `Conn` 当单库用。
 - 底层是 gorm 官方的 `gorm.io/driver/sqlite`（[go-sqlite3](https://github.com/mattn/go-sqlite3)），**需要 cgo**：`CGO_ENABLED=0` 时能编译，但打开连接会失败。
 - DSN 是文件路径，可以带 go-sqlite3 的参数。多个连接同时写时建议开 WAL 和 `_busy_timeout`，否则容易报 `database is locked`。
+- 有先查后写的事务（如先查有没有重名再插入）、又有不止一个连接或进程写同一个文件时，再加 `_txlock=immediate`：事务一开始就拿写锁，拿不到时按 `_busy_timeout` 等。不加时事务读完再写，这中间别的连接提交过的话，SQLite 不等待、直接返回 `database is locked`，`_busy_timeout` 也不管用。代价是只读的事务也要排队拿写锁；不在事务里的查询不受影响。
 - `:memory:` 每个连接各是一个独立的空库，连接池里有多个连接时数据会"时有时无"；要用内存库时写 `file::memory:?cache=shared`，或者 `max_open_conns: 1`。
 - 目录不存在时 `New` 报错，go-sqlite3 只建文件不建目录。错误里带目录和文件路径，如 `mdb: open local.default: sqlite: directory "runtime" of database file "runtime/app.db" does not exist`；把程序和配置复制到新目录运行时，先建好 `runtime/`。
 

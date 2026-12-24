@@ -15,7 +15,7 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	tb.Helper()
 	return mdb.ConnConfig{
 		Driver:       "sqlite",
-		DSN:          filepath.Join(tb.TempDir(), name+".db") + "?_journal_mode=WAL&_busy_timeout=5000",
+		DSN:          filepath.Join(tb.TempDir(), name+".db") + "?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate",
 		MaxOpenConns: 1,
 	}
 }

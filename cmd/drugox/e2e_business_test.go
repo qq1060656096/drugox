@@ -167,6 +167,8 @@ func TestE2EQueueAndJob(t *testing.T) {
 		config := p.read("config/config.yaml")
 		p.moduleNew("product", "--with-job")
 		assert.Equal(t, config, p.read("config/config.yaml"), "a module without --with-queue does not change the config")
+		// 另一个模块订阅 order 的新建事件：事件的 ID 是数字，订阅的模块按同样的类型解码
+		p.moduleNew("receipt", "--consume", "order.created")
 		p.check()
 		p.init()
 		p.build()
@@ -179,13 +181,17 @@ func TestE2EQueueAndJob(t *testing.T) {
 
 		c := p.consume()
 		waitFor(t, time.Minute, func() (bool, string) {
-			lag := tableSum(t, p.app("queue", "consumer", "lag"), "order.audit", "LAG")
+			out := p.app("queue", "consumer", "lag")
+			lag := tableSum(t, out, "order.audit", "LAG") + tableSum(t, out, "receipt.consumer", "LAG")
 			return lag == 0, fmt.Sprintf("lag %d\n%s", lag, c.output())
 		})
 		log := c.output()
 		assert.Regexp(t, `msg="order created" channel=order id=1 name=Desk`, log)
 		assert.Regexp(t, `msg="order created" channel=order id=2 name=Lamp`, log)
 		assert.NotContains(t, log, "x-tenant-id")
+		// 积压清零不等于处理成功：解码失败的消息也会让位置前进，所以还要看死信里没有东西
+		assert.Equal(t, 2, strings.Count(log, `msg="receipt message handled"`), log)
+		assert.Zero(t, tableSum(t, p.app("queue", "dead-letter", "list"), "receipt.consumer", "PENDING"))
 
 		c.stop()
 		p.init() // 可以重复执行，不重置消费进度

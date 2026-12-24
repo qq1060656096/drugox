@@ -172,7 +172,10 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 `--consume` takes the topic to consume, e.g. one that another system or another module of this project
 writes. It generates only a consumer: no table, migration, commands{{if .Has "serve"}}, HTTP API{{end}} or producer, and it cannot be
 combined with the flags above. Write the fields of a message and what to do with it in
-`internal/module/receipt/service/event.go`. The consumer group is `receipt.consumer`; messages it cannot
+`internal/module/receipt/service/event.go`. The generated event has only an `id`: a number for the
+created event of a `--with-queue` module of this project (e.g. `--consume order.created`), a string for any
+other topic. Check it against a real message first: when the type differs, every message fails to decode and
+goes straight to the dead letter topic. The consumer group is `receipt.consumer`; messages it cannot
 handle go to the dead letter topic `receipt.consumer.dlq`.
 {{- if eq .Queue "kafka"}}
 When another system created the topic in Kafka, do not use `make init`, which would also create a topic whose

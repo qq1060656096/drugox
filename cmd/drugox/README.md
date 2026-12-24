@@ -190,7 +190,7 @@ go tool drugox module new order --with-queue --with-job
 go tool drugox module new receipt --consume mall.order.confirm_due
 ```
 
-它从同一个样板里只留下消费者，没有表、迁移、HTTP 接口、命令行和生产者，所以不能和上面两个参数、`--plural` 一起用；项目要有消息队列。生成的消费组 `receipt.consumer` 把消息解码成 `service/event.go` 的 `ReceiptEvent` 并检查，再交给 `HandleReceipt`，收到消息后要做的事写在那里。空的、无法解码的、没通过检查的消息，以及处理时返回 `ErrRejected` 的，直接进死信 `receipt.consumer.dlq`；其他错误原地重试，次数用完后进死信。命令不连接队列：topic 已经存在时，照 `queue topic list <topic>` 列出的填配置里的 `partitions` 和 `retention`。从头做一遍见[教程第 8 章](../../docs/tutorial/08-existing-kafka.md)。
+它从同一个样板里只留下消费者，没有表、迁移、HTTP 接口、命令行和生产者，所以不能和上面两个参数、`--plural` 一起用；项目要有消息队列。生成的消费组 `receipt.consumer` 把消息解码成 `service/event.go` 的 `ReceiptEvent` 并检查，再交给 `HandleReceipt`，收到消息后要做的事写在那里。`ReceiptEvent` 只有一个 `id`，类型看 topic 是谁发的：`--consume order.created` 这样、本项目里 `--with-queue` 的模块发的新建事件，`id` 和发的一边一样是数字（`uint64`，消息是 `{"id":1}`）；别的 topic 按字符串（`{"id":"1"}`）。两边的类型不一样时每条消息都解码失败、直接进死信，积压却是 0，所以命令的输出里会提醒你对照一条实际的消息核对字段。空的、无法解码的、没通过检查的消息，以及处理时返回 `ErrRejected` 的，直接进死信 `receipt.consumer.dlq`；其他错误原地重试，次数用完后进死信。命令不连接队列：topic 已经存在时，照 `queue topic list <topic>` 列出的填配置里的 `partitions` 和 `retention`。从头做一遍见[教程第 8 章](../../docs/tutorial/08-existing-kafka.md)。
 
 `--with-queue` 的模块，收到事件后要做的事写在 `service/event.go` 里，如 `HandleOrderCreated`。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两件事都要成功时用发件箱，做法见 profile `standard-queue`。`--with-job` 的任务用 `job run` 执行一次，定时执行交给 crontab 或 K8s CronJob，见 [mjob](../../mjob/README.md)。
 

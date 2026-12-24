@@ -51,7 +51,7 @@
    ```yaml
        tenant_c:
          driver: sqlite
-         dsn: "runtime/tenant_c.db?_journal_mode=WAL&_busy_timeout=5000"
+         dsn: "runtime/tenant_c.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
          max_open_conns: 1
    ```
 
