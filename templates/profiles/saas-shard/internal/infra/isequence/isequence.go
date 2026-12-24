@@ -1,0 +1,86 @@
+package isequence
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+// 号段的名字，领号时传给 Next。
+const (
+	// TenantCode 是租户编号的号段：全平台共用，租户 ID 传 0；领到的编号如 GS000001。
+	TenantCode = "tenant_code"
+	// AccountCode 是账号编号的号段：每家租户各数各的，租户 ID 传那家租户的；领到的编号如 00000001。
+	AccountCode = "account_code"
+)
+
+// ErrNotDefined 表示没有这个号段：这家租户下还没有建过这个名字的，要先用 Define 建。
+var ErrNotDefined = errors.New("isequence: not defined")
+
+// Rule 是一个号段：属于谁、叫什么、编号怎么拼。
+type Rule struct {
+	// TenantID 是号段所属的租户，全平台共用的号段是 0。
+	TenantID uint64
+	// Name 是号段的名字，如 AccountCode，最长 64 个字符，同一家租户里不能重复。
+	Name string
+	// Prefix 是编号的前缀，如 GS，最长 16 个字符，可以为空。
+	Prefix string
+	// Separator 是放在前缀和序号之间的字符，最多 1 个，可以为空。
+	Separator string
+	// PadWidth 是序号前面补 0 补到几位，超过就照实写；0 表示不补。
+	PadWidth int
+}
+
+// record 是表 sequence 的一行里拼编号要用的列。
+// Oracle 把空字符串存成 NULL，gorm 把 NULL 读成空字符串，所以 Prefix、Separator 不用另外处理。
+type record struct {
+	Prefix       string
+	Separator    string `gorm:"column:separator_char"`
+	CurrentValue uint64
+	PadWidth     int
+}
+
+// TableName 返回表名 sequence。
+func (record) TableName() string { return "sequence" }
+
+// code 拼出编号：前缀 + 分隔符 + 前面补 0 的序号。
+func (rec record) code() string {
+	return fmt.Sprintf("%s%s%0*d", rec.Prefix, rec.Separator, rec.PadWidth, rec.CurrentValue)
+}
+
+// Define 在事务 tx 里建号段 r，从 0 开始，领到的第一个序号是 1。
+// 这家租户已经有这个名字的号段时返回数据库报的主键冲突，这时要让整个事务回滚：PostgreSQL 上出过错的事务不能再用。
+func Define(tx *gorm.DB, r Rule, now time.Time) error {
+	now = now.UTC()
+	err := tx.Exec("INSERT INTO sequence (tenant_id, name, prefix, separator_char, current_value, pad_width, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+		r.TenantID, r.Name, r.Prefix, r.Separator, r.PadWidth, now, now).Error
+	if err != nil {
+		return fmt.Errorf("isequence: define %q of tenant %d: %w", r.Name, r.TenantID, err)
+	}
+	return nil
+}
+
+// Next 在事务 tx 里领租户 tenantID 的号段 name 的下一个编号，全平台共用的号段 tenantID 传 0。
+// 没有这个号段时返回包着 ErrNotDefined 的错误，事务还能接着用。
+//
+// 必须在事务里调：事务提交，号才算发出去；事务回滚，号退回去，下一个来领的拿到的还是它。
+// 从领号到事务结束，别人都领不了同一个号段，所以事务里不要做慢的事。
+func Next(tx *gorm.DB, tenantID uint64, name string, now time.Time) (string, error) {
+	// 这条 UPDATE 占住这一行直到事务结束，同时来领的在这里排队，所以下面读的时候不用再加锁
+	res := tx.Exec("UPDATE sequence SET current_value = current_value + 1, updated_at = ? WHERE tenant_id = ? AND name = ?",
+		now.UTC(), tenantID, name)
+	if res.Error != nil {
+		return "", fmt.Errorf("isequence: next %q of tenant %d: %w", name, tenantID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return "", fmt.Errorf("%w: %q of tenant %d", ErrNotDefined, name, tenantID)
+	}
+	// 在同一个事务里读，看到的就是自己刚改的值
+	var rec record
+	if err := tx.Where("tenant_id = ? AND name = ?", tenantID, name).Take(&rec).Error; err != nil {
+		return "", fmt.Errorf("isequence: next %q of tenant %d: read back: %w", name, tenantID, err)
+	}
+	return rec.code(), nil
+}
