@@ -46,7 +46,7 @@ make init
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来，再用 `git diff` 检查。SQLite 里已有的数据要自己导进 MySQL。
 
-现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加时，先 `CREATE DATABASE`，再把名字加进 `db_names`，其余和第 6 章一样。
+现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加库，或者加一个 MySQL 实例，见[第 6 章](06-database.md#用-mysql-时怎么写)。
 
 ## 换掉密钥
 

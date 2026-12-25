@@ -6,6 +6,18 @@ More and more shops sign up, and the two business databases are filling up. In t
 
 **The order matters**: let the program know the new database first, and let new shops in last.
 
+## Choose how to add it
+
+There are two ways to write the new database into the configuration:
+
+| | Add a connection | Add the name to `db_names` of an existing connection |
+| --- | --- | --- |
+| Where the new database is | A SQLite file of its own, or another database instance | On the same instance as the existing business databases |
+| Connection pool | The new connection has its own | Shared with the business databases on that instance |
+| When to use it | With SQLite; or when the instance runs out of CPU, disk or connections | One database is too big, but the instance has room |
+
+The project of this chapter uses SQLite, where a database is a file, so adding a connection is the only way, and the steps below do that. With MySQL you usually add to `db_names` first and add a connection when the instance cannot keep up, see [What to write with MySQL](#what-to-write-with-mysql). Only this step differs: creating the tables, restarting and registering are the same.
+
 ## Let the program know the new database
 
 Under `database.business` in `config/config.yaml`, add a connection modelled on `shop_biz_02`:
@@ -54,6 +66,43 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $D" --json '{"name":"
 curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 # {"items":[{"id":1,"name":"Alice",...}],"total":1,"page":1,"size":20}
 ```
+
+## What to write with MySQL
+
+[Chapter 7](07-ship.en.md) moves to MySQL. The existing business databases are then all on one instance, the connection `cluster_1` in the configuration.
+
+**A database on the same instance**: create it on that instance, then add its name to `db_names`:
+
+```sql
+CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4;
+```
+
+```yaml
+      db_names: [shop_biz_01, shop_biz_02, shop_biz_03]
+```
+
+**Another instance**: create the database on the new instance, then add a connection `cluster_2` under `database.business`, modelled on `cluster_1`, that lists only the databases on the new instance:
+
+```yaml
+    cluster_2:
+      driver: mysql
+      dsn: "${DB_CLUSTER2_DSN}" # without a database name; the value is in .env
+      max_idle_conns: 50
+      max_open_conns: 50
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+      db_names: [shop_biz_03]
+```
+
+Add the address of the new instance to `.env`. It looks like `DB_CLUSTER1_DSN`, with the host, port and password of the new instance:
+
+```bash
+DB_CLUSTER2_DSN=root:drugox@tcp(10.0.0.2:3306)/?parseTime=true&loc=UTC&charset=utf8mb4
+```
+
+- A database name must be unique across all connections: the registration and the record of a shop hold only the name, and the program finds the instance by it. With a duplicate the application refuses to start and reports `duplicate database "shop_biz_01" (already in cluster_1)`.
+- Leave `cluster_1` and the names in it alone: the existing shops are still there.
+- Then, as before: `make init`, restart, and register `shop_biz_03`.
 
 ## Why registering comes last
 

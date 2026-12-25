@@ -46,7 +46,7 @@ If port 13306 is taken, choose another one as described in `.env`.
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, overwrite the files outside `internal/module`, and check with `git diff`. Import the data in SQLite into MySQL yourself.
 
-The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add one, run `CREATE DATABASE` first and add its name to `db_names`; the rest is the same as in chapter 6.
+The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add a database, or another MySQL instance, see [chapter 6](06-database.en.md#what-to-write-with-mysql).
 
 ## Replace the secret
 
