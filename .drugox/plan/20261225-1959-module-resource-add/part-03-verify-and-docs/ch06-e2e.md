@@ -44,7 +44,7 @@ verify:
     - `p.check()`、`p.init()`、`p.build()`。
     - `book_tag create --name a` 成功；起服务后 `GET /book_tags/999` 和 `GET /books/999` 都是 404，两个响应体不一样（各是各的提示）；`GET /books` 仍然正常。
   - **`without serve`**：用 `--commands` 生成没有 `serve` 的项目（参数的写法看 `e2e_commands_test.go`），`moduleNew` 一个模块再加资源：`entry` 里没有 `*_http.go`，`p.check()` 通过，新资源的命令能用。
-- [ ] 6.3 跑 `TestE2EResourceAdd`。失败时先分清是测试写错了还是命令生成的代码有问题：后者不要改测试去迁就，停下来在文件末尾写明现象（命令、报错、涉及的文件），交回去修第 2、4、5 章的代码。
+- [x] 6.3 跑 `TestE2EResourceAdd`。失败时先分清是测试写错了还是命令生成的代码有问题：后者不要改测试去迁就，停下来在文件末尾写明现象（命令、报错、涉及的文件），交回去修第 2、4、5 章的代码。
 
 ## 不要做
 
@@ -83,3 +83,7 @@ verify:
 - `route list` 的条数：按“方法、路径、模块”三列数，日志行混进标准输出时不受影响，但列数变了就数不到。
 - `book_tag get 999` 的“记录不存在”：靠应用的命令行按默认语言 zh-CN 报错（`TestE2ELite` 里 `book add` 的报错是中文）。
 - `consumer add` 那句 `Added the handling of ...` 照 `module_consumer.go` 的原文写的，没有实际执行过这组参数。
+
+**统一验证的结果（2026-12-25）**
+
+- 6.3 已执行：`TestE2EResourceAdd` 的三个子测试第一次就通过，上面列的断言都没有调；全部端到端测试也通过。
