@@ -1,6 +1,8 @@
 {{$queue := and (ne .Queue "none") (.Has "queue")}}# 给已有模块加功能：公共步骤
 
-给已有的模块加 HTTP 接口、命令行、后台任务、消息，或者在模块里加一个资源（一张表的增删改查）时，不要凭记忆写，也不要去模块缓存里读 drugox 的样板：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，最后删掉参照。参照由项目 `go.mod` 里固定的那个 drugox 版本生成，写法、命名、数据库都和项目一致。
+给已有的模块加 HTTP 接口、命令行、后台任务、消息时，不要凭记忆写，也不要去模块缓存里读 drugox 的样板：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，最后删掉参照。参照由项目 `go.mod` 里固定的那个 drugox 版本生成，写法、命名、数据库都和项目一致。
+
+在模块里再加一个资源（一张表的增删改查）不走这里，先用命令 `go tool drugox module resource add <模块> <资源>`，见 [module-resource.md](module-resource.md)；命令加不了、要手工加时，那份说明会让你回到这里的公共步骤。
 
 每项功能另有一份说明，写了生成参照的参数、要移哪些部分、哪些要按业务写：
 
@@ -10,7 +12,7 @@
 {{end}}| 命令行子命令 | [module-cmd.md](module-cmd.md) |
 {{if .Has "job"}}| 后台任务 | [module-job.md](module-job.md) |
 {{end}}{{if $queue}}| 发消息、处理消息 | [module-queue.md](module-queue.md) |
-{{end}}| 模块里再加一个资源（新表的增删改查） | [module-crud.md](module-crud.md) |
+{{end}}| 模块里再加一个资源（新表的增删改查） | 先用命令，见 [module-resource.md](module-resource.md) |
 
 全新的模块不走这里，直接用 `go tool drugox module new <名字>` 加参数生成，见 `AGENTS.md`。
 

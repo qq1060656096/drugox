@@ -31,7 +31,7 @@ func TestNewAgentDocs(t *testing.T) {
 	tests := []struct {
 		name     string
 		args     []string
-		docs     []string // 按能力生成的说明；module-reference.md、module-cmd.md、module-crud.md 总是有
+		docs     []string // 按能力生成的说明；module-reference.md、module-cmd.md、module-resource.md 总是有
 		cannot   []string // AGENTS.md 里写明不能加的原因
 		hasQueue bool
 	}{
@@ -57,7 +57,7 @@ func TestNewAgentDocs(t *testing.T) {
 				assert.FileExists(t, filepath.Join(dir, m[1]))
 				listed = append(listed, filepath.Base(m[1]))
 			}
-			want := append([]string{"module-reference.md", "module-cmd.md", "module-crud.md"}, tt.docs...)
+			want := append([]string{"module-reference.md", "module-cmd.md", "module-resource.md"}, tt.docs...)
 			assert.ElementsMatch(t, want, listed, "AGENTS.md lists the common steps and the features the project can add")
 			for _, reason := range tt.cannot {
 				assert.Contains(t, agents, "不能加："+reason)

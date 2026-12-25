@@ -100,7 +100,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 | 命令行子命令 | `docs/agent/module-cmd.md` |
 | 后台任务 | {{if .Has "job"}}`docs/agent/module-job.md`{{else}}不能加：发布的程序没有 `job` 命令{{end}} |
 | 发消息、处理消息 | {{if eq .Queue "none"}}不能加：项目没有队列{{else if not (.Has "queue")}}不能加：发布的程序没有 `queue` 命令{{else}}`docs/agent/module-queue.md`{{end}} |
-| 模块里再加一个资源（新表的增删改查） | `docs/agent/module-crud.md` |
+| 模块里再加一个资源（新表的增删改查） | 不用参照模块，用命令 `go tool drugox module resource add <模块> <资源>`，见 `docs/agent/module-resource.md` |
 
 ## 测试
 
@@ -115,6 +115,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 - 方法：`service` 是动词加实体名，如 `CreateXxx(ctx, *CreateXxxInput) (*XxxOutput, error)`、`GetXxx(ctx, id uint64) (*XxxOutput, error)`；usecase 的方法同名，如 `CreateXxx(ctx, CreateXxxParams) (*Xxx, error)`；仓储是 `Save`、`Update`、`FindByID`、`List`、`Delete`。
 - 各层的类型：`service` 的输入是 `<方法名>Input`；输出一个资源一个 `<资源>Output`，列表是 `List<资源>Output`，返回的不是单个资源时是 `<方法名>Output`。`biz` 的参数是 `<方法名>Params`，业务对象是 `<资源>`。表的行是 `data` 里的 `record`。
 - 文件：每个包的包文档只写在 `doc.go`。`entry` 每种调用方一个文件，模块里有几个资源时按资源分，如 `order_item_http.go`。`biz`、`data`、`service` 按名字分文件，`OrderItemUsecase`、`orderItemRepo`、`OrderItemService` 分别在各层的 `order_item.go`；`data/data.go` 只放各仓储共用的 `Data`。
+- 模块里第二个起的资源（用 `go tool drugox module resource add` 加的）：和模块已有代码重名的名字带资源名，如 `OrderItemHTTP`、`orderItemRecord`、`ErrOrderItemNotFound`、`orderItemHTTPError`；和业务无关的工具（`Data`、`parseID`、`printJSON` 等）共用。它的命令和模块的命令并列（`order_item create`），错误信息以资源名开头（`order_item: not found`）。
 - 错误：业务错误在 `biz` 里定义成 `ErrXxx`；错误信息用英文、小写开头、不带句号，以模块名开头，如 `product: not found`。
 - 注释用中文，导出标识符的注释以名字开头。
 
