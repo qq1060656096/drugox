@@ -4,6 +4,8 @@
 
 This tutorial follows a library: you start by registering the first book and go on to message queues, transactions and multi-tenancy, then go live. The last three chapters each move to another scene: a separate consumer for an old mall, a SaaS that starts from sign-up and login, and a WeCom bot that answers questions. Each chapter does one thing and ends with a project that runs.
 
+To see first how a project grows step by step, read [From a small project to a big one](../grow/README.en.md): it starts from a small shop that only manages its products and adds what is needed whenever a problem comes up. It is an example of its own; it and the chapters here do not depend on each other.
+
 ## Who it is for
 
 People who write Go and want to build backend services with drugox. You do not need to read the component reference first: wherever a component comes up, the chapter links to it.

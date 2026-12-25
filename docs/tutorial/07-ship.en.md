@@ -80,7 +80,7 @@ Package the library from chapters 1 and 2 as an image and run it through the dep
 
 - **Rules for the deployment order**: run migrations once, keep migrations compatible with the old version still running, create topics and consumer groups on every deployment, and look first with `--dry-run`, see [Deployment: deployment order](../guides/deploy.md#部署顺序) (in Chinese).
 - **Kubernetes probes, preStop and the grace period**: see [Deployment: health checks and shutdown](../guides/deploy.md#健康检查和关闭) (in Chinese).
-- **Running several instances**: SQLite runs on one machine only, the `memory` cache must become Redis, and consumers are limited by the partition count, see [Deployment: multiple instances](../guides/deploy.md#多实例) (in Chinese).
+- **Running several instances**: SQLite runs on one machine only, the `memory` cache must become Redis, and consumers are limited by the partition count, see [Deployment: multiple instances](../guides/deploy.md#多实例) (in Chinese). For moving an existing project to MySQL and Redis, see [From a small project to a big one: move to MySQL and Redis](../grow/05-scale.en.md).
 - **Configuration that changes per environment**: write `${VAR}` in the configuration and pass environment variables at deployment, see [Deployment: configuration](../guides/deploy.md#配置) (in Chinese).
 - **Projects with only some built-in commands**: the program in the image has no `migrate` and similar commands; run the deployment steps with the program built by `make build-ops`, see [Deployment: building](../guides/deploy.md#构建) (in Chinese).
 - **Upgrading and troubleshooting**: to upgrade drugox see [Upgrading](../guides/upgrade.md), and for common problems see [Troubleshooting](../guides/troubleshooting.md) (in Chinese).

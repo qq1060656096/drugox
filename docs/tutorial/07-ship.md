@@ -80,7 +80,7 @@
 
 - **部署顺序的规则**：迁移只执行一次，迁移要和正在运行的旧版本兼容，topic 和消费组每次部署都建，以及用 `--dry-run` 先看再做，见[部署和运维：部署顺序](../guides/deploy.md#部署顺序)。
 - **K8s 的探针、preStop 和宽限时间**：见[部署和运维：健康检查和关闭](../guides/deploy.md#健康检查和关闭)。
-- **开多个实例**：SQLite 只能在一台机器上运行，`memory` 缓存要换成 Redis，消费者数不超过分区数，见[部署和运维：多实例](../guides/deploy.md#多实例)。
+- **开多个实例**：SQLite 只能在一台机器上运行，`memory` 缓存要换成 Redis，消费者数不超过分区数，见[部署和运维：多实例](../guides/deploy.md#多实例)。已有的项目怎么换成 MySQL 和 Redis，见[从小项目到大项目：换成 MySQL 和 Redis](../grow/05-scale.md)。
 - **按环境变的配置**：在配置里写 `${VAR}`，部署时用环境变量给，见[部署和运维：配置](../guides/deploy.md#配置)。
 - **只带部分自带命令的项目**：镜像里的程序没有 `migrate` 等命令，部署步骤用 `make build-ops` 编译的程序执行，见[部署和运维：构建](../guides/deploy.md#构建)。
 - **升级和排错**：升级 drugox 见[升级](../guides/upgrade.md)，常见问题见[排错](../guides/troubleshooting.md)。

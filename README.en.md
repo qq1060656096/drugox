@@ -14,7 +14,19 @@ You need Go 1.27 or later and a C compiler (the SQLite driver uses cgo):
 go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
-Then start with [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md): generate the book example project and run it from the command line and over HTTP.
+New here? Read [From a small project to a big one](docs/grow/README.en.md): how a small shop grows into a big project, step by step.
+
+To learn it from the start, begin with [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md): generate the book example project and run it from the command line and over HTTP.
+
+## From a small project to a big one
+
+[From a small project to a big one](docs/grow/README.en.md) follows a small shop to show how a project grows step by step: you add what is needed whenever a problem comes up, and write about 70 lines of business code yourself.
+
+- [1. The shop opens](docs/grow/01-small.en.md): generate the project and its first module; create, read, update and delete come for free.
+- [2. Existing callers](docs/grow/02-versions.en.md): add a `/v2` API while the old one keeps working.
+- [3. More visitors](docs/grow/03-cache.en.md): add a cache to the project and read products from it first.
+- [4. Taking orders](docs/grow/04-queue.en.md): add a message queue, and let the order and shipment modules work together through messages.
+- [5. One instance is not enough](docs/grow/05-scale.en.md): move to MySQL and Redis and run several instances.
 
 ## Tutorial
 
