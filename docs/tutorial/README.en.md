@@ -41,5 +41,5 @@ Apart from the tutorial and the root README, the documentation, including the co
 | [Chapter 6 Running several branches: multi-tenancy](06-multitenancy.en.md) | `tenant-db` | Identifying tenants, a database per tenant, isolation by tenant |
 | [Chapter 7 Going live](07-ship.en.md) | `lite` | Building the image, running the deployment steps in order |
 | [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) | `empty` (an empty project) | `module new --consume`, consuming messages written by another system, calling an internal API, losing nothing while it is down; skip it if you do not need it |
-| [Chapter 9 A SaaS starter: sign-up, login and several business databases](09-saas.en.md) | `saas` | A shared database and business databases, assigning a database at sign-up, from the token to the business database, adding a business database |
+| [Chapter 9 A SaaS starter: sign-up, login and several business databases](09-saas.en.md) | `saas` | Assigning a database at sign-up, choosing the database by token, adding a business database |
 | [Chapter 10 A WeCom bot: answering questions with an agent CLI on your machine](10-wecom-bot.en.md) | `wecom-bot` | Receiving questions over a WebSocket connection, queueing them, consumers that run an agent CLI and answer, one connection per bot, running the CLI as another user |
