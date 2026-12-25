@@ -93,7 +93,7 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
 | 文件、名字或迁移已经有了 | 模块已经有这个资源，或者这个名字另有用处：换一个资源名；只是迁移重名时用 `--plural` 换复数 |
 | 模块没有自己的表（没有 `biz`、`data` 的代码，如 `module new --consume` 生成的） | 没有可以接着加的地方：问用户，一般是用 `go tool drugox module new order_item` 另建一个模块 |
 | 模块不是 `module new` 生成的那种写法（`data` 包没有 `Data`、`NewData` 或 `now`） | 问用户：另建一个模块，还是照下面的“手工加”放进这个模块，移过来的代码照模块已有资源的写法改 |
-| 模块的数据分租户（`data` 包有 `Tenancy`，或者 `Data` 里放的不是 `*gorm.DB`） | 照下面的“手工加” |
+| 模块的 `data` 包自己选库（`Data` 里放的不是 `*gorm.DB`），报错让你 add the resource by hand | 照下面的“手工加” |
 | 模块已有的共用工具（如 `printJSON`）参数或返回类型和新代码要的不一样 | 照下面的“手工加”，移过来的代码改成调用模块已有的那份，不要改模块已有的 |
 | 模块的迁移分在几个分组 | 照下面的“手工加”，新表放哪个分组问用户 |
 | 模块没有 `translations/zh-CN.toml` | 照下面的“手工加”，把参照的 `translations/zh-CN.toml` 也移过来，并照参照的 `module.go` 接上 `Translations` |
@@ -123,7 +123,7 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
 3. 改名：照上面“名字”一节，不带资源名的包级名字都带上资源名（`record` → `orderItemRecord`、`Command` → `OrderItemCommand`、`ErrNotFound` → `ErrOrderItemNotFound` 等）；共用的工具目标已经有时删掉移过来的那份。以 `go build ./...`、`go vet ./...` 报的重复定义为准。
 4. 迁移：参照的迁移是 `migrations/default/<序号>_<日期>_create_order_items.order_item.<数据库>.sql`，把文件名里的模块段换成目标模块名（`...create_order_items.order.<数据库>.sql`）。目标模块的迁移不在 `default` 分组时，把文件移到那个分组，序号改成那个分组的下一个。如果已经有执行过的同名迁移，停下来问用户。
 5. 照上面“接进 `module.go`”的那几处改目标模块的 `module.go`。
-6. 目标模块分租户时，参照是不分租户的写法：移过来的 `data`、入口、测试和迁移照目标模块已有资源的写法改，项目的 `AGENTS.md` 里有分租户的模块怎么写。
+6. 目标模块的 `data` 包不是参照的写法时（如 `Data` 里放的不是 `*gorm.DB`）：移过来的 `data`、入口、测试和迁移照目标模块已有资源的写法改，项目的 `AGENTS.md` 里写了这个项目的模块怎么写。
 7. 清理：迁移改名、代码移走之后，删掉 `internal/module/order_item`。公共步骤里的 grep 这次一定有输出（目标模块里的新代码就叫 `OrderItem`），改成确认目录已经删掉、`cmd/app/main.go` 里没有 `order_item`、`ls migrations/*/*.order_item.*.sql` 没有文件。
 
 ## 检查
