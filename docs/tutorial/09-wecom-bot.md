@@ -1,6 +1,6 @@
-# 第 10 章 企业微信机器人：用本机的 agent CLI 回答问题
+# 第 9 章 企业微信机器人：用本机的 agent CLI 回答问题
 
-简体中文 | [English](10-wecom-bot.en.md)
+简体中文 | [English](09-wecom-bot.en.md)
 
 读者总在群里问同样的问题：最多借几本、周一开不开门。答案都写在文档里，只是没人去翻。这一章做一个企业微信的智能机器人：收到问题后放进队列，由消费者执行本机的 agent CLI（如 Codex），让它在资料目录里找答案，再把回答发回去。对应的 profile 是 `wecom-bot`。
 
@@ -84,4 +84,4 @@
 - [架构概览：应用内核和模块](../architecture.md#应用内核和模块)：`Boot`、`Commands`、`Consumers` 什么时候调用。
 - [app：模块命令](../../app/README.md#模块命令)：模块怎么加自己的命令。
 
-上一章：[第 9 章 SaaS 起点：注册、登录和多个业务库](09-saas.md)
+上一章：[第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md)

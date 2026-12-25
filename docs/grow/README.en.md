@@ -32,6 +32,6 @@ After the five steps, find the chapter of the tutorial for what comes up next:
 | A product must not be oversold | Transactions and conditional updates, see [chapter 4](../tutorial/04-transactions.en.md) |
 | An order was saved, but its message was not sent | The outbox, see [chapter 5](../tutorial/05-outbox.en.md) |
 | Something has to run on a schedule, such as resending or reconciling | Background jobs, see [chapter 5](../tutorial/05-outbox.en.md) |
-| Several shops use the system, each with its own data | A database per tenant, see [chapter 6](../tutorial/06-multitenancy.en.md); a SaaS with registration and login, see [chapter 9](../tutorial/09-saas.en.md) |
+| Several shops use the system, each with its own data | A database per tenant, see [chapter 6](../tutorial/06-multitenancy.en.md); a SaaS with registration and login, see [Build a SaaS from scratch](../saas/README.en.md) |
 | You exchange messages with other systems | Kafka, see [chapter 8](../tutorial/08-existing-kafka.en.md) |
 | You go live | See [chapter 7](../tutorial/07-ship.en.md) and [deployment and operations](../guides/deploy.md) (in Chinese) |

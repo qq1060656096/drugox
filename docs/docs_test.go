@@ -218,10 +218,11 @@ func TestLinks(t *testing.T) {
 	}
 }
 
-// paired 报告文档 name 是否必须有中英文两个版本：根目录的 README，以及教程 docs/tutorial 和成长示例 docs/grow 下的文档。
-// 其他文档只有中文版。
+// paired 报告文档 name 是否必须有中英文两个版本：根目录的 README，以及教程 docs/tutorial、成长示例 docs/grow
+// 和 SaaS 教程 docs/saas 下的文档。其他文档只有中文版。
 func paired(name string) bool {
-	return name == "README.md" || name == "README.en.md" || strings.HasPrefix(name, "docs/tutorial/") || strings.HasPrefix(name, "docs/grow/")
+	return name == "README.md" || name == "README.en.md" || strings.HasPrefix(name, "docs/tutorial/") ||
+		strings.HasPrefix(name, "docs/grow/") || strings.HasPrefix(name, "docs/saas/")
 }
 
 // counterpart 返回中文版 x.md 对应的英文版 x.en.md，或者反过来，以及 name 是不是英文版。
@@ -250,7 +251,7 @@ func switchLine(d *doc) (line string, n int) {
 }
 
 // TestTranslations 检查中英文版本：
-//   - 根目录的 README、教程和成长示例都有另一种语言的版本，标题下第一行是切换链接；
+//   - 根目录的 README、教程、成长示例和 SaaS 教程都有另一种语言的版本，标题下第一行是切换链接；
 //   - 两个版本的标题层级一一对应；
 //   - 英文版链接到有英文版的文档时用英文版，中文版除了切换链接都链接中文版。
 func TestTranslations(t *testing.T) {

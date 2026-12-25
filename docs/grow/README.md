@@ -32,6 +32,6 @@
 | 同一件商品不能卖超 | 事务和带条件的更新，见[第 4 章](../tutorial/04-transactions.md) |
 | 订单保存了，消息却没发出去 | 发件箱，见[第 5 章](../tutorial/05-outbox.md) |
 | 有些事要定时做，如补发、对账 | 后台任务，见[第 5 章](../tutorial/05-outbox.md) |
-| 几家店都要用，数据要分开 | 每个租户一个库，见[第 6 章](../tutorial/06-multitenancy.md)；带注册登录的 SaaS，见[第 9 章](../tutorial/09-saas.md) |
+| 几家店都要用，数据要分开 | 每个租户一个库，见[第 6 章](../tutorial/06-multitenancy.md)；带注册登录的 SaaS，见[从零做一个 SaaS](../saas/README.md) |
 | 要和别的系统收发消息 | Kafka，见[第 8 章](../tutorial/08-existing-kafka.md) |
 | 要上线 | 见[第 7 章](../tutorial/07-ship.md)和[部署和运维](../guides/deploy.md) |

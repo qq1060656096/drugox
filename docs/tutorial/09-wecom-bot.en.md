@@ -1,6 +1,6 @@
-# Chapter 10 A WeCom bot: answering questions with an agent CLI on your machine
+# Chapter 9 A WeCom bot: answering questions with an agent CLI on your machine
 
-[简体中文](10-wecom-bot.md) | English
+[简体中文](09-wecom-bot.md) | English
 
 Readers keep asking the same questions in the group chat: how many books can I borrow, are you open on Mondays. The answers are all in the documents, but nobody looks them up. This chapter builds a WeCom (WeChat Work) bot: it puts each question in a queue, and a consumer runs an agent CLI on your machine, such as Codex, lets it find the answer in a directory of documents, and sends the answer back. The profile is `wecom-bot`.
 
@@ -84,4 +84,4 @@ This chapter does not continue the previous ones, so you can read it on its own.
 - [Architecture: the kernel and modules](../architecture.md#应用内核和模块) (in Chinese): when `Boot`, `Commands` and `Consumers` are called.
 - [app: module commands](../../app/README.md#模块命令) (in Chinese): how a module adds its own commands.
 
-Previous: [Chapter 9 A SaaS starter: sign-up, login and several business databases](09-saas.en.md)
+Previous: [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md)

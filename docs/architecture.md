@@ -153,7 +153,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 3. **落库**：`idb` 按 ctx 里的租户 ID 查公共库的 `tenant.db_name`，切到那个业务库。一个库里有好几家，所以仓储的读写都要从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`。租户记的库不在本进程的配置里时返回 `idb.ErrDatabaseNotConfigured`，和认不出租户的 `idb.ErrUnknownTenant` 分开：前者是部署漏了配置。
 4. **日志**：`oauth.RequireLogin` 用 `mhttpx.WithLogAttrs` 加上 `x-tenant-id`，登录后这次请求的日志（错误、SQL、访问日志等）都带着它。没通过登录检查的请求（401、403）日志里没有租户。
 
-注册时怎么分业务库、怎么把自己的模块放进业务库，见[教程第 9 章](tutorial/09-saas.md)。
+注册时怎么分业务库、怎么把自己的模块放进业务库，见[从零做一个 SaaS](saas/README.md)。
 
 ## 生成器
 

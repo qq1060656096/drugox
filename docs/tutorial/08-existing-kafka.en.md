@@ -434,4 +434,4 @@ This chapter does not continue the library and can be read on its own. Skip it i
 - [Command line: adding modules and migrations](../../cmd/drugox/README.md#添加模块和迁移) (in Chinese): `--consume` and the other flags.
 - [Deployment and operations: processes](../guides/deploy.md#进程) (in Chinese): running and scaling consumers on their own.
 
-Previous: [Chapter 7 Going live](07-ship.en.md) · Next: [Chapter 9 A SaaS starter: sign-up, login and several business databases](09-saas.en.md)
+Previous: [Chapter 7 Going live](07-ship.en.md) · Next: [Chapter 9 A WeCom bot: answering questions with an agent CLI on your machine](09-wecom-bot.en.md)

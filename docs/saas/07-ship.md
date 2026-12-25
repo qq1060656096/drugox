@@ -1,0 +1,128 @@
+# 7. 上线
+
+简体中文 | [English](07-ship.en.md)
+
+SQLite 只是本地的文件，只能在一台机器上用。这一章换成 MySQL，换掉开发用的密钥，开两个实例，最后列出上线前还要自己补的东西。
+
+## 换成 MySQL
+
+停掉终端一的服务。在终端二用同样的模块路径生成一个 MySQL 的项目，把写好的模块拷过去：
+
+```bash
+cd ..
+drugox new shop-mysql --mod-path shop --profile saas --db mysql
+cd shop-mysql
+cp -R ../shop/internal/module internal/
+cp ../shop/cmd/app/main.go cmd/app/
+drugox migrate new customer create_customers --group business --driver mysql
+```
+
+代码不用改。只有自己写的迁移要按 MySQL 的语法再写一份，把刚才新建的文件的内容换成：
+
+```sql
+-- 商家的客户，每个业务库里各有一张
+CREATE TABLE customers (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tenant_id   BIGINT UNSIGNED NOT NULL,                   -- 租户 ID：同一个库里有好几家，读写都要带上它
+    name        VARCHAR(100)    NOT NULL,
+    description VARCHAR(2000)   NOT NULL DEFAULT '',
+    status      VARCHAR(16)     NOT NULL DEFAULT 'active',  -- active 启用，inactive 停用
+    created_at  DATETIME(3)     NOT NULL,
+    updated_at  DATETIME(3)     NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_customers_tenant (tenant_id, id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+```
+
+用 Docker 启动 MySQL，建表：
+
+```bash
+cp .env.example .env
+make up
+make init
+```
+
+端口 13306 被占用时，按 `.env` 里的说明换一个。
+
+这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来，再用 `git diff` 检查。SQLite 里已有的数据要自己导进 MySQL。
+
+现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加时，先 `CREATE DATABASE`，再把名字加进 `db_names`，其余和第 6 章一样。
+
+## 换掉密钥
+
+`.env.example` 里的签名密钥写在仓库里，谁拿到它都能签出任何一家的 token。所以在生产环境用它，应用不肯启动：
+
+```bash
+APP_ENV=prod go run ./cmd/app serve
+# ... the development secret from .env.example must not be used in prod, ...
+```
+
+生成一个自己的：
+
+```bash
+openssl rand -base64 48
+```
+
+把 `.env` 里的 `APP_ENV` 改成 `prod`，`OAUTH_SIGNING_SECRET` 换成刚才的输出。真正部署时不用 `.env`，把这两项设成环境变量，密钥放在部署平台的密钥管理里。所有实例要用同一个密钥。
+
+## 开两个实例
+
+新的库里还没有登记过业务库，先登记：
+
+```bash
+go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
+go run ./cmd/app tenants database add shop_biz_02 --accept-new-tenant
+```
+
+终端一和一个新开的终端都进到 `shop-mysql/`，各启动一个：
+
+```bash
+go run ./cmd/app serve
+HTTP_ADDR=:8081 go run ./cmd/app serve
+```
+
+在 8080 上注册、登录，验证码在 8080 那个终端的日志里：
+
+```bash
+curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000001","purpose":1}'
+curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000001","code":"123456","tenant_name":"商家 A","password":"password-of-a"}'
+# {"tenant_code":"GS000001"}
+A=$(signin GS000001 13800000001 password-of-a | field access_token)
+```
+
+拿着这个 token 去 8081，一样能用：
+
+```bash
+curl -s localhost:8081/customers -H "Authorization: Bearer $A" --json '{"name":"王小明"}'
+# {"id":1,"name":"王小明",...}
+curl -s localhost:8080/customers -H "Authorization: Bearer $A"
+# {"items":[{"id":1,"name":"王小明",...}],"total":1,"page":1,"size":20}
+```
+
+token 不存在哪个实例里，有同一个密钥就能检查，所以实例可以随便加。
+
+## 上线前要补的
+
+这几样项目里没有做，要自己补：
+
+| 要补的 | 不补会怎样 | 在哪里改 |
+| --- | --- | --- |
+| 接短信服务 | 用户收不到验证码，能看日志的人却都看得到 | 在 `internal/module/verification/sms` 里写一个 `biz.Sender`，到 `verification/module.go` 的 `NewUsecase` 里换掉 `sms.NewLog` |
+| 输错密码锁定 | 密码可以一直试 | `internal/module/oauth/biz` |
+| 按 IP 限次 | 换着手机号一直发验证码，拦不住 | 网关，或者自己加一个中间件 |
+| 清理过期数据 | 验证码、refresh token 的表越来越大 | 加一个后台任务 |
+| 角色和权限 | 登录的账号什么都能做 | 自己加一个模块 |
+
+前四样的细节在生成项目 `README.md` 的“上线前要补的”一节。
+
+## 部署
+
+部署时每次都是这个顺序：
+
+1. `migrate up`：执行迁移，只从一个地方执行一次；
+2. 启动或更新每个 `serve`；
+3. 第一次部署，或者加了业务库时，最后执行 `tenants database add`。
+
+构建镜像见[教程第 7 章](../tutorial/07-ship.md)，健康检查、优雅关闭、加业务库的完整步骤见[部署和运维](../guides/deploy.md)。
+
+到这里，一个 SaaS 的后台就做完了：商家自己注册，登录后各管各的，不够时加业务库、加实例。接下来加自己的业务，每个新模块照[第 5 章](05-module.md)做一遍。要发消息、做后台任务，看[教程第 3 章](../tutorial/03-queue.md)和[第 5 章](../tutorial/05-outbox.md)；两种多租户的原理放在一起看，见[架构概览](../architecture.md#租户从请求走到库)。

@@ -76,7 +76,7 @@ profile 缺的能力会自动补上，指定了的以命令行为准，和 profi
 | `saas` | SaaS 项目的起点：租户注册、登录和商品 | 验证码（`verification`）<br>账号（`account`）<br>租户（`tenants`）<br>登录（`oauth`）<br>商品（`goods`） | 一个公共库加多个业务库、注册、token、租户隔离 | 无，带上一个公共库和两个业务库 |
 | `wecom-bot` | 企业微信机器人 | 机器人（`bot`） | 企业微信长连接，消费者执行 agent CLI、把回答发回去 | `--queue database` |
 
-图书示例、`saas` 和 `wecom-bot` 的操作步骤写在生成项目的 `README.md` 里。`saas` 的每条命令都要有环境变量 `OAUTH_SIGNING_SECRET`，用 SQLite 时也要先 `cp .env.example .env`。带队列的 profile 把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。`wecom-bot` 的模块没有 HTTP 接口，收问题的是 `go run ./cmd/app bot run`，要在 `.env` 里填好机器人的 BotID 和 Secret；从头做一遍见[教程第 10 章](../../docs/tutorial/10-wecom-bot.md)。`.drugox.yaml` 的 `profile` 只记录项目是用哪个 profile 生成的，以后 `module new` 只按 `db` 和 `queue` 检查能用哪些功能。
+图书示例、`saas` 和 `wecom-bot` 的操作步骤写在生成项目的 `README.md` 里。`saas` 的每条命令都要有环境变量 `OAUTH_SIGNING_SECRET`，用 SQLite 时也要先 `cp .env.example .env`。带队列的 profile 把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。`wecom-bot` 的模块没有 HTTP 接口，收问题的是 `go run ./cmd/app bot run`，要在 `.env` 里填好机器人的 BotID 和 Secret；从头做一遍见[教程第 9 章](../../docs/tutorial/09-wecom-bot.md)。`.drugox.yaml` 的 `profile` 只记录项目是用哪个 profile 生成的，以后 `module new` 只按 `db` 和 `queue` 检查能用哪些功能。
 
 `hello` 没有数据库、缓存和消息队列，和别的 profile 有几处不同：`--db`、`--cache`、`--queue` 一个都不能写，`.drugox.yaml` 里记的是 `db: none`；项目的 `go.mod` 没有 `tool` 指令，项目里没有 `go tool drugox`，`module new`、`migrate new` 也不能用（见[添加模块和迁移](#添加模块和迁移)）。模块要手写，照 `internal/module/hello`；要用数据库时从 `empty` 或别的带数据库的 profile 开始。
 
@@ -185,7 +185,7 @@ drugox module new order --with-queue --with-job
 | `--with-queue` | 消息队列 | 新建后把事件发到 topic `<名字>.created`（生产者），消费组 `<名字>.audit` 处理它（消费者），失败时重试，次数用完进死信 `<名字>.audit.dlq` | 消息队列（`--queue database` 或 `kafka`） |
 | `--with-job` | 后台任务 | 注册任务 `<名字>:purge_inactive`，用 `job run` 执行，每批 500 条删除停用超过 30 天的记录 | 无 |
 
-生成的模块不分租户：表在应用的默认库里（`database.default.default`），`Boot` 把 `a.DB.MustDefault()` 交给数据层，直接读写库，不用缓存；数据层的测试用项目的 `internal/infra/idbtest` 建临时库、执行迁移。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--profile tenant-db` 开始，要多个租户合用几个业务库、带注册登录的从 `--profile saas` 开始，只有它们带着按租户选库的 `internal/infra/idb`。在这两种项目里生成的模块也不分租户，表在共享业务库（`saas` 叫公共库）里，要分租户时手工改，步骤见教程[第 6 章](../../docs/tutorial/06-multitenancy.md)（`tenant-db`）、[第 9 章](../../docs/tutorial/09-saas.md)（`saas`）和项目 `internal/infra/idb` 的包文档。
+生成的模块不分租户：表在应用的默认库里（`database.default.default`），`Boot` 把 `a.DB.MustDefault()` 交给数据层，直接读写库，不用缓存；数据层的测试用项目的 `internal/infra/idbtest` 建临时库、执行迁移。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--profile tenant-db` 开始，要多个租户合用几个业务库、带注册登录的从 `--profile saas` 开始，只有它们带着按租户选库的 `internal/infra/idb`。在这两种项目里生成的模块也不分租户，表在共享业务库（`saas` 叫公共库）里，要分租户时手工改，步骤见[教程第 6 章](../../docs/tutorial/06-multitenancy.md)（`tenant-db`）、[从零做一个 SaaS 第 5 章](../../docs/saas/05-module.md)（`saas`）和项目 `internal/infra/idb` 的包文档。
 
 只要一个消费者时用 `--consume`，后面是要消费的 topic，如老系统写在已有 Kafka 里的，或者同一个项目里别的模块发的：
 
