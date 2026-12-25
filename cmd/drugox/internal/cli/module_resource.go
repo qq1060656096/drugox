@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/format"
 	"go/token"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
+	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
@@ -27,9 +29,10 @@ import (
 	"github.com/qq1060656096/drugox/templates"
 )
 
-// 这个文件算出给已有的模块加一个资源（一张表的增删改查）要新建的文件和要补的译文，不动项目。代码来自模块样板 product，
-// 和 module new <资源> 生成的一样，只是放进已有的模块：文件名带上资源名，和模块已有的代码会重名的名字带上资源名
-// （resourceRenamed），和业务无关的工具模块有就用它的（resourceShared）。把资源接进 module.go 见 module_resource_register.go。
+// 这个文件是 drugox module resource add：给已有的模块加一个资源（一张表的增删改查）。planResource 算出要新建的文件和
+// 要补的译文，不动项目。代码来自模块样板 product，和 module new <资源> 生成的一样，只是放进已有的模块：文件名带上资源名，
+// 和模块已有的代码会重名的名字带上资源名（resourceRenamed），和业务无关的工具模块有就用它的（resourceShared）。
+// 把资源接进 module.go 的代码在 module_resource_register.go，runResourceAdd 把两边合在一起、写文件、打印结果。
 
 var (
 	// errResourceExists 表示资源、它的表或者它要用的名字已经有了。
@@ -69,14 +72,135 @@ func (o *resourceAddOptions) check(ctx context.Context) error {
 	return nil
 }
 
+// moduleResourceCommand 返回 module resource 命令，下面挂 add 子命令，version 是 drugox 自己的版本。不带子命令时打印帮助。
+func moduleResourceCommand(ctx context.Context, version string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "resource",
+		Short: mlang.T(ctx, "Manage the resources of a module"),
+		Args:  clilang.NoArgs(ctx),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
+	cmd.AddCommand(resourceAddCommand(ctx, version))
+	return cmd
+}
+
+// resourceAddCommand 返回 module resource add 命令，version 是 drugox 自己的版本。
+func resourceAddCommand(ctx context.Context, version string) *cobra.Command {
+	var opts resourceAddOptions
+	cmd := &cobra.Command{
+		Use:   "add " + mlang.T(ctx, "<module>") + " " + mlang.T(ctx, "<resource>"),
+		Short: mlang.T(ctx, "Add a table with create, read, update and delete to an existing module"),
+		Long: mlang.T(ctx, `Run it in the project root as drugox module resource add <module> <resource>, e.g.
+drugox module resource add order order_item. A resource is one table with its create, read, update, delete
+and pagination: the code that drugox module new <resource> generates, put into a module that is already
+there. drugox has to be the version the project depends on.
+
+It adds to internal/module/<module>:
+
+  biz/<resource>.go, data/<resource>.go, service/<resource>.go
+                              the business rules, the repository and the service of the resource
+  biz/biztest/<resource>.go   the in-memory repository that the tests use
+  entry/<resource>_http.go    the routes /<plural>
+  entry/<resource>_cmd.go     the commands <resource> create, get and list
+  tests for each of them
+  translations/zh-CN.toml     the entries that the file does not have yet
+  module.go                   four places: the service variable, its creation in Boot, the routes in Routes
+                              and the command in the list that Commands returns
+
+and the migration that creates the table, after the migrations of the module in their group of migrations/
+(default when the module has none yet).
+
+It only adds: the code, comments and migrations that exist stay as they are. When a file or a name of the new
+resource is already there, nothing is changed. A name that the module may already use carries the resource
+name, e.g. ErrOrderItemNotFound, OrderItemHTTP and OrderItemCommand; helpers that have nothing to do with the
+resource, such as parseID and printJSON, are not added again when the module has them. When module.go does
+not have the usual form, the files are still created and the lines to add to it are printed instead.
+
+It does not add to a module that keeps its data by tenant (the modules of the profile tenant-db, goods of the
+profile saas) or to one that has no table of its own (one generated with module new --consume): the error
+says what to do instead.
+
+The names may only use lowercase letters, digits and underscores. The resource cannot have the name of the
+module or of another module: its commands are <resource> create, get and list, next to those of the modules.
+--plural gives the plural of the resource, used in the table name and the routes. When the app has no serve
+command (BuiltinCommands in cmd/app/main.go), no HTTP interface is generated. With --dry-run nothing is
+changed: it prints the files it would create and change.
+
+A resource that has little to do with the module is simpler to keep in a module of its own: use
+drugox module new for it.`),
+		Example: `  drugox module resource add order order_item
+  drugox module resource add staff person --plural people
+  drugox module resource add order order_item --dry-run`,
+		Args: clilang.ExactArgs(ctx, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.Module, opts.Resource = args[0], args[1]
+			root, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			return runResourceAdd(cmd.Context(), cmd.OutOrStdout(), root, opts, version, time.Now())
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&opts.Plural, "plural", "", mlang.T(ctx, "plural of the resource, used in the table name and the routes (generated by English rules by default, e.g. category → categories)"))
+	f.BoolVar(&opts.DryRun, "dry-run", false, mlang.T(ctx, "change nothing: print the files that would be created and changed"))
+	return cmd
+}
+
+// runResourceAdd 给项目根目录 root 里已有的模块加一个资源，做了什么和下一步写到 out。迁移的序号接在模块的迁移后面，
+// 日期是 now 的日期。version 是本命令的版本，和项目依赖的 drugox 不同时拒绝。项目没有数据库时返回包装 errNoDatabase 的错误。
+// 改动在动文件之前全部算好，中途写失败时撤销已经写的；module.go 不是能自动加的写法时别的照样做，要加的代码打印出来。
+func runResourceAdd(ctx context.Context, out io.Writer, root string, opts resourceAddOptions, version string, now time.Time) error {
+	if err := opts.check(ctx); err != nil {
+		return err
+	}
+	mod, s, err := readProject(ctx, root)
+	if err != nil {
+		return err
+	}
+	// 没有数据库的项目先拒绝：它的 go.mod 里没有 drugox 的 tool 指令，下面让人改用 go tool drugox 的提示帮不上忙
+	if !s.hasDB() {
+		return clilang.WrapError(mlang.T(ctx, "this project has no database ({{.File}} says db: none), and a resource is a table with its code, so none can be added; to have resources, generate a project with drugox new --profile empty or another profile that has a database",
+			map[string]any{"File": projectFile}), errNoDatabase)
+	}
+	if mod.drugox != "" && !mod.replaced && isRelease(version) && version != mod.drugox {
+		return clilang.WrapError(mlang.T(ctx, "this project depends on drugox {{.Project}}, but this command is drugox {{.Version}}; run go tool drugox module resource add {{.Name}} {{.Resource}} in the project to use the project's version",
+			map[string]any{"Project": mod.drugox, "Version": version, "Name": opts.Module, "Resource": opts.Resource}), errVersionMismatch)
+	}
+	commands, filtered := projectCommands(root)
+	opts.NoHTTP = filtered && !slices.Contains(commands, "serve")
+	if err := recoverPending(ctx, out, root, opts.DryRun); err != nil {
+		return err
+	}
+	p, err := planResource(ctx, root, mod.path, s, opts, now)
+	if err != nil {
+		return err
+	}
+	if err := p.planRegistration(root, mod.path); err != nil {
+		return err
+	}
+	if !opts.DryRun {
+		if err := p.files.applyOrUndo(root); err != nil {
+			return err
+		}
+	}
+	printResourceAdd(ctx, out, p, opts)
+	return nil
+}
+
 // resourcePlan 是一次 module resource add 要做的全部改动，在改动项目之前算好。
 type resourcePlan struct {
-	files      addPlan       // 要新建和修改的文件
-	names      resourceNames // 模块和资源的名字
-	dir        string        // 模块目录，相对项目根目录
-	moduleFile string        // 模块的 module.go，相对项目根目录
-	migrations []string      // files 里新建的迁移文件
-	http       bool          // 生成了 HTTP 接口
+	files       addPlan       // 要新建和修改的文件
+	names       resourceNames // 模块和资源的名字
+	dir         string        // 模块目录，相对项目根目录
+	moduleFile  string        // 模块的 module.go，相对项目根目录
+	migrations  []string      // files 里新建的迁移文件
+	http        bool          // 生成了 HTTP 接口
+	registered  bool          // files 里有把资源接进 module.go 的修改，见 planRegistration
+	registerErr error         // 没法自动接进 module.go 的原因，要手工加
+	register    []string      // 接进 module.go 要加的代码和各自加在哪（resourceRegistration.lines），没能自动加时让人照着加
 }
 
 // addFile 记下要新建的文件 rel，内容是 data。
@@ -241,6 +365,9 @@ func planResource(ctx context.Context, root, modulePath string, s stack, opts re
 	if err != nil {
 		return nil, err
 	}
+	if err := fixResourceWording(rendered, n); err != nil {
+		return nil, err
+	}
 	samplePkgs, err := parseSamplePackages(rendered)
 	if err != nil {
 		return nil, err
@@ -290,6 +417,25 @@ func renderResourceSample(mk fileMaker) (map[string][]byte, error) {
 		return nil
 	})
 	return files, err
+}
+
+// fixResourceWording 改掉渲染好的样板 files（见 renderResourceSample）里放进已有的模块之后不准的注释：样板的模块只有一个
+// 资源，模块名就是资源名，注释里说“模块”的地方换完词形说的成了资源 n.singular，这里改回说模块 n.module 或者改成说资源。
+// 迁移开头的那一句在 planMigrations 里改。样板的原文找不到时返回错误：样板改了这几句，这里要跟着改。
+func fixResourceWording(files map[string][]byte, n resourceNames) error {
+	for _, fix := range []struct{ file, old, new string }{
+		// 迁移文件名里的模块段是目标模块，不是资源
+		{"data/" + templates.SampleModule + ".go", "模块是 " + n.singular + " 的迁移", "模块是 " + n.module + " 的迁移"},
+		// 命令是并列的 <资源> create，模块的名字不在里面
+		{"entry/cmd.go", "命令名是模块名", "命令名是资源名"},
+	} {
+		text, err := replaceOnce(string(files[fix.file]), fix.old, fix.new)
+		if err != nil {
+			return fmt.Errorf("%s: %w", fix.file, err)
+		}
+		files[fix.file] = []byte(text)
+	}
+	return nil
 }
 
 // parseSamplePackages 解析渲染好的样板 files（见 renderResourceSample）里的 Go 文件，按包分开：包（相对模块目录）→ 文件，
@@ -629,7 +775,7 @@ func (p *resourcePlan) planCode(ctx context.Context, root, importPath string, m 
 }
 
 // planMigrations 把新资源的迁移记进 p.files 和 p.migrations：取样板里项目数据库（s.DB）的那份，内容和迁移名换词形，
-// 文件名里的模块是目标模块。分组是模块已有的迁移所在的分组，还没有迁移时是 templates.DefaultGroup；序号接在这个分组
+// 文件名里和开头注释里的模块是目标模块。分组是模块已有的迁移所在的分组，还没有迁移时是 templates.DefaultGroup；序号接在这个分组
 // 最大的后面，日期是 now 的日期。项目里已经有同名的迁移（任何分组）时返回包装 errResourceExists 的错误，
 // 模块的迁移分在几个分组时返回包装 errResourceMismatch 的错误。
 func (p *resourcePlan) planMigrations(ctx context.Context, root string, s stack, mk fileMaker, now time.Time) error {
@@ -684,8 +830,13 @@ func (p *resourcePlan) planMigrations(ctx context.Context, root string, s stack,
 		if err != nil {
 			return err
 		}
+		// 样板开头说的“模块 product 的表”换完词形成了资源名，表是目标模块的，见 fixResourceWording
+		text, err := replaceOnce(string(data), "模块 "+p.names.singular+" 的表", "模块 "+p.names.module+" 的表")
+		if err != nil {
+			return fmt.Errorf("%s: %w", tm.file, err)
+		}
 		file := path.Join(templates.MigrationsDir, group, migrationName(last+i+1, now, names[i], p.names.module, tm.driver))
-		p.addFile(file, data)
+		p.addFile(file, []byte(text))
 		p.migrations = append(p.migrations, file)
 	}
 	return nil
@@ -830,4 +981,82 @@ func addTranslations(before, sample []byte) ([]byte, error) {
 		out = strings.ReplaceAll(out, "\n", "\r\n")
 	}
 	return []byte(out), nil
+}
+
+// planRegistration 算出把资源接进模块的 module.go 的修改（见 resourceRegistration），记进 p.files.edits 的最后。
+// module.go 不是能自动加的写法时不算错：原因记在 p.registerErr，module.go 不动。要加的代码都记在 p.register。
+// 项目的 module 路径是 modulePath。
+func (p *resourcePlan) planRegistration(root, modulePath string) error {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p.moduleFile)))
+	if err != nil {
+		return err
+	}
+	// 名字用相对项目根目录的路径：resourceRegistration 按它认模块自己的包
+	f, err := parseGoFile(p.moduleFile, src)
+	if err != nil {
+		return err
+	}
+	reg := newResourceRegistration(f, p.names, p.http)
+	p.register = reg.lines()
+	e := newGoEditor(f)
+	if p.registerErr = reg.add(e, modulePath, p.dir); p.registerErr != nil {
+		return nil // add 出错后 e 不能再用
+	}
+	// 要用的包名被别的导入占用时是 result 报错，也当作定不了位置
+	data, err := e.result(modulePath)
+	if err != nil {
+		p.registerErr = err
+		return nil
+	}
+	p.registered = true
+	p.files.edits = append(p.files.edits, fileEdit{File: p.moduleFile, Before: f.orig, After: string(data)})
+	return nil
+}
+
+// printResourceAdd 把 module resource add 做了什么、要手工加进 module.go 的代码和下一步写到 out；
+// --dry-run 时说成会做的事，不写下一步。
+func printResourceAdd(ctx context.Context, out io.Writer, p *resourcePlan, opts resourceAddOptions) {
+	vars := map[string]any{"Name": p.names.module, "Resource": p.names.singular, "File": p.moduleFile}
+	if opts.DryRun {
+		p.files.print(ctx, out, mlang.T(ctx, "Would add resource {{.Resource}} to module {{.Name}}", vars),
+			mlang.T(ctx, "Would create files:"), mlang.T(ctx, "Would change files:"))
+	} else {
+		p.files.print(ctx, out, mlang.T(ctx, "Added resource {{.Resource}} to module {{.Name}}", vars),
+			mlang.T(ctx, "Created files:"), mlang.T(ctx, "Changed files:"))
+	}
+	if !p.registered {
+		vars["Err"] = p.registerErr
+		if p.http {
+			fmt.Fprintln(out, mlang.T(ctx, "Could not add the resource to {{.File}} ({{.Err}}); its commands and routes do not work until you add these there:", vars))
+		} else {
+			fmt.Fprintln(out, mlang.T(ctx, "Could not add the resource to {{.File}} ({{.Err}}); its commands do not work until you add these there:", vars))
+		}
+		// 每处先是一行以冒号结尾的说明，再是代码（见 resourceRegistration.lines），代码比说明多缩进两格。
+		// 说明里是 module.go 里的名字，照着改代码用的，和代码一样不翻译
+		for _, l := range p.register {
+			indent := "    "
+			if strings.HasSuffix(l, ":") {
+				indent = "  "
+			}
+			fmt.Fprintln(out, strings.TrimRight(indent+l, " "))
+		}
+	}
+	if opts.DryRun {
+		return // 什么都没改，没有下一步
+	}
+	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
+	if !p.registered {
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "make the changes listed above by hand"))
+	}
+	fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "apply the new migration"))
+	fmt.Fprintf(out, "  go test ./%s/...\n", p.dir)
+	fmt.Fprintf(out, "  go run ./cmd/app %s create --name test\n", p.names.singular)
+	if p.http {
+		// 列表按 page、size 分页，默认值和上限同样板 biz 包的 defaultSize 和 ListXxxParams 的校验
+		fmt.Fprintf(out, "  curl 'localhost:8080/%s?page=1&size=20'   # %s\n", p.names.plural,
+			mlang.T(ctx, "with make run in another terminal; the list pages with page (from 1) and size (default 20, at most 100)"))
+	}
+	// 迁移文件名里的模块段是模块名，不是资源名
+	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "then change the fields in biz, data, service and the migration; once the migration is applied, add new ones with drugox migrate new {{.Name}} <name>", vars))
+	fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "a resource that has little to do with module {{.Name}} is simpler to keep in a module of its own: generate that with drugox module new", vars))
 }

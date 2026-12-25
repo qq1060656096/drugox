@@ -1,4 +1,4 @@
-// Package cli 实现 drugox 命令行：new、profile、module new、migrate new、lang、version。
+// Package cli 实现 drugox 命令行：new、profile、module new、module resource add、migrate new、lang、version。
 //
 // 命令只负责解析参数和打印提示，生成逻辑写成可单独测试的函数：
 // generate.go 按构建标签挑文件、渲染模板、挑迁移，register.go 在 main.go 里注册模块，
@@ -104,6 +104,8 @@ func newRootCommand(ctx context.Context, version string, sel clilang.Selection, 
   drugox new <dir>              generate a new project from a profile, with the chosen capabilities
   drugox profile [list]         list the profiles
   drugox module new <name>      generate a new module in a project (run it in the project root)
+  drugox module resource add <module> <resource>
+                                add a table with create, read, update and delete to an existing module
   drugox module consumer add <module>
                                 add the handling of a topic's messages to an existing module
   drugox migrate new <module> <name>
