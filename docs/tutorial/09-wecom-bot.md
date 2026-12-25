@@ -84,4 +84,4 @@
 - [架构概览：应用内核和模块](../architecture.md#应用内核和模块)：`Boot`、`Commands`、`Consumers` 什么时候调用。
 - [app：模块命令](../../app/README.md#模块命令)：模块怎么加自己的命令。
 
-上一章：[第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md)
+上一章：[第 8 章 接入老系统：消费已有的 Kafka](08-existing-kafka.md) · 下一章：[第 10 章 从小项目到大项目](../grow/README.md)

@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | English
 
+This is chapter 11 of the [tutorial](../tutorial/README.en.md) and can be read on its own. It has seven chapters itself: "chapter N" here means one of these seven, and "chapter N of the tutorial" a chapter of the whole tutorial.
+
 This tutorial starts from installing drugox and builds the backend of a mall used by many shops: a shop signs up with a mobile number, logs in, and manages its own goods and customers without seeing those of the others.
 
 It uses the profile `saas`, where sign-up, login and goods are already written. You run it, understand it, add a module of your own, and finally move to MySQL and go live. If you can write Go you can start: no other tutorial comes first, and you need not know about multi-tenancy.
@@ -51,3 +53,5 @@ These words come up again and again:
 - `...` in the output stands for parts left out.
 
 Start with [chapter 1](01-run.en.md).
+
+Previous: [Chapter 10 From a small project to a big one](../grow/README.en.md)

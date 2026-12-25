@@ -18,19 +18,9 @@ New here? Read [From a small project to a big one](docs/grow/README.en.md): how 
 
 To learn it from the start, begin with [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md): generate the book example project and run it from the command line and over HTTP.
 
-## From a small project to a big one
-
-[From a small project to a big one](docs/grow/README.en.md) follows a small shop to show how a project grows step by step: you add what is needed whenever a problem comes up, and write about 70 lines of business code yourself.
-
-- [1. The shop opens](docs/grow/01-small.en.md): generate the project and its first module; create, read, update and delete come for free.
-- [2. Existing callers](docs/grow/02-versions.en.md): add a `/v2` API while the old one keeps working.
-- [3. More visitors](docs/grow/03-cache.en.md): add a cache to the project and read products from it first.
-- [4. Taking orders](docs/grow/04-queue.en.md): add a message queue, and let the order and shipment modules work together through messages.
-- [5. One instance is not enough](docs/grow/05-scale.en.md): move to MySQL and Redis and run several instances.
-
 ## Tutorial
 
-The [tutorial](docs/tutorial/README.en.md) follows a library from your first project all the way to going live:
+The [tutorial](docs/tutorial/README.en.md) follows a library in its first seven chapters, from your first project all the way to going live; the last four chapters each cover a scene of their own and can be read on their own:
 
 - [Chapter 1 Install and run the library](docs/tutorial/01-run.en.md): install the CLI, generate and run a project.
 - [Chapter 2 Write your own module: reviews](docs/tutorial/02-module.en.md): `module new`, new migrations, calling another module, adding features with an AI coding assistant.
@@ -41,19 +31,21 @@ The [tutorial](docs/tutorial/README.en.md) follows a library from your first pro
 - [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.
 - [Chapter 8 Connecting a legacy system: consuming an existing Kafka](docs/tutorial/08-existing-kafka.en.md): generating a module that only consumes messages in an empty project (the `empty` profile), calling an internal API, retries, dead letters and replays.
 - [Chapter 9 A WeCom bot: answering questions with an agent CLI on your machine](docs/tutorial/09-wecom-bot.en.md): asking in the terminal, connecting to WeCom, switching the documents and the agent CLI, running the CLI as another user when you go live.
+- [Chapter 10 From a small project to a big one](docs/grow/README.en.md): follow a small shop and add what is needed whenever a problem comes up, writing about 70 lines of business code yourself. It is an example of its own and a good first read:
+  - [1. The shop opens](docs/grow/01-small.en.md): generate the project and its first module; create, read, update and delete come for free.
+  - [2. Existing callers](docs/grow/02-versions.en.md): add a `/v2` API while the old one keeps working.
+  - [3. More visitors](docs/grow/03-cache.en.md): add a cache to the project and read products from it first.
+  - [4. Taking orders](docs/grow/04-queue.en.md): add a message queue, and let the order and shipment modules work together through messages.
+  - [5. One instance is not enough](docs/grow/05-scale.en.md): move to MySQL and Redis and run several instances.
+- [Chapter 11 Build a SaaS from scratch](docs/saas/README.en.md): start from the installation and use the profile `saas` to build the backend of a mall used by many shops. You need not read the earlier chapters first:
+  - [1. Run the project](docs/saas/01-run.en.md): install, generate the project, and get to know the shared database, the business databases and the five modules.
+  - [2. Shops sign up](docs/saas/02-register.en.md): register the business databases and sign up three shops, which go to two databases.
+  - [3. Log in](docs/saas/03-login.en.md): get a token, renew it, log out, disable a shop.
+  - [4. Goods: each shop its own](docs/saas/04-goods.en.md): two shops in the same table do not see each other; how a request gets from the token to its own data.
+  - [5. Add your own module: customers](docs/saas/05-module.en.md): generate a module, put it into the business databases, and require a login.
+  - [6. Add a business database](docs/saas/06-database.en.md): add one when the others fill up, and new shops go there.
+  - [7. Go live](docs/saas/07-ship.en.md): move to MySQL, replace the secret, run two instances, and what to add before going live.
 - [Profiles](cmd/drugox/README.md#创建项目): the nine projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; `saas` is a starter for a SaaS, with tenant sign-up, login and goods; `wecom-bot` is a WeCom bot that answers questions with an agent CLI on your machine; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
-
-## Build a SaaS from scratch
-
-[Build a SaaS from scratch](docs/saas/README.en.md) starts from the installation and uses the profile `saas` to build the backend of a mall used by many shops. You need not read the tutorial above first:
-
-- [1. Run the project](docs/saas/01-run.en.md): install, generate the project, and get to know the shared database, the business databases and the five modules.
-- [2. Shops sign up](docs/saas/02-register.en.md): register the business databases and sign up three shops, which go to two databases.
-- [3. Log in](docs/saas/03-login.en.md): get a token, renew it, log out, disable a shop.
-- [4. Goods: each shop its own](docs/saas/04-goods.en.md): two shops in the same table do not see each other; how a request gets from the token to its own data.
-- [5. Add your own module: customers](docs/saas/05-module.en.md): generate a module, put it into the business databases, and require a login.
-- [6. Add a business database](docs/saas/06-database.en.md): add one when the others fill up, and new shops go there.
-- [7. Go live](docs/saas/07-ship.en.md): move to MySQL, replace the secret, run two instances, and what to add before going live.
 
 ## Component reference
 

@@ -2,6 +2,8 @@
 
 [简体中文](README.md) | English
 
+This is chapter 10 of the [tutorial](../tutorial/README.en.md), in five steps. You can read it on its own.
+
 When a project starts, it is enough that it runs. As more people use it and the business grows, you add one thing after another. This example goes all the way: it starts from a small shop that only manages its products, adds what is needed whenever a problem comes up, and ends with three modules (products, orders and shipments), two HTTP instances and two consumers on MySQL and Redis.
 
 From start to finish you write about 70 lines of business code, and nothing you have written has to be thrown away.
@@ -35,3 +37,5 @@ After the five steps, find the chapter of the tutorial for what comes up next:
 | Several shops use the system, each with its own data | A database per tenant, see [chapter 6](../tutorial/06-multitenancy.en.md); a SaaS with registration and login, see [Build a SaaS from scratch](../saas/README.en.md) |
 | You exchange messages with other systems | Kafka, see [chapter 8](../tutorial/08-existing-kafka.en.md) |
 | You go live | See [chapter 7](../tutorial/07-ship.en.md) and [deployment and operations](../guides/deploy.md) (in Chinese) |
+
+Previous: [Chapter 9 A WeCom bot: answering questions with an agent CLI on your machine](../tutorial/09-wecom-bot.en.md) · Next: [Chapter 11 Build a SaaS from scratch](../saas/README.en.md)

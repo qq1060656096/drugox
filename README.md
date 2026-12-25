@@ -16,19 +16,9 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 
 想从头学，从[教程第 1 章](docs/tutorial/01-run.md)开始：生成图书示例项目，用命令行和 HTTP 跑起来。
 
-## 从小项目到大项目
-
-[从小项目到大项目](docs/grow/README.md)跟着一家小店，看一个项目怎么一步步长大：遇到什么问题就加什么，自己写的业务代码大约 70 行。
-
-- [1. 小店开张](docs/grow/01-small.md)：生成项目和第一个模块，增删改查不用写。
-- [2. 有了老用户](docs/grow/02-versions.md)：加 `/v2` 接口，老接口照常能用。
-- [3. 逛的人多了](docs/grow/03-cache.md)：给项目加上缓存，查商品先读缓存。
-- [4. 开始接单](docs/grow/04-queue.md)：加上消息队列，订单和发货两个模块靠消息协作。
-- [5. 一个实例不够了](docs/grow/05-scale.md)：换成 MySQL 和 Redis，开几个实例。
-
 ## 教程
 
-[教程](docs/tutorial/README.md)围绕一个图书馆，从运行第一个项目讲到上线：
+[教程](docs/tutorial/README.md)前七章围绕一个图书馆，从运行第一个项目讲到上线；后四章各讲一个场景，都可以单独读：
 
 - [第 1 章 安装并运行图书馆](docs/tutorial/01-run.md)：安装命令行，生成并运行项目。
 - [第 2 章 写自己的模块：书评](docs/tutorial/02-module.md)：`module new`，新建迁移，调用别的模块，让 AI 编程助手加功能。
@@ -39,19 +29,21 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 - [第 7 章 上线](docs/tutorial/07-ship.md)：构建镜像，检查配置，执行迁移，启动服务，优雅关闭。
 - [第 8 章 接入老系统：消费已有的 Kafka](docs/tutorial/08-existing-kafka.md)：从空项目（profile `empty`）生成一个只消费消息的模块，调用内网接口，重试、死信和重放。
 - [第 9 章 企业微信机器人：用本机的 agent CLI 回答问题](docs/tutorial/09-wecom-bot.md)：在终端里问，接进企业微信，换资料，换 agent CLI，上线时换账号执行 CLI。
+- [第 10 章 从小项目到大项目](docs/grow/README.md)：跟着一家小店，遇到什么问题就加什么，自己写的业务代码大约 70 行。单独的示例，第一次来可以先看：
+  - [1. 小店开张](docs/grow/01-small.md)：生成项目和第一个模块，增删改查不用写。
+  - [2. 有了老用户](docs/grow/02-versions.md)：加 `/v2` 接口，老接口照常能用。
+  - [3. 逛的人多了](docs/grow/03-cache.md)：给项目加上缓存，查商品先读缓存。
+  - [4. 开始接单](docs/grow/04-queue.md)：加上消息队列，订单和发货两个模块靠消息协作。
+  - [5. 一个实例不够了](docs/grow/05-scale.md)：换成 MySQL 和 Redis，开几个实例。
+- [第 11 章 从零做一个 SaaS](docs/saas/README.md)：从安装开始，用 profile `saas` 做一个给很多商家用的商城后台，不用先看前面的章：
+  - [1. 把项目跑起来](docs/saas/01-run.md)：安装，生成项目，看清楚公共库、业务库和五个模块。
+  - [2. 商家注册](docs/saas/02-register.md)：登记业务库，用手机号注册三家，分到两个库。
+  - [3. 登录](docs/saas/03-login.md)：拿 token，续期，退出，停用一家。
+  - [4. 商品：各管各的](docs/saas/04-goods.md)：同一张表里的两家互相看不到，请求怎么从 token 走到自己的数据。
+  - [5. 加自己的模块：客户](docs/saas/05-module.md)：生成模块，放进业务库，登录后才能用。
+  - [6. 加一个业务库](docs/saas/06-database.md)：老库快满时加新库，新商家分到新库。
+  - [7. 上线](docs/saas/07-ship.md)：换成 MySQL，换掉密钥，开两个实例，上线前要补什么。
 - [profile](cmd/drugox/README.md#创建项目)：`drugox new --profile` 能选的九种项目。`empty` 是没有业务模块的空项目，不写 `--profile` 时就是它；`hello` 是最小的项目，只有 HTTP、配置、日志和多语言，没有数据库；`saas` 是 SaaS 项目的起点，带租户注册、登录和商品；`wecom-bot` 是企业微信机器人，执行本机的 agent CLI 回答问题；其余五个是图书示例，按顺序从基础入门讲到多租户。运行步骤写在生成项目的 `README.md` 里。
-
-## 从零做一个 SaaS
-
-[从零做一个 SaaS](docs/saas/README.md)从安装开始，用 profile `saas` 做一个给很多商家用的商城后台，不用先看上面的教程：
-
-- [1. 把项目跑起来](docs/saas/01-run.md)：安装，生成项目，看清楚公共库、业务库和五个模块。
-- [2. 商家注册](docs/saas/02-register.md)：登记业务库，用手机号注册三家，分到两个库。
-- [3. 登录](docs/saas/03-login.md)：拿 token，续期，退出，停用一家。
-- [4. 商品：各管各的](docs/saas/04-goods.md)：同一张表里的两家互相看不到，请求怎么从 token 走到自己的数据。
-- [5. 加自己的模块：客户](docs/saas/05-module.md)：生成模块，放进业务库，登录后才能用。
-- [6. 加一个业务库](docs/saas/06-database.md)：老库快满时加新库，新商家分到新库。
-- [7. 上线](docs/saas/07-ship.md)：换成 MySQL，换掉密钥，开两个实例，上线前要补什么。
 
 ## 组件参考
 

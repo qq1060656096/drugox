@@ -2,6 +2,8 @@
 
 简体中文 | [English](README.en.md)
 
+这是[教程](../tutorial/README.md)的第 10 章，分五步，可以单独读。
+
 项目刚开始时，能跑起来就够了；用的人多了，业务多了，再一样一样加东西。这个示例把整个过程走一遍：从一家只管商品的小店开始，遇到什么问题就加什么，最后有商品、订单、发货三个模块，两个 HTTP 实例、两个消费者，跑在 MySQL 和 Redis 上。
 
 从头到尾，自己写的业务代码大约 70 行，前面写好的也不用推倒重来。
@@ -35,3 +37,5 @@
 | 几家店都要用，数据要分开 | 每个租户一个库，见[第 6 章](../tutorial/06-multitenancy.md)；带注册登录的 SaaS，见[从零做一个 SaaS](../saas/README.md) |
 | 要和别的系统收发消息 | Kafka，见[第 8 章](../tutorial/08-existing-kafka.md) |
 | 要上线 | 见[第 7 章](../tutorial/07-ship.md)和[部署和运维](../guides/deploy.md) |
+
+上一章：[第 9 章 企业微信机器人：用本机的 agent CLI 回答问题](../tutorial/09-wecom-bot.md) · 下一章：[第 11 章 从零做一个 SaaS](../saas/README.md)

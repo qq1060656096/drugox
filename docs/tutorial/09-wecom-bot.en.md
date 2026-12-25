@@ -84,4 +84,4 @@ This chapter does not continue the previous ones, so you can read it on its own.
 - [Architecture: the kernel and modules](../architecture.md#应用内核和模块) (in Chinese): when `Boot`, `Commands` and `Consumers` are called.
 - [app: module commands](../../app/README.md#模块命令) (in Chinese): how a module adds its own commands.
 
-Previous: [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md)
+Previous: [Chapter 8 Connecting a legacy system: consuming an existing Kafka](08-existing-kafka.en.md) · Next: [Chapter 10 From a small project to a big one](../grow/README.en.md)
