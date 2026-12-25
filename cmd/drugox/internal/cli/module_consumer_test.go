@@ -233,7 +233,8 @@ func TestConsumerAddManualRegistration(t *testing.T) {
 	}{
 		{"goods", "GoodsService", "no variable in Module holds the GoodsService", false},
 		{"account", "AccountService", "no variable in Module holds the AccountService", true},
-		{"tenants", "TenantsService", "Module has 2 service variables", true},
+		// 两个 service 变量都不是和模块同名的 TenantsService
+		{"tenants", "TenantsService", "no variable in Module holds the TenantsService", true},
 	} {
 		t.Run(tt.module, func(t *testing.T) {
 			module := "internal/module/" + tt.module
@@ -251,6 +252,62 @@ func TestConsumerAddManualRegistration(t *testing.T) {
 			assert.Contains(t, out, "\n  make the changes listed above by hand\n")
 		})
 	}
+}
+
+// TestConsumerAddSeveralServices 检查 Module 函数里有几个 service 变量的模块（如加过资源的）：其中正好一个是和模块同名的
+// service 时由它处理消息，消费组照样自动注册；同名的有几个时定不了用哪个变量，要手工注册。
+func TestConsumerAddSeveralServices(t *testing.T) {
+	const (
+		module = "internal/module/order/"
+		own    = "\tvar svc *service.OrderService\n"
+	)
+	// setup 生成模块 order，把 module.go 里声明 svc 的那一行换成 vars，返回项目目录
+	setup := func(t *testing.T, vars string) string {
+		t.Helper()
+		dir := newProject(t, "--queue", "database")
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "order"}, "v0.1.0")
+		require.NoError(t, err)
+		mod := readText(t, dir, module+"module.go")
+		require.Equal(t, 1, strings.Count(mod, own), "module.go declares svc once")
+		// 这些测试不编译项目，不用真的有 OrderItemService
+		writeText(t, dir, module+"module.go", strings.Replace(mod, own, vars, 1))
+		return dir
+	}
+	opts := consumerAddOptions{Module: "order", Connection: "main", Topic: "mall.paid", Group: "order.mall.paid"}
+
+	t.Run("one variable of the module's own service", func(t *testing.T) {
+		dir := setup(t, own+"\tvar orderItemSvc *service.OrderItemService\n")
+		before := readText(t, dir, module+"module.go")
+		out, err := consumerAdd(t, dir, opts)
+		require.NoError(t, err)
+
+		mod := readText(t, dir, module+"module.go")
+		assertOnlyAdded(t, before, mod, module+"module.go")
+		assert.Contains(t, mod, "\t\tConsumers: func(a *app.App) []app.Consumer {\n"+
+			"\t\t\tc := entry.NewConsumer(a.Log.Channel(\"order\"), func() *service.OrderService { return svc })\n"+
+			"\t\t\treturn []app.Consumer{\n\t\t\t\t{Connection: connection, GroupID: groupMallPaid, Handler: c.MallPaid},\n\t\t\t}\n\t\t},\n")
+		assert.NotContains(t, mod, "return orderItemSvc", "the other service is not the one that handles the messages")
+		event := readText(t, dir, module+"service/event.go")
+		assert.Contains(t, event, "func (s *OrderService) HandleMallPaid(ctx context.Context, ev *MallPaidEvent) error {")
+		assert.NotContains(t, event, "OrderItemService")
+		assert.Contains(t, readText(t, dir, module+"entry/consumer.go"), "svc func() *service.OrderService")
+		assert.Contains(t, out, "Added the handling of topic mall.paid to module order, consumer group order.mall.paid\n")
+		assert.NotContains(t, out, "Could not register")
+		assert.NotContains(t, out, "by hand")
+	})
+
+	t.Run("two variables of the module's own service", func(t *testing.T) {
+		dir := setup(t, "\tvar svc, backup *service.OrderService\n\tvar orderItemSvc *service.OrderItemService\n")
+		before := readText(t, dir, module+"module.go")
+		out, err := consumerAdd(t, dir, opts)
+		require.NoError(t, err)
+
+		assert.Equal(t, before, readText(t, dir, module+"module.go"))
+		assert.Contains(t, readText(t, dir, module+"service/event.go"), "func (s *OrderService) HandleMallPaid(")
+		assert.Contains(t, out, "Could not register the consumer group in "+module+"module.go (Module has 2 variables that hold the OrderService)")
+		assert.Contains(t, out, "func() *service.OrderService { return svc })", "the code to add by hand keeps the sample's variable")
+		assert.Contains(t, out, "\n  make the changes listed above by hand\n")
+	})
 }
 
 // TestConsumerAddTopicOfAnotherModule 检查 topic 是本项目别的模块发的新建事件时，消息的 ID 按数字解码。

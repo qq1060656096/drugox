@@ -528,9 +528,21 @@ type consumerModule struct {
 // svcVar 是 Module 函数里的一个 service 变量，如 var svc *service.BookService。
 type svcVar struct{ name, typ string }
 
+// holders 返回 Module 函数里类型是 m.svcType 的变量：注册消费组时处理消息的 service 从它取，所以要正好一个。
+func (m *consumerModule) holders() []svcVar {
+	var found []svcVar
+	for _, v := range m.vars {
+		if v.typ == m.svcType {
+			found = append(found, v)
+		}
+	}
+	return found
+}
+
 // readConsumerModule 读出 p 要改的模块，并决定由哪个 service 处理消息，记在 p.service 里：
-// 已经有消费者时是它用的那个；否则是 Module 函数里唯一的 service 变量的类型；再没有时是 service 包里唯一的或者和模块同名的
-// XxxService；都没有时新建一个和模块同名的。
+// 已经有消费者时是它用的那个；否则是 Module 函数里唯一的 service 变量的类型；有几个 service 变量时（如模块加过资源），
+// 其中正好一个是和模块同名的 XxxService 就用它；再没有时是 service 包里唯一的或者和模块同名的 XxxService；
+// 都没有时新建一个和模块同名的。
 func readConsumerModule(ctx context.Context, root string, p *consumerPlan, modulePath string) (*consumerModule, error) {
 	m := &consumerModule{}
 	var err error
@@ -562,6 +574,12 @@ func readConsumerModule(ctx context.Context, root string, p *consumerPlan, modul
 			}
 		}
 	}
+	owned := 0 // Module 函数里类型是 own 的变量的个数
+	for _, v := range m.vars {
+		if v.typ == own {
+			owned++
+		}
+	}
 	f, d := findDecl(m.entry, "Consumer")
 	switch {
 	case f != nil:
@@ -572,6 +590,9 @@ func readConsumerModule(ctx context.Context, root string, p *consumerPlan, modul
 		}
 	case len(m.vars) == 1:
 		m.svcType = m.vars[0].typ
+	case owned == 1:
+		// 几个 service 变量里正好一个是和模块同名的：别的是模块后来加的资源的
+		m.svcType = own
 	case len(types) == 1:
 		m.svcType = types[0]
 	default:
@@ -1078,8 +1099,9 @@ func newConsumerRegistration(m *consumerModule, f, sample *goFile, conn, event s
 		}
 		return true
 	})
-	if len(m.vars) == 1 {
-		r.field = strings.Replace(r.field, "{ return svc }", "{ return "+m.vars[0].name+" }", 1)
+	// 样板里的变量叫 svc，换成模块里放这个 service 的变量；没有或者有几个时 add 会说明，留着 svc 给人照着改
+	if held := m.holders(); len(held) == 1 {
+		r.field = strings.Replace(r.field, "{ return svc }", "{ return "+held[0].name+" }", 1)
 	}
 	if _, lit := moduleLiteral(f); lit != nil {
 		if kv := keyValue(lit, "Consumers"); kv != nil {
@@ -1125,13 +1147,14 @@ func (r *consumerRegistration) add(e *goEditor, modulePath, dir string) error {
 			return err
 		}
 	} else {
-		switch {
+		// 别的 service 变量有几个都不管，只看放 r.m.svcType 的
+		switch held := r.m.holders(); {
 		case r.m.consumer != nil:
 			return errors.New("the module has a Consumer but no Consumers in app.Module")
-		case len(r.m.vars) == 0:
+		case len(held) == 0:
 			return fmt.Errorf("no variable in %s holds the %s", fn.Name.Name, r.m.svcType)
-		case len(r.m.vars) > 1:
-			return fmt.Errorf("%s has %d service variables", fn.Name.Name, len(r.m.vars))
+		case len(held) > 1:
+			return fmt.Errorf("%s has %d variables that hold the %s", fn.Name.Name, len(held), r.m.svcType)
 		}
 		// 插入的代码用到的包名是样板里的，别名不同时编译不过
 		imports := f.imports()
