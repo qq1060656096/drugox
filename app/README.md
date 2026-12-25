@@ -960,7 +960,7 @@ created consumer group order.refund on connection main: start offsets set on 6 p
   created consumer group order.refund on connection main: start offsets set on 6 partitions
   added consumer group order.refund to connection main in config/config.yaml
   the application does not start until a module registers a handler for consumer group order.refund, add this to its Consumers: {Connection: "main", GroupID: "order.refund", Handler: ...}
-  or generate the handler and register it with go tool drugox module consumer add <module> --topic order.refunded --group order.refund
+  or generate the handler and register it with go tool drugox module consumer add <module> --connection main --topic order.refunded --group order.refund
   messages are dropped when the attempts are used up; to keep them, change on_exhausted to dead_letter and add a dead letter topic and group
   ```
 

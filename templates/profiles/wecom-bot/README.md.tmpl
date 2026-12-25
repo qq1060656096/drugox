@@ -186,8 +186,9 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 本项目里 `--with-queue` 的模块发的新建事件（如 `--consume order.created`）是数字，别的 topic 按字符串，类型和实际的消息不一样时
 每条消息都解码失败、直接进死信，所以先对照一条实际的消息核对；消费组是 `receipt.consumer`，处理不了的进死信 `receipt.consumer.dlq`。
 
-已有的模块要处理一个 topic 时，用 `go tool drugox module consumer add <模块> --topic <topic>`：同样的代码加到这个模块里，已有的代码不变，
-消费组默认叫 `<模块>.<topic>`，用 `--group` 换名字；配置里已经有的消费组只补上处理函数。
+已有的模块要处理一个 topic 时，用 `go tool drugox module consumer add <模块> --connection main --topic <topic> --group <模块>.<用途>`：
+同样的代码加到这个模块里，已有的代码不变。三个参数都必填：`--connection` 是配置里 `queue` 段的连接，`--group` 是消费组；
+这个连接下已经有的消费组只补上处理函数。
 {{- if eq .Queue "kafka"}}
 topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把名字写错的 topic 也建出来，照命令打印的“下一步”按名字建死信 topic 和消费组。
 {{- end}}

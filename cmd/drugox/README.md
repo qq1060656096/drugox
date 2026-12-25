@@ -228,10 +228,17 @@ go tool drugox migrate new order_item add_status
 模块已经在用了，后来要处理一个 topic 的消息，如别的模块发的事件，或者老系统写在 Kafka 里的消息：
 
 ```bash
-go tool drugox module consumer add book --topic order.created                      # 消费组是 book.order.created
-go tool drugox module consumer add book --topic order.created --group book.stats   # 自己起消费组的名字
-go tool drugox module consumer add book --topic order.created --dry-run            # 什么都不改，只打印会做的事
+go tool drugox module consumer add book --connection main --topic order.created --group book.stats
+go tool drugox module consumer add book --connection main --topic order.created --group book.stats --dry-run   # 什么都不改，只打印会做的事
 ```
+
+三个参数都必填，缺了哪个会一次报全：
+
+| 参数 | 写什么 |
+| --- | --- |
+| `--connection` | `config/config.yaml` 的 `queue` 段里 topic 所在的连接，生成的项目里是 `main`。连接要先在配置里有，写错时报错，列出已有的连接，并给出可以拷贝的新连接的配置 |
+| `--topic` | 要消费的 topic |
+| `--group` | 消费组，一般叫 `<模块>.<用途>`，如 `book.stats`。上线后不要改名，改名相当于换一个新的消费组 |
 
 代码和 `module new --consume` 生成的一样，只是加在已有的模块里，名字按 topic 起（`order.created` 是 `OrderCreated`）：
 
@@ -239,16 +246,16 @@ go tool drugox module consumer add book --topic order.created --dry-run         
 | --- | --- |
 | `entry/consumer.go` | 方法 `OrderCreated`：解码消息，调用 service。模块原来没有消费者时，连同 `Consumer`、`NewConsumer`、`consumeError` 新建这个文件 |
 | `service/event.go` | 消息的类型 `OrderCreatedEvent` 和 `HandleOrderCreated`，收到消息后要做的事写在这里 |
-| `module.go` | 常量 `groupOrderCreated`，在 `Consumers` 里把消费组交给处理函数 |
+| `module.go` | 常量 `connection`、`groupOrderCreated`，在 `Consumers` 里把消费组交给处理函数。模块已经在用别的连接时，连接的常量名带上连接名，如 `connectionEvents` |
 | `entry/consumer_test.go`、`service/event_test.go` | 两个方法的测试 |
-| `config/config.yaml` | 队列连接 `main` 下的 topic、消费组和它的死信 topic |
+| `config/config.yaml` | `--connection` 的连接下的 topic、消费组和它的死信 topic |
 
 - **只加不改**：已有的代码和注释都留着。唯一会加进已有函数里的，是模块自己的 `consumeError` 还没有判断 `service.ErrRejected` 时补上这一条。要加的名字模块里已经有了（如已经处理过这个 topic）时报错，什么都不改。
-- **消费组已经在配置里**：比如先用 `go run ./cmd/app queue consumer create group3 --connection main --topic topic2 --auto-offset-reset earliest --save-config` 建好了，这时执行 `module consumer add book --topic topic2 --group group3` 只补处理函数，配置不动。消费组要正好只订阅这个 topic：订阅了几个时，处理函数会收到所有这些 topic 的消息，要手工写成按 `msg.Topic` 分开解码。
+- **消费组已经在配置里**：比如先用 `go run ./cmd/app queue consumer create group3 --connection main --topic topic2 --auto-offset-reset earliest --save-config` 建好了，这时执行 `module consumer add book --connection main --topic topic2 --group group3` 只补处理函数，配置不动。消费组要正好只订阅这个 topic：订阅了几个时，处理函数会收到所有这些 topic 的消息，要手工写成按 `msg.Topic` 分开解码。
 - **由哪个 service 处理**：模块已经有消费者时用同一个，否则用 `Module` 函数里的 `var svc *service.BookService`。`Module` 里没有或者有几个这样的变量时（如 profile `saas` 的 `goods`、`tenants`），代码照样生成，要加进 `module.go` 的几行打印出来，由你手工加；`service` 包里没有合适的 service 时，新建一个和模块同名的。
 - **消息的 `id`**：按数字还是字符串解码，规则和 `module new --consume` 一样，见[添加模块和迁移](#添加模块和迁移)。
 - **`--no-save-config`**：不改也不检查 `config/config.yaml`，改为打印要加的配置。
-- 只支持队列连接 `main`，不连接队列。加完后执行 `make init` 建出 topic 和消费组；topic 可能是别的系统在 Kafka 上建的时候，照命令打印的下一步按名字建。
+- 这个命令不连接队列。加完后执行 `make init` 建出 topic 和消费组；topic 可能是别的系统在 Kafka 上建的时候，照命令打印的下一步按名字建。
 
 ### 给已有的模块加事件
 

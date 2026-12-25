@@ -128,15 +128,15 @@ func saveGroups(lctx context.Context, cmd *cobra.Command, file string, targets [
 		},
 	}, dryRun)
 	for _, t := range added {
-		vars := map[string]any{"GroupID": t.item.GroupID,
+		vars := map[string]any{"GroupID": t.item.GroupID, "Connection": t.conn.Name(),
 			"Consumer": fmt.Sprintf("{Connection: %q, GroupID: %q, Handler: ...}", t.conn.Name(), t.item.GroupID)}
 		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
 			"the application does not start until a module registers a handler for consumer group {{.GroupID}}, add this to its Consumers: {{.Consumer}}", vars))
-		// module consumer add 只处理生成的项目里的连接 main，一个消费组只能有一个 topic
-		if t.conn.Name() == "main" && len(t.item.Topics) == 1 {
+		// module consumer add 的消费组只能有一个 topic
+		if len(t.item.Topics) == 1 {
 			vars["Topic"] = t.item.Topics[0]
 			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
-				"or generate the handler and register it with go tool drugox module consumer add <module> --topic {{.Topic}} --group {{.GroupID}}", vars))
+				"or generate the handler and register it with go tool drugox module consumer add <module> --connection {{.Connection}} --topic {{.Topic}} --group {{.GroupID}}", vars))
 		}
 	}
 	if len(added) > 0 {

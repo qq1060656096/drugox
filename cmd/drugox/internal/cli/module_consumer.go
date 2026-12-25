@@ -11,14 +11,17 @@ import (
 	"go/token"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
@@ -37,8 +40,9 @@ var (
 // consumerAddOptions 是 drugox module consumer add 的参数。
 type consumerAddOptions struct {
 	Module       string // 模块名，如 book
+	Connection   string // --connection：queue 段里的连接，topic 和消费组在它下面
 	Topic        string // --topic：要消费的 topic
-	Group        string // --group：消费组，为空时是 <模块>.<topic>
+	Group        string // --group：消费组
 	NoSaveConfig bool   // --no-save-config：不改也不检查 config/config.yaml，打印要加的配置
 	DryRun       bool   // --dry-run：什么都不改，打印会做的事
 }
@@ -63,8 +67,9 @@ func consumerAddCommand(ctx context.Context, version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add " + mlang.T(ctx, "<module>"),
 		Short: mlang.T(ctx, "Add the handling of a topic's messages to an existing module"),
-		Long: mlang.T(ctx, `Run it in the project root as go tool drugox module consumer add <module> --topic <topic>. The project needs
-a queue (drugox new --queue, or later go tool drugox queue add).
+		Long: mlang.T(ctx, `Run it in the project root as go tool drugox module consumer add <module> --connection <connection>
+--topic <topic> --group <group>; all three are required. The project needs a queue (drugox new --queue, or
+later go tool drugox queue add).
 
 It adds to internal/module/<module>:
 
@@ -78,23 +83,20 @@ A file that exists keeps its code and comments: declarations are only added. Whe
 taken in the module, nothing is changed. When module.go does not have the usual form, the lines to add to it
 are printed instead.
 
---group is the consumer group, <module>.<topic> by default. A group that config/config.yaml already has, e.g.
-one saved with go run ./cmd/app queue consumer create --save-config, keeps its settings and only gets its
-handler. A new one is added to the queue connection main with its dead letter topic <group>.dlq, and so is the
-topic when the configuration does not declare it. This command does not connect to the queue.
+--connection is a connection in the queue section of config/config.yaml, main in a generated project; it has to
+be there already. --group is the consumer group, usually named <module>.<use>, e.g. book.stats. A group that the
+connection already has, e.g. one saved with go run ./cmd/app queue consumer create --save-config, keeps its
+settings and only gets its handler. A new one is added to the connection with its dead letter topic
+<group>.dlq, and so is the topic when the connection does not declare it. This command does not connect to the
+queue.
 
 With --no-save-config it leaves config/config.yaml alone and prints the queue settings to add instead. With
 --dry-run nothing is changed: it prints what it would do.`),
-		Example: `  go tool drugox module consumer add book --topic order.created
-  go tool drugox module consumer add book --topic order.created --group book.stats
-  go tool drugox module consumer add book --topic order.created --dry-run`,
+		Example: `  go tool drugox module consumer add book --connection main --topic order.created --group book.stats
+  go tool drugox module consumer add book --connection main --topic order.created --group book.stats --dry-run`,
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Module = args[0]
-			if cmd.Flags().Changed("group") && opts.Group == "" {
-				// 写了 --group 却是空的（如变量没有值）时报错，不能当成没写而用默认的名字
-				return errors.New(mlang.T(cmd.Context(), "--group is empty; leave it out to use <module>.<topic>"))
-			}
 			root, err := os.Getwd()
 			if err != nil {
 				return err
@@ -103,22 +105,39 @@ With --no-save-config it leaves config/config.yaml alone and prints the queue se
 		},
 	}
 	f := cmd.Flags()
+	f.StringVar(&opts.Connection, "connection", "", mlang.T(ctx, "connection in the queue section that has the topic (required)"))
 	f.StringVar(&opts.Topic, "topic", "", mlang.T(ctx, "topic to consume (required)"))
-	f.StringVar(&opts.Group, "group", "", mlang.T(ctx, "consumer group (default <module>.<topic>)"))
+	f.StringVar(&opts.Group, "group", "", mlang.T(ctx, "consumer group that handles the topic (required)"))
 	f.BoolVar(&opts.NoSaveConfig, "no-save-config", false, mlang.T(ctx, "do not save the queue settings to config/config.yaml or check it; print the settings to add instead"))
 	f.BoolVar(&opts.DryRun, "dry-run", false, mlang.T(ctx, "change nothing: print the files that would be created and changed"))
 	return cmd
 }
 
-// check 检查参数，--group 没写时填上默认的。
+// check 检查参数。必填的参数没写或者是空的（如变量没有值）时，缺的一次报全。
 func (o *consumerAddOptions) check(ctx context.Context) error {
 	if err := checkModuleName(ctx, o.Module); err != nil {
 		return err
 	}
-	if o.Topic == "" {
-		return errors.New(mlang.T(ctx, "--topic is required: the topic to consume"))
+	var missing []error
+	if o.Connection == "" {
+		missing = append(missing, errors.New(mlang.T(ctx, "--connection is required: a connection in the queue section of {{.File}}, e.g. {{.Conn}}",
+			map[string]any{"File": templates.ConfigFile, "Conn": templates.QueueConnection})))
 	}
-	o.Group = cmp.Or(o.Group, o.Module+"."+o.Topic)
+	if o.Topic == "" {
+		missing = append(missing, errors.New(mlang.T(ctx, "--topic is required: the topic to consume")))
+	}
+	if o.Group == "" {
+		missing = append(missing, errors.New(mlang.T(ctx, "--group is required: the consumer group that handles the topic, e.g. {{.Module}}.stats",
+			map[string]any{"Module": o.Module})))
+	}
+	if len(missing) > 0 {
+		return errors.Join(missing...)
+	}
+	// 和 mqueue 对连接名的限制一致
+	if strings.ContainsFunc(o.Connection, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return errors.New(mlang.T(ctx, `invalid --connection "{{.Value}}": it must not contain whitespace or control characters`,
+			map[string]any{"Value": o.Connection}))
+	}
 	for _, f := range []struct{ flag, value string }{{"--topic", o.Topic}, {"--group", o.Group}} {
 		if !topicNameRe.MatchString(f.value) || f.value == "." || f.value == ".." {
 			return errors.New(mlang.T(ctx, `invalid {{.Flag}} "{{.Value}}": use letters, digits, '.', '_' and '-', at most 249 characters`,
@@ -204,6 +223,7 @@ type consumerPlan struct {
 	dir         string      // 模块目录，相对项目根目录
 	service     string      // 处理消息的 service 类型，如 BookService
 	moduleFile  string      // 模块的 module.go，相对项目根目录
+	driver      string      // 队列连接的驱动，配置里看不出来时是项目的队列
 	registered  bool        // files 里有注册消费组
 	registerErr error       // 没法自动注册的原因，要手工注册
 	register    []string    // 注册时加进 module.go 的代码，没能自动注册时让人照着加
@@ -225,20 +245,44 @@ func eventName(topic string) string {
 	return name
 }
 
-// configuredGroup 返回配置 cfg 里消费组 group 所在的队列连接和它的配置，没有时 conn 为空。
-func configuredGroup(cfg map[string]any, group string) (conn string, settings map[string]any) {
+// queueConnection 是配置文件 queue 段里的一个连接。
+type queueConnection struct {
+	name   string
+	driver string                    // connection.driver，写成 ${VAR} 时是原文
+	groups map[string]map[string]any // 消费组 → 它的配置
+}
+
+// queueConnections 返回配置 cfg（readYAML 读出的）里 queue 段的各个连接，按配置的顺序。
+func queueConnections(cfg map[string]any) []queueConnection {
+	var found []queueConnection
 	conns, _ := lookup(cfg, "queue").([]any)
 	for _, c := range conns {
+		qc := queueConnection{groups: map[string]map[string]any{}}
+		qc.name, _ = lookup(c, "name").(string)
+		qc.driver, _ = lookup(c, "connection", "driver").(string)
 		items, _ := lookup(c, "consumers").([]any)
 		for _, it := range items {
-			if id, _ := lookup(it, "group_id").(string); id == group {
-				conn, _ = lookup(c, "name").(string)
-				settings, _ = it.(map[string]any)
-				return conn, settings
+			if id, _ := lookup(it, "group_id").(string); id != "" {
+				qc.groups[id], _ = it.(map[string]any)
 			}
 		}
+		found = append(found, qc)
 	}
-	return "", nil
+	return found
+}
+
+// connectionSnippet 返回 queue 段里名为 name、驱动是 driver 的连接的配置，可以直接拷贝到项目的配置文件里，地址等要改成实际的值。
+func connectionSnippet(driver, name string) string {
+	quoted, err := yaml.Marshal(name)
+	if err != nil {
+		quoted = []byte(strconv.Quote(name))
+	}
+	value := strings.TrimSpace(string(quoted))
+	options := []string{"driver: database", "database_group: queue", "database_connection: default", "poll_interval: 200ms"}
+	if driver == "kafka" {
+		options = []string{"driver: kafka", "bootstrap_servers: 127.0.0.1:9092", "client_id: " + value, "security_protocol: PLAINTEXT"}
+	}
+	return "  - name: " + value + "\n    connection:\n      " + strings.Join(options, "\n      ")
 }
 
 // planConsumer 算出给项目 root（module 路径 modulePath、能力 s）的模块加消费处理要做的改动。代码取自模块样板里
@@ -247,20 +291,23 @@ func planConsumer(ctx context.Context, root, modulePath string, s stack, opts co
 	p := &consumerPlan{
 		files:  addPlan{content: map[string][]byte{}, perm: map[string]fs.FileMode{}},
 		dir:    path.Join(templates.ModuleRoot, opts.Module),
-		sender: topicSender(root, opts.Topic),
+		driver: s.Queue,
 	}
 	p.moduleFile = path.Join(p.dir, "module.go")
 	if err := checkModuleFile(ctx, root, p.moduleFile, opts.Module); err != nil {
 		return nil, err
 	}
-	if err := checkGroupFree(ctx, root, opts.Group); err != nil {
+	if err := checkGroupFree(ctx, root, opts.Connection, opts.Group); err != nil {
 		return nil, err
 	}
 	have, err := p.checkConfig(ctx, root, opts)
 	if err != nil {
 		return nil, err
 	}
-	p.foreign = s.Queue == "kafka" && !p.configured && !slices.Contains(have["topics"], opts.Topic)
+	if p.sender, err = connectionSender(root, opts); err != nil {
+		return nil, err
+	}
+	p.foreign = p.driver == "kafka" && !p.configured && !slices.Contains(have["topics"], opts.Topic)
 
 	m, err := readConsumerModule(ctx, root, p, modulePath)
 	if err != nil {
@@ -283,7 +330,7 @@ func planConsumer(ctx context.Context, root, modulePath string, s stack, opts co
 		if err != nil {
 			return nil, err
 		}
-		if after, err := addQueueConfig(before, templates.QueueConnection, p.queue); err != nil {
+		if after, err := addQueueConfig(before, opts.Connection, p.queue); err != nil {
 			p.queueErr = err
 		} else {
 			p.files.edits = append(p.files.edits, fileEdit{File: templates.ConfigFile, Before: string(before), After: string(after)})
@@ -310,8 +357,26 @@ func checkModuleFile(ctx context.Context, root, file, name string) error {
 	return clilang.WrapError(mlang.T(ctx, "module {{.Name}} not found: {{.File}} does not exist; the modules of this project are {{.Names}}", vars), errModuleNotFound)
 }
 
-// checkGroupFree 检查项目 root 的模块里还没有给消费组 group 注册处理函数：一个消费组只能有一个。
-func checkGroupFree(ctx context.Context, root, group string) error {
+// connectionSender 同 topicSender，只算在连接 opts.Connection 上发的模块：模块的常量 connection 是别的连接时，
+// 这个连接上同名的 topic 不是它发的，消息的格式不知道。
+func connectionSender(root string, opts consumerAddOptions) (string, error) {
+	sender := topicSender(root, opts.Topic)
+	if sender == "" {
+		return "", nil
+	}
+	files, _, err := readGoDir(root, path.Join(templates.ModuleRoot, sender))
+	if err != nil {
+		return "", err
+	}
+	if conn, ok := stringConsts(files)["connection"]; ok && conn != opts.Connection {
+		return "", nil
+	}
+	return sender, nil
+}
+
+// checkGroupFree 检查项目 root 的模块里还没有给连接 conn 的消费组 group 注册处理函数：一个消费组只能有一个。
+// 看不出注册在哪个连接上时当作同一个。
+func checkGroupFree(ctx context.Context, root, conn, group string) error {
 	dirs, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(templates.ModuleRoot)))
 	if err != nil {
 		return err
@@ -331,7 +396,12 @@ func checkGroupFree(ctx context.Context, root, group string) error {
 				if lit, ok := n.(*ast.CompositeLit); ok {
 					if kv := keyValue(lit, "GroupID"); kv != nil {
 						v, ok := stringValue(kv.Value, consts)
-						taken = taken || ok && v == group
+						same := true
+						if kv := keyValue(lit, "Connection"); kv != nil {
+							c, known := stringValue(kv.Value, consts)
+							same = !known || c == conn
+						}
+						taken = taken || ok && v == group && same
 					}
 				}
 				return !taken
@@ -383,9 +453,9 @@ func stringValue(e ast.Expr, consts map[string]string) (string, bool) {
 	return "", false
 }
 
-// checkConfig 读配置文件，返回队列连接 main 下已有的名字（种类 → 名字）。消费组已经在配置里时检查它只订阅了这个 topic，
-// 记下它怎么处理失败的消息：处理函数收到消费组订阅的全部 topic 的消息，按一个 topic 的格式解码会把别的都当成坏消息。
-// --no-save-config 时不看配置文件，返回空的 map。
+// checkConfig 读配置文件，检查有连接 opts.Connection，记下它的驱动，返回它下面已有的名字（种类 → 名字）。
+// 消费组已经在这个连接下时检查它只订阅了这个 topic，记下它怎么处理失败的消息：处理函数收到消费组订阅的全部 topic 的消息，
+// 按一个 topic 的格式解码会把别的都当成坏消息。--no-save-config 时不看配置文件，返回空的 map。
 func (p *consumerPlan) checkConfig(ctx context.Context, root string, opts consumerAddOptions) (map[string][]string, error) {
 	if opts.NoSaveConfig {
 		return nil, nil
@@ -394,13 +464,33 @@ func (p *consumerPlan) checkConfig(ctx context.Context, root string, opts consum
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", templates.ConfigFile, err)
 	}
-	conn, settings := configuredGroup(cfg, opts.Group)
-	if settings == nil {
-		return existingQueueNames(cfg, templates.QueueConnection), nil
+	vars := map[string]any{"Group": opts.Group, "File": templates.ConfigFile, "Topic": opts.Topic, "Conn": opts.Connection}
+	conns := queueConnections(cfg)
+	i := slices.IndexFunc(conns, func(c queueConnection) bool { return c.name == opts.Connection })
+	if i < 0 {
+		names := make([]string, len(conns))
+		for i, c := range conns {
+			names[i] = c.name
+		}
+		vars["Conns"], vars["Config"] = cmp.Or(strings.Join(names, ", "), "-"), connectionSnippet(p.driver, opts.Connection)
+		return nil, clilang.WrapError(mlang.T(ctx, "connection {{.Conn}} is not in the queue section of {{.File}}, the connections are: {{.Conns}}\n"+
+			"to use a new connection, copy this to the end of the queue section, change the values and run this again\n"+
+			"queue:  # already in the file, copy only the lines below\n"+
+			"{{.Config}}", vars), errMissingConfig)
 	}
-	vars := map[string]any{"Group": opts.Group, "File": templates.ConfigFile, "Topic": opts.Topic, "Conn": conn, "Main": templates.QueueConnection}
-	if conn != templates.QueueConnection {
-		return nil, clilang.WrapError(mlang.T(ctx, "consumer group {{.Group}} is under the queue connection {{.Conn}} in {{.File}}, and this command only works with the connection {{.Main}}; add its handler by hand", vars), errConsumerMismatch)
+	if d := conns[i].driver; d != "" && !strings.Contains(d, "${") {
+		p.driver = d
+	}
+	have := existingQueueNames(cfg, opts.Connection)
+	settings, ok := conns[i].groups[opts.Group]
+	if !ok {
+		for _, c := range conns {
+			if _, ok := c.groups[opts.Group]; ok {
+				vars["Other"] = c.name
+				return nil, clilang.WrapError(mlang.T(ctx, "consumer group {{.Group}} is under the queue connection {{.Other}} in {{.File}}, not under {{.Conn}}; use --connection {{.Other}}, or another --group", vars), errConsumerMismatch)
+			}
+		}
+		return have, nil
 	}
 	var topics []string
 	items, _ := settings["topics"].([]any)
@@ -417,7 +507,7 @@ func (p *consumerPlan) checkConfig(ctx context.Context, root string, opts consum
 	p.configured = true
 	onExhausted, _ := settings["on_exhausted"].(string)
 	p.drop = onExhausted == "drop"
-	return existingQueueNames(cfg, templates.QueueConnection), nil
+	return have, nil
 }
 
 // consumerModule 是要改的模块里和消费有关的代码。
@@ -611,6 +701,9 @@ const (
 	sampleNewConsumerEnd = "\t\treturn nil\n\t})\n"
 	// sampleNewService 是测试里创建 service 的写法，模块已有的 service 换成零值：它的构造函数要什么参数不知道。
 	sampleNewService = "svc := NewProductService()\n"
+	// sampleConnection 是 module.go 里连接的常量，sampleConnectionUse 是注册消费组时用到它的地方。
+	sampleConnection    = `connection    = "main"`
+	sampleConnectionUse = "{Connection: connection,"
 )
 
 // replaceOnce 把 text 里唯一的 old 换成 new，没有或者有多个时返回错误。
@@ -686,7 +779,18 @@ func renderConsumerSample(s stack, modulePath string, opts consumerAddOptions, p
 			target = path.Join(p.dir, "service", opts.Module+".go")
 		}
 		// 换了名字之后导入的顺序和对齐可能变，重新格式化
-		renamed, err := format.Source([]byte(r.Replace(text)))
+		text = r.Replace(text)
+		if file == "module.go" {
+			// 名字都换好之后再写上连接：连接名里可能有样板的名字，如 product
+			conn, _ := connectionConst(m, opts.Connection)
+			if text, err = replaceOnce(text, sampleConnection, conn+" = "+strconv.Quote(opts.Connection)); err == nil {
+				text, err = replaceOnce(text, sampleConnectionUse, "{Connection: "+conn+",")
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		renamed, err := format.Source([]byte(text))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", target, err)
 		}
@@ -836,7 +940,7 @@ func (p *consumerPlan) planCode(ctx context.Context, m *consumerModule, sample *
 
 	// module.go：注册消费组
 	i := slices.IndexFunc(m.root, func(f *goFile) bool { return f.name == p.moduleFile })
-	reg := newConsumerRegistration(m, m.root[i], sample.files["module.go"], event)
+	reg := newConsumerRegistration(m, m.root[i], sample.files["module.go"], opts.Connection, event)
 	p.register = reg.lines()
 	e := newGoEditor(m.root[i])
 	if p.registerErr = reg.add(e, modulePath, p.dir); p.registerErr == nil {
@@ -916,22 +1020,47 @@ type consumerRegistration struct {
 	m          *consumerModule
 	consts     ast.Decl // 样板的常量块：连接和消费组
 	constsText string   // consts 连同注释
-	constLine  string   // consts 里消费组的那一行
+	connLine   string   // consts 里连接的那一行
+	groupLine  string   // consts 里消费组的那一行
+	conn       string   // 连接常量的名字
 	groupConst string   // 消费组常量的名字
 	field      string   // Consumers 字段连同注释
 	item       string   // Consumers 返回的列表里的一项
-	connConst  bool     // 模块已经有值是 main 的常量 connection，只加 constLine
+	connConst  bool     // 模块已经有常量 conn，只加 groupLine
 	existing   ast.Expr // 模块已有的 Consumers 的值，没有时为 nil
 }
 
-// newConsumerRegistration 从样板 sample 取出给模块 m 的 module.go（文件 f）加的代码，event 是消息在代码里的名字。
-func newConsumerRegistration(m *consumerModule, f, sample *goFile, event string) *consumerRegistration {
+// connectionConst 返回模块 m 里表示队列连接 conn 的常量的名字，have 表示模块已经有它。没有时叫 connection；
+// 这个名字已经用掉时（如模块已经在消费别的连接）后面加上连接名，如 connectionEvents。
+func connectionConst(m *consumerModule, conn string) (name string, have bool) {
+	const base = "connection"
+	consts := stringConsts(m.root)
+	for _, name := range slices.Sorted(maps.Keys(consts)) { // connection 排在 connectionXxx 前面
+		if strings.HasPrefix(name, base) && consts[name] == conn {
+			return name, true
+		}
+	}
+	if g, _ := findDecl(m.root, base); g == nil {
+		return base, false
+	}
+	words := strings.FieldsFunc(conn, func(r rune) bool { // camel 只认 ASCII
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+	})
+	return base + camel(strings.Join(words, "_")), false
+}
+
+// newConsumerRegistration 从样板 sample 取出给模块 m 的 module.go（文件 f）加的代码，conn 是队列连接，event 是消息在代码里的名字。
+func newConsumerRegistration(m *consumerModule, f, sample *goFile, conn, event string) *consumerRegistration {
 	r := &consumerRegistration{m: m, groupConst: "group" + event}
+	r.conn, r.connConst = connectionConst(m, conn)
 	_, r.consts = findDecl([]*goFile{sample}, r.groupConst)
 	r.constsText = sample.text(declStart(r.consts), r.consts.End())
 	for _, line := range strings.Split(r.constsText, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), r.groupConst) {
-			r.constLine = strings.TrimSpace(line)
+		switch name, _, _ := strings.Cut(strings.TrimSpace(line), " "); name {
+		case r.conn:
+			r.connLine = strings.TrimSpace(line)
+		case r.groupConst:
+			r.groupLine = strings.TrimSpace(line)
 		}
 	}
 	_, lit := moduleLiteral(sample)
@@ -952,7 +1081,6 @@ func newConsumerRegistration(m *consumerModule, f, sample *goFile, event string)
 	if len(m.vars) == 1 {
 		r.field = strings.Replace(r.field, "{ return svc }", "{ return "+m.vars[0].name+" }", 1)
 	}
-	r.connConst = stringConsts(m.root)["connection"] == templates.QueueConnection
 	if _, lit := moduleLiteral(f); lit != nil {
 		if kv := keyValue(lit, "Consumers"); kv != nil {
 			r.existing = kv.Value
@@ -965,7 +1093,7 @@ func newConsumerRegistration(m *consumerModule, f, sample *goFile, event string)
 func (r *consumerRegistration) lines() []string {
 	consts := r.constsText
 	if r.connConst {
-		consts = "const " + r.constLine
+		consts = "const " + r.groupLine
 	}
 	code := r.field + ","
 	if r.existing != nil {
@@ -981,8 +1109,8 @@ func (r *consumerRegistration) add(e *goEditor, modulePath, dir string) error {
 	if lit == nil {
 		return errors.New("there is not exactly one app.Module{...}")
 	}
-	for _, name := range []string{r.groupConst, "connection"} {
-		if g, _ := findDecl(r.m.root, name); g != nil && (name != "connection" || !r.connConst) {
+	for _, name := range []string{r.groupConst, r.conn} {
+		if g, _ := findDecl(r.m.root, name); g != nil && (name != r.conn || !r.connConst) {
 			return fmt.Errorf("%s in %s is already used for something else", name, g.name)
 		}
 	}
@@ -1018,21 +1146,25 @@ func (r *consumerRegistration) add(e *goEditor, modulePath, dir string) error {
 		e.paths = append(e.paths, entryPath)
 	}
 
+	// 接在模块已有的连接常量所在的常量块里；它不在带括号的块里、或者在别的文件里时另写一个
+	lines, beside := []string{r.groupLine}, r.conn
 	if !r.connConst {
-		e.insert(declStart(fn), r.constsText+"\n\n")
-		return nil
+		lines, beside = []string{r.connLine, r.groupLine}, "connection"
 	}
-	// 接在 connection 所在的常量块里；它不在带括号的块里、或者在别的文件里时另写一个
-	g, d := findDecl(r.m.root, "connection")
-	if block, ok := d.(*ast.GenDecl); ok && g == f && block.Rparen.IsValid() {
-		text := r.constLine + "\n"
+	g, d := findDecl(r.m.root, beside)
+	if block, ok := d.(*ast.GenDecl); ok && g == f && block.Tok == token.CONST && block.Rparen.IsValid() {
+		text := strings.Join(lines, "\n\t") + "\n"
 		if line := f.src[:f.offset(block.Rparen)]; !bytes.HasSuffix(bytes.TrimRight(line, " \t"), []byte("\n")) {
 			text = "\n" + text
 		}
 		e.insert(block.Rparen, "\t"+text)
 		return nil
 	}
-	e.insert(declStart(fn), "const "+r.constLine+"\n\n")
+	if r.connConst {
+		e.insert(declStart(fn), "const "+r.groupLine+"\n\n")
+	} else {
+		e.insert(declStart(fn), r.constsText+"\n\n")
+	}
 	return nil
 }
 
@@ -1114,7 +1246,7 @@ func printConsumerAdd(ctx context.Context, out io.Writer, p *consumerPlan, opts 
 		}
 	}
 	if len(p.queue) > 0 {
-		printQueueConfig(ctx, out, p.queue, p.queueErr, opts.NoSaveConfig, opts.DryRun)
+		printQueueConfig(ctx, out, opts.Connection, p.queue, p.queueErr, opts.NoSaveConfig, opts.DryRun)
 	}
 	if p.configured {
 		fmt.Fprintln(out, mlang.T(ctx, "Consumer group {{.Group}} was already in {{.Config}}; its settings are left as they are", vars))
@@ -1129,5 +1261,5 @@ func printConsumerAdd(ctx context.Context, out io.Writer, p *consumerPlan, opts 
 	if !p.registered || p.queueErr != nil {
 		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "make the changes listed above by hand"))
 	}
-	printConsumeSteps(ctx, out, consumeSteps{dir: p.dir, topic: opts.Topic, group: opts.Group, foreign: p.foreign, sender: p.sender, drop: p.drop})
+	printConsumeSteps(ctx, out, consumeSteps{dir: p.dir, conn: opts.Connection, topic: opts.Topic, group: opts.Group, foreign: p.foreign, sender: p.sender, drop: p.drop})
 }

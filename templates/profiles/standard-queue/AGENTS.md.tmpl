@@ -84,7 +84,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 ## 新增模块
 
-1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`；消息由已有的模块处理时不新建模块，用 `go tool drugox module consumer add <模块> --topic <topic>`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
+1. 用 `go tool drugox module new <名字>`（或 `make module name=<名字>`）生成，它会注册模块、加迁移；不要用全局安装的另一个版本的 drugox。{{if .Has "queue"}}要发消息加 `--with-queue`，{{end}}{{if .Has "job"}}要清理停用记录的后台任务加 `--with-job`，{{end}}{{if or (.Has "queue") (.Has "job")}}参数可以组合。{{end}}{{if and (ne .Queue "none") (.Has "queue")}}只处理别的系统或别的模块发的消息、没有自己的表时，用 `--consume <topic>`：只生成 `entry`、`service` 两层，不能和别的参数组合，收到消息后要做的事写在 `service/event.go`；消息由已有的模块处理时不新建模块，用 `go tool drugox module consumer add <模块> --connection main --topic <topic> --group <模块>.<用途>`。{{end}}想先看会生成哪些文件、改哪些已有文件，加 `--dry-run`：什么都不改，只打印出来。
 2. 按 `biz → data → service → entry` 的顺序改生成的代码：先在 `biz` 定业务对象、Params、存取接口和规则，再在 `data` 实现接口，在 `service` 加 Input 和 Output，最后改各个入口。
 3. 表结构变化用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移（放在模块已有迁移的分组，一般是 `migrations/default/`），已经执行过的迁移不要改。
 4. 面向用户的文字用 `mlang.T` 翻译，改了以后 `make lang` 并填写译文。

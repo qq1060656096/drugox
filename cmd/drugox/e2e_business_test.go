@@ -209,7 +209,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 		p.app("queue", "consumer", "create", "product.stats", "--connection", "main", "--topic", "order.created", "--auto-offset-reset", "earliest", "--save-config")
 		config = p.read("config/config.yaml")
 		assert.Contains(t, p.appFails("queue", "consumer", "run", "--all"), "product.stats")
-		run(t, p.dir, "go", "tool", "drugox", "module", "consumer", "add", "product", "--topic", "order.created", "--group", "product.stats")
+		run(t, p.dir, "go", "tool", "drugox", "module", "consumer", "add", "product", "--connection", "main", "--topic", "order.created", "--group", "product.stats")
 		assert.Equal(t, config, p.read("config/config.yaml"), "the group in the config keeps its settings")
 		p.check()
 		p.build()
