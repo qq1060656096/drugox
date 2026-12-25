@@ -162,6 +162,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 | `drugox new` | `--profile` 选的那份完整项目 `templates/profiles/<名字>`，默认是空项目 `empty` | 整个复制：按 `--db`、`--cache`、`--queue` 渲染 `.tmpl` 文件，只留下所选数据库的驱动文件和迁移，把选择记在 `.drugox.yaml`。`hello` 没有数据库、缓存和队列，不接受这三个参数，记的是 `db: none` |
 | `drugox module new` | 模块样板 `templates/module/internal/module/product` | 把 `product` 的各个词形换成新模块名，按 `--with-*` 和应用有没有 `serve` 留下或去掉代码，加迁移，在 `main.go` 里注册，`--with-queue` 时把队列配置加进 `config/config.yaml`；`--consume` 时只留下消费者，没有表和迁移。项目没有数据库（`db: none`）时拒绝 |
 | `drugox module consumer add` | 同一份模块样板里只消费的那部分（和 `--consume` 一样） | 换好名字之后，把已有的模块里还没有的声明逐个抄进 `entry/consumer.go`、`service/event.go` 和测试，在 `module.go` 里注册，把 topic 和消费组加进 `config/config.yaml`；只插入，定不了注册位置时打印出来 |
+| `drugox module resource add` | 同一份模块样板里增删改查的那部分（和不带 `--with-*` 的 `module new` 一样） | 换好名字、把会和模块已有的代码重名的名字带上资源名之后，放进已有模块的各层，加迁移和翻译文件里缺的译文，在 `module.go` 里接上；只插入，定不了位置时打印出来 |
 | `drugox cache add`、`drugox queue add` | 项目的 profile，按现在的能力和加了缓存（或队列）之后的能力各渲染一遍 | 把两份的差别补进已有的项目：新文件直接建，已有的文件只在前后的行没变的地方改，定不了位置的打印出来。只给 `cache: none`、`queue: none` 的项目用；`cache add` 不改模块 |
 | `drugox migrate new` | — | 在模块所在分组的序号线末尾加一个空的迁移文件，模块还没有迁移时放在 `default` 分组。项目没有数据库时拒绝 |
 

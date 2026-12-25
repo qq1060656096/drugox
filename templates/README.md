@@ -1,6 +1,6 @@
 # templates
 
-`templates` 内嵌 `drugox new` 用的 profile 和 `drugox module new` 用的模块样板。改生成出来的项目、图书示例或 `product` 样板时改这里。
+`templates` 内嵌 `drugox new` 用的 profile 和 `drugox module new`、`drugox module resource add`、`drugox module consumer add` 用的模块样板。改生成出来的项目、图书示例或 `product` 样板时改这里。
 
 ## profile
 
@@ -49,7 +49,7 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 
 ## 模块样板
 
-`module/` 是 `drugox module new` 的样板，布局和项目一样：
+`module/` 是 `drugox module new` 的样板，`drugox module resource add`、`drugox module consumer add` 给已有的模块加代码时用的也是它，布局和项目一样：
 
 | 路径 | 内容 |
 | --- | --- |
@@ -65,7 +65,8 @@ profile 的名字、带哪些模块、要补上的运行能力，命令行还记
 - Go 文件开头的 `//go:build` 只用选数据库的标签 `drugox_mysql`、`drugox_postgres`、`drugox_sqlserver`、`drugox_oracle` 时，生成器按项目的数据库求值：为假时不复制，为真时复制并去掉这一行。都不带这些标签时是 SQLite，所以 SQLite 的文件写成 `!drugox_mysql && !drugox_postgres && !drugox_sqlserver && !drugox_oracle`。
 - 迁移每种数据库一份，生成时只取项目数据库的那份，序号照旧，日期换成当天；模块的迁移在 `migrations/default/`（`tenant-db` 的在 `migrations/tenant/`，`saas` 的 `goods` 在 `migrations/business/`），`migrations/queue/` 是数据库队列的表，只有用数据库队列的项目要。
 - `hello` 没有数据库：它的模板不按数据库、缓存、队列和自带命令取舍，生成时 `.drugox.yaml` 里记 `db: none`，`module new`、`migrate new` 看到它就拒绝。
-- 样板里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 和 `module consumer add` 时只打开 `consume`（后者还按几处固定的写法改 `entry/consumer.go` 和两个测试，见 `cmd/drugox/internal/cli/module_consumer.go` 的 `sample` 开头的常量，样板改了那几处时一起改）。源码是这些功能都打开时的样子，条件为假的那段（如 `drugox:else` 后面的）是注释掉的，生成时选中就去掉一层注释。profile 里不用功能标记。
+- 样板里的功能标记（`//drugox:file`、`//drugox:if`、`elif`、`else`、`end`，SQL 用 `--`，TOML、YAML 用 `#`）按打开的功能留下或去掉代码：`module new` 打开 `crud`，再按 `--with-*` 参数和发布的程序有没有 `serve`（功能 `http`）打开别的，`--consume` 和 `module consumer add` 时只打开 `consume`（后者还按几处固定的写法改 `entry/consumer.go` 和两个测试，见 `cmd/drugox/internal/cli/module_consumer.go` 的 `sample` 开头的常量，样板改了那几处时一起改）；`module resource add` 只打开 `crud`，应用有 `serve` 时加上 `http`。源码是这些功能都打开时的样子，条件为假的那段（如 `drugox:else` 后面的）是注释掉的，生成时选中就去掉一层注释。profile 里不用功能标记。
+- `module resource add` 把样板放进已有的模块时，把不带资源名的包级名字改成带资源名的（`HTTP` → `OrderItemHTTP`、`ErrNotFound` → `ErrOrderItemNotFound`），和业务无关的工具（`parseID` 等）模块已经有就不再加。两张表是 `cmd/drugox/internal/cli/module_resource.go` 的 `resourceRenamed`、`resourceShared`，要哪些文件在 `resourceFiles`：样板里包级的名字或者文件加了、改了时，`cmd/drugox/internal/cli` 的 `TestResourceNames` 会失败，跟着改这几处。
 - 占位词 `drugox-project`、`drugox_project` 换成项目名和库名。
 
 完整说明见包文档：`go doc ./templates`。
@@ -78,6 +79,6 @@ go test -tags drugox_mysql ./templates/...     # 设置 IDB_TEST_MYSQL_DSN 时�
 go test -tags drugox_postgres ./templates/...  # 同上，分别是 IDB_TEST_POSTGRES_DSN、
 go test -tags drugox_sqlserver ./templates/... # IDB_TEST_SQLSERVER_DSN、IDB_TEST_ORACLE_DSN，
 go test -tags drugox_oracle ./templates/...    # 见 idbtest 包；Oracle 要 cgo
-go test ./cmd/drugox/...                        # TestSourceMarkers 检查功能标记的写法
+go test ./cmd/drugox/...                        # TestSourceMarkers 检查功能标记的写法，TestResourceNames 检查 module resource add 的改名表
 go test -tags e2e -count=1 -timeout 30m ./cmd/drugox/   # 生成各种项目，编译、测试，并按示例说明运行
 ```

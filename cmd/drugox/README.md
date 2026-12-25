@@ -171,7 +171,7 @@ make init
 
 ## 添加模块和迁移
 
-以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录。项目要有数据库：profile `hello` 的项目没有（`.drugox.yaml` 里 `db: none`），`module new`、`migrate new` 都会拒绝，并提示用 `--profile empty` 或别的带数据库的 profile 生成项目。
+以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录。项目要有数据库：profile `hello` 的项目没有（`.drugox.yaml` 里 `db: none`），`module new`、`module resource add`、`migrate new` 都会拒绝，并提示用 `--profile empty` 或别的带数据库的 profile 生成项目。
 
 ```bash
 drugox module new order_item
@@ -197,7 +197,7 @@ drugox module new receipt --consume mall.order.confirm_due
 
 `--with-queue` 的模块，收到事件后要做的事写在 `service/event.go` 里，如 `HandleOrderCreated`。事件在记录保存之后才发：发送失败时记录已经保存，请求却报错；两件事都要成功时用发件箱，做法见 profile `standard-queue`。`--with-job` 的任务用 `job run` 执行一次，定时执行交给 crontab 或 K8s CronJob，见 [mjob](../../mjob/README.md)。
 
-模块已经有了、后来要再处理一个 topic 的消息时，见[给已有的模块加消费处理](#给已有的模块加消费处理)；要再发一种事件时没有命令，手工加，见[给已有的模块加事件](#给已有的模块加事件)。
+模块已经有了、后来要再加一张表的增删改查时，见[给已有的模块加一个资源](#给已有的模块加一个资源)；要再处理一个 topic 的消息时，见[给已有的模块加消费处理](#给已有的模块加消费处理)；要再发一种事件时没有命令，手工加，见[给已有的模块加事件](#给已有的模块加事件)。
 
 生成的模块不检查重名：同样的 `create` 执行两次，得到两条 ID 不同的记录。要唯一时，在迁移里加唯一索引，并在 `biz` 里保存前先查一遍，写法见 profile `lite` 里图书的 ISBN。
 
@@ -215,13 +215,82 @@ drugox module new order --with-queue --no-save-config   # 不改 config/config.y
 drugox module new order --with-queue --dry-run          # 什么都不改，只打印会生成的文件和会做的修改
 ```
 
-`drugox` 的版本要和项目依赖的一致，`module new`、`module consumer add`、`cache add`、`queue add` 发现不一致时会报错，并提示改用 `go tool drugox`，它的版本由项目的 `go.mod` 固定。
+`drugox` 的版本要和项目依赖的一致，`module new`、`module resource add`、`module consumer add`、`cache add`、`queue add` 发现不一致时会报错，并提示改用 `go tool drugox`，它的版本由项目的 `go.mod` 固定。
 
 ```bash
 drugox migrate new order_item add_status
 ```
 
 这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/default/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
+
+### 给已有的模块加一个资源
+
+模块已经在用了，后来要在它里面再加一张表和它的增删改查，如给订单模块 `order` 加订单明细 `order_item`：
+
+```bash
+drugox module resource add order order_item
+drugox module resource add staff person --plural people   # 不规则的复数：表和路由是 people
+drugox module resource add order order_item --dry-run     # 什么都不改，只打印会新建和修改的文件
+```
+
+前一个名字是已有的模块，后一个是新资源。和这个模块关系不大的资源，单独放一个模块更简单，用 `drugox module new <资源>`。参数只有两个，没有 `--with-queue`、`--with-job`：
+
+| 参数 | 写什么 |
+| --- | --- |
+| `--plural` | 资源名的复数，用在表名和路由里。不写时按英文规则生成，如 `order_item` 是 `order_items`、`category` 是 `categories` |
+| `--dry-run` | 什么都不改，只打印会新建和修改的文件 |
+
+代码和 `module new order_item` 生成的来自同一份样板，只是加在已有的模块 `internal/module/order/` 里，文件名带上资源名：
+
+| 文件 | 加上什么 |
+| --- | --- |
+| `biz/order_item.go` | 业务对象 `OrderItem`、`OrderItemRepo` 接口、`OrderItemUsecase` 和错误 `ErrOrderItemNotFound`，校验和默认值在这里 |
+| `biz/biztest/order_item.go` | 测试用的内存仓储 `OrderItemRepo` |
+| `data/order_item.go` | 仓储 `NewOrderItemRepo`，表 `order_items` 的一行是 `orderItemRecord` |
+| `service/order_item.go` | `OrderItemService` 和它的 Input、Output |
+| `entry/order_item_http.go` | `OrderItemHTTP`：`/order_items` 的增删改查和分页。应用没有 `serve` 命令（`cmd/app/main.go` 的 `BuiltinCommands`）时不生成 |
+| `entry/order_item_cmd.go` | `OrderItemCommand`：命令 `order_item create`、`get`、`list`，和各个模块的命令并列，不挂在 `order` 下面 |
+| 以上各个文件的 `_test.go` | 测试 |
+| `migrations/default/` | 建表迁移，如 `000002_<日期>_create_order_items.order.sqlite.sql`：接在模块的迁移后面，放在它们所在的分组（模块还没有迁移时是 `default`），文件名里的模块是 `order` |
+| `translations/zh-CN.toml` | 这个文件还没有的译文 |
+| `module.go` | 四处：变量 `orderItemSvc`、在 `Boot` 里创建它、在 `Routes` 里注册路由、在 `Commands` 返回的列表里加上命令 |
+
+在 `drugox new shop` 生成的项目里先 `drugox module new order`，再执行第一条命令，输出是（界面语言是 `zh-CN` 时）：
+
+```text
+已给模块 order 加上资源 order_item
+新建的文件：
+  internal/module/order/biz/order_item.go
+  internal/module/order/biz/order_item_test.go
+  internal/module/order/biz/biztest/order_item.go
+  internal/module/order/biz/biztest/order_item_test.go
+  internal/module/order/data/order_item.go
+  internal/module/order/data/order_item_test.go
+  internal/module/order/service/order_item.go
+  internal/module/order/service/order_item_test.go
+  internal/module/order/entry/order_item_http.go
+  internal/module/order/entry/order_item_http_test.go
+  internal/module/order/entry/order_item_cmd.go
+  internal/module/order/entry/order_item_cmd_test.go
+  migrations/default/000002_20261225_create_order_items.order.sqlite.sql
+修改的文件：
+  internal/module/order/module.go
+
+下一步：
+  make init      # 执行新的迁移
+  go test ./internal/module/order/...
+  go run ./cmd/app order_item create --name test
+  curl 'localhost:8080/order_items?page=1&size=20'   # 在另一个终端运行 make run 时；列表用 page（从 1 开始）和 size（默认 20，最多 100）分页
+  然后修改 biz、data、service 和迁移里的字段；迁移执行过之后，用 drugox migrate new order <名字> 新增迁移
+  和模块 order 关系不大的资源，单独放一个模块更简单：用 drugox module new 生成
+```
+
+- **只加不改**：已有的代码、注释和迁移都留着，`cmd/app/main.go` 和 `config/config.yaml` 也不动。`module.go` 里只插入：`Routes` 的函数体、`Commands` 的列表原来写在一行时拆成几行，原有的内容不变。要新建的文件、要加的名字或者同名的迁移已经有了时（如同一个资源加第二次）报错，什么都不改。
+- **名字的规则**：模块可能已经用了的名字带上资源名，如 `ErrOrderItemNotFound`、`OrderItemStatusActive`、`OrderItemHTTP`、`OrderItemCommand`、`orderItemRecord`、`orderItemHTTPError`，所以新资源有自己的错误和处理错误的函数，不和模块原有的共用。和业务无关的工具（`parseID`、`queryInt`、`printJSON`、`decode` 等）模块已经有时用它的，不再加一份；还没有的 `service/imports_test.go`、各层的 `doc.go` 一起补上。错误信息的前缀是资源名，如 `order_item: not found`。
+- **`module.go` 接不上时**：`module.go` 不是通常的写法、定不了位置时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数），文件照样新建，`module.go` 不动，要加的几行打印出来，由你手工加；加之前新资源的命令和路由不能用。
+- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `Data`、`NewData`、`now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
+- **资源名**：只能用小写字母、数字和下划线，不能和这个模块同名，也不能和项目里别的模块同名：命令名会重。
+- 加完后照打印的下一步做：`make init` 执行新的迁移，再改 `biz`、`data`、`service` 和迁移里的字段；提交前运行 `make check`。
 
 ### 给已有的模块加消费处理
 
@@ -252,7 +321,7 @@ drugox module consumer add book --connection main --topic order.created --group 
 
 - **只加不改**：已有的代码和注释都留着。唯一会加进已有函数里的，是模块自己的 `consumeError` 还没有判断 `service.ErrRejected` 时补上这一条。要加的名字模块里已经有了（如已经处理过这个 topic）时报错，什么都不改。
 - **消费组已经在配置里**：比如先用 `go run ./cmd/app queue consumer create group3 --connection main --topic topic2 --auto-offset-reset earliest --save-config` 建好了，这时执行 `module consumer add book --connection main --topic topic2 --group group3` 只补处理函数，配置不动。消费组要正好只订阅这个 topic：订阅了几个时，处理函数会收到所有这些 topic 的消息，要手工写成按 `msg.Topic` 分开解码。
-- **由哪个 service 处理**：模块已经有消费者时用同一个，否则用 `Module` 函数里的 `var svc *service.BookService`。`Module` 里没有或者有几个这样的变量时（如 profile `saas` 的 `goods`、`tenants`），代码照样生成，要加进 `module.go` 的几行打印出来，由你手工加；`service` 包里没有合适的 service 时，新建一个和模块同名的。
+- **由哪个 service 处理**：模块已经有消费者时用同一个，否则用 `Module` 函数里的 `var svc *service.BookService`。`Module` 里有几个 service 变量时（如用 `module resource add` 加过资源的模块），其中正好有一个是和模块同名的 `BookService` 就用它，照样自动注册。`Module` 里没有变量放着要用的 service 时（如 profile `saas` 的 `goods`、`tenants`），代码照样生成，要加进 `module.go` 的几行打印出来，由你手工加；`service` 包里没有合适的 service 时，新建一个和模块同名的。
 - **消息的 `id`**：按数字还是字符串解码，规则和 `module new --consume` 一样，见[添加模块和迁移](#添加模块和迁移)。
 - **`--no-save-config`**：不改也不检查 `config/config.yaml`，改为打印要加的配置。
 - 这个命令不连接队列。加完后执行 `make init` 建出 topic 和消费组；topic 可能是别的系统在 Kafka 上建的时候，照命令打印的下一步按名字建。
@@ -289,7 +358,7 @@ drugox module consumer add book --connection main --topic order.created --group 
 
 ## 预演
 
-会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`module consumer add` 列出会新建和修改的文件，以及会加的配置；`migrate new` 打印会建的文件名；`cache add`、`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
+会改东西的命令都可以加 `--dry-run`：什么都不改，只打印会做什么；检查和报错和真正执行时一样，可以在脚本里先试一遍。`drugox new` 列出会生成的文件；`module new` 列出会生成的文件、迁移，以及会对 `cmd/app/main.go`、`config/config.yaml` 做的修改；`module resource add` 列出会新建和修改的文件，接不进 `module.go` 时还有要手工加的代码；`module consumer add` 列出会新建和修改的文件，以及会加的配置；`migrate new` 打印会建的文件名；`cache add`、`queue add` 列出会新建和修改的文件，以及要手工做的修改；`lang set`、`lang unset` 打印会保存或删除什么。只读的命令没有这个参数。
 
 ## 退出码
 

@@ -164,7 +164,8 @@
 - **名称不唯一**：生成的模块不检查重名，要唯一时的写法见 [drugox 命令行：添加模块和迁移](../../cmd/drugox/README.md#添加模块和迁移)。
 - **迁移的规则**：文件名怎么起、按数据库分文件、只能往前，见 [mmigrate：迁移文件](../../mmigrate/README.md#迁移文件)。
 - **提示语和翻译**：原文用英文写在 `mlang.T` 里，译文放在模块的 `translations/` 目录。项目的 `translations/` 可以覆盖任何一条译文，见 [app：翻译](../../app/README.md#翻译)、[mlang](../../mlang/README.md)。
-- **让 AI 编程助手加功能**：`module new` 只生成新模块，不改已有的模块。给已有的模块加接口、命令、任务、消息，或者再加一个资源（一张新表的增删改查），可以交给 Claude Code、Codex 等 AI 编程助手。生成的项目里，`AGENTS.md`（`CLAUDE.md` 引用了它）是 `docs/agent/` 下各篇说明的索引。说明里的做法是：先用 `module new <实体>_ref --no-register` 生成一个临时的参照模块，照着它改名、把代码移过去，再删掉参照，最后运行 `make check`。所以直接告诉它要做什么就行，比如“给 review 模块加一个后台任务：删除停用超过一年的书评”。写出的代码和 `module new` 生成的分层一样、命名一样。项目不能加的功能（比如项目没有队列）不生成说明，`AGENTS.md` 里会写明不能加。
+- **给已有的模块再加一个资源**：`module new` 只生成新模块，不改已有的模块。要在已有的模块里再加一张表和它的增删改查，用 `drugox module resource add <模块> <资源>`，如 `drugox module resource add review review_reply`，见 [drugox 命令行：给已有的模块加一个资源](../../cmd/drugox/README.md#给已有的模块加一个资源)。
+- **让 AI 编程助手加功能**：给已有的模块加接口、命令、任务、消息，可以交给 Claude Code、Codex 等 AI 编程助手。生成的项目里，`AGENTS.md`（`CLAUDE.md` 引用了它）是 `docs/agent/` 下各篇说明的索引。说明里的做法是：先用 `module new <实体>_ref --no-register` 生成一个临时的参照模块，照着它改名、把代码移过去，再删掉参照，最后运行 `make check`。所以直接告诉它要做什么就行，比如“给 review 模块加一个后台任务：删除停用超过一年的书评”。写出的代码和 `module new` 生成的分层一样、命名一样。项目不能加的功能（比如项目没有队列）不生成说明，`AGENTS.md` 里会写明不能加。
 
 ## 相关概念
 
