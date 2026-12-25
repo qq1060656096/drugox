@@ -510,20 +510,24 @@ func (m resourceModule) check(ctx context.Context, n resourceNames, sample map[s
 			return nil, mismatch(mlang.T(ctx, "module {{.Name}} has no table of its own: there is no Go code in {{.Dir}}; to add a table, generate a module with drugox module new {{.Resource}}", vars))
 		}
 	}
+	// 分租户的模块：data 包声明了 Tenancy，或者 Data 里放的不是 *gorm.DB（tenant-db、saas 的是按租户选库的 idb）。
+	// 先看 Tenancy：分租户的模块 data 包的写法本来就和样板不一样，说它“不是 module new 的写法”没说到点上
 	data := m["data"]
+	byTenant := func(f *goFile) error {
+		vars["File"] = f.name
+		return mismatch(mlang.T(ctx, "module {{.Name}} keeps its data by tenant (see {{.File}}), and this command only adds resources that are not split by tenant; add the resource by hand, see {{.Doc}} in the project", vars))
+	}
+	if tenancy, _ := data.find("Tenancy", false); tenancy != nil {
+		return nil, byTenant(tenancy)
+	}
 	for _, name := range resourceShared["data"] {
 		if f, _ := data.find(name, false); f == nil {
 			vars["Dir"], vars["Decl"] = data.dir, name
 			return nil, mismatch(mlang.T(ctx, "module {{.Name}} is not laid out as drugox module new generates modules: {{.Dir}} does not declare {{.Decl}}, which the code of the new resource uses; to add a table, generate a module with drugox module new {{.Resource}}", vars))
 		}
 	}
-
-	// 分租户的模块：data 包声明了 Tenancy，或者 Data 里放的不是 *gorm.DB（tenant-db、saas 的是按租户选库的 idb）
-	dataFile, dataDecl := data.find("Data", false)
-	tenancy, _ := data.find("Tenancy", false)
-	if tenancy != nil || !holdsGormDB(dataFile, dataDecl) {
-		vars["File"] = cmp.Or(tenancy, dataFile).name
-		return nil, mismatch(mlang.T(ctx, "module {{.Name}} keeps its data by tenant (see {{.File}}), and this command only adds resources that are not split by tenant; add the resource by hand, see {{.Doc}} in the project", vars))
+	if dataFile, dataDecl := data.find("Data", false); !holdsGormDB(dataFile, dataDecl) {
+		return nil, byTenant(dataFile)
 	}
 
 	have := map[string][]string{}

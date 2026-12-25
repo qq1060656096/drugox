@@ -467,6 +467,9 @@ func TestResourcePlanErrors(t *testing.T) {
 		{name: "module split by tenant", project: func(t *testing.T) string { return newProject(t, "--profile", "tenant-db") },
 			opts: resourceAddOptions{Module: "book", Resource: "book_tag"}, target: errResourceMismatch,
 			wantErr: []string{"module book keeps its data by tenant (see internal/module/book/data/data.go)", "docs/agent/module-resource.md"}},
+		{name: "module of the saas profile split by tenant", project: func(t *testing.T) string { return newProject(t, "--profile", "saas") },
+			opts: resourceAddOptions{Module: "goods", Resource: "goods_tag"}, target: errResourceMismatch,
+			wantErr: []string{"module goods keeps its data by tenant (see internal/module/goods/data/", "docs/agent/module-resource.md"}},
 		{name: "Data without a gorm.DB", setup: func(t *testing.T, dir string) {
 			replace(t, dir, module+"data/data.go", "\tdb *gorm.DB\n", "\tdb func() *gorm.DB\n")
 		}, target: errResourceMismatch, wantErr: []string{"keeps its data by tenant"}},
