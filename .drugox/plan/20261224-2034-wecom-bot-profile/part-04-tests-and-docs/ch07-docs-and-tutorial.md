@@ -1,6 +1,6 @@
 ---
 id: ch07
-title: 写项目说明、教程第 10 章，更新仓库文档
+title: 写项目说明、教程第 9 章，更新仓库文档
 part: 4
 depends_on: [ch05]
 status: done
@@ -9,8 +9,8 @@ touches:
   - templates/profiles/wecom-bot/README.en.md.tmpl
   - templates/profiles/wecom-bot/AGENTS.md.tmpl
   - templates/README.md
-  - docs/tutorial/10-wecom-bot.md
-  - docs/tutorial/10-wecom-bot.en.md
+  - docs/tutorial/09-wecom-bot.md
+  - docs/tutorial/09-wecom-bot.en.md
   - docs/tutorial/README.md
   - docs/tutorial/README.en.md
   - docs/tutorial/01-run.md
@@ -27,13 +27,13 @@ touches:
 verify:
   - 'go test -count=1 ./docs/ ./templates/'
   - 'go test -count=1 ./cmd/drugox/internal/cli/'
-  - 'test -f docs/tutorial/10-wecom-bot.md && test -f docs/tutorial/10-wecom-bot.en.md'
+  - 'test -f docs/tutorial/09-wecom-bot.md && test -f docs/tutorial/09-wecom-bot.en.md'
   - '! grep -rnE "八种项目|the eight projects" README.md README.en.md docs'
 ---
 
 ## 目标
 
-没用过的人照着教程第 10 章，先在终端里问出一个回答，再把机器人接进企业微信，然后换成自己的资料。仓库里说到 profile 的地方都包括 `wecom-bot`。
+没用过的人照着教程第 9 章，先在终端里问出一个回答，再把机器人接进企业微信，然后换成自己的资料。仓库里说到 profile 的地方都包括 `wecom-bot`。
 
 ## 背景
 
@@ -55,7 +55,7 @@ verify:
   - 换资料、换 CLI、每个配置项的意思、规则（记几轮、排队、超时、支持哪些消息）。
   - “上线前”一节：CLI 换账号执行；一个机器人只能有一个进程连着；一份 systemd 的例子，用 `Restart=on-failure`。
 - [x] 7.2 `AGENTS.md.tmpl`：目录、`bot` 模块的文件各管什么、怎么测（假的 CLI 和 `iwecomtest`）、改了界面文字要做什么、为什么 `Boot` 里不能连企业微信。
-- [x] 7.3 教程第 10 章，中英文各一份，文件名 `10-wecom-bot`：
+- [x] 7.3 教程第 9 章，中英文各一份，文件名 `09-wecom-bot`：
   - 步骤：生成项目并用 `bot ask` 跑通；在企业微信后台建智能机器人，选 API 模式和长连接，拿到 BotID 和 Secret；填 `.env`，执行 `bot run`，单聊和群里提问；换成自己的资料；换成别的 CLI；上线。
   - 讲清楚三件事：为什么 `bot run` 只能跑一个；为什么 CLI 出错时不把它的输出发给用户；为什么 CLI 要换账号执行。
   - 后台页面上的名字以官方文档为准，链接过去：[概述](https://developer.work.weixin.qq.com/document/path/101039)、[长连接](https://developer.work.weixin.qq.com/document/path/101463)。没有在真实后台上核对过的地方不写成肯定的说法，第 8 章会核对。
@@ -64,7 +64,7 @@ verify:
   - `templates/README.md`：profile 表加一行；说到 `hello` 没有数据库、不分层、名单里条目多的地方补上它。
   - `AGENTS.md`（仓库的）：没有数据库的 profile、不分层的模块、以 `i` 开头的包名，三处补上 `wecom-bot`、`bot`、`iagent`、`iwecom`。
   - `docs/architecture.md`、`docs/guides/troubleshooting.md`：说到 `hello` 没有数据库的地方补上它。注意它有 `internal/infra/`，和 `hello` 不同。
-  - `docs/README.md`、`README.md`、`README.en.md`：教程加第 10 章，profile 的个数和说明改对，三份一起改。
+  - `docs/README.md`、`README.md`、`README.en.md`：教程加第 9 章，profile 的个数和说明改对，三份一起改。
   - `docs/tutorial/README.md`、`README.en.md`：目录加一行，开头“最后两章各换一个场景”改对。`01-run` 的个数改对，`09-saas` 的末尾加下一章。
 - [x] 7.5 搜一遍过时的说法：`grep -rnE 'hello.{0,30}(没有数据库|no database)|八种|八个|eight' --include='*.md' README.md README.en.md docs cmd templates AGENTS.md`，逐条看要不要补上 `wecom-bot`。
 

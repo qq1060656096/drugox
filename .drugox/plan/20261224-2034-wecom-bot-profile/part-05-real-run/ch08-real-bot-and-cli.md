@@ -6,8 +6,8 @@ depends_on: [ch06, ch07, ch09]
 status: pending
 touches:
   - templates/profiles/wecom-bot/**
-  - docs/tutorial/10-wecom-bot.md
-  - docs/tutorial/10-wecom-bot.en.md
+  - docs/tutorial/09-wecom-bot.md
+  - docs/tutorial/09-wecom-bot.en.md
   - cmd/drugox/e2e_wecom_bot_test.go
 verify:
   - 'test -z "$(gofmt -l app cmd templates)"'
@@ -18,7 +18,7 @@ verify:
 
 ## 目标
 
-在真的企业微信和真的 agent CLI 上走通教程第 10 章。和预想不一样的地方，改代码、补测试、改文档。
+在真的企业微信和真的 agent CLI 上走通教程第 9 章。和预想不一样的地方，改代码、补测试、改文档。
 
 ## 背景
 
@@ -41,7 +41,7 @@ verify:
   - 回答里写 `<@用户 ID>` 显示成什么，能不能 @ 到人；
   - 断线期间的消息，重连后会不会补发。
 - [x] 8.5 换账号执行 CLI：在 Linux 上照文档做一遍（可以用容器）。确认换账号后读不到 `.env`；确认 `timeout` 到时间后进程真的结束了，`bot run` 还能接着答别的问题。
-- [ ] 8.6 从头照教程第 10 章做一遍，页面上的名字、命令和输出对不上的就改，中英文一起改。
+- [ ] 8.6 从头照教程第 9 章做一遍，页面上的名字、命令和输出对不上的就改，中英文一起改。
 - [ ] 8.7 每个改过的问题都补上测试，执行 `verify` 里的全部命令。最后告诉用户：哪些试过、结果怎样、哪些没试成。
 
 ## 不要做

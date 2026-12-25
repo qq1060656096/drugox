@@ -45,7 +45,7 @@ verify:
 - [x] 9.3 `iwecom` 只留：连接、订阅、心跳、重连、被踢掉就退出；加上用 `response_url` 回答的 `Reply`
 - [x] 9.4 `bot` 模块分成 `entry`、`service`：`bot ask`、`bot run`、消费组 `bot.answerer`
 - [x] 9.5 生成器：和 `queue` 一样默认用数据库队列；检查名单里去掉给它开的例外
-- [x] 9.6 README（中英文）、教程第 10 章（中英文）、仓库文档
+- [x] 9.6 README（中英文）、教程第 9 章（中英文）、仓库文档
 - [x] 9.7 端到端测试：假 CLI 加假企业微信
 
 ## 不要做
