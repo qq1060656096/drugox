@@ -367,6 +367,30 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 先登记、后重启的话，租户可能已经分到新库，而没重启的进程不认识它，这家的请求会返回 500，日志里有 `idb: business database not configured` 和库名。
 
 老库不想再放新租户时执行 `go run ./cmd/app tenants database close shop_biz_01`。已有的租户留在原来的库里，项目不带把租户搬到另一个库的工具。
+{{- if ne .DB "sqlite"}}
+
+#### 加一个{{if eq .DB "postgres"}} PostgreSQL {{else if eq .DB "oracle"}} Oracle {{else if eq .DB "mysql"}} MySQL {{else}} SQL Server {{end}}实例
+
+上面是在 `cluster_1` 的实例上加库，它的所有业务库共用一个连接池。实例的 CPU、磁盘或连接数不够时，把新库建在另一个实例上，和上面只有前两步不同：
+
+1. 建库：第 1 步的语句改在新实例上执行。{{if eq .DB "postgres"}}先要有 `DB_CLUSTER2_DSN` 里写的那个库。{{end}}
+2. 写配置：在 `database.business` 下照 `cluster_1` 加一个连接，`db_names` 只写新实例上的业务库：
+
+   ```yaml
+       cluster_2:
+         driver: {{.DB}}
+         dsn: "${DB_CLUSTER2_DSN}"
+         max_idle_conns: 50
+         max_open_conns: 50
+         conn_max_lifetime: 3600
+         conn_max_idle_time: 600
+         db_names: [shop_biz_03]
+   ```
+
+   `DB_CLUSTER2_DSN` 写进 `.env`，写法和 `DB_CLUSTER1_DSN` 一样，换成新实例的地址和密码。
+
+业务库的名字在所有连接里不能重复：租户只记库名，程序靠它找到是哪个实例。重复时应用不肯启动。`cluster_1` 和里面的库名不要动，老租户还在那里。
+{{- end}}
 {{- if ne .Queue "none"}}
 
 ## 消息队列

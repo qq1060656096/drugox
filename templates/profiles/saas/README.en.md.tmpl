@@ -394,6 +394,30 @@ When the business databases are filling up, add one, and new tenants go there. W
 If you register it before restarting, a tenant may already be assigned to the new database while a process that has not restarted does not know it: that tenant's requests answer 500, and the log has `idb: business database not configured` and the database name.
 
 To stop putting new tenants in an old database, run `go run ./cmd/app tenants database close shop_biz_01`. Its tenants stay where they are; the project has no tool to move a tenant to another database.
+{{- if ne .DB "sqlite"}}
+
+#### Add {{if eq .DB "postgres"}}a PostgreSQL{{else if eq .DB "oracle"}}an Oracle{{else if eq .DB "mysql"}}a MySQL{{else}}a SQL Server{{end}} instance
+
+The steps above add a database on the instance of `cluster_1`, whose business databases share one connection pool. When that instance runs out of CPU, disk or connections, create the new database on another instance. Only the first two steps differ:
+
+1. Create the database: run the statement of step 1 on the new instance.{{if eq .DB "postgres"}} The database named in `DB_CLUSTER2_DSN` has to exist first.{{end}}
+2. Configure it: under `database.business`, add a connection like `cluster_1` that lists only the business databases on the new instance in `db_names`:
+
+   ```yaml
+       cluster_2:
+         driver: {{.DB}}
+         dsn: "${DB_CLUSTER2_DSN}"
+         max_idle_conns: 50
+         max_open_conns: 50
+         conn_max_lifetime: 3600
+         conn_max_idle_time: 600
+         db_names: [shop_biz_03]
+   ```
+
+   Put `DB_CLUSTER2_DSN` in `.env`. It looks like `DB_CLUSTER1_DSN`, with the address and password of the new instance.
+
+The name of a business database must be unique across all connections: a tenant's record holds only the name, and the program finds the instance by it. With a duplicate the application refuses to start. Leave `cluster_1` and the names in it alone: the existing tenants are still there.
+{{- end}}
 {{- if ne .Queue "none"}}
 
 ## Message queue
