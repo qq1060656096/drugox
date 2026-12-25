@@ -82,10 +82,10 @@ Write the SQL in the files, then run make init (or go run -tags drugox_app_all_c
 the tag mounts migrate even when the project leaves it out of the shipped binary). Do not change
 migrations that have been applied; to undo a change, create a new migration. With --dry-run nothing is
 created: it prints the file names it would create.`),
-		Example: `  go tool drugox migrate new product add_products_sku
-  go tool drugox migrate new product add_products_fulltext --driver mysql --driver sqlite
-  go tool drugox migrate new audit create_audit_logs --group audit
-  go tool drugox migrate new product add_products_sku --dry-run`,
+		Example: `  drugox migrate new product add_products_sku
+  drugox migrate new product add_products_fulltext --driver mysql --driver sqlite
+  drugox migrate new audit create_audit_logs --group audit
+  drugox migrate new product add_products_sku --dry-run`,
 		Args: clilang.ExactArgs(ctx, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Module, opts.Name = args[0], args[1]

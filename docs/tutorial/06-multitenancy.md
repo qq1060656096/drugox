@@ -76,7 +76,7 @@
    生成一个发票模块，改成和图书一样每个馆一个库：
 
    ```bash
-   go tool drugox module new invoice      # 表在共享业务库，迁移在 migrations/default/
+   drugox module new invoice      # 表在共享业务库，迁移在 migrations/default/
    go doc ./internal/infra/idb            # “把模块改成分租户”一节：每一步改哪几行
    ```
 

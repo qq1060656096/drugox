@@ -43,7 +43,7 @@ This chapter does not continue the library and can be read on its own. Skip it i
 2. Generate the consumer module. `--consume` takes the existing topic:
 
    ```bash
-   go tool drugox module new receipt --consume mall.order.confirm_due
+   drugox module new receipt --consume mall.order.confirm_due
    ```
 
    It generates only a consumer, without a table, a migration or an API:

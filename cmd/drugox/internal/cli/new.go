@@ -58,7 +58,7 @@ func newCommand(ctx context.Context, version string) *cobra.Command {
 		Use:   "new " + mlang.T(ctx, "<dir>"),
 		Short: mlang.T(ctx, "Generate a new project from a profile, with the chosen capabilities"),
 		Long: mlang.T(ctx, `Generate a new Go project in <dir> from a profile: a complete project to start from, chosen with --profile.
-The default profile, empty, has no business modules; add them with go tool drugox module new <name> in the project.
+The default profile, empty, has no business modules; add them with drugox module new <name> in the project.
 hello is the smallest project: HTTP, configuration, logging and translations, with one example endpoint.
 saas is a starter for a SaaS, wecom-bot answers questions in WeCom with an agent CLI, and the other
 profiles are the book examples; all are listed below.
@@ -75,10 +75,9 @@ commands. make init and the other development targets build with -tags drugox_ap
 all of them back; make build-ops builds such a binary for migrations in deployment. Without serve the
 project has no HTTP server: no make run, no http config, and module new generates no HTTP interface.
 
-The project depends on the released drugox module and pins this command as a go tool, so
-go tool drugox module new uses the same drugox version as the project. It fails if <dir> already
-exists and is not empty, and never overwrites any file. With --dry-run nothing is created: it prints the
-files it would generate.`) + "\n\n" + profileListing(ctx),
+By default the project depends on the same drugox version as this command, so the modules you generate in
+it later match the project. It fails if <dir> already exists and is not empty, and never overwrites any
+file. With --dry-run nothing is created: it prints the files it would generate.`) + "\n\n" + profileListing(ctx),
 		Example: mlang.T(ctx, `  drugox new myshop
   drugox new myshop -m example.com/myshop
   drugox new myshop --db mysql --cache redis --queue kafka

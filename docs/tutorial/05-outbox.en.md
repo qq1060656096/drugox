@@ -53,7 +53,7 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 7. Add a background job to your own module:
 
    ```bash
-   go tool drugox module new order --with-job
+   drugox module new order --with-job
    make init
    go run ./cmd/app job list                       # order:purge_inactive
    go run ./cmd/app job run order:purge_inactive   # run once, then exit

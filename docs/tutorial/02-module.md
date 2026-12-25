@@ -6,7 +6,7 @@
 
 ## 目标
 
-- 用 `go tool drugox module new` 生成模块，知道它生成了哪些东西。
+- 用 `drugox module new` 生成模块，知道它生成了哪些东西。
 - 用 `migrate new` 给已经建好的表加列。
 - 在一个模块里调用另一个模块。
 
@@ -20,7 +20,7 @@
 1. 生成模块：
 
    ```bash
-   go tool drugox module new review
+   drugox module new review
    ```
 
    输出列出它做了三件事：
@@ -55,7 +55,7 @@
 4. 新建迁移，给表加一列 `book_id`：
 
    ```bash
-   go tool drugox migrate new review add_book_id
+   drugox migrate new review add_book_id
    ```
 
    它生成一个空文件 `migrations/default/000003_<日期>_add_book_id.review._.sql`，文件名里的 `_` 表示适用于所有数据库。在文件里写：

@@ -46,9 +46,9 @@ func queueAddCommand(ctx context.Context, version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <database|kafka>",
 		Short: mlang.T(ctx, "Add a message queue to a project generated without one"),
-		Long: mlang.T(ctx, `Run it in the project root as go tool drugox queue add database (or kafka), when the project was generated
+		Long: mlang.T(ctx, `Run it in the project root as drugox queue add database (or kafka), when the project was generated
 without a message queue (.drugox.yaml says queue: none) and now needs one, e.g. for
-go tool drugox module new <name> --with-queue.
+drugox module new <name> --with-queue.
 
 It makes the project what drugox new would have generated with --queue: the queue settings in
 config/config.yaml, the migrations of the database queue in migrations/queue, the init and consumer targets
@@ -61,8 +61,8 @@ drugox generated. A change that cannot be placed is printed for you to make by h
 command again after that is safe: what is already there is not added twice.
 
 Examples:
-  go tool drugox queue add database
-  go tool drugox queue add kafka --dry-run`),
+  drugox queue add database
+  drugox queue add kafka --dry-run`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Kind = args[0]
@@ -137,6 +137,6 @@ func printQueueAdd(ctx context.Context, out io.Writer, p *addPlan, opts queueAdd
 		fmt.Fprintf(out, "  make up        # %s\n", mlang.T(ctx, "start {{.Services}}", map[string]any{"Services": "Kafka"}))
 	}
 	fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "apply migrations, create topics and consumer groups; safe to repeat"))
-	fmt.Fprintf(out, "  go tool drugox module new <name> --with-queue   # %s\n", mlang.T(ctx, "generate a module that sends an event and handles it"))
+	fmt.Fprintf(out, "  drugox module new <name> --with-queue   # %s\n", mlang.T(ctx, "generate a module that sends an event and handles it"))
 	fmt.Fprintf(out, "  make consumer  # %s\n", mlang.T(ctx, "in another terminal: run the consumers; make run does not consume"))
 }

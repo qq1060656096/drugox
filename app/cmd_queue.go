@@ -882,7 +882,7 @@ func createGroups(lctx context.Context, cmd *cobra.Command, targets []groupTarge
 			ok = append(ok, t)
 		case !isDeadLetter:
 			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
-				"consumer group {{.GroupID}} is not in the queue section, so the application cannot run it; run this again with --save-config to add it and register a handler for it in code, or add both to a module with go tool drugox module consumer add <module> --connection {{.Connection}} --topic <topic> --group {{.GroupID}}",
+				"consumer group {{.GroupID}} is not in the queue section, so the application cannot run it; run this again with --save-config to add it and register a handler for it in code, or add both to a module with drugox module consumer add <module> --connection {{.Connection}} --topic <topic> --group {{.GroupID}}",
 				map[string]any{"GroupID": t.item.GroupID, "Connection": t.conn.Name()}))
 		}
 	}

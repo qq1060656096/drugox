@@ -68,7 +68,7 @@ func TestProfileCommand(t *testing.T) {
 		out, err := run(t, "v0.1.0", args...)
 		require.NoError(t, err)
 		assert.Contains(t, out, "Profiles (drugox new <dir> --profile <name>; the default is empty):\n")
-		assert.Contains(t, out, "  empty           An empty project: no business modules\n                  add your modules with go tool drugox module new\n                  no modules\n")
+		assert.Contains(t, out, "  empty           An empty project: no business modules\n                  add your modules with drugox module new\n                  no modules\n")
 		assert.Contains(t, out, "  hello           The smallest project: one endpoint that greets in the language of the request\n"+
 			"                  HTTP, configuration, logging and translations, without a database\n"+
 			"                  modules: hello; takes no --db, --cache or --queue\n")

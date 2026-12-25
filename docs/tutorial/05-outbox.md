@@ -53,7 +53,7 @@
 7. 给自己的模块加一个后台任务：
 
    ```bash
-   go tool drugox module new order --with-job
+   drugox module new order --with-job
    make init
    go run ./cmd/app job list                       # order:purge_inactive
    go run ./cmd/app job run order:purge_inactive   # 执行一次，跑完就退出

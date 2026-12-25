@@ -40,7 +40,7 @@ bash 用 `source <(drugox completion bash)`（要先装 bash-completion），fis
 drugox new myshop --mod-path example.com/myshop
 ```
 
-这会在 `myshop/` 中生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径。新项目默认依赖安装 CLI 时解析出的 drugox 版本，并在 `go.mod` 里用 `tool` 指令把这个命令固定下来，之后在项目里用 `go tool drugox` 运行同一版本；要依赖不同的版本，用 `--drugox-version`。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
+这会在 `myshop/` 中生成项目。目标目录必须不存在或为空。`--mod-path` 指定新项目的 Go 模块路径。新项目默认依赖安装 CLI 时解析出的 drugox 版本，所以之后在项目里直接用 `drugox` 就行。`go.mod` 里还用 `tool` 指令记下了这个版本，全局的 `drugox` 换了版本或者没有装时，在项目里用 `go tool drugox` 运行；要依赖不同的版本，用 `--drugox-version`。生成后默认运行 `go mod tidy`；如需稍后手动整理依赖，可加 `--no-tidy`。
 
 用下面的参数选择项目的运行能力，选择记在项目的 `.drugox.yaml` 里：
 
@@ -104,7 +104,7 @@ go run ./cmd/drugox new ../myshop --mod-path example.com/myshop --replace "$PWD"
 项目生成时没选缓存（`.drugox.yaml` 里是 `cache: none`）也带着缓存的配置：`config/config.yaml` 里 bin `default` 的驱动是 `"null"`，什么都不存。后来有模块要缓存时，不用重新生成项目，在项目根目录执行：
 
 ```bash
-go tool drugox cache add memory
+drugox cache add memory
 ```
 
 `memory` 是进程内缓存，只有一个进程读写被缓存的数据时用；多个实例，或者 HTTP 服务之外还有消费者、任务在改同样的数据时写 `redis`。它把项目补成 `drugox new` 带 `--cache` 时会生成的样子：
@@ -142,7 +142,7 @@ cache:
 项目生成时没选队列（`.drugox.yaml` 里是 `queue: none`），后来要用 `module new --with-queue`、`--consume` 时，不用重新生成项目，在项目根目录执行：
 
 ```bash
-go tool drugox queue add database
+drugox queue add database
 ```
 
 `database` 是把消息存在数据库里，不用别的服务；要用 Kafka 时写 `kafka`。它把项目补成 `drugox new` 带 `--queue` 时会生成的样子，原有的模块、模块的迁移和业务库都不动（数据库队列用自己的库，和业务库分开）：
@@ -163,7 +163,7 @@ go tool drugox queue add database
 
 ```bash
 make init
-go tool drugox module new order --with-queue
+drugox module new order --with-queue
 make init
 ```
 
@@ -174,8 +174,8 @@ make init
 以下命令在**生成项目的根目录**运行，即包含项目 `go.mod` 的目录。项目要有数据库：profile `hello` 的项目没有（`.drugox.yaml` 里 `db: none`），`module new`、`migrate new` 都会拒绝，并提示用 `--profile empty` 或别的带数据库的 profile 生成项目。
 
 ```bash
-go tool drugox module new order_item
-go tool drugox module new order --with-queue --with-job
+drugox module new order_item
+drugox module new order --with-queue --with-job
 ```
 
 `module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有业务对象 `OrderItem`、`OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`。各层的类型：`service` 的方法收 Input、返回 Output，如 `CreateOrderItem(ctx, *CreateOrderItemInput) (*OrderItemOutput, error)`；usecase 的同名方法收 Params、返回业务对象，如 `CreateOrderItem(ctx, CreateOrderItemParams) (*OrderItem, error)`，校验和默认值在 `biz`；仓储收发业务对象。用参数在上面加功能，参数可以组合：
@@ -190,7 +190,7 @@ go tool drugox module new order --with-queue --with-job
 只要一个消费者时用 `--consume`，后面是要消费的 topic，如老系统写在已有 Kafka 里的，或者同一个项目里别的模块发的：
 
 ```bash
-go tool drugox module new receipt --consume mall.order.confirm_due
+drugox module new receipt --consume mall.order.confirm_due
 ```
 
 它从同一个样板里只留下消费者，没有表、迁移、HTTP 接口、命令行和生产者，所以不能和上面两个参数、`--plural` 一起用；项目要有消息队列。生成的消费组 `receipt.consumer` 把消息解码成 `service/event.go` 的 `ReceiptEvent` 并检查，再交给 `HandleReceipt`，收到消息后要做的事写在那里。`ReceiptEvent` 只有一个 `id`，类型看 topic 是谁发的：`--consume order.created` 这样、本项目里 `--with-queue` 的模块发的新建事件，`id` 和发的一边一样是数字（`uint64`，消息是 `{"id":1}`）；别的 topic 按字符串（`{"id":"1"}`）。两边的类型不一样时每条消息都解码失败、直接进死信，积压却是 0，所以命令的输出里会提醒你对照一条实际的消息核对字段。空的、无法解码的、没通过检查的消息，以及处理时返回 `ErrRejected` 的，直接进死信 `receipt.consumer.dlq`；其他错误原地重试，次数用完后进死信。命令不连接队列：topic 已经存在时，照 `queue topic list <topic>` 列出的填配置里的 `partitions` 和 `retention`。从头做一遍见[教程第 8 章](../../docs/tutorial/08-existing-kafka.md)。
@@ -208,17 +208,17 @@ go tool drugox module new receipt --consume mall.order.confirm_due
 模块名、注册和配置的几种写法：
 
 ```bash
-go tool drugox module new order_item                            # 多个单词用下划线：表和路由是 order_items
-go tool drugox module new person --plural people                # 不规则的复数：表和路由是 people
-go tool drugox module new audit --no-register                   # 不改 main.go，只打印要加的 import 和 audit.Module()
-go tool drugox module new order --with-queue --no-save-config   # 不改 config/config.yaml，只打印要加的队列配置
-go tool drugox module new order --with-queue --dry-run          # 什么都不改，只打印会生成的文件和会做的修改
+drugox module new order_item                            # 多个单词用下划线：表和路由是 order_items
+drugox module new person --plural people                # 不规则的复数：表和路由是 people
+drugox module new audit --no-register                   # 不改 main.go，只打印要加的 import 和 audit.Module()
+drugox module new order --with-queue --no-save-config   # 不改 config/config.yaml，只打印要加的队列配置
+drugox module new order --with-queue --dry-run          # 什么都不改，只打印会生成的文件和会做的修改
 ```
 
-用 `drugox` 而不是 `go tool drugox` 运行时，版本要和项目依赖的 drugox 一致，不一致会报错并提示改用 `go tool drugox`。
+`drugox` 的版本要和项目依赖的一致，`module new`、`module consumer add`、`cache add`、`queue add` 发现不一致时会报错，并提示改用 `go tool drugox`，它的版本由项目的 `go.mod` 固定。
 
 ```bash
-go tool drugox migrate new order_item add_status
+drugox migrate new order_item add_status
 ```
 
 这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/default/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run -tags drugox_app_all_commands ./cmd/app migrate up`：发布的程序没挂 `migrate` 时，这个构建标签也会挂上它）。
@@ -228,8 +228,8 @@ go tool drugox migrate new order_item add_status
 模块已经在用了，后来要处理一个 topic 的消息，如别的模块发的事件，或者老系统写在 Kafka 里的消息：
 
 ```bash
-go tool drugox module consumer add book --connection main --topic order.created --group book.stats
-go tool drugox module consumer add book --connection main --topic order.created --group book.stats --dry-run   # 什么都不改，只打印会做的事
+drugox module consumer add book --connection main --topic order.created --group book.stats
+drugox module consumer add book --connection main --topic order.created --group book.stats --dry-run   # 什么都不改，只打印会做的事
 ```
 
 三个参数都必填，缺了哪个会一次报全：
@@ -261,7 +261,7 @@ go tool drugox module consumer add book --connection main --topic order.created 
 
 模块已经在用了，后来要在某件事发生后再发一条消息，比如订单模块原来只发 `order.created`，现在付款后还要发 `order.paid`，由一个新的消费组 `order.points` 给买家加积分。`module new` 只在生成模块时加队列，已有的模块手工加，要动的就是 `--with-queue` 生成的那几处。其中消费的一半（下面的第 4、5 步，和配置里的消费组）也可以用上一节的命令加，再把事件的字段改成一样。项目要有消息队列，没有时先[给已有的项目加消息队列](#给已有的项目加消息队列)。
 
-下面的名字照 `--with-queue` 生成的代码写；模块原来没有队列时，文件和函数还没有，先生成一个参照模块（`go tool drugox module new order_ref --no-register --with-queue --no-save-config`，不注册、不改配置，要加的配置打印出来），把对应的文件抄过来再改名，用完删掉 `internal/module/order_ref` 和它的迁移文件。
+下面的名字照 `--with-queue` 生成的代码写；模块原来没有队列时，文件和函数还没有，先生成一个参照模块（`drugox module new order_ref --no-register --with-queue --no-save-config`，不注册、不改配置，要加的配置打印出来），把对应的文件抄过来再改名，用完删掉 `internal/module/order_ref` 和它的迁移文件。
 
 1. **配置**，`config/config.yaml` 队列连接 `main` 下面各加一项，写法照已有的那几项：
 
@@ -297,8 +297,8 @@ go tool drugox module consumer add book --connection main --topic order.created 
 
 ```bash
 set -e                                          # 哪一步不是 0 就停下
-go tool drugox module new order --dry-run      # 先检查，有问题这里就停
-go tool drugox module new order
+drugox module new order --dry-run      # 先检查，有问题这里就停
+drugox module new order
 ```
 
 drugox 生成的应用也一样，见 [app：命令行](../../app/README.md#命令行)。

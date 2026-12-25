@@ -111,9 +111,9 @@
   ```
 
 - **一个程序，多个子命令**：`go run ./cmd/app --help` 列出全部子命令。`serve`、`migrate`、`queue` 等是 app 自带的，`book` 是图书模块加的。部署时也是同一个程序，按子命令跑成不同的进程，见 [app：命令行](../../app/README.md#命令行)。
-- **换数据库，加缓存和队列**：用 `drugox new` 的 `--db`、`--cache`、`--queue`，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。项目已经生成了、后来才要缓存或队列时，不用重新生成：在项目里执行 `go tool drugox cache add`、`go tool drugox queue add`。用 MySQL 等数据库时，先 `cp .env.example .env`，再用 `make up` 启动容器，然后 `make init`。
+- **换数据库，加缓存和队列**：用 `drugox new` 的 `--db`、`--cache`、`--queue`，见 [drugox 命令行：创建项目](../../cmd/drugox/README.md#创建项目)。项目已经生成了、后来才要缓存或队列时，不用重新生成：在项目里执行 `drugox cache add`、`drugox queue add`。用 MySQL 等数据库时，先 `cp .env.example .env`，再用 `make up` 启动容器，然后 `make init`。
 - **更小的起点和空项目**：`drugox profile list` 列出能选的九种项目。只想先看一个请求怎么进到处理器，用 `drugox new hi --profile hello --mod-path example.com/hi`：项目里只有 HTTP、配置、日志、多语言和一个 `hello` 模块（`GET /hello` 返回翻译后的问候），不需要 C 编译器，也没有迁移要执行；照生成项目 README 的“运行”和“示例”做。它没有数据库，所以不接受 `--db`、`--cache`、`--queue`，项目里也不能用 `module new`、`migrate new`。要写自己的带数据库的模块，从不写 `--profile` 的空项目（profile `empty`）开始，[第 8 章](08-existing-kafka.md)就是这样做的。
-- **版本固定在项目里**：项目的 `go.mod` 用 `tool` 指令记下了 drugox 的版本。在项目里用 `go tool drugox` 运行的是同一个版本的命令行，下一章就这样用。升级见[升级 drugox](../guides/upgrade.md)。
+- **版本固定在项目里**：项目的 `go.mod` 用 `tool` 指令记下了生成它的 drugox 版本。教程里直接用刚装好的 `drugox`，两边版本一样。以后全局的 `drugox` 换了版本，或者在没装 `drugox` 的机器上打开项目时，在项目里把 `drugox` 换成 `go tool drugox`，用的就是项目自己的版本。升级见[升级 drugox](../guides/upgrade.md)。
 - **输出的语言**：项目配置里的 `lang.default_language` 是 zh-CN，所以命令行的输出是中文；HTTP 按请求的 `Accept-Language` 选择语言。见 [app：命令行的语言](../../app/README.md#命令行的语言)、[mlang](../../mlang/README.md)。
 - **装不上、编译不过**：见[常见问题：安装和生成](../guides/troubleshooting.md#安装和生成)、[常见问题：编译](../guides/troubleshooting.md#编译)。
 

@@ -271,7 +271,7 @@ func TestModuleNewErrors(t *testing.T) {
 		}, target: errMissingConfig, wantErr: "database.default.default uses driver mysql, but .drugox.yaml says db: sqlite"},
 		// 报错要说明已有的项目怎么加队列：用 queue add
 		{name: "queue without a queue", opts: moduleNewOptions{Queue: true}, target: errMissingConfig,
-			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none; to add one to this project, run go tool drugox queue add database (or kafka)"},
+			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none; to add one to this project, run drugox queue add database (or kafka)"},
 		// --no-save-config 只跳过 config/config.yaml，.drugox.yaml 里的能力照样检查
 		{name: "queue without a queue, not saving the config", opts: moduleNewOptions{Queue: true, NoSaveConfig: true}, target: errMissingConfig,
 			wantErr: "--with-queue needs a message queue, but .drugox.yaml says queue: none"},

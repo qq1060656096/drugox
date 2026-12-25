@@ -83,7 +83,7 @@
 7. 把自己的模块放进业务库。生成一个发票模块：
 
    ```bash
-   go tool drugox module new invoice      # 表在公共库，迁移在 migrations/default/，接口不用登录
+   drugox module new invoice      # 表在公共库，迁移在 migrations/default/，接口不用登录
    go doc ./internal/infra/idb            # “把模块改成放在业务库里”一节：每一步改哪几行
    ```
 

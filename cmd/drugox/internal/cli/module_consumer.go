@@ -67,9 +67,9 @@ func consumerAddCommand(ctx context.Context, version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add " + mlang.T(ctx, "<module>"),
 		Short: mlang.T(ctx, "Add the handling of a topic's messages to an existing module"),
-		Long: mlang.T(ctx, `Run it in the project root as go tool drugox module consumer add <module> --connection <connection>
+		Long: mlang.T(ctx, `Run it in the project root as drugox module consumer add <module> --connection <connection>
 --topic <topic> --group <group>; all three are required. The project needs a queue (drugox new --queue, or
-later go tool drugox queue add).
+later drugox queue add).
 
 It adds to internal/module/<module>:
 
@@ -92,8 +92,8 @@ queue.
 
 With --no-save-config it leaves config/config.yaml alone and prints the queue settings to add instead. With
 --dry-run nothing is changed: it prints what it would do.`),
-		Example: `  go tool drugox module consumer add book --connection main --topic order.created --group book.stats
-  go tool drugox module consumer add book --connection main --topic order.created --group book.stats --dry-run`,
+		Example: `  drugox module consumer add book --connection main --topic order.created --group book.stats
+  drugox module consumer add book --connection main --topic order.created --group book.stats --dry-run`,
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Module = args[0]
@@ -167,7 +167,7 @@ func runConsumerAdd(ctx context.Context, out io.Writer, root string, opts consum
 	}
 	const command = "module consumer add"
 	if s.Queue == "none" {
-		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; to add one to this project, run go tool drugox queue add database (or kafka)",
+		return clilang.WrapError(mlang.T(ctx, "{{.Flag}} needs a message queue, but {{.Project}} says queue: none; to add one to this project, run drugox queue add database (or kafka)",
 			map[string]any{"Flag": command, "Project": projectFile}), errMissingConfig)
 	}
 	if commands, filtered := projectCommands(root); filtered && !slices.Contains(commands, "queue") {
@@ -352,7 +352,7 @@ func checkModuleFile(ctx context.Context, root, file, name string) error {
 	}
 	vars := map[string]any{"Name": name, "File": file, "Names": strings.Join(names, ", ")}
 	if len(names) == 0 {
-		return clilang.WrapError(mlang.T(ctx, "module {{.Name}} not found: {{.File}} does not exist; generate it with go tool drugox module new {{.Name}}", vars), errModuleNotFound)
+		return clilang.WrapError(mlang.T(ctx, "module {{.Name}} not found: {{.File}} does not exist; generate it with drugox module new {{.Name}}", vars), errModuleNotFound)
 	}
 	return clilang.WrapError(mlang.T(ctx, "module {{.Name}} not found: {{.File}} does not exist; the modules of this project are {{.Names}}", vars), errModuleNotFound)
 }

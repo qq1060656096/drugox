@@ -960,11 +960,11 @@ created consumer group order.refund on connection main: start offsets set on 6 p
   created consumer group order.refund on connection main: start offsets set on 6 partitions
   added consumer group order.refund to connection main in config/config.yaml
   the application does not start until a module registers a handler for consumer group order.refund, add this to its Consumers: {Connection: "main", GroupID: "order.refund", Handler: ...}
-  or generate the handler and register it with go tool drugox module consumer add <module> --connection main --topic order.refunded --group order.refund
+  or generate the handler and register it with drugox module consumer add <module> --connection main --topic order.refunded --group order.refund
   messages are dropped when the attempts are used up; to keep them, change on_exhausted to dead_letter and add a dead letter topic and group
   ```
 
-  - 配置里的消费组要有代码里注册的处理函数，注册之前 `serve`、`queue consumer run` 等要 `Boot` 的命令都启动失败，`migrate` 和 `queue` 里不 `Boot` 的命令照常能用。处理函数可以用 `go tool drugox module consumer add` 加到已有的模块里，见[drugox 命令行：给已有的模块加消费处理](../cmd/drugox/README.md#给已有的模块加消费处理)；它也能把配置（连同死信）一起加上，不必先执行这条命令。
+  - 配置里的消费组要有代码里注册的处理函数，注册之前 `serve`、`queue consumer run` 等要 `Boot` 的命令都启动失败，`migrate` 和 `queue` 里不 `Boot` 的命令照常能用。处理函数可以用 `drugox module consumer add` 加到已有的模块里，见[drugox 命令行：给已有的模块加消费处理](../cmd/drugox/README.md#给已有的模块加消费处理)；它也能把配置（连同死信）一起加上，不必先执行这条命令。
   - 次数用完后怎么办写的是 `on_exhausted: drop`：这样建的消费组没有死信消费组。
   - 订阅的 topic 要先在配置里声明，没有时命令失败、什么都不建，先执行 `queue topic create <topic> ... --save-config`。读别的消费组的死信的消费组不能加进配置。
 - 配置里有的消费组不用写这两个参数，写了就要和配置一样。

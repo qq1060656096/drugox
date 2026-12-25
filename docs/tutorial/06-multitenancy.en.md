@@ -76,7 +76,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
    Generate an invoice module and give it a database per branch, like the books:
 
    ```bash
-   go tool drugox module new invoice      # the table is in the shared business database, the migration in migrations/default/
+   drugox module new invoice      # the table is in the shared business database, the migration in migrations/default/
    go doc ./internal/infra/idb            # the section “把模块改成分租户”: which lines each step changes
    ```
 

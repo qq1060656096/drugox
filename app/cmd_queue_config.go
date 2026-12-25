@@ -136,7 +136,7 @@ func saveGroups(lctx context.Context, cmd *cobra.Command, file string, targets [
 		if len(t.item.Topics) == 1 {
 			vars["Topic"] = t.item.Topics[0]
 			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx,
-				"or generate the handler and register it with go tool drugox module consumer add <module> --connection {{.Connection}} --topic {{.Topic}} --group {{.GroupID}}", vars))
+				"or generate the handler and register it with drugox module consumer add <module> --connection {{.Connection}} --topic {{.Topic}} --group {{.GroupID}}", vars))
 		}
 	}
 	if len(added) > 0 {

@@ -43,7 +43,7 @@
 2. 生成消费模块。`--consume` 后面是已有的 topic：
 
    ```bash
-   go tool drugox module new receipt --consume mall.order.confirm_due
+   drugox module new receipt --consume mall.order.confirm_due
    ```
 
    它只生成消费者，没有表、迁移和接口：

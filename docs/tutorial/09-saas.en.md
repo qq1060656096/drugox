@@ -83,7 +83,7 @@ In chapter 6 someone opens each tenant by hand, and each tenant has its own data
 7. Move your own module into the business databases. Generate an invoice module:
 
    ```bash
-   go tool drugox module new invoice      # the table is in the shared database, the migration in migrations/default/, and the API needs no login
+   drugox module new invoice      # the table is in the shared database, the migration in migrations/default/, and the API needs no login
    go doc ./internal/infra/idb            # the section “把模块改成放在业务库里”: which lines each step changes
    ```
 

@@ -6,7 +6,7 @@ In this chapter you add a review module `review` to the library: generate it wit
 
 ## Goal
 
-- Generate a module with `go tool drugox module new` and know what it generates.
+- Generate a module with `drugox module new` and know what it generates.
 - Add a column to an existing table with `migrate new`.
 - Call one module from another.
 
@@ -20,7 +20,7 @@ In this chapter you add a review module `review` to the library: generate it wit
 1. Generate the module:
 
    ```bash
-   go tool drugox module new review
+   drugox module new review
    ```
 
    The output lists the three things it did:
@@ -55,7 +55,7 @@ In this chapter you add a review module `review` to the library: generate it wit
 4. Create a migration that adds a column `book_id`:
 
    ```bash
-   go tool drugox migrate new review add_book_id
+   drugox migrate new review add_book_id
    ```
 
    It creates an empty file `migrations/default/000003_<date>_add_book_id.review._.sql`; the `_` in the name means the file applies to every database. Write in it:

@@ -90,7 +90,7 @@ func (p profile) title(ctx context.Context) string {
 func (p profile) covers(ctx context.Context) string {
 	switch p.Name {
 	case defaultProfile:
-		return mlang.T(ctx, "add your modules with go tool drugox module new")
+		return mlang.T(ctx, "add your modules with drugox module new")
 	case "hello":
 		return mlang.T(ctx, "HTTP, configuration, logging and translations, without a database")
 	case "lite":

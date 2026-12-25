@@ -45,7 +45,7 @@ func cacheAddCommand(ctx context.Context, version string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <memory|redis>",
 		Short: mlang.T(ctx, "Add a cache to a project generated without one"),
-		Long: mlang.T(ctx, `Run it in the project root as go tool drugox cache add memory (or redis), when the project was generated
+		Long: mlang.T(ctx, `Run it in the project root as drugox cache add memory (or redis), when the project was generated
 without a cache (.drugox.yaml says cache: none) and a module now needs one. memory keeps the entries in the
 process; redis shares them between instances.
 
@@ -60,8 +60,8 @@ drugox generated. A change that cannot be placed is printed for you to make by h
 command again after that is safe: what is already there is not added twice.
 
 Examples:
-  go tool drugox cache add memory
-  go tool drugox cache add redis --dry-run`),
+  drugox cache add memory
+  drugox cache add redis --dry-run`),
 		Args: clilang.ExactArgs(ctx, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Kind = args[0]
