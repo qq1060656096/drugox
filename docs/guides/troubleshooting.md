@@ -140,7 +140,9 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 ### `table mqueue_partitions does not exist, run migrate up first`
 
-数据库做队列后端时，队列的表由迁移建。先执行 `migrate up`（`make init` 里有）。
+数据库做队列后端时，队列的表由迁移建。先执行 `migrate up`（`make init` 里有）。`queue` 的子命令把这个错误显示成“连接 … 用的库 … 里还没有队列的表”，应用发送消息时返回的是标题里的原文。
+
+队列连接用了 `database` 段里新的分组时，`migrations/<分组>/` 里也要有建表的迁移：把 `migrations/queue/` 里的那个文件拷贝过去，再执行 `migrate up`。
 
 执行过 `migrate up` 还报这个错，而且队列库和业务库配成了同一个库（`DB_QUEUE_DSN` 和 `DB_DSN` 一样）：这是早先版本的问题，迁移记录不分组，业务迁移执行过序号 1，队列的迁移就被当成执行过而跳过。升级 drugox 后再执行一次 `migrate up`（不带 `--group`）就会补上，见 [mmigrate：记录表](../../mmigrate/README.md#记录表)。
 

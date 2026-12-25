@@ -877,7 +877,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 
 ### queue 命令
 
-`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误。`queue consumer run` 和 `queue dead-letter replay` 要调用处理函数，和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`；其余子命令只 `New`、不 `Boot`。部署时按 `migrate up` → `queue topic create --all` → `queue consumer create --all` → `serve`、`queue consumer run` 的顺序执行。
+`queue` 的子命令操作配置里 `queue` 段的[队列](../mqueue/README.md)，没配 `queue` 段时返回错误，提示用 `drugox queue add` 给项目加上队列。`queue consumer run` 和 `queue dead-letter replay` 要调用处理函数，和 `job run` 一样先 `New`、`Boot`（不启动 HTTP），结束后 `Shutdown`；其余子命令只 `New`、不 `Boot`。部署时按 `migrate up` → `queue topic create --all` → `queue consumer create --all` → `serve`、`queue consumer run` 的顺序执行。
 
 - 会改动后端或运行消费者的命令（`topic create`、`consumer create`、`consumer run`）必须写名字或 `--all`，不能都写，漏写名字不会变成全部；只读的命令不写名字时列出全部。
 - 名字按配置找：只有一个连接上有就是它；几个连接上都有时用 `--connection` 指明，否则报错。`--connection` 不写名字时只看这个连接。

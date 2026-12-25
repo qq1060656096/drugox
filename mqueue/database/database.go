@@ -170,6 +170,7 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 	c := &conn{
 		db:              db,
 		dialect:         d,
+		queue:           cfg.Name,
 		group:           group,
 		name:            name,
 		pollInterval:    *o.PollInterval,
@@ -182,10 +183,27 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 	return c, nil
 }
 
+// MissingTablesError 表示连接用的库里没有队列的表：建表的迁移还没有执行，或者这个库的分组里没有这个迁移。
+type MissingTablesError struct {
+	// Connection 是队列的连接名。
+	Connection string
+	// Group、Database 是连接用的库：database 段的分组和分组里的库。
+	Group, Database string
+	// Driver 是库的种类，如 sqlite，也是 Schema 的参数。
+	Driver string
+}
+
+// Error 说明是哪个库，提示先执行迁移，以及建表的迁移放在哪个分组、内容从哪里来。
+func (e *MissingTablesError) Error() string {
+	return fmt.Sprintf("database %s.%s: table mqueue_partitions does not exist, run migrate up first: the tables of the queue are created by a migration "+
+		"in database group %s with the SQL of mqueue/database.Schema(%q)", e.Group, e.Database, e.Group, e.Driver)
+}
+
 // conn 是 database 驱动的连接。
 type conn struct {
 	db              *gorm.DB
 	dialect         dialect
+	queue           string // 队列的连接名，用在错误信息里
 	group, name     string // database 段的分组名、库名，用在错误信息里
 	pollInterval    time.Duration
 	cleanupInterval time.Duration
@@ -237,8 +255,7 @@ func (c *conn) ready(ctx context.Context) error {
 		return fmt.Errorf("database %s.%s: %w", c.group, c.name, err)
 	}
 	if !ok {
-		return fmt.Errorf("database %s.%s: table mqueue_partitions does not exist, run migrate up first: the tables of the queue are created by a migration "+
-			"in database group %s with the SQL of mqueue/database.Schema(%q)", c.group, c.name, c.group, string(c.dialect))
+		return &MissingTablesError{Connection: c.queue, Group: c.group, Database: c.name, Driver: string(c.dialect)}
 	}
 	c.isReady = true
 	return nil

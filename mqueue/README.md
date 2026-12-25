@@ -383,6 +383,7 @@ mqueue 记的日志文字固定，可以用来配告警（`app` 里写进 `queue
 | `ErrNoDeadLetter` | 对 `drop` 的消费组查看、处理死信 |
 | `ErrDeadLetterNotFound` | 死信 topic 上没有这个位置的死信 |
 | `*DeadLetterError` | `ReplayDeadLetters` 停在一条失败的死信上，带分区、位置和处理函数的错误 |
+| `*database.MissingTablesError` | 数据库后端：连接用的库里还没有队列的表，要先执行迁移 |
 | `ErrUnsupported` | 后端不支持这个操作，如 Kafka 连接上打印 SQL |
 
 ## API 一览

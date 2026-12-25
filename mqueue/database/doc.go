@@ -27,7 +27,7 @@
 //	drugox migrate new mqueue create_mqueue_tables --group default --driver sqlite
 //
 // 把 Schema("sqlite") 的内容写进生成的文件，用 migrate up 执行。部署的顺序是 migrate up、queue topic create、
-// queue consumer create，再启动应用和 queue consumer run；表还没建时这些命令报错，提示先执行迁移。
+// queue consumer create，再启动应用和 queue consumer run；表还没建时返回 *MissingTablesError，这些命令报错，提示先执行迁移。
 // queue topic create、queue consumer create 加 --dry-run 时只打印要执行的 SQL（见 mqueue.SQLPrinter），交给 DBA 执行，
 // 可以重复执行；起始位置在执行的那一刻才算。
 //

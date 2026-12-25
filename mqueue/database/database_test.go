@@ -278,7 +278,11 @@ func TestMissingTables(t *testing.T) {
 		assert.EqualError(t, err, want)
 		_, err = c.CreateTopic(t.Context(), mqueue.TopicSpec{Name: "orders", Partitions: 1})
 		assert.EqualError(t, err, want)
-		assert.EqualError(t, c.Send(t.Context(), "default", []mqueue.Record{{Topic: "orders"}}), want)
+		err = c.Send(t.Context(), "default", []mqueue.Record{{Topic: "orders"}})
+		assert.EqualError(t, err, want)
+		var missing *MissingTablesError
+		require.ErrorAs(t, err, &missing)
+		assert.Equal(t, &MissingTablesError{Connection: "main", Group: "queue", Database: "default", Driver: db.name}, missing)
 	})
 }
 

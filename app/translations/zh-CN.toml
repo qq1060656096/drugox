@@ -277,8 +277,11 @@ other = "用 group_id 或 --all 说明要运行哪些消费组"
 ["app: say which topics to create with their names or --all"]
 other = "用 topic 名或 --all 写明要建哪些 topic"
 
-["app: the queue section is not configured"]
-other = "没有配置 queue 段"
+["app: the database {{.Group}}.{{.Database}} of queue connection {{.Connection}} does not have the queue tables yet, run make init (or go run ./cmd/app migrate up) first; if they are still missing after that, migrations/{{.Group}} has no migration that creates them"]
+other = "连接 {{.Connection}} 用的库 {{.Group}}.{{.Database}} 里还没有队列的表，先执行 make init（或 go run ./cmd/app migrate up）；执行后还是没有，说明 migrations/{{.Group}} 里没有建表的迁移"
+
+["app: the queue section is not configured\nto add a message queue to the project, run drugox queue add database (or kafka) in the project root and follow the next steps it prints; the connection it adds is named main"]
+other = "没有配置 queue 段\n要给项目加上消息队列，在项目根目录执行 drugox queue add database（或 kafka），再照它打印的下一步做；加上的连接名是 main"
 
 ["app: topic \"{{.Name}}\" is declared on connection {{.Connection}} with {{.Partitions}} partitions and retention {{.Retention}}, leave out --partitions and --retention or give the same"]
 other = "topic \"{{.Name}}\" 已在连接 {{.Connection}} 上声明，分区数 {{.Partitions}}，保留时间 {{.Retention}}；不要给 --partitions 和 --retention，或者给一样的值"

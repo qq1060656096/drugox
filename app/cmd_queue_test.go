@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mqueue/database"
 )
 
 func TestQueueNotConfigured(t *testing.T) {
@@ -34,7 +36,10 @@ func TestQueueNotConfigured(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			_, _, err := executeOptions(t, testContext(t), opts, args...)
-			assert.ErrorIs(t, err, errQueueNotConfigured)
+			require.ErrorIs(t, err, errQueueNotConfigured)
+			assert.EqualError(t, err, "app: the queue section is not configured\n"+
+				"to add a message queue to the project, run drugox queue add database (or kafka) in the project root "+
+				"and follow the next steps it prints; the connection it adds is named main")
 		})
 	}
 }
@@ -249,6 +254,70 @@ func TestQueueCreateOnNewConnection(t *testing.T) {
 				"    topics:\n      - name: order.refunded\n", "topics can be saved to the copied connection")
 		})
 	}
+}
+
+// TestQueueMissingTables 检查数据库队列还没执行迁移时，queue 的每个命令都说明先执行迁移，而且同一个连接只说一次。
+func TestQueueMissingTables(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "queue.db") + "?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL"
+	cfg, env := writeConfig(t, baseConfig(t)+fmt.Sprintf("database:\n  queue:\n    default: {driver: sqlite, dsn: %q}\n", dsn)+`queue:
+  - name: main
+    connection: {driver: database, database_group: queue, database_connection: default, poll_interval: 10ms}
+    topics:
+      - {name: order.created, partitions: 1, retention: 24h}
+      - {name: order.inventory.dlq, partitions: 1, retention: 24h}
+    consumers:
+`+consumerYAML("order.inventory", "order.created", `        on_exhausted: dead_letter
+        dead_letter_topic: order.inventory.dlq
+        dead_letter_group_id: order.inventory.dead-letter
+`)+consumerYAML("order.statistics", "order.created", "        on_exhausted: drop\n"))
+	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
+		Name: "order",
+		Consumers: func(*App) []Consumer {
+			return []Consumer{
+				{Connection: "main", GroupID: "order.inventory", Handler: noopHandler},
+				{Connection: "main", GroupID: "order.statistics", Handler: noopHandler},
+			}
+		},
+	}}}
+	for _, args := range [][]string{
+		{"status"},
+		{"topic", "list"},
+		{"topic", "create", "--all"},
+		{"topic", "create", "order.refunded", "order.paid", "--partitions", "1", "--retention", "24h"},
+		{"consumer", "create", "--all"},
+		{"consumer", "create", "order.refund", "--topic", "order.created", "--auto-offset-reset", "latest"},
+		{"consumer", "lag"},
+		{"consumer", "run", "--all"},
+		{"dead-letter", "list"},
+		{"dead-letter", "replay", "order.inventory", "--all"},
+		{"dead-letter", "skip", "order.inventory", "--all"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			_, _, err := executeOptions(t, testContext(t), opts, append([]string{"queue"}, args...)...)
+			var missing *database.MissingTablesError
+			require.ErrorAs(t, err, &missing)
+			assert.EqualError(t, err, "app: the database queue.default of queue connection main does not have the queue tables yet, "+
+				"run make init (or go run ./cmd/app migrate up) first; "+
+				"if they are still missing after that, migrations/queue has no migration that creates them")
+		})
+	}
+}
+
+func TestExplainMissingTables(t *testing.T) {
+	missing := func(conn string) error {
+		return fmt.Errorf("create topic: %w", &database.MissingTablesError{Connection: conn, Group: "queue", Database: "default", Driver: "sqlite"})
+	}
+	other := errors.New("broker refused")
+	assert.NoError(t, explainMissingTables(t.Context(), nil))
+	assert.Same(t, other, explainMissingTables(t.Context(), other), "other errors are returned as they are")
+
+	err := explainMissingTables(t.Context(), errors.Join(missing("main"), other, errors.Join(missing("events"), missing("main"))))
+	lines := strings.Split(err.Error(), "\n")
+	require.Len(t, lines, 3, "one line for each connection and the other error")
+	assert.Contains(t, lines[0], "queue connection main ")
+	assert.Equal(t, "broker refused", lines[1])
+	assert.Contains(t, lines[2], "queue connection events ")
+	assert.ErrorIs(t, err, other)
 }
 
 func TestQueueTopicCreateOneConnection(t *testing.T) {

@@ -20,14 +20,52 @@ import (
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mqueue/database"
 )
 
 // errQueueNotConfigured 是没配 queue 段时 queue 的子命令返回的错误，给用户看的消息经过翻译，见 queueNotConfigured。
 var errQueueNotConfigured = errors.New("app: the queue section is not configured")
 
-// queueNotConfigured 返回包装 errQueueNotConfigured 的错误，消息用 lctx 翻译。
+// queueNotConfigured 返回包装 errQueueNotConfigured 的错误，消息用 lctx 翻译，说明怎么给项目加上队列。
+// 只补 queue 段不够：数据库队列还要有自己的库和建表的迁移，所以让用户用 drugox queue add，不给出要拷贝的配置。
 func queueNotConfigured(lctx context.Context) error {
-	return clilang.WrapError(mlang.T(lctx, "app: the queue section is not configured"), errQueueNotConfigured)
+	return clilang.WrapError(mlang.T(lctx, "app: the queue section is not configured\n"+
+		"to add a message queue to the project, run drugox queue add database (or kafka) in the project root "+
+		"and follow the next steps it prints; the connection it adds is named main"), errQueueNotConfigured)
+}
+
+// explainMissingTables 把 err 里“库里还没有队列的表”的错误换成用 lctx 翻译的说明，告诉用户先执行迁移，别的错误不变。
+// 没有表时这个连接上的 topic、消费组全都失败，原因一样，所以同一个连接只说一次。
+func explainMissingTables(lctx context.Context, err error) error {
+	var missing *database.MissingTablesError
+	if !errors.As(err, &missing) {
+		return err
+	}
+	var errs []error
+	seen := make(map[string]bool)
+	var add func(error)
+	add = func(err error) {
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				add(e)
+			}
+			return
+		}
+		if errors.As(err, &missing) {
+			if seen[missing.Connection] {
+				return
+			}
+			seen[missing.Connection] = true
+			err = clilang.WrapError(mlang.T(lctx,
+				"app: the database {{.Group}}.{{.Database}} of queue connection {{.Connection}} does not have the queue tables yet, "+
+					"run make init (or go run ./cmd/app migrate up) first; "+
+					"if they are still missing after that, migrations/{{.Group}} has no migration that creates them",
+				map[string]any{"Connection": missing.Connection, "Group": missing.Group, "Database": missing.Database}), err)
+		}
+		errs = append(errs, err)
+	}
+	add(err)
+	return errors.Join(errs...)
 }
 
 // queueCommand 返回 queue 命令及其子命令：status 一个消费组一行，看积压和待处理的死信，topic list、topic create 查看和建 topic，consumer list、consumer create、
@@ -332,7 +370,7 @@ func consumerRunCommand(lctx context.Context, opts *Options, a *App) *cobra.Comm
 				for i, g := range groups {
 					consumers[i] = registeredConsumer(g)
 				}
-				return a.Queue.Run(cmd.Context(), consumers...)
+				return explainMissingTables(lctx, a.Queue.Run(cmd.Context(), consumers...))
 			})
 		},
 	}
@@ -356,7 +394,7 @@ func withQueue(lctx context.Context, cmd *cobra.Command, opts *Options, fn func(
 	if a.Queue == nil {
 		return queueNotConfigured(lctx)
 	}
-	return fn(a.Queue)
+	return explainMissingTables(lctx, fn(a.Queue))
 }
 
 // queueTarget 是命令行里选中的、某个连接上的一个 topic 或消费组。

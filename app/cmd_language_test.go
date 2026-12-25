@@ -99,7 +99,7 @@ func TestCommandLanguage(t *testing.T) {
 		cfg, _ := writeConfig(t, baseConfig(t))
 		_, _, err := executeOptions(t, testContext(t), Options{ConfigFile: cfg}, "queue", "topic", "list")
 		require.ErrorIs(t, err, errQueueNotConfigured)
-		assert.EqualError(t, err, "没有配置 queue 段")
+		assert.EqualError(t, err, "没有配置 queue 段\n要给项目加上消息队列，在项目根目录执行 drugox queue add database（或 kafka），再照它打印的下一步做；加上的连接名是 main")
 
 		_, _, err = execute(t, testContext(t), nil, "lang", "extract", "--lang", "not a language")
 		require.EqualError(t, err, `语言 "not a language" 无效：language: tag is not well-formed`)

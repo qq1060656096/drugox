@@ -192,7 +192,7 @@ func deadLetterReplayCommand(lctx context.Context, opts *Options, a *App) *cobra
 				if a.Queue == nil {
 					return queueNotConfigured(lctx)
 				}
-				return fn(a.Queue)
+				return explainMissingTables(lctx, fn(a.Queue))
 			})
 		},
 		(*mqueue.Connection).ReplayDeadLetters,
