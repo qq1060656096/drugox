@@ -308,6 +308,9 @@ other = "企业微信长连接，队列的消费者执行 CLI、把回答发回�
 ["a database per tenant, tenant resolution and resource isolation"]
 other = "独立数据库、租户识别、资源隔离"
 
+["a migration named {{.Migration}} already exists: {{.File}}; choose another resource name, or another plural with --plural"]
+other = "已经有名为 {{.Migration}} 的迁移：{{.File}}；换一个资源名，或者用 --plural 换一个复数"
+
 ["a shared database plus several business databases, sign-up, tokens and tenant isolation"]
 other = "一个公共库加多个业务库、注册、token、租户隔离"
 
@@ -572,11 +575,26 @@ other = "go.mod 里没有找到 module 路径"
 ["module path of the new project (default: <dir>)"]
 other = "新项目的 module 路径（默认等于<目录>）"
 
+["module {{.Name}} has no table of its own: there is no Go code in {{.Dir}}; to add a table, generate a module with drugox module new {{.Resource}}"]
+other = "模块 {{.Name}} 没有自己的表：{{.Dir}} 里没有 Go 代码；要加一张表，用 drugox module new {{.Resource}} 生成一个模块"
+
+["module {{.Name}} has no {{.File}}, where the translations of the new resource go; add the resource by hand, see {{.Doc}} in the project"]
+other = "模块 {{.Name}} 没有 {{.File}}，新资源的译文要补在这个文件里；请手工加资源，见项目的 {{.Doc}}"
+
+["module {{.Name}} is not laid out as drugox module new generates modules: {{.Dir}} does not declare {{.Decl}}, which the code of the new resource uses; to add a table, generate a module with drugox module new {{.Resource}}"]
+other = "模块 {{.Name}} 不是 drugox module new 生成的那种写法：{{.Dir}} 里没有新资源的代码要用的 {{.Decl}}；要加一张表，用 drugox module new {{.Resource}} 生成一个模块"
+
+["module {{.Name}} keeps its data by tenant (see {{.File}}), and this command only adds resources that are not split by tenant; add the resource by hand, see {{.Doc}} in the project"]
+other = "模块 {{.Name}} 的数据分租户（见 {{.File}}），这个命令只加不分租户的资源；请手工加资源，见项目的 {{.Doc}}"
+
 ["module {{.Name}} not found: {{.File}} does not exist; generate it with drugox module new {{.Name}}"]
 other = "没有模块 {{.Name}}：{{.File}} 不存在；用 drugox module new {{.Name}} 生成它"
 
 ["module {{.Name}} not found: {{.File}} does not exist; the modules of this project are {{.Names}}"]
 other = "没有模块 {{.Name}}：{{.File}} 不存在；这个项目的模块有 {{.Names}}"
+
+["module {{.Resource}} already exists ({{.Dir}}): its commands would have the same name as those of the new resource; choose another resource name"]
+other = "模块 {{.Resource}} 已经存在（{{.Dir}}）：它的命令会和新资源的命令重名；换一个资源名"
 
 ["modules: {{.Modules}}"]
 other = "模块：{{.Modules}}"
@@ -647,8 +665,14 @@ other = "请求或命令没有指定语言时，应用用中文回复；要用�
 ["the app has no built-in commands, only the modules' commands"]
 other = "应用没有自带命令，只有模块的命令"
 
+["the migrations of module {{.Name}} are in several groups of {{.Dir}} ({{.Groups}}), so the group of the new table cannot be chosen; add the resource by hand, see {{.Doc}} in the project"]
+other = "模块 {{.Name}} 的迁移分在 {{.Dir}} 的几个分组里（{{.Groups}}），定不了新表放哪个分组；请手工加资源，见项目的 {{.Doc}}"
+
 ["the project to start from (see drugox profile list; default empty); only empty goes with --commands or --no-commands"]
 other = "项目从哪个 profile 开始（见 drugox profile list，默认 empty）；只有 empty 能和 --commands、--no-commands 一起用"
+
+["the resource cannot have the same name as the module ({{.Name}}); name it after the new table, e.g. {{.Name}}_item"]
+other = "资源名不能和模块名（{{.Name}}）相同；按新表来取名，如 {{.Name}}_item"
 
 ["the routes use the plural: /{{.Plural}}"]
 other = "路由用复数：/{{.Plural}}"
@@ -731,11 +755,17 @@ other = "在文件里写 SQL，每条语句以分号结尾"
 ["{{.Dir}} already has migrations; left as it is"]
 other = "{{.Dir}} 里已经有迁移，没有动"
 
+["{{.File}} already declares {{.Decl}}, which the code of the new resource declares too: module {{.Name}} already has the resource {{.Resource}}, or uses the name for something else; choose another resource name"]
+other = "{{.File}} 里已经有 {{.Decl}}，新资源的代码也要声明它：模块 {{.Name}} 已经有资源 {{.Resource}}，或者这个名字另有用处；换一个资源名"
+
 ["{{.File}} already exists with other content; add to it by hand what it lacks of the file a new project gets:"]
 other = "{{.File}} 已经存在，内容不一样；新项目里这个文件是下面这样，把缺的部分手工加进去："
 
 ["{{.File}} already exists with other content; left as it is"]
 other = "{{.File}} 已经存在，内容不一样，没有动"
+
+["{{.File}} already exists: module {{.Name}} already has the resource {{.Resource}}, or uses the file for something else; choose another resource name"]
+other = "{{.File}} 已经存在：模块 {{.Name}} 已经有资源 {{.Resource}}，或者这个文件另有用处；换一个资源名"
 
 ["{{.File}} already has {{.Name}} in {{.Section}} of the queue connection {{.Conn}}; choose another module name"]
 other = "{{.File}} 的队列连接 {{.Conn}} 的 {{.Section}} 里已经有 {{.Name}}；换一个模块名"
@@ -745,6 +775,9 @@ other = "{{.File}} 里已经有 {{.Name}}：模块已经处理这个 topic，或
 
 ["{{.File}} already imports module {{.Name}}"]
 other = "{{.File}} 已经导入了模块 {{.Name}}"
+
+["{{.File}} declares {{.Decl}} as {{.Have}}, but the code of the new resource uses it as {{.Want}}; add the resource by hand, see {{.Doc}} in the project"]
+other = "{{.File}} 里的 {{.Decl}} 是 {{.Have}}，新资源的代码要的是 {{.Want}}；请手工加资源，见项目的 {{.Doc}}"
 
 ["{{.File}} has no connections in database.{{.Group}}; the module keeps its data in this database group"]
 other = "{{.File}} 的 database.{{.Group}} 里没有连接：模块的数据存在这个数据库分组里"
