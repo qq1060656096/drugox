@@ -232,7 +232,8 @@
 //
 // 第 5 步，命令行：执行命令时没有登录，ctx 里没有租户，读写业务库都返回 ErrUnknownTenant。goods 没有命令行，
 // 照它去掉：删掉 entry/cmd.go、entry/cmd_test.go，和 module.go 的 Commands、不再用到的 import "github.com/spf13/cobra"。
-// entry/http_test.go 用到 cmd_test.go 里的变量 seed，把它挪过去；最后执行 make lang，去掉命令行的译文。
+// entry/http_test.go 用到 cmd_test.go 里的变量 seed，把它挪过去；最后执行 go run ./cmd/app lang extract --prune，
+// 删掉命令行的译文（make lang 不删不再使用的译文）。
 // entry/http.go 不用改：过了登录的请求都有租户。
 //
 // 第 6 步，测试 data/product_test.go：import 的 "<项目>/internal/infra/idbtest" 换成 "<项目>/internal/infra/idb/idbtest"
