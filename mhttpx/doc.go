@@ -1,6 +1,6 @@
 // Package mhttpx 给 HTTP 处理器提供统一的写法：错误按 RFC 9457（problem details）返回，
 // 处理器可以直接 return err；请求体 JSON 严格解析，解码后可以用 mvalid 校验；
-// 还有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，健康检查处理器，
+// 还有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，健康检查和静态文件处理器，
 // 以及鉴权中间件接口和一个 Bearer Token 示例（不做用户模块、登录和 JWT 解析）。
 //
 // 中间件和处理器都是标准库形态（func(http.Handler) http.Handler、http.HandlerFunc），
@@ -132,6 +132,18 @@
 //
 // 检查并发执行，每项最多 2 秒；全部通过返回 200 {"status":"ok","checks":{"db":"ok","redis":"ok"}}，
 // 否则返回 503，失败项的值是错误文本。
+//
+// # 静态文件
+//
+// Static 把嵌入的文件或磁盘目录（os.DirFS）挂到一个路径前缀下：
+//
+//	//go:embed public
+//	var public embed.FS
+//
+//	pub, _ := fs.Sub(public, "public")
+//	r.Handle("/static/*", mhttpx.Static("/static/", pub))
+//
+// 目录返回里面的 index.html，不列出文件；404、405 写成 Problem；文件没变时返回 304。
 //
 // # 鉴权
 //

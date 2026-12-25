@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"testing/fstest"
 
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
@@ -81,6 +82,31 @@ func ExampleWriteError() {
 	// Output:
 	// 409 {"type":"about:blank","title":"Conflict","status":409,"detail":"Order already paid","instance":"/orders/7/pay","code":"order.already_paid"}
 	// 500 {"type":"about:blank","title":"Internal Server Error","status":500,"instance":"/orders/7/pay"}
+}
+
+// 挂静态文件目录：目录返回里面的 index.html，文件不存在时返回 Problem。
+// 项目里 fsys 用嵌入的文件（embed.FS 加 fs.Sub）或磁盘目录（os.DirFS），这里用内存里的文件代替。
+func ExampleStatic() {
+	fsys := fstest.MapFS{
+		"index.html": {Data: []byte("<h1>Hello</h1>")},
+		"a.css":      {Data: []byte("body{}")},
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/static/", mhttpx.Static("/static/", fsys))
+
+	for _, target := range []string{"/static/", "/static/a.css", "/static/none.js"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		fmt.Println(rec.Code, rec.Header().Get("Content-Type"))
+		fmt.Println(rec.Body.String())
+	}
+	// Output:
+	// 200 text/html; charset=utf-8
+	// <h1>Hello</h1>
+	// 200 text/css; charset=utf-8
+	// body{}
+	// 404 application/problem+json
+	// {"type":"about:blank","title":"Not Found","status":404,"instance":"/static/none.js"}
 }
 
 // 鉴权：BearerAuthenticator 只是示例，令牌怎么签发、怎么校验由业务决定。

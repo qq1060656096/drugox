@@ -255,6 +255,8 @@ Routes: func(r chi.Router, a *app.App) {
 
 分组只隔离中间件，不隔离路径：两个模块注册了同一个方法和路径时，后注册的生效。路径前缀由模块自己决定。
 
+页面、图片这些静态文件也在 `Routes` 里挂，用 `mhttpx.Static`，见 [mhttpx 的静态文件](../mhttpx/README.md#静态文件)。
+
 ### 模块命令
 
 `Commands` 返回的命令挂到根命令下，可以带子命令：

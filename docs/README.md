@@ -67,7 +67,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 | [mcache](../mcache/README.md) | 按 bin 管理缓存，可以按租户隔离 |
 | [mqueue](../mqueue/README.md) | 消息队列：发送、消费、重试和死信 |
 | [mjob](../mjob/README.md) | 跑完就结束的任务，由系统定时任务调度 |
-| [mhttpx](../mhttpx/README.md) | HTTP 处理器的统一写法，错误写成 problem details |
+| [mhttpx](../mhttpx/README.md) | HTTP 处理器的统一写法，错误写成 problem details；挂静态文件目录 |
 | [mvalid](../mvalid/README.md) | 按 `validate` 标签校验，提示语可翻译 |
 | [mlang](../mlang/README.md) | 翻译界面文本，协商请求的语言 |
 | [mtenant](../mtenant/README.md) | 识别请求里的租户 ID 的中间件 |

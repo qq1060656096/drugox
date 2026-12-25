@@ -71,7 +71,7 @@ The README in each package directory explains how to use the package. For functi
 | [mcache](mcache/README.md) | Manages caches by bin, optionally isolated per tenant |
 | [mqueue](mqueue/README.md) | Message queues: sending, consuming, retries and dead letters |
 | [mjob](mjob/README.md) | Jobs that run to completion, scheduled by the system scheduler |
-| [mhttpx](mhttpx/README.md) | A uniform way to write HTTP handlers, with errors as problem details |
+| [mhttpx](mhttpx/README.md) | A uniform way to write HTTP handlers, with errors as problem details; serves static files |
 | [mvalid](mvalid/README.md) | Validates by `validate` tags, with translatable messages |
 | [mlang](mlang/README.md) | Translates UI text and negotiates the request language |
 | [mtenant](mtenant/README.md) | Middleware that resolves the tenant ID from requests |

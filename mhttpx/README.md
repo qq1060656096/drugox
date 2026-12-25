@@ -1,6 +1,6 @@
 # mhttpx
 
-`mhttpx` 包给 HTTP 处理器提供统一的写法：处理器直接 `return err`，错误按 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)（problem details）写成 JSON；JSON 请求体严格解析，解码后可以直接用 [mvalid](../mvalid/README.md) 校验。另外有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，一个健康检查处理器，以及鉴权中间件的接口和一个 Bearer Token 示例。
+`mhttpx` 包给 HTTP 处理器提供统一的写法：处理器直接 `return err`，错误按 [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)（problem details）写成 JSON；JSON 请求体严格解析，解码后可以直接用 [mvalid](../mvalid/README.md) 校验。另外有请求 ID、访问日志、panic 恢复、超时这几个常用中间件，健康检查和静态文件两个处理器，以及鉴权中间件的接口和一个 Bearer Token 示例。
 
 ```go
 import "github.com/qq1060656096/drugox/mhttpx"
@@ -15,6 +15,7 @@ import "github.com/qq1060656096/drugox/mhttpx"
 | `Decode[T](r)`、`Bind(r, &v)` | 解码 JSON 请求体，再用 mvalid 校验 |
 | `ReadJSON(r, &v)` | 只解码 JSON 请求体，校验交给业务层 |
 | `WriteJSON(w, status, v)` | 写 JSON 响应 |
+| `Static(prefix, fsys)` | 挂一个静态文件目录，见[静态文件](#静态文件) |
 
 中间件和处理器都是标准库形态（`func(http.Handler) http.Handler`、`http.Handler`），`http.ServeMux`、chi 等路由都能直接用，本包不依赖 chi。
 
@@ -428,6 +429,68 @@ mux.Handle("GET /readyz", mhttpx.Health(map[string]mhttpx.Check{ // 就绪：依
 - 失败项的值是错误文本，可能含内部地址，健康检查地址不要对公网开放。
 - `checks` 在创建时复制一份，之后修改原 map 不影响；有 nil 检查函数时 `Health` panic。
 
+## 静态文件
+
+小项目的页面、图片可以跟着程序一起发布，不用另外装 Nginx。把文件放在模块目录的 `public/` 下，编译时嵌进程序，在模块的 `Routes` 里挂上：
+
+```go
+//go:embed public
+var public embed.FS
+
+func Module() app.Module {
+	pub, _ := fs.Sub(public, "public") // 目录名是合法路径，不会出错
+	return app.Module{
+		Name: "web",
+		Routes: func(r chi.Router, _ *app.App) {
+			r.Handle("/static/*", mhttpx.Static("/static/", pub))
+		},
+	}
+}
+```
+
+`public/a.css` 的地址是 `/static/a.css`，`public/index.html` 的地址是 `/static/`。
+
+- `prefix` 是完整的请求路径前缀，以 `/` 开头和结尾；挂在 `r.Route("/admin", ...)` 里面时要写成 `/admin/static/`。不带结尾的 `/static` 匹配不上路由，是 404。
+- 访问目录时返回里面的 `index.html`；没有时返回 404，不列出目录里的文件。目录的地址少了结尾的 `/` 时跳转过去。
+- 404、405 和别的错误一样写成 Problem。只接受 `GET`、`HEAD`，支持范围请求（`Range`）。
+- 不做单页应用的回退（路径找不到文件时返回 `index.html`）：前端用 hash 路由，如 `/#/users`。
+
+### 读磁盘上的目录
+
+改了文件不想重新编译时，把 `pub` 换成 `os.DirFS("public")`，目录相对启动时的工作目录。上线时要把目录一起带上：生成的 `Dockerfile` 只复制程序、`config`、`translations` 和 `runtime`，要自己加一行 `COPY`。目录里的文件都能被访问到，包括 `.env` 这样以点开头的，不要放不公开的文件。
+
+### 挂在根路径
+
+静态文件放在 `/` 下时用 `r.Method` 只接 `GET`：
+
+```go
+r.Method(http.MethodGet, "/*", mhttpx.Static("/", pub))
+```
+
+别的模块的路由和 `/healthz` 更具体，仍然优先。不要用 `r.Handle("/*", ...)`：它接所有方法，别的接口方法不对时本来返回 405，会变成 404。
+
+### 缓存
+
+响应头默认是 `Cache-Control: no-cache`：浏览器可以缓存，每次用之前先问一下，文件没变时返回 304，不重新下载，发了新版本也马上生效。判断有没有变，磁盘上的文件用 `Last-Modified`；嵌入的文件没有修改时间，用内容的哈希作 `ETag`，第一次访问时算好。
+
+文件名里带哈希的文件（如前端打包出的 `assets/app.3f2a1b.js`）内容不会变，可以让浏览器一直用缓存。用中间件先设置 `Cache-Control`，`Static` 会沿用，返回错误时会去掉：
+
+```go
+h := mhttpx.Static("/static/", pub)
+r.Handle("/static/*", h)
+r.With(func(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		next.ServeHTTP(w, r)
+	})
+}).Handle("/static/assets/*", h)
+```
+
+### 用 app 包时要注意
+
+- 配置了 `tenant` 且 `required: true` 时，静态文件的请求没带租户也是 400，见 [app 的租户](../app/README.md#租户)。
+- 一次下载超过 `http.write_timeout`（默认 30 秒）会被断开，见 [http 段](../app/README.md#http-段)。大文件和访问量大的文件放到 Nginx、对象存储或 CDN。
+
 ## 鉴权
 
 本包只定义接口，不管令牌怎么签发、怎么校验：
@@ -511,6 +574,7 @@ r.Use(tenantFromAccount)
 | 用户模块、登录、JWT 解析 | 只定义 `Authenticator` 接口，令牌的签发和校验由业务实现 |
 | 响应缓存 | 需要时在业务里用 `mcache` 包 |
 | cookie 登录的 CSRF 校验 | 只考虑 Bearer 令牌；用 cookie 登录时自己加 CSRF 中间件 |
+| 静态文件的目录列表、单页应用的回退、压缩 | 前端用 hash 路由；压缩交给前面的网关或 CDN |
 
 ## 错误处理
 
@@ -531,7 +595,7 @@ if errors.As(err, &ve) {
 }
 ```
 
-调用方的编程错误会 panic：`BearerAuthenticator(nil)`、`Health` 的检查函数是 nil。本包自己的错误文本都以 `mhttpx:` 开头（原样返回的 `*json.InvalidUnmarshalError` 和 mvalid 的错误除外），如 `mhttpx: status 404: Article not found`。
+调用方的编程错误会 panic：`BearerAuthenticator(nil)`、`Health` 的检查函数是 nil、`Static` 的 `prefix` 不以 `/` 开头和结尾或 `fsys` 是 nil。本包自己的错误文本都以 `mhttpx:` 开头（原样返回的 `*json.InvalidUnmarshalError` 和 mvalid 的错误除外），如 `mhttpx: status 404: Article not found`。
 
 ## API 一览
 
@@ -556,6 +620,7 @@ if errors.As(err, &ve) {
 | `ErrorLog(l)` | 把 `WriteError` 记日志用的 logger 放进 ctx 的中间件 |
 | `Timeout(d)` | 设置 ctx 截止时间的中间件 |
 | `Health(checks) http.Handler`、`Check` | 健康检查处理器和检查函数 |
+| `Static(prefix, fsys) http.Handler` | 静态文件处理器，`fsys` 是嵌入的文件或 `os.DirFS` |
 | `Authenticator`、`AuthenticatorFunc`、`Account` | 鉴权接口和身份 |
 | `Authenticate(a)`、`RequireAuth` | 鉴权中间件 |
 | `AccountFromContext(ctx)` | 取 ctx 里的身份 |
@@ -574,7 +639,7 @@ go doc -all github.com/qq1060656096/drugox/mhttpx
 go test ./mhttpx/...
 ```
 
-`example_test.go` 里的 `ExampleHandle`、`ExampleDecode`、`ExampleWriteError`、`ExampleBearerAuthenticator` 带 `// Output:`，会作为测试运行，输出和文档保持一致。
+`example_test.go` 里的 `ExampleHandle`、`ExampleDecode`、`ExampleWriteError`、`ExampleStatic`、`ExampleBearerAuthenticator` 带 `// Output:`，会作为测试运行，输出和文档保持一致。
 
 `TestTranslationsComplete` 检查 `translations/zh-CN.toml` 和代码一致：代码里每条 `mlang.T` 原文都有非空翻译，翻译文件里每条消息要么是代码里的原文，要么是 HTTP 状态文本。改了或新增提示语时，同时改翻译文件。
 
