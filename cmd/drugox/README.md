@@ -288,7 +288,7 @@ drugox module resource add order order_item --dry-run     # 什么都不改，�
 - **只加不改**：已有的代码、注释和迁移都留着，`cmd/app/main.go` 和 `config/config.yaml` 也不动。`module.go` 里只插入：`Routes` 的函数体、`Commands` 的列表原来写在一行时拆成几行，原有的内容不变。要新建的文件、要加的名字或者同名的迁移已经有了时（如同一个资源加第二次）报错，什么都不改。
 - **名字的规则**：模块可能已经用了的名字带上资源名，如 `ErrOrderItemNotFound`、`OrderItemStatusActive`、`OrderItemHTTP`、`OrderItemCommand`、`orderItemRecord`、`orderItemHTTPError`，所以新资源有自己的错误和处理错误的函数，不和模块原有的共用。和业务无关的工具（`parseID`、`queryInt`、`printJSON`、`decode` 等）模块已经有时用它的，不再加一份；还没有的 `service/imports_test.go`、各层的 `doc.go` 一起补上。错误信息的前缀是资源名，如 `order_item: not found`。
 - **`module.go` 接不上时**：`module.go` 不是通常的写法、定不了位置时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数），文件照样新建，`module.go` 不动，要加的几行打印出来，由你手工加；加之前新资源的命令和路由不能用。
-- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `Data`、`NewData`、`now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
+- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`、`account`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `Data`、`NewData`、`now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
 - **资源名**：只能用小写字母、数字和下划线，不能和这个模块同名，也不能和项目里别的模块同名：命令名会重。
 - 加完后照打印的下一步做：`make init` 执行新的迁移，再改 `biz`、`data`、`service` 和迁移里的字段；提交前运行 `make check`。
 

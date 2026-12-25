@@ -118,8 +118,8 @@ name, e.g. ErrOrderItemNotFound, OrderItemHTTP and OrderItemCommand; helpers tha
 resource, such as parseID and printJSON, are not added again when the module has them. When module.go does
 not have the usual form, the files are still created and the lines to add to it are printed instead.
 
-It does not add to a module that keeps its data by tenant (the modules of the profile tenant-db, goods of the
-profile saas) or to one that has no table of its own (one generated with module new --consume): the error
+It does not add to a module that keeps its data by tenant (the modules of the profile tenant-db, goods and
+account of the profile saas) or to one that has no table of its own (one generated with module new --consume): the error
 says what to do instead.
 
 The names may only use lowercase letters, digits and underscores. The resource cannot have the name of the
