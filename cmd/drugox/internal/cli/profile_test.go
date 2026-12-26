@@ -79,9 +79,9 @@ func TestProfileCommand(t *testing.T) {
 		assert.Contains(t, out, "modules: book, bookimport; --queue database (a queue is required)")
 		assert.Contains(t, out, "  standard-queue  Reliable events: book management, lending and availability notices\n")
 		assert.Contains(t, out, "modules: book, lending, notice; --queue database (a queue is required)")
-		assert.Contains(t, out, "  saas            SaaS starter: tenant sign-up, login and goods\n"+
+		assert.Contains(t, out, "  saas            SaaS starter: tenant sign-up, login, apps and goods\n"+
 			"                  a shared database plus several business databases, sign-up, tokens and tenant isolation\n"+
-			"                  modules: verification, account, tenants, oauth, goods\n")
+			"                  modules: verification, account, tenants, oauth, apps, goods\n")
 		assert.Contains(t, out, "  wecom-bot       WeCom bot: answers questions with an agent CLI on this machine\n"+
 			"                  a WebSocket connection to WeCom, and queue consumers that run a CLI and send its answer back\n"+
 			"                  modules: bot; --queue database (a queue is required)\n")

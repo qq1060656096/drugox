@@ -55,10 +55,10 @@ ls runtime/*.db
 
 | 目录 | 在哪些库里执行 | 有哪些表 |
 | --- | --- | --- |
-| `migrations/default/` | 公共库 | 租户、账号、验证码、refresh token |
+| `migrations/default/` | 公共库 | 租户、账号、验证码、refresh token、应用和开通记录 |
 | `migrations/business/` | 每个业务库各执行一遍 | 商品 |
 
-## 五个模块
+## 六个模块
 
 `internal/module/` 下一个目录是一个模块，管一件事：
 
@@ -68,8 +68,11 @@ ls runtime/*.db
 | `account` | 账号和密码 | 没有，给别的模块用 | 公共库 |
 | `tenants` | 注册，登记业务库 | `POST /public/tenant/register` | 公共库 |
 | `oauth` | 登录、续期、退出，检查 token | `POST /oauth/token`、`POST /oauth/revoke` | 公共库 |
+| `apps` | 应用，以及哪家租户开通了哪个 | `/app-store`、`/installed-apps` | 公共库 |
 | `goods` | 商品 | `/goods` 的增删改查 | 业务库 |
 
 它们在 `cmd/app/main.go` 里注册，程序从那里启动。模块共用的代码在 `internal/infra/`，如 `idb` 选业务库，`iauth` 签发和检查 token。
+
+后面几章用不到 `apps`。它的建应用、上架、开通怎么用，见项目 `README.md` 的“开通应用”一节。
 
 下一章：[2. 商家注册](02-register.md)

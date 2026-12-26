@@ -24,7 +24,7 @@ var (
 const defaultProfile = "empty"
 
 // profile 是 drugox new --profile 能选的一种项目：一个可以直接运行的起点。empty 是空项目，
-// hello 是最小的项目（只有 HTTP、配置、日志、多语言），saas 是 SaaS 项目的起点（注册、登录和商品），
+// hello 是最小的项目（只有 HTTP、配置、日志、多语言），saas 是 SaaS 项目的起点（注册、登录、应用开通和商品），
 // wecom-bot 是企业微信机器人（用本机的 agent CLI 回答），其他的带图书示例的模块，每个讲一个学习主题。
 // drugox 只提供这几种起点，业务怎么做由项目自己决定。
 // 每个 profile 是 templates 包 profiles/<Name>/ 下的一份完整项目，生成时整个复制；这里只记命令行要用的几项。
@@ -57,7 +57,7 @@ var profiles = []profile{
 	{Name: "standard", Modules: []string{"book", "lending"}, Queue: "none"},
 	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 	{Name: "tenant-db", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
-	{Name: "saas", Modules: []string{"verification", "account", "tenants", "oauth", "goods"}, Queue: "none", NeedsEnv: true},
+	{Name: "saas", Modules: []string{"verification", "account", "tenants", "oauth", "apps", "goods"}, Queue: "none", NeedsEnv: true},
 	{Name: "wecom-bot", Modules: []string{"bot"}, NoHTTP: true, NeedsQueue: true, Queue: "database", NeedsEnv: true},
 }
 
@@ -79,7 +79,7 @@ func (p profile) title(ctx context.Context) string {
 	case "tenant-db":
 		return mlang.T(ctx, "Multi-tenancy: running several libraries")
 	case "saas":
-		return mlang.T(ctx, "SaaS starter: tenant sign-up, login and goods")
+		return mlang.T(ctx, "SaaS starter: tenant sign-up, login, apps and goods")
 	case "wecom-bot":
 		return mlang.T(ctx, "WeCom bot: answers questions with an agent CLI on this machine")
 	}
@@ -143,7 +143,7 @@ func profileCommand(ctx context.Context) *cobra.Command {
 		Short: list.Short,
 		Long: mlang.T(ctx, `List the profiles that drugox new --profile can start a project from. A profile is a complete project
 that runs from an empty directory: empty has no business modules, hello is the smallest project, with no
-database, cache or message queue, saas is a starter for a SaaS, with tenant sign-up, login and goods,
+database, cache or message queue, saas is a starter for a SaaS, with tenant sign-up, login, apps and goods,
 wecom-bot answers questions in WeCom with an agent CLI, and each of the others is a book example on one
 topic, from the basics to multi-tenancy. Each profile picks the capabilities it needs.
 Running drugox profile without a subcommand is equivalent to drugox profile list.`),

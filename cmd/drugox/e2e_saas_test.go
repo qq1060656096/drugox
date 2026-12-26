@@ -63,7 +63,7 @@ func (sh *shop) auth(header ...string) []string {
 func (sh *shop) goodsURL(url string) string { return url + "/goods/" + itoa(sh.goods.ID) }
 
 // TestE2ESaaS 验证三个商家互相看不到：A、B 在业务库 shop_biz_01，C 在 shop_biz_02，从注册、登录开始管自己的商品；
-// 再验证续期和退出、租户停用和到期、同一个手机号不能注册两次。
+// 再验证开通应用、续期和退出、租户停用和到期、同一个手机号不能注册两次。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "--profile", "saas")
@@ -167,6 +167,8 @@ func TestE2ESaaS(t *testing.T) {
 	})
 	assert.NotRegexp(t, accessLog+itoa(tenantID(t, appDB, c))+`\b`, s.output())
 
+	checkApps(t, p, s.url, a, b)
+
 	// 续期：新的一对都能用。旧的 refresh token 刚用掉就再用一次，也换得到；过了宽限期再用当成被偷了，这次登录换出来的都不能再续。
 	// 把用掉的时间改早，不用真的等
 	first := login(t, s.url, b)
@@ -204,6 +206,56 @@ func TestE2ESaaS(t *testing.T) {
 	body = register(t, http.StatusConflict, s.url, c, sendCode(t, s, c.mobile))
 	assert.Equal(t, "CONFLICT", errorCode(t, body))
 	assert.Equal(t, databases, decode[list[businessDatabase]](t, p.app("tenants", "database", "list")).Items, "no tenant is created")
+}
+
+// installedApp 是开通了的一个应用。
+type installedApp struct {
+	Code              string `json:"code"`
+	Available         bool   `json:"available"`
+	UnavailableReason string `json:"unavailable_reason"`
+}
+
+// checkApps 照项目 README 的“开通应用”走一遍：平台用命令建应用、上架；商家 a 安装免费应用、停用启用，
+// 收费的由平台开通；商家 b 看不到 a 开通的。
+func checkApps(t *testing.T, p *project, url string, a, b *shop) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"create", "shop", "--name", "Shop"},
+		{"create", "coupon", "--name", "Coupons"},
+		{"create", "report", "--name", "Reports", "--paid"},
+		{"dependency", "add", "coupon", "shop"},
+		{"publish", "shop"},
+		{"publish", "coupon"},
+		{"publish", "report"},
+	} {
+		p.app(append([]string{"apps"}, args...)...)
+	}
+	post := func(status int, path string, body any) string {
+		t.Helper()
+		return expect(t, status, http.MethodPost, url+path, body, a.auth()...)
+	}
+	installed := func(sh *shop) []installedApp {
+		t.Helper()
+		return decode[list[installedApp]](t, expect(t, http.StatusOK, http.MethodGet, url+"/installed-apps", nil, sh.auth()...)).Items
+	}
+
+	assert.Equal(t, "APP_DEPENDENCY_MISSING", errorCode(t, post(http.StatusConflict, "/app-store/coupon/install", nil)))
+	post(http.StatusCreated, "/app-store/shop/install", nil)
+	post(http.StatusCreated, "/app-store/coupon/install", nil)
+	assert.Equal(t, "APP_HAS_DEPENDENTS", errorCode(t, post(http.StatusConflict, "/installed-apps/shop/disable", nil)))
+	post(http.StatusOK, "/installed-apps/shop/disable", map[string]any{"confirmed": true})
+	assert.Equal(t, []installedApp{
+		{Code: "shop", UnavailableReason: "disabled_by_tenant"},
+		{Code: "coupon", UnavailableReason: "dependency_unavailable"},
+	}, installed(a))
+	post(http.StatusOK, "/installed-apps/shop/enable", nil)
+
+	assert.Equal(t, "APP_PAID", errorCode(t, post(http.StatusConflict, "/app-store/report/install", nil)))
+	p.app("apps", "grant", a.code, "report", "--expires-at", "2030-01-01T00:00:00Z")
+	assert.Equal(t, []installedApp{
+		{Code: "shop", Available: true}, {Code: "coupon", Available: true}, {Code: "report", Available: true},
+	}, installed(a))
+	assert.Empty(t, installed(b), "each shop sees only its own apps")
 }
 
 // sendCode 给手机号 mobile 发注册用的验证码，从 serve 的日志里读出来。

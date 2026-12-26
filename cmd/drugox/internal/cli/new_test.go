@@ -579,7 +579,7 @@ func TestNewProfiles(t *testing.T) {
 	}
 }
 
-// TestNewSaaS 检查 profile saas：五个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
+// TestNewSaaS 检查 profile saas：六个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
 // 签名密钥是必填的环境变量，所以用 SQLite 时也提示复制 .env。
 func TestNewSaaS(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
@@ -597,7 +597,7 @@ func TestNewSaaS(t *testing.T) {
 
 	files := listFiles(t, dir)
 	main := readText(t, dir, "cmd/app/main.go")
-	modules := []string{"verification", "account", "tenants", "oauth", "goods"}
+	modules := []string{"verification", "account", "tenants", "oauth", "apps", "goods"}
 	var registered strings.Builder
 	for _, mod := range modules {
 		assert.Contains(t, main, "\t\"example.com/demo/internal/module/"+mod+"\"\n")
@@ -612,11 +612,11 @@ func TestNewSaaS(t *testing.T) {
 	}
 	assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
 
-	// 公共库五个迁移、业务库一个，各从 1 编号，只有项目用的那种数据库的文件
+	// 公共库六个迁移、业务库一个，各从 1 编号，只有项目用的那种数据库的文件
 	checkMigrations := func(t *testing.T, dir, driver string) {
 		t.Helper()
 		for group, want := range map[string][]string{
-			"default":  {"sequence", "verification", "account", "tenants", "oauth"},
+			"default":  {"sequence", "verification", "account", "tenants", "oauth", "apps"},
 			"business": {"goods"},
 		} {
 			var got []string

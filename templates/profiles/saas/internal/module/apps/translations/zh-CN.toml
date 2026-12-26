@@ -1,0 +1,116 @@
+["App code can only contain lowercase letters, digits and underscores"]
+other = "应用编码只能用小写字母、数字和下划线"
+
+["App not found"]
+other = "应用不存在"
+
+["Change the name, descriptions, position or charge type of an app"]
+other = "改应用的名字、简介和介绍、排序或收费类型"
+
+["Change which apps a draft app depends on"]
+other = "改草稿应用依赖哪些应用"
+
+["Create an app as a draft"]
+other = "新建一个应用（草稿状态）"
+
+["Disable an app; tenants that have it can no longer use it"]
+other = "停用应用：开通了的租户也不能再用"
+
+["Grant an app to a tenant, or change when it expires"]
+other = "给租户开通应用，或者改到期时间"
+
+["Grant these apps to the tenant first: {{.Apps}}"]
+other = "先给这家租户开通这些应用：{{.Apps}}"
+
+["Install the app {{.Code}} first"]
+other = "请先开通应用 {{.Code}}"
+
+["Install these apps first: {{.Apps}}"]
+other = "请先开通这些应用：{{.Apps}}"
+
+["Invalid --expires-at, use RFC 3339, e.g. 2027-01-01T00:00:00Z"]
+other = "--expires-at 格式不对，写成 RFC 3339，如 2027-01-01T00:00:00Z"
+
+["Make a draft app depend on another app"]
+other = "让草稿应用依赖另一个应用"
+
+["Manage apps and grant them to tenants"]
+other = "管理应用，给租户开通"
+
+["Only the dependencies of a draft app can be changed"]
+other = "只有草稿状态的应用能改依赖"
+
+["Print all apps as JSON"]
+other = "打印全部应用（JSON）"
+
+["Put an app on sale"]
+other = "上架应用"
+
+["Remove a dependency of a draft app"]
+other = "去掉草稿应用的一个依赖"
+
+["Stop selling an app; tenants that have it keep using it"]
+other = "停售应用：开通了的租户照常使用"
+
+["Tenant not found"]
+other = "租户不存在"
+
+["The app code is already taken"]
+other = "应用编码已经被用了"
+
+["The app depends on a draft app, publish that one first"]
+other = "它依赖的应用还是草稿，先上架那个"
+
+["The app is already installed"]
+other = "这个应用已经开通过了"
+
+["The app is not installed"]
+other = "还没开通这个应用"
+
+["The app is not on sale"]
+other = "应用没上架"
+
+["The app is still a draft, publish it first"]
+other = "应用还是草稿，先上架"
+
+["The app {{.Code}} cannot be used because the app {{.Dependency}} it depends on is unavailable"]
+other = "应用 {{.Code}} 不能用：它依赖的应用 {{.Dependency}} 现在不可用"
+
+["The app {{.Code}} has been disabled by the platform"]
+other = "应用 {{.Code}} 已被平台停用"
+
+["The app {{.Code}} has expired"]
+other = "应用 {{.Code}} 已到期"
+
+["The app {{.Code}} is disabled, enable it first"]
+other = "应用 {{.Code}} 停用着，请先启用"
+
+["The dependency would form a cycle"]
+other = "这样依赖会绕成一圈"
+
+["These enabled apps depend on it: {{.Apps}}. Send confirmed: true to disable it anyway"]
+other = "这些启用着的应用依赖它：{{.Apps}}。确定要停用时传 confirmed: true"
+
+["This is a paid app, contact the platform to have it opened"]
+other = "这是收费应用，请联系平台开通"
+
+["a paid app, only the platform can grant it"]
+other = "收费应用，只能由平台开通"
+
+["address of the icon"]
+other = "图标的地址"
+
+["description shown on the detail page of the store"]
+other = "详细介绍，商店详情页显示"
+
+["name of the app"]
+other = "应用的名字"
+
+["one-line summary shown in the store"]
+other = "一句话简介，商店列表里显示"
+
+["position in the store, smaller first"]
+other = "商店里排第几，小的在前"
+
+["when it expires, in RFC 3339 such as 2027-01-01T00:00:00Z; without it, it never expires"]
+other = "到期时间，写成 RFC 3339，如 2027-01-01T00:00:00Z；不给表示不到期"

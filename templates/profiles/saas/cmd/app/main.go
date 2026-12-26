@@ -5,6 +5,7 @@ import (
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
@@ -26,6 +27,7 @@ func options() app.Options {
 			account.Module(),
 			tenants.Module(),
 			oauth.Module(),
+			apps.Module(),
 			goods.Module(),
 		},
 		Migrations: migrations.FS,

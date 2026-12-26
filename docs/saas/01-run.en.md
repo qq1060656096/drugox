@@ -55,10 +55,10 @@ The databases are configured in the `database` section of `config/config.yaml`, 
 
 | Directory | Runs in | Tables |
 | --- | --- | --- |
-| `migrations/default/` | The shared database | Tenants, accounts, verification codes, refresh tokens |
+| `migrations/default/` | The shared database | Tenants, accounts, verification codes, refresh tokens, apps and which tenant has which |
 | `migrations/business/` | Every business database, once each | Goods |
 
-## Five modules
+## Six modules
 
 Every directory under `internal/module/` is a module that takes care of one thing:
 
@@ -68,8 +68,11 @@ Every directory under `internal/module/` is a module that takes care of one thin
 | `account` | Accounts and passwords | None, other modules use it | Shared database |
 | `tenants` | Sign-up, registering business databases | `POST /public/tenant/register` | Shared database |
 | `oauth` | Login, renewal, logout, checking tokens | `POST /oauth/token`, `POST /oauth/revoke` | Shared database |
+| `apps` | Apps, and which tenant has which | `/app-store`, `/installed-apps` | Shared database |
 | `goods` | Goods | Create, read, update and delete on `/goods` | Business databases |
 
 They are registered in `cmd/app/main.go`, where the program starts. The code they share is in `internal/infra/`: `idb` chooses the business database, for example, and `iauth` issues and checks the tokens.
+
+The later chapters do not use `apps`. For creating, publishing and opening apps, see "Open apps" in the project's `README.en.md`.
 
 Next: [2. Shops sign up](02-register.en.md)

@@ -53,8 +53,8 @@ curl -s localhost:8080/healthz
 
 ## Example
 
-This project is a starting point for a SaaS: a shop signs up as a tenant and is given a business database, then signs in and
-manages its own goods with a token, never seeing another shop's.
+This project is a starting point for a SaaS: a shop signs up as a tenant and is given a business database, then signs in,
+opens apps and manages its own goods with a token, never seeing another shop's.
 
 | Module | What it manages | APIs and commands | Where its data is |
 | --- | --- | --- | --- |
@@ -62,6 +62,7 @@ manages its own goods with a token, never seeing another shop's.
 | `account` | accounts | no API of its own | shared database |
 | `tenants` | tenants, the list of business databases, sign-up | `POST /public/tenant/register`, the command `tenants database` | shared database |
 | `oauth` | login, token refresh, logout and authentication | `POST /oauth/token`, `POST /oauth/revoke` | shared database |
+| `apps` | apps and which tenant has which | `/app-store` and `/installed-apps`, behind login; the command `apps` | shared database |
 | `goods` | goods | create, read, update and delete under `/goods`, all behind login | business databases |
 
 The steps below sign up three shops: A and B in the same business database, C in another, and show that they cannot see each other.
@@ -222,6 +223,94 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 # still the one item of A
 ```
 
+### Open apps
+
+The platform packages features as apps, and a tenant can use an app only after it has it. The platform manages apps with the
+command `apps`; a new app is a draft, and tenants see it once it is published. Create three: a shop, coupons that depend on it
+(both free) and paid reports. Dependencies can only be changed while an app is a draft, so add them before publishing:
+
+```bash
+go run ./cmd/app apps create shop --name Shop
+# {
+#   "code": "shop",
+#   "name": "Shop",
+#   ...
+#   "charge_type": 1,
+#   "status": 1,
+#   "depends_on": [],
+#   ...
+# }
+go run ./cmd/app apps create coupon --name Coupons
+go run ./cmd/app apps create report --name Reports --paid
+go run ./cmd/app apps dependency add coupon shop
+go run ./cmd/app apps publish shop
+go run ./cmd/app apps publish coupon
+go run ./cmd/app apps publish report
+```
+
+`charge_type` is 1 for free and 2 for paid; `status` is 1 draft, 2 on sale, 3 off sale and 4 disabled. `apps update` changes the name, descriptions, icon, position and charge type, and `apps list` lists all apps.
+
+Tenants install free apps from the store. Coupons depend on the shop, so the shop comes first:
+
+```bash
+curl -s localhost:8080/app-store -H "Authorization: Bearer $A"
+# {"items":[{"code":"shop","name":"Shop","icon":"","summary":"","charge_type":1,"installed":false},{"code":"coupon",...},{"code":"report",...}]}
+curl -s -X POST localhost:8080/app-store/coupon/install -H "Authorization: Bearer $A"
+# 409, "detail":"Install these apps first: Shop"
+curl -s -X POST localhost:8080/app-store/shop/install -H "Authorization: Bearer $A"
+# 201, {"code":"shop","name":"Shop",...,"status":1,"expires_at":null,"created_at":"...","available":true}
+curl -s -X POST localhost:8080/app-store/coupon/install -H "Authorization: Bearer $A"
+# 201
+```
+
+A tenant can disable and enable the apps it has. Coupons stop working when the shop is disabled, so that needs `confirmed`:
+
+```bash
+curl -s -X POST localhost:8080/installed-apps/shop/disable -H "Authorization: Bearer $A"
+# 409, "detail":"These enabled apps depend on it: Coupons. Send confirmed: true to disable it anyway"
+curl -s -X POST localhost:8080/installed-apps/shop/disable -H "Authorization: Bearer $A" --json '{"confirmed":true}'
+# {"code":"shop",...,"status":2,...,"available":false,"unavailable_reason":"disabled_by_tenant"}
+curl -s localhost:8080/installed-apps -H "Authorization: Bearer $A"
+# coupons have "status":1,...,"available":false,"unavailable_reason":"dependency_unavailable"
+curl -s -X POST localhost:8080/installed-apps/shop/enable -H "Authorization: Bearer $A"
+# "status":1,...,"available":true, and coupons work again
+```
+
+Only the platform can open a paid app, optionally with an expiry time; running `grant` again for an app the tenant has changes the expiry, and without `--expires-at` it never expires:
+
+```bash
+curl -s -X POST localhost:8080/app-store/report/install -H "Authorization: Bearer $A"
+# 409, "detail":"This is a paid app, contact the platform to have it opened"
+go run ./cmd/app apps grant GS000001 report --expires-at 2030-01-01T00:00:00Z
+# {
+#   "code": "report",
+#   ...
+#   "expires_at": "2030-01-01T00:00:00Z",
+#   ...
+#   "available": true
+# }
+curl -s localhost:8080/installed-apps -H "Authorization: Bearer $B"
+# {"items":[]}: each shop sees only its own
+```
+
+The store shows only apps on sale. To stop selling an app use `apps unpublish` (off sale): it leaves the store, and tenants that have it keep using it and still see it under `/installed-apps`. `apps disable` stops the tenants that have it too.
+
+No API in the project requires an app, `goods` included. To open a module's APIs only to tenants that have a certain app, add the
+middleware of `apps.RequireApp` after the login middleware:
+
+```go
+// module.go: Requires names "oauth" and "apps"
+// in Boot
+requireLogin, err = oauth.RequireLogin(a)
+requireShop, err = apps.RequireApp(a, "shop") // shop is the app code
+// in Routes
+r.Use(requireLogin, requireShop)
+```
+
+When the tenant does not have the app, disabled it, let it expire, the platform disabled it, or an app it depends on is
+unavailable, the API answers 403 with the error code `APP_NOT_INSTALLED`, `APP_SUBSCRIPTION_DISABLED`, `APP_EXPIRED`,
+`APP_DISABLED` or `APP_DEPENDENCY_UNAVAILABLE`.
+
 ### Refresh the tokens
 
 A refresh token works only once; refreshing replaces it with a new pair:
@@ -376,7 +465,7 @@ A module says how its data is split by tenant with the constant `Tenancy` in its
 
 | `Tenancy` | Where the table is | When to use it | Example |
 | --- | --- | --- | --- |
-| `idb.TenantRows` | the shared database | data needed both before and after login, or queried across business databases | `account` |
+| `idb.TenantRows` | the shared database | data needed both before and after login, or queried across business databases | `account`, `apps` |
 | `idb.TenantShards` | one in every business database | business data that grows with the number of tenants; when one business database cannot hold it, add another | `goods` |
 
 The modules that `go tool drugox module new` generates are not split by tenant: their tables are in the shared database and their APIs need no login. To move one into the business databases, change it file by file as the section “把模块改成放在业务库里” of the package documentation of `internal/infra/idb` (in Chinese) says (`go doc ./internal/infra/idb`).

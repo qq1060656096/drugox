@@ -145,7 +145,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 | 模块的 `Tenancy` | 哪些模块 | 数据在哪 |
 | --- | --- | --- |
 | 没有，不经过 `idb` | `verification`、`tenants`、`oauth`，`module new` 生成的模块 | 公共库（`database.default`），由模块自己决定按什么条件查 |
-| `idb.TenantRows` | `account` | 公共库，表有 `tenant_id` 列，仓储按当前租户过滤 |
+| `idb.TenantRows` | `account`、`apps` | 公共库，表有 `tenant_id` 列，仓储按当前租户过滤（`apps` 的应用、依赖两张表是平台的数据，不分租户） |
 | `idb.TenantShards` | `goods`，手工改的模块 | 当前租户的业务库（`database.business`），表有 `tenant_id` 列，仓储按当前租户过滤 |
 
 1. **进来**：要登录的模块在自己的 `Routes` 里挂 `oauth.RequireLogin`。它验 access token 的签名，查公共库里的租户和账号还能不能用，再用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。项目没有 `tenant` 段，不挂 mtenant 的中间件。

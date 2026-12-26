@@ -53,7 +53,7 @@ curl -s localhost:8080/healthz
 
 ## 示例
 
-本项目是一个 SaaS 的起点：商家注册成租户，注册时分到一个业务库，登录后用 token 管自己的商品，看不到别家的。
+本项目是一个 SaaS 的起点：商家注册成租户，注册时分到一个业务库，登录后用 token 开通应用、管自己的商品，看不到别家的。
 
 | 模块 | 管什么 | 接口和命令 | 数据在哪 |
 | --- | --- | --- | --- |
@@ -61,6 +61,7 @@ curl -s localhost:8080/healthz
 | `account` | 账号 | 没有自己的接口 | 公共库 |
 | `tenants` | 租户、业务库的登记、注册 | `POST /public/tenant/register`，命令 `tenants database` | 公共库 |
 | `oauth` | 登录、续期、退出、鉴权 | `POST /oauth/token`、`POST /oauth/revoke` | 公共库 |
+| `apps` | 应用和开通记录 | `/app-store`、`/installed-apps`，都要登录；命令 `apps` | 公共库 |
 | `goods` | 商品 | `/goods` 的增删改查，都要登录 | 业务库 |
 
 下面注册三个商家：A、B 放在同一个业务库，C 放在另一个，再看它们互相看不到。
@@ -218,6 +219,92 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 # 还是 A 的那一个商品
 ```
 
+### 开通应用
+
+平台把功能打包成一个个应用，租户开通了才能用。应用由平台用命令 `apps` 管理，新建的是草稿，上架以后租户才看得到。
+下面建三个应用：商城、依赖它的优惠券（都免费），和收费的经营报表。依赖只能在草稿时改，所以先加依赖再上架：
+
+```bash
+go run ./cmd/app apps create shop --name 商城
+# {
+#   "code": "shop",
+#   "name": "商城",
+#   ...
+#   "charge_type": 1,
+#   "status": 1,
+#   "depends_on": [],
+#   ...
+# }
+go run ./cmd/app apps create coupon --name 优惠券
+go run ./cmd/app apps create report --name 经营报表 --paid
+go run ./cmd/app apps dependency add coupon shop
+go run ./cmd/app apps publish shop
+go run ./cmd/app apps publish coupon
+go run ./cmd/app apps publish report
+```
+
+`charge_type` 是 1 免费、2 收费；`status` 是 1 草稿、2 上架、3 停售、4 停用。`apps update` 改名字、简介、图标、排序和收费类型，`apps list` 列出全部应用。
+
+租户在商店里安装免费应用。优惠券依赖商城，要先装商城：
+
+```bash
+curl -s localhost:8080/app-store -H "Authorization: Bearer $A"
+# {"items":[{"code":"shop","name":"商城","icon":"","summary":"","charge_type":1,"installed":false},{"code":"coupon",...},{"code":"report",...}]}
+curl -s -X POST localhost:8080/app-store/coupon/install -H "Authorization: Bearer $A"
+# 409，"detail":"请先开通这些应用：商城"
+curl -s -X POST localhost:8080/app-store/shop/install -H "Authorization: Bearer $A"
+# 201，{"code":"shop","name":"商城",...,"status":1,"expires_at":null,"created_at":"...","available":true}
+curl -s -X POST localhost:8080/app-store/coupon/install -H "Authorization: Bearer $A"
+# 201
+```
+
+租户可以停用、启用开通了的应用。停用商城时优惠券会跟着不能用，所以要带 `confirmed` 确认：
+
+```bash
+curl -s -X POST localhost:8080/installed-apps/shop/disable -H "Authorization: Bearer $A"
+# 409，"detail":"这些启用着的应用依赖它：优惠券。确定要停用时传 confirmed: true"
+curl -s -X POST localhost:8080/installed-apps/shop/disable -H "Authorization: Bearer $A" --json '{"confirmed":true}'
+# {"code":"shop",...,"status":2,...,"available":false,"unavailable_reason":"disabled_by_tenant"}
+curl -s localhost:8080/installed-apps -H "Authorization: Bearer $A"
+# 优惠券是 "status":1,...,"available":false,"unavailable_reason":"dependency_unavailable"
+curl -s -X POST localhost:8080/installed-apps/shop/enable -H "Authorization: Bearer $A"
+# "status":1,...,"available":true，优惠券也跟着能用了
+```
+
+收费应用只能由平台开通，可以给到期时间；对开通过的再执行一次 `grant` 是改到期时间，不给 `--expires-at` 是不到期：
+
+```bash
+curl -s -X POST localhost:8080/app-store/report/install -H "Authorization: Bearer $A"
+# 409，"detail":"这是收费应用，请联系平台开通"
+go run ./cmd/app apps grant GS000001 report --expires-at 2030-01-01T00:00:00Z
+# {
+#   "code": "report",
+#   ...
+#   "expires_at": "2030-01-01T00:00:00Z",
+#   ...
+#   "available": true
+# }
+curl -s localhost:8080/installed-apps -H "Authorization: Bearer $B"
+# {"items":[]}：每家只看到自己开通的
+```
+
+商店里只显示上架的应用。不再卖一个应用时用 `apps unpublish`（停售）：它从商店里撤下，开通了的租户照常使用，在 `/installed-apps` 里还看得到。`apps disable`（停用）则是开通了的也不能用。
+
+项目里的接口都没有要求开通应用，`goods` 也是。要让一个模块的接口只给开通了某个应用的租户用，挂 `apps.RequireApp` 给的中间件，
+放在登录的中间件后面：
+
+```go
+// module.go：Requires 写上 "oauth"、"apps"
+// Boot 里
+requireLogin, err = oauth.RequireLogin(a)
+requireShop, err = apps.RequireApp(a, "shop") // shop 是应用的编码
+// Routes 里
+r.Use(requireLogin, requireShop)
+```
+
+没开通、租户停用了它、到期、平台停用、它依赖的应用不能用时，接口返回 403，业务错误码分别是 `APP_NOT_INSTALLED`、
+`APP_SUBSCRIPTION_DISABLED`、`APP_EXPIRED`、`APP_DISABLED`、`APP_DEPENDENCY_UNAVAILABLE`。
+
 ### 续期
 
 一个 refresh token 只能用一次，续期后换成新的一对：
@@ -349,7 +436,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 | `Tenancy` | 表在哪 | 什么时候用 | 例子 |
 | --- | --- | --- | --- |
-| `idb.TenantRows` | 公共库 | 登录前后都要用、要跨业务库查的数据 | `account` |
+| `idb.TenantRows` | 公共库 | 登录前后都要用、要跨业务库查的数据 | `account`、`apps` |
 | `idb.TenantShards` | 每个业务库各一张 | 会随租户变多、变大的业务数据，一个业务库放不下时再加一个 | `goods` |
 
 `go tool drugox module new` 生成的模块不分租户，表在公共库里，接口不用登录就能调。要把它放进业务库，照 `internal/infra/idb` 包文档的“把模块改成放在业务库里”一节逐个文件改（`go doc ./internal/infra/idb`）。

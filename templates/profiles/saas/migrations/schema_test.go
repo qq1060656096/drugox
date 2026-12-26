@@ -113,6 +113,14 @@ func TestTables(t *testing.T) {
 			"token_hash": hash, "tenant_id": int64(7), "account_id": int64(9), "chain_id": "01JFVZ3N8Q4R5S6T7V8W9X0Y1Z",
 			"expires_at": now.AddDate(0, 0, 30), "used_at": now.Add(time.Hour), "revoked_at": now.Add(2 * time.Hour), "created_at": now,
 		}, map[string]int64{"reuse_count": 0}},
+		{shared, "app", "app_code", row{
+			"app_code": "shop", "app_name": "商城", "created_at": now, "updated_at": now.Add(time.Second),
+		}, map[string]int64{"sort": 0, "charge_type": 1, "status": 1}},
+		{shared, "app_dependency", "app_id", row{"app_id": int64(2), "depends_on_app_id": int64(1), "created_at": now}, nil},
+		{shared, "tenant_app", "tenant_id", row{
+			"tenant_id": int64(7), "app_id": int64(1), "expires_at": now.AddDate(1, 0, 0),
+			"created_at": now, "updated_at": now.Add(time.Second),
+		}, map[string]int64{"status": 1}},
 		{business, "goods", "name", row{
 			"tenant_id": int64(7), "name": "苹果", "created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"price": 0, "status": 1}},
@@ -218,4 +226,29 @@ func TestAccountDeletedCheck(t *testing.T) {
 	require.NoError(t, shared.Exec("UPDATE tenant_account SET is_del = account_id, deleted_at = ? WHERE code = ?", now, "1").Error)
 	require.Error(t, shared.Exec("UPDATE tenant_account SET is_del = 0 WHERE code = ?", "1").Error, "restoring clears deleted_at too")
 	require.NoError(t, shared.Exec("UPDATE tenant_account SET is_del = 0, deleted_at = NULL WHERE code = ?", "1").Error)
+}
+
+// TestAppUnique 检查应用编码不重复、一家租户的一个应用只开通一次、一条依赖只记一次。
+func TestAppUnique(t *testing.T) {
+	shared, _ := open(t)
+	app := func(code string) error {
+		return insert(shared, "app", row{"app_code": code, "app_name": code, "created_at": now, "updated_at": now})
+	}
+	require.NoError(t, app("shop"))
+	require.NoError(t, app("coupon"))
+	require.Error(t, app("shop"), "app codes are unique")
+
+	open := func(tenantID, appID int64) error {
+		return insert(shared, "tenant_app", row{"tenant_id": tenantID, "app_id": appID, "created_at": now, "updated_at": now})
+	}
+	require.NoError(t, open(1, 1))
+	require.NoError(t, open(2, 1))
+	require.NoError(t, open(1, 2))
+	require.Error(t, open(1, 1), "a tenant has an app once")
+
+	depend := func(appID, dependsOnID int64) error {
+		return insert(shared, "app_dependency", row{"app_id": appID, "depends_on_app_id": dependsOnID, "created_at": now})
+	}
+	require.NoError(t, depend(2, 1))
+	require.Error(t, depend(2, 1), "a dependency is recorded once")
 }

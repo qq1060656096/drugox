@@ -38,14 +38,14 @@ The [tutorial](docs/tutorial/README.en.md) follows a library in its first seven 
   - [4. Taking orders](docs/grow/04-queue.en.md): add a message queue, and let the order and shipment modules work together through messages.
   - [5. One instance is not enough](docs/grow/05-scale.en.md): move to MySQL and Redis and run several instances.
 - [Chapter 11 Build a SaaS from scratch](docs/saas/README.en.md): start from the installation and use the profile `saas` to build the backend of a mall used by many shops. You need not read the earlier chapters first:
-  - [1. Run the project](docs/saas/01-run.en.md): install, generate the project, and get to know the shared database, the business databases and the five modules.
+  - [1. Run the project](docs/saas/01-run.en.md): install, generate the project, and get to know the shared database, the business databases and the six modules.
   - [2. Shops sign up](docs/saas/02-register.en.md): register the business databases and sign up three shops, which go to two databases.
   - [3. Log in](docs/saas/03-login.en.md): get a token, renew it, log out, disable a shop.
   - [4. Goods: each shop its own](docs/saas/04-goods.en.md): two shops in the same table do not see each other; how a request gets from the token to its own data.
   - [5. Add your own module: customers](docs/saas/05-module.en.md): generate a module, put it into the business databases, and require a login.
   - [6. Add a business database](docs/saas/06-database.en.md): add one when the others fill up, and new shops go there.
   - [7. Go live](docs/saas/07-ship.en.md): move to MySQL, replace the secret, run two instances, and what to add before going live.
-- [Profiles](cmd/drugox/README.md#创建项目): the nine projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; `saas` is a starter for a SaaS, with tenant sign-up, login and goods; `wecom-bot` is a WeCom bot that answers questions with an agent CLI on your machine; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
+- [Profiles](cmd/drugox/README.md#创建项目): the nine projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; `saas` is a starter for a SaaS, with tenant sign-up, login, apps and goods; `wecom-bot` is a WeCom bot that answers questions with an agent CLI on your machine; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
 
 ## Component reference
 
