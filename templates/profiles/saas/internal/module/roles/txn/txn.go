@@ -118,9 +118,20 @@ func SetAccountRoles(tx *gorm.DB, tenantID, accountID uint64, roleIDs []uint64, 
 // RemoveAccount 在调用方的事务 tx 里删掉租户 tenantID 的账号 accountID 的全部角色分配，本来没有时什么都不做。
 // 事务的第一条语句要调 Lock，见包文档。
 func RemoveAccount(tx *gorm.DB, tenantID, accountID uint64) error {
-	err := tx.Exec("DELETE FROM tenant_account_role WHERE tenant_id = ? AND account_id = ?", tenantID, accountID).Error
+	// 先查出分了哪些，再按主键一行一行删。不能直接按账号删：一行都没有时 MySQL 会锁住索引上的一段空隙，
+	// 别的事务往那里插要等着，几个事务互相等就是死锁（几家同时注册时会遇到）
+	var roleIDs []uint64
+	err := tx.Raw("SELECT role_id FROM tenant_account_role WHERE tenant_id = ? AND account_id = ?", tenantID, accountID).
+		Scan(&roleIDs).Error
 	if err != nil {
-		return fmt.Errorf("roles: remove the roles of account %d of tenant %d: %w", accountID, tenantID, err)
+		return fmt.Errorf("roles: find the roles of account %d of tenant %d: %w", accountID, tenantID, err)
+	}
+	for _, roleID := range roleIDs {
+		err := tx.Exec("DELETE FROM tenant_account_role WHERE account_id = ? AND role_id = ? AND tenant_id = ?",
+			accountID, roleID, tenantID).Error
+		if err != nil {
+			return fmt.Errorf("roles: remove role %d of account %d of tenant %d: %w", roleID, accountID, tenantID, err)
+		}
 	}
 	return nil
 }
