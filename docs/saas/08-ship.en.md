@@ -1,6 +1,6 @@
-# 7. Go live
+# 8. Go live
 
-[简体中文](07-ship.md) | English
+[简体中文](08-ship.md) | English
 
 SQLite is only a local file, so it works on one machine only. In this chapter you move to MySQL, replace the development secret, run two instances, and end with a list of what you still have to add before going live.
 
@@ -46,7 +46,7 @@ If port 13306 is taken, choose another one as described in `.env`.
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 
-The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add a database, or another MySQL instance, see [chapter 6](06-database.en.md#what-to-write-with-mysql).
+The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add a database, or another MySQL instance, see [chapter 7](07-database.en.md#what-to-write-with-mysql).
 
 ## Replace the secret
 
@@ -67,11 +67,13 @@ In `.env`, change `APP_ENV` to `prod` and `OAUTH_SIGNING_SECRET` to that output.
 
 ## Run two instances
 
-No business database is registered in the new shared database yet, so do that first:
+The new databases are empty. The registered business databases and the apps you created are data in a database, they do not come with the code, so do that again:
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
 go run ./cmd/app tenants database add shop_biz_02 --accept-new-tenant
+go run ./cmd/app apps create customer --name Customers --paid
+go run ./cmd/app apps publish customer
 ```
 
 Go to `shop-mysql/` in terminal 1 and in a new terminal, and start one instance in each:
@@ -87,6 +89,7 @@ Sign up and log in on 8080; the verification code is in the log of the terminal 
 curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000001","purpose":1}'
 curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000001","code":"123456","tenant_name":"Shop A","password":"password-of-a"}'
 # {"tenant_code":"GS000001"}
+go run ./cmd/app apps grant GS000001 customer
 A=$(signin GS000001 13800000001 password-of-a | field access_token)
 ```
 
@@ -111,7 +114,7 @@ The project does not do the following, so you have to add it yourself:
 | A lock after wrong passwords | Passwords can be tried forever | `internal/module/oauth/biz` |
 | A rate limit by IP | Nothing stops someone who sends codes to one number after another | The gateway, or a middleware of your own |
 | Cleaning up expired data | The tables of codes and refresh tokens keep growing | A background job |
-| Roles and permissions | An account that has logged in can do everything | A module of your own |
+| Roles and permissions | An account that has logged in can do everything, opening and disabling apps included | A module of your own |
 
 The section "Before you go live" in the `README.en.md` of the generated project has the details of the first four.
 
@@ -121,8 +124,9 @@ Every deployment follows the same order:
 
 1. `migrate up`: run the migrations, once and from one place only;
 2. start or update every `serve`;
-3. on the first deployment, or after adding a business database, run `tenants database add` last.
+3. on the first deployment, or after adding a business database, run `tenants database add`;
+4. on the first deployment, or after adding an app, run `apps create` and `apps publish`.
 
 To build an image, see [chapter 7 of the tutorial](../tutorial/07-ship.en.md); for health checks, graceful shutdown and the full steps to add a business database, see [deployment and operations](../guides/deploy.md) (in Chinese).
 
-That completes the backend of a SaaS: shops sign themselves up, manage their own data after logging in, and you add business databases and instances as you need them. Next comes your own business: go through [chapter 5](05-module.en.md) for every new module. For messages and background jobs, see [chapter 3](../tutorial/03-queue.en.md) and [chapter 5](../tutorial/05-outbox.en.md) of the tutorial; for the two kinds of multi-tenancy side by side, see the [architecture overview](../architecture.md#租户从请求走到库) (in Chinese).
+That completes the backend of a SaaS: shops sign themselves up, open the apps they use, manage their own data after logging in, and you add business databases and instances as you need them. Next comes your own business: go through [chapter 5](05-module.en.md) for every new module, and add the check of [chapter 6](06-apps.en.md) to those that have to be opened first. For messages and background jobs, see [chapter 3](../tutorial/03-queue.en.md) and [chapter 5](../tutorial/05-outbox.en.md) of the tutorial; for the two kinds of multi-tenancy side by side, see the [architecture overview](../architecture.md#租户从请求走到库) (in Chinese).

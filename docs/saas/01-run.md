@@ -73,6 +73,6 @@ ls runtime/*.db
 
 它们在 `cmd/app/main.go` 里注册，程序从那里启动。模块共用的代码在 `internal/infra/`，如 `idb` 选业务库，`iauth` 签发和检查 token。
 
-后面几章用不到 `apps`。它的建应用、上架、开通怎么用，见项目 `README.md` 的“开通应用”一节。
+`apps` 在[第 6 章](06-apps.md)用到：把自己写的模块做成开通了才能用的应用。
 
 下一章：[2. 商家注册](02-register.md)

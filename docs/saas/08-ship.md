@@ -1,6 +1,6 @@
-# 7. 上线
+# 8. 上线
 
-简体中文 | [English](07-ship.en.md)
+简体中文 | [English](08-ship.en.md)
 
 SQLite 只是本地的文件，只能在一台机器上用。这一章换成 MySQL，换掉开发用的密钥，开两个实例，最后列出上线前还要自己补的东西。
 
@@ -46,7 +46,7 @@ make init
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来。覆盖不会删掉只有 SQLite 才有的文件，要自己删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，留着会编译不过。然后用 `git diff` 检查，把自己改过的配置补回去。SQLite 里已有的数据要自己导进 MySQL。
 
-现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加库，或者加一个 MySQL 实例，见[第 6 章](06-database.md#用-mysql-时怎么写)。
+现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加库，或者加一个 MySQL 实例，见[第 7 章](07-database.md#用-mysql-时怎么写)。
 
 ## 换掉密钥
 
@@ -67,11 +67,13 @@ openssl rand -base64 48
 
 ## 开两个实例
 
-新的库里还没有登记过业务库，先登记：
+新的库是空的。登记过的业务库、建过的应用都是库里的数据，不跟着代码走，要重新做一遍：
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
 go run ./cmd/app tenants database add shop_biz_02 --accept-new-tenant
+go run ./cmd/app apps create customer --name 客户管理 --paid
+go run ./cmd/app apps publish customer
 ```
 
 终端一和一个新开的终端都进到 `shop-mysql/`，各启动一个：
@@ -87,6 +89,7 @@ HTTP_ADDR=:8081 go run ./cmd/app serve
 curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000001","purpose":1}'
 curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000001","code":"123456","tenant_name":"商家 A","password":"password-of-a"}'
 # {"tenant_code":"GS000001"}
+go run ./cmd/app apps grant GS000001 customer
 A=$(signin GS000001 13800000001 password-of-a | field access_token)
 ```
 
@@ -111,7 +114,7 @@ token 不存在哪个实例里，有同一个密钥就能检查，所以实例�
 | 输错密码锁定 | 密码可以一直试 | `internal/module/oauth/biz` |
 | 按 IP 限次 | 换着手机号一直发验证码，拦不住 | 网关，或者自己加一个中间件 |
 | 清理过期数据 | 验证码、refresh token 的表越来越大 | 加一个后台任务 |
-| 角色和权限 | 登录的账号什么都能做 | 自己加一个模块 |
+| 角色和权限 | 登录的账号什么都能做，包括开通、停用应用 | 自己加一个模块 |
 
 前四样的细节在生成项目 `README.md` 的“上线前要补的”一节。
 
@@ -121,8 +124,9 @@ token 不存在哪个实例里，有同一个密钥就能检查，所以实例�
 
 1. `migrate up`：执行迁移，只从一个地方执行一次；
 2. 启动或更新每个 `serve`；
-3. 第一次部署，或者加了业务库时，最后执行 `tenants database add`。
+3. 第一次部署，或者加了业务库时，执行 `tenants database add`；
+4. 第一次部署，或者加了应用时，执行 `apps create`、`apps publish`。
 
 构建镜像见[教程第 7 章](../tutorial/07-ship.md)，健康检查、优雅关闭、加业务库的完整步骤见[部署和运维](../guides/deploy.md)。
 
-到这里，一个 SaaS 的后台就做完了：商家自己注册，登录后各管各的，不够时加业务库、加实例。接下来加自己的业务，每个新模块照[第 5 章](05-module.md)做一遍。要发消息、做后台任务，看[教程第 3 章](../tutorial/03-queue.md)和[第 5 章](../tutorial/05-outbox.md)；两种多租户的原理放在一起看，见[架构概览](../architecture.md#租户从请求走到库)。
+到这里，一个 SaaS 的后台就做完了：商家自己注册，开通要用的应用，登录后各管各的，不够时加业务库、加实例。接下来加自己的业务，每个新模块照[第 5 章](05-module.md)做一遍，要开通了才能用的再照[第 6 章](06-apps.md)加检查。要发消息、做后台任务，看[教程第 3 章](../tutorial/03-queue.md)和[第 5 章](../tutorial/05-outbox.md)；两种多租户的原理放在一起看，见[架构概览](../architecture.md#租户从请求走到库)。

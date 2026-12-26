@@ -43,8 +43,9 @@ The [tutorial](docs/tutorial/README.en.md) follows a library in its first seven 
   - [3. Log in](docs/saas/03-login.en.md): get a token, renew it, log out, disable a shop.
   - [4. Goods: each shop its own](docs/saas/04-goods.en.md): two shops in the same table do not see each other; how a request gets from the token to its own data.
   - [5. Add your own module: customers](docs/saas/05-module.en.md): generate a module, put it into the business databases, and require a login.
-  - [6. Add a business database](docs/saas/06-database.en.md): add one when the others fill up, and new shops go there.
-  - [7. Go live](docs/saas/07-ship.en.md): move to MySQL, replace the secret, run two instances, and what to add before going live.
+  - [6. Open apps](docs/saas/06-apps.en.md): make the customers an app that shops have to open, with paid apps opened by the platform.
+  - [7. Add a business database](docs/saas/07-database.en.md): add one when the others fill up, and new shops go there.
+  - [8. Go live](docs/saas/08-ship.en.md): move to MySQL, replace the secret, run two instances, and what to add before going live.
 - [Profiles](cmd/drugox/README.md#创建项目): the nine projects `drugox new --profile` can start from. `empty` is an empty project with no business modules, and the default when you leave out `--profile`; `hello` is the smallest project, with only HTTP, configuration, logging and translations and no database; `saas` is a starter for a SaaS, with tenant sign-up, login, apps and goods; `wecom-bot` is a WeCom bot that answers questions with an agent CLI on your machine; the other five are book examples, in order from the basics to multi-tenancy. The run steps are in the generated project's `README.en.md`.
 
 ## Component reference

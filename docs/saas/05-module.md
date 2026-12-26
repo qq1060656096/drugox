@@ -380,4 +380,4 @@ curl -s localhost:8080/customers
 
 带消息队列（`--with-queue`）、后台任务（`--with-job`）的模块还要多改几处，见项目里 `internal/infra/idb` 的包文档：`go doc ./internal/infra/idb`。要加字段、调用别的模块，见[教程第 2 章](../tutorial/02-module.md)。
 
-下一章：[6. 加一个业务库](06-database.md)
+下一章：[6. 开通应用：把客户做成应用](06-apps.md)

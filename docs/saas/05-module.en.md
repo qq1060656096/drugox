@@ -384,4 +384,4 @@ curl -s localhost:8080/customers
 
 Modules with a message queue (`--with-queue`) or a background job (`--with-job`) need a few more changes, described in the package documentation of `internal/infra/idb` in the project: `go doc ./internal/infra/idb`. To add fields or call other modules, see [chapter 2 of the tutorial](../tutorial/02-module.en.md).
 
-Next: [6. Add a business database](06-database.en.md)
+Next: [6. Open apps: make customers an app](06-apps.en.md)

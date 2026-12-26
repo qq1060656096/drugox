@@ -73,6 +73,6 @@ Every directory under `internal/module/` is a module that takes care of one thin
 
 They are registered in `cmd/app/main.go`, where the program starts. The code they share is in `internal/infra/`: `idb` chooses the business database, for example, and `iauth` issues and checks the tokens.
 
-The later chapters do not use `apps`. For creating, publishing and opening apps, see "Open apps" in the project's `README.en.md`.
+`apps` comes into play in [chapter 6](06-apps.en.md), where a module of your own becomes an app that shops have to open.
 
 Next: [2. Shops sign up](02-register.en.md)
