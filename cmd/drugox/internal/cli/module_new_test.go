@@ -255,6 +255,16 @@ func TestModuleNewErrors(t *testing.T) {
 		{name: "invalid name", opts: moduleNewOptions{Name: "Order"}, wantErr: `invalid name "Order"`},
 		{name: "reserved name", opts: moduleNewOptions{Name: "queue"}, wantErr: "used by the app"},
 		{name: "invalid plural", opts: moduleNewOptions{Name: "person", Plural: "People"}, wantErr: `invalid --plural "People"`},
+		{name: "directory Go skips", opts: moduleNewOptions{Name: "testdata"}, wantErr: `invalid name "testdata"`},
+		{name: "platform file name", opts: moduleNewOptions{Name: "app_ios"}, wantErr: "Go reads the end of the file name app_ios.go"},
+		{name: "same file as data.go", opts: moduleNewOptions{Name: "data"}, wantErr: "two of the generated files would be internal/module/data/data/data.go"},
+		{name: "same file as doc.go", opts: moduleNewOptions{Name: "doc"}, wantErr: "two of the generated files would be internal/module/doc/biz/doc.go"},
+		{name: "same file as event.go", opts: moduleNewOptions{Name: "event", Queue: true}, setup: func(t *testing.T, dir string) {
+			writeText(t, dir, projectFile, "db: sqlite\nqueue: database\n")
+		}, wantErr: "two of the generated files would be internal/module/event/service/event.go"},
+		{name: "same declaration as the sample", opts: moduleNewOptions{Name: "status_active"}, wantErr: "the generated code would declare StatusActive twice"},
+		{name: "reserved table name", opts: moduleNewOptions{Name: "value"}, wantErr: `the table would be named "values", which is a reserved word in SQLite`},
+		{name: "reserved --plural", opts: moduleNewOptions{Name: "person", Plural: "order"}, wantErr: `the table would be named "order"`},
 		{name: "no go.mod", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, "go.mod"))) }, wantErr: "go.mod not found in the current directory"},
 		{name: "no module path", setup: func(t *testing.T, dir string) { writeText(t, dir, "go.mod", "go 1.27\n") }, wantErr: "module path not found in go.mod"},
 		{name: "no project file", setup: func(t *testing.T, dir string) { require.NoError(t, os.Remove(filepath.Join(dir, projectFile))) }, target: errNoProjectFile},
@@ -322,6 +332,11 @@ func TestModuleNewErrors(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(dir, pendingDir))
 		})
 	}
+	t.Run("reserved table name with another --plural", func(t *testing.T) {
+		dir := newProject(t)
+		_, err := moduleNew(t, dir, moduleNewOptions{Name: "value", Plural: "value_list"}, "v0.1.0")
+		require.NoError(t, err)
+	})
 	t.Run("config with variables", func(t *testing.T) {
 		dir := newProject(t)
 		writeText(t, dir, "config/config.yaml", strings.Replace(okConfig, "driver: sqlite", "driver: ${DB_DRIVER}", 1))

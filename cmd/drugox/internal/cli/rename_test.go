@@ -76,6 +76,77 @@ func TestCheckModuleName(t *testing.T) {
 	}
 }
 
+func TestCheckNewModuleName(t *testing.T) {
+	tests := []struct {
+		name  string
+		check func(context.Context, string) error
+		ok    bool
+	}{
+		{name: "vendor", check: checkNewModuleDir},
+		{name: "internal", check: checkNewModuleDir},
+		{name: "testdata", check: checkNewModuleDir},
+		{name: "main", check: checkNewModuleDir},
+		{name: "init", check: checkNewModuleDir},
+		{name: "migrations", check: checkNewModuleDir},
+		{name: "true", check: checkNewModuleDir},
+		{name: "vendors", check: checkNewModuleDir, ok: true},
+		{name: "main_order", check: checkNewModuleDir, ok: true},
+
+		{name: "ab_test", check: checkGoFileName},
+		{name: "app_ios", check: checkGoFileName},
+		{name: "config_linux", check: checkGoFileName},
+		{name: "report_wasm", check: checkGoFileName},
+		{name: "tool_windows_arm64", check: checkGoFileName},
+		{name: "test", check: checkGoFileName, ok: true},
+		{name: "linux", check: checkGoFileName, ok: true},
+		{name: "ios_app", check: checkGoFileName, ok: true},
+		{name: "unix_time", check: checkGoFileName, ok: true},
+		{name: "order_item", check: checkGoFileName, ok: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.check(t.Context(), tt.name)
+			if tt.ok {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `invalid name "`+tt.name+`"`)
+		})
+	}
+}
+
+func TestCheckTableName(t *testing.T) {
+	tests := []struct {
+		db, table string
+		ok        bool
+	}{
+		{db: "mysql", table: "groups"},
+		{db: "mysql", table: "lines"},
+		{db: "mysql", table: "order"},
+		{db: "sqlite", table: "values"},
+		{db: "sqlserver", table: "offsets"},
+		{db: "oracle", table: "rows"},
+		{db: "postgres", table: "user"},
+		{db: "postgres", table: "groups", ok: true},
+		{db: "sqlite", table: "groups", ok: true},
+		{db: "mysql", table: "products", ok: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.db+" "+tt.table, func(t *testing.T) {
+			err := checkTableName(t.Context(), tt.db, tt.table)
+			if tt.ok {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `the table would be named "`+tt.table+`", which is a reserved word in `+dbNames[tt.db])
+		})
+	}
+	// 每种能选的数据库都有名单
+	for _, db := range dbChoices {
+		require.NotEmpty(t, reservedTableWords[db], db)
+	}
+}
+
 func TestCheckProjectNameAndModulePath(t *testing.T) {
 	tests := []struct {
 		value   string
@@ -99,6 +170,9 @@ func TestCheckProjectNameAndModulePath(t *testing.T) {
 		{value: "example.com/demo/", check: checkModulePath, wantErr: true},
 		{value: "example.com/my demo", check: checkModulePath, wantErr: true},
 		{value: "example.com/demo.", check: checkModulePath, wantErr: true},
+		{value: "vendor", check: checkModulePath, wantErr: true},
+		{value: "example.com/vendor/demo", check: checkModulePath, wantErr: true},
+		{value: "example.com/vendors", check: checkModulePath},
 	}
 	for _, tt := range tests {
 		t.Run(tt.value, func(t *testing.T) {

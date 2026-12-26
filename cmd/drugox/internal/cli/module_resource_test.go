@@ -878,6 +878,10 @@ func TestResourceAddErrors(t *testing.T) {
 		{name: "invalid name outside a project", project: func(t *testing.T) string { return t.TempDir() },
 			opts: resourceAddOptions{Module: "order", Resource: "order"}, wantErr: "the resource cannot have the same name as the module (order)"},
 		{name: "invalid plural", opts: resourceAddOptions{Module: "order", Resource: "person", Plural: "People"}, wantErr: `invalid name "People"`},
+		{name: "platform file name", opts: resourceAddOptions{Module: "order", Resource: "app_ios"}, wantErr: "Go reads the end of the file name app_ios.go"},
+		{name: "two test files of the same name", opts: resourceAddOptions{Module: "order", Resource: "imports"},
+			wantErr: "two of the generated files would be internal/module/order/service/imports_test.go"},
+		{name: "reserved table name", opts: resourceAddOptions{Module: "order", Resource: "value"}, wantErr: `the table would be named "values"`},
 		{name: "module not found", opts: resourceAddOptions{Module: "payment", Resource: "payment_item"}, target: errModuleNotFound,
 			wantErr: "module payment not found: internal/module/payment/module.go does not exist; the modules of this project are order"},
 		{name: "resource added twice", setup: func(t *testing.T, dir string) {

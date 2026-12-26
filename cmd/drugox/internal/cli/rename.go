@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"go/build"
 	"go/token"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,9 +33,10 @@ func checkProjectName(ctx context.Context, name string) error {
 }
 
 // checkModulePath 检查 module 路径：用 / 分隔，每段见 modulePathElemRe。
+// 不能有叫 vendor 的一段：go 命令把路径里有它的包当成 vendor 下来的依赖，项目自己的包互相导入不了。
 func checkModulePath(ctx context.Context, p string) error {
 	for elem := range strings.SplitSeq(p, "/") {
-		if !modulePathElemRe.MatchString(elem) {
+		if !modulePathElemRe.MatchString(elem) || elem == "vendor" {
 			return errors.New(mlang.T(ctx, `invalid module path "{{.Path}}"; set it with --mod-path, like example.com/myapp`,
 				map[string]any{"Path": p}))
 		}
@@ -63,6 +66,46 @@ func checkModuleName(ctx context.Context, name string) error {
 	}
 	if slices.Contains(reservedNames, name) {
 		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": it is used by the app (a core config section or a built-in command)`, map[string]any{"Name": name}))
+	}
+	return nil
+}
+
+// unusableDirNames 是不能给新模块当名字的名字：模块名是目录名和包名，Go 对这些名字另有规定，或者项目里已经占用了。
+var unusableDirNames = []string{
+	"internal",   // 里面的包 cmd/app 导入不了
+	"vendor",     // go 命令当成依赖的目录
+	"testdata",   // go build ./...、go test ./... 跳过它
+	"main",       // main 包导入不了
+	"init",       // 导入的包不能叫这个名字
+	"migrations", // cmd/app/main.go 已经导入了项目的 migrations 包
+	// 写进队列配置的 YAML 里和代码里会被当成别的东西
+	"true", "false", "nil", "null",
+}
+
+// checkNewModuleDir 检查新模块的名字能不能当目录名和包名，见 unusableDirNames。给已有模块加资源时不用它。
+func checkNewModuleDir(ctx context.Context, name string) error {
+	if slices.Contains(unusableDirNames, name) {
+		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": Go or the project gives a package of this name a special meaning, so the module would not build or would be skipped; choose another name`,
+			map[string]any{"Name": name}))
+	}
+	return nil
+}
+
+// checkGoFileName 检查 <name>.go 是不是一个总会参与编译的源文件：模块和资源的代码放在以它们命名的文件里，
+// 名字以 _test 结尾时会成为测试文件，以 _linux、_arm64 这类平台名结尾时只在那个平台上编译。
+func checkGoFileName(ctx context.Context, name string) error {
+	// 目标系统和架构都给一个不存在的值：带着平台后缀的文件名就匹配不上
+	bc := build.Context{GOOS: "none", GOARCH: "none", Compiler: "gc", OpenFile: func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("package p\n")), nil
+	}}
+	file := name + ".go"
+	built, err := bc.MatchFile("", file)
+	if err != nil {
+		return err
+	}
+	if !built || strings.HasSuffix(name, "_test") {
+		return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": Go reads the end of the file name {{.File}} as a test file or a platform (like _test, _linux or _arm64); choose another name`,
+			map[string]any{"Name": name, "File": file}))
 	}
 	return nil
 }

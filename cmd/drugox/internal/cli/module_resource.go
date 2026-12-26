@@ -59,11 +59,15 @@ func (o resourceAddOptions) names() resourceNames {
 }
 
 // check 检查参数：模块名、资源名和复数都按模块名的规则（资源名也是命令名，不能是保留的名字），资源名不能和模块名相同。
+// 资源的代码放在以它命名的文件里，名字还要过 checkGoFileName。
 func (o *resourceAddOptions) check(ctx context.Context) error {
 	for _, name := range []string{o.Module, o.Resource, o.names().plural} {
 		if err := checkModuleName(ctx, name); err != nil {
 			return err
 		}
+	}
+	if err := checkGoFileName(ctx, o.Resource); err != nil {
+		return err
 	}
 	if o.Resource == o.Module {
 		return errors.New(mlang.T(ctx, "the resource cannot have the same name as the module ({{.Name}}); name it after the new table, e.g. {{.Name}}_item",
@@ -124,6 +128,8 @@ module new --consume): the error says what to do instead.
 
 The names may only use lowercase letters, digits and underscores. The resource cannot have the name of the
 module or of another module: its commands are <resource> create, get and list, next to those of the modules.
+Like module new, it refuses a name that Go would read as a test file or a platform (ab_test, app_ios) and a
+table that would be a reserved word in the project's database.
 --plural gives the plural of the resource, used in the table name and the routes. When the app has no serve
 command (BuiltinCommands in cmd/app/main.go), no HTTP interface is generated. With --dry-run nothing is
 changed: it prints the files it would create and change.
@@ -335,6 +341,17 @@ func planResource(ctx context.Context, root, modulePath string, s stack, opts re
 		http:  !opts.NoHTTP,
 	}
 	p.moduleFile = path.Join(p.dir, "module.go")
+	if err := checkTableName(ctx, s.DB, n.plural); err != nil {
+		return nil, err
+	}
+	// 以资源名命名的文件换名后不能和固定名字的文件撞上，如资源 imports 的测试和 imports_test.go
+	targets := map[string]bool{}
+	for _, rf := range resourceFiles(n.singular) {
+		if targets[rf.target] {
+			return nil, errDuplicateFile(ctx, n.singular, path.Join(p.dir, rf.target))
+		}
+		targets[rf.target] = true
+	}
 	if err := checkModuleFile(ctx, root, p.moduleFile, n.module); err != nil {
 		return nil, err
 	}
@@ -386,6 +403,10 @@ func planResource(ctx context.Context, root, modulePath string, s stack, opts re
 		return nil, err
 	}
 	if err := p.planCode(ctx, root, importPath, target, rendered, have, strings.NewReplacer(words...)); err != nil {
+		return nil, err
+	}
+	// 样板里不带样板名的包级名字换名后可能撞上带样板名的
+	if err := checkDuplicateDecls(ctx, n.singular, p.files.content); err != nil {
 		return nil, err
 	}
 	if err := p.planMigrations(ctx, root, s, mk, now); err != nil {

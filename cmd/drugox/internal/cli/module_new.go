@@ -137,7 +137,10 @@ config/config.yaml (the database group default; not checked with --no-save-confi
 Files are written to .drugox/tmp first and moved into place at the end. If a run is interrupted, the next run
 removes what it left and starts again.
 
-The name may only use lowercase letters, digits and underscores, e.g. order_item.`),
+The name may only use lowercase letters, digits and underscores, e.g. order_item. A name that would leave the
+project broken is refused: one that Go treats specially (vendor, internal, testdata, main, app_ios, ab_test),
+one that clashes with the generated code (data, doc), or one whose table would be a reserved word in the
+project's database (order, or group in MySQL); in the last case --plural can name the table differently.`),
 		Example: `  drugox module new product
   drugox module new order --with-queue --with-job
   drugox module new receipt --consume mall.order.confirm_due
@@ -204,8 +207,10 @@ func checkConsume(ctx context.Context, opts moduleNewOptions) error {
 // 返回包装 errNoDatabase 的错误：生成的模块要用数据库。
 func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNewOptions, version string, now time.Time) error {
 	to := forms{singular: opts.Name, plural: cmp.Or(opts.Plural, plural(opts.Name))}
-	if err := checkModuleName(ctx, to.singular); err != nil {
-		return err
+	for _, check := range []func(context.Context, string) error{checkModuleName, checkNewModuleDir, checkGoFileName} {
+		if err := check(ctx, to.singular); err != nil {
+			return err
+		}
 	}
 	if opts.Consume != "" {
 		if err := checkConsume(ctx, opts); err != nil {
@@ -239,6 +244,12 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	}
 	if stackErr != nil {
 		return stackErr
+	}
+	// --consume 的模块没有表
+	if opts.Consume == "" {
+		if err := checkTableName(ctx, s.DB, to.plural); err != nil {
+			return err
+		}
 	}
 	queueFlag := "--with-queue"
 	if opts.Consume != "" {
@@ -275,7 +286,7 @@ func runModuleNew(ctx context.Context, out io.Writer, root string, opts moduleNe
 	if err != nil {
 		return err
 	}
-	p, err := planModule(root, mod.path, s, opts, to, now, declared)
+	p, err := planModule(ctx, root, mod.path, s, opts, to, now, declared)
 	if err != nil {
 		return err
 	}
@@ -509,7 +520,7 @@ var editableFiles = []string{templates.MainFile, templates.ConfigFile}
 // 序号接在模块所在分组（opts.group）已有的迁移后面。--with-queue、--consume 时还渲染样板的 _templates/ 里
 // 要加进配置的 topic、生产者和消费组。--consume 时没有迁移，样板里的 topic 换成 opts.Consume。
 // topicDeclared 为 true 时 opts.Consume 已经在配置里，不再加。
-func planModule(root, modulePath string, s stack, opts moduleNewOptions, to forms, now time.Time, topicDeclared bool) (*modulePlan, error) {
+func planModule(ctx context.Context, root, modulePath string, s stack, opts moduleNewOptions, to forms, now time.Time, topicDeclared bool) (*modulePlan, error) {
 	src := templates.Module()
 	sample := templates.SampleModule
 	pairs := append([]string{templates.ModuleImportPath, modulePath, templates.SampleTopic, opts.Consume}, forms{singular: sample, plural: plural(sample)}.pairs(to)...)
@@ -539,10 +550,18 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 		if !ok {
 			return fmt.Errorf("template file %s maps outside the module: %s", name, target)
 		}
+		// 样板里以样板名命名的文件换成模块名后，可能和固定名字的文件（data.go、doc.go、event.go 等）撞上
+		if _, dup := p.files[rel]; dup {
+			return errDuplicateFile(ctx, to.singular, path.Join(p.dir, rel))
+		}
 		p.files[rel] = data
 		return nil
 	})
 	if err != nil {
+		return nil, err
+	}
+	// 样板里有些包级名字不带样板名（如 StatusActive、PurgeBatch），模块名换进去后可能和它们一样
+	if err := checkDuplicateDecls(ctx, to.singular, p.files); err != nil {
 		return nil, err
 	}
 	if opts.usesQueue() {
@@ -573,6 +592,41 @@ func planModule(root, modulePath string, s stack, opts moduleNewOptions, to form
 		p.migData = append(p.migData, data)
 	}
 	return p, nil
+}
+
+// errDuplicateFile 返回名字 name 让生成的代码里有两个文件都叫 file 时的错误。
+func errDuplicateFile(ctx context.Context, name, file string) error {
+	return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": two of the generated files would be {{.File}}; choose another name`,
+		map[string]any{"Name": name, "File": file}))
+}
+
+// checkDuplicateDecls 检查生成的 Go 文件 files（相对模块目录的路径 → 内容）里没有同一个包声明两次的名字，
+// name 是模块名，写进错误里。
+func checkDuplicateDecls(ctx context.Context, name string, files map[string][]byte) error {
+	seen := map[string]bool{} // 目录、包名、声明的名字
+	for _, rel := range slices.Sorted(maps.Keys(files)) {
+		if path.Ext(rel) != ".go" {
+			continue
+		}
+		f, err := parseGoFile(rel, files[rel])
+		if err != nil {
+			return err
+		}
+		for _, d := range f.ast.Decls {
+			for _, decl := range declNames(d) {
+				if decl == "_" || decl == "init" {
+					continue
+				}
+				key := path.Dir(rel) + " " + f.ast.Name.Name + " " + decl
+				if seen[key] {
+					return errors.New(mlang.T(ctx, `invalid name "{{.Name}}": the generated code would declare {{.Decl}} twice; choose another name`,
+						map[string]any{"Name": name, "Decl": decl}))
+				}
+				seen[key] = true
+			}
+		}
+	}
+	return nil
 }
 
 // pending 是未完成记录 .drugox/pending/module-<name>.json 的内容：一次 module new 会在项目里留下的东西。
