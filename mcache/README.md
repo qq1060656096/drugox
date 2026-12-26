@@ -50,6 +50,8 @@ cache:
 
 ```go
 import (
+	"fmt"
+
 	"github.com/redis/go-redis/v9"
 
 	"github.com/qq1060656096/drugox/mcache"
@@ -335,7 +337,7 @@ import _ "github.com/qq1060656096/drugox/mcache/null"
 cache:
   bins:
     default:
-      driver: null   # 原来的驱动参数（如 connection）要一起删掉，null 驱动不接受任何参数
+      driver: "null" # 要加引号：裸写的 null 是空值。原来的驱动参数（如 connection）要一起删掉，null 驱动不接受任何参数
 ```
 
 这样的 bin 上 `Remember` 每次都会调用 `fn`。按租户隔离的 bin 换成 null 驱动后，ctx 里仍然必须有租户 ID，因为这个检查在 bin 里，和驱动无关。
@@ -460,7 +462,7 @@ go doc -all github.com/qq1060656096/drugox/mcache
 ## 测试
 
 ```bash
-go test ./cache/...
+go test ./mcache/...
 ```
 
 `example_test.go` 里的示例（`ExampleRemember`、`ExampleGetMultiJSON`、`ExampleCache_tenantScope`）会作为测试运行，输出和文档保持一致。
@@ -476,7 +478,7 @@ m, err := mcache.New(mcache.Config{
 redis 驱动的集成测试需要一个真实的 Redis，没有设置 `DRUGOX_TEST_REDIS_ADDR` 时会被跳过：
 
 ```bash
-DRUGOX_TEST_REDIS_ADDR=127.0.0.1:6379 go test -tags integration ./cache/...
+DRUGOX_TEST_REDIS_ADDR=127.0.0.1:6379 go test -tags integration ./mcache/...
 ```
 
 集成测试的 key 都带随机前缀 `drugox_test_cache_`，测试结束后会删除。

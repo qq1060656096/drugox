@@ -6,7 +6,7 @@
 //	cache:
 //	  bins:
 //	    default:
-//	      driver: null   # 原来的驱动参数（如 connection）要一起删掉，null 驱动不接受任何参数
+//	      driver: "null" # 要加引号：裸写的 null 是空值。原来的驱动参数（如 connection）要一起删掉，null 驱动不接受任何参数
 //
 // 这样的 bin 上 Remember 每次都会调用 fn。按租户隔离的 bin 换成 null 驱动后，ctx 里仍然必须有租户 ID，
 // 因为这个检查在 bin 里，和驱动无关。

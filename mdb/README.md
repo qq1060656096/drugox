@@ -209,7 +209,7 @@ id, err := mtenant.ID(ctx) // 没有租户时 mtenant.ErrNotFound
 if err != nil {
 	return err
 }
-err := m.Use(ctx, "business", tenantDB(id), fn) // tenantDB 由应用实现
+err = m.Use(ctx, "business", tenantDB(id), fn) // tenantDB 由应用实现
 ```
 
 ### 登记新库

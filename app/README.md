@@ -171,7 +171,7 @@ time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http me
 | `Boot func(ctx, a) error` | 启动时组装服务：取 `a.DB`、`a.Redis`、`a.Cache`、`a.Log` 等，返回错误时启动失败 |
 | `Routes func(r, a)` | 所有模块 `Boot` 之后注册路由。`r` 是这个模块独立的路由分组，在 `r` 上 `Use` 的中间件只作用于本模块 |
 | `Shutdown func(ctx) error` | 关闭时释放 `Boot` 里申请的资源，按注册顺序的倒序调用，只调用 `Boot` 成功的模块 |
-| `Commands func(a) []*cobra.Command` | 模块自己的子命令，挂到根命令下，见[模块命令](#模块命令) |
+| `Commands func(lctx, a) []*cobra.Command` | 模块自己的子命令，挂到根命令下，见[模块命令](#模块命令) |
 | `Jobs func(a) []mjob.Job` | 模块的任务，跑完就结束，由系统定时任务调用 `job run` 执行，见[模块任务](#模块任务) |
 | `Consumers func(a) []Consumer` | 模块的消费者：配置里的消费组和处理它的函数，由 `queue consumer run` 在常驻进程里运行，见[模块消费者](#模块消费者) |
 
@@ -420,7 +420,7 @@ return a.Run(ctx)
 - `New` 之后、`Boot` 之前就可以使用所有组件。
 - 不改 `slog` 的默认 logger：各组件和 HTTP 的日志都用 `a.Log` 的通道，一个进程里 `New` 几个 `App`、关掉哪一个都不影响别的和宿主程序。模块或第三方库里 `slog.Info` 这类全局调用写到默认 logger；要让它们也写进 `log` 段配置的输出，自己调用 `slog.SetDefault(a.Log.Slog())`，这是整个进程的设置，`Shutdown` 不会恢复。
 - 中途失败时关闭已经创建的组件，返回的 `*App` 为 nil，不用再调用 `Shutdown`。
-- 创建 mdb、mredis 的客户端不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
+- 数据库在 `New` 时就连接（打开连接时会 ping），连不上 `New` 直接返回错误；Redis 客户端创建时不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
 
 ### Boot
 
@@ -1115,7 +1115,7 @@ app 空导入了框架自带的这些驱动，配置里可以直接写对应的 
 | `mdb/mysql` | `database.<组>.<名>.driver: mysql` |
 | `mcache/memory` | `cache.bins.<名>.driver: memory` |
 | `mcache/redis` | `cache.bins.<名>.driver: redis` |
-| `mcache/null` | `cache.bins.<名>.driver: null` |
+| `mcache/null` | `cache.bins.<名>.driver: "null"`（要加引号） |
 | `mqueue/database` | `queue[<连接>].connection.driver: database` |
 | `mqueue/kafka` | `queue[<连接>].connection.driver: kafka` |
 

@@ -97,9 +97,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.Handle("POST /articles", mhttpx.Handle(createArticle))
 	mux.Handle("GET /healthz", mhttpx.Health(nil))
-	mux.Handle("GET /readyz", mhttpx.Health(map[string]mhttpx.Check{
-		"db": func(ctx context.Context) error { return db.PingContext(ctx) },
-	}))
+	mux.Handle("GET /readyz", mhttpx.Health(nil)) // 要检查数据库等依赖时，见下面的“健康检查”
 
 	// 从里往外包，请求经过的顺序是 RequestID → 语言协商 → AccessLog → Recoverer → ErrorLog → Timeout → mux
 	var h http.Handler = mux

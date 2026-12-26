@@ -284,7 +284,7 @@ if err := decodeLayers(srcs, "http", &httpCfg); err != nil {
 // APP_ENV=prod 时：
 //   addr             ":80"               来自 config.prod.yaml
 //   shutdown_timeout 30s                 config.prod.yaml 没写，保留 config.yaml 的值
-//   hosts            [api.example.com]   切片整个替换，不会和 [localhost] 合并
+//   hosts            [api.example.com]   字符串切片整个替换，不会和 [localhost] 合并
 //   tls.cert         "prod.crt"          嵌套结构体也按字段覆盖
 //   tls.key          "dev.key"           保留 config.yaml 的值
 ```
@@ -294,10 +294,13 @@ if err := decodeLayers(srcs, "http", &httpCfg); err != nil {
 | 目标类型 | 覆盖方式 |
 | --- | --- |
 | 结构体字段（含嵌套结构体） | 按字段覆盖，覆盖文件里没写的字段保留前一层的值 |
-| 切片 | 整个替换 |
+| 元素是字符串、数字等的切片 | 整个替换 |
+| 元素是结构体的切片 | 长度按覆盖文件，但同一下标的元素接着前一层的值解码，覆盖文件里没写的字段会留下来：前一层是 `[{host: one, port: 1}]`、覆盖文件写 `[{host: prod}]` 时，结果是 `[{host: prod, port: 1}]` |
 | map | 按 key 整个替换：覆盖文件里出现的 key，它的值从零值重新解码，前一层在这个 key 下的字段全部丢失；没出现的 key 保留 |
 
-所以要按字段覆盖的段，请用结构体接收，或者直接解码到具体的 key。例如数据库连接写成 `map[string]DBConfig` 时，覆盖文件里只写 `database.default.max_open_conns` 会让 `default` 的 `driver`、`dsn` 变成空值；改成 `decodeLayers(srcs, "database.default", &dbCfg)` 就只覆盖 `max_open_conns`。
+覆盖结构体切片时，每一项的字段都要写全，或者解码到一个新变量。
+
+要按字段覆盖的段，请用结构体接收，或者直接解码到具体的 key。例如数据库连接写成 `map[string]DBConfig` 时，覆盖文件里只写 `database.default.max_open_conns` 会让 `default` 的 `driver`、`dsn` 变成空值；改成 `decodeLayers(srcs, "database.default", &dbCfg)` 就只覆盖 `max_open_conns`。
 
 另外注意：
 
@@ -367,7 +370,7 @@ go doc -all github.com/qq1060656096/drugox/mconfig
 ## 测试
 
 ```bash
-go test ./config/...
+go test ./mconfig/...
 ```
 
 `example_test.go` 里的示例（`ExampleLoad`、`ExampleSource_Decode_strict`、`ExampleExpand`、`ExampleValidate`）会作为测试运行，输出和文档保持一致。测试数据在 `testdata/` 下，测试用的 env 文件叫 `app.env`，避免被 `.gitignore` 忽略。
