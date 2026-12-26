@@ -210,8 +210,8 @@ func TestRoutesRequireLogin(t *testing.T) {
 	require.Subset(t, routes, publicRoutes)
 	require.Subset(t, routes, []string{"GET /goods", "POST /goods", "GET /goods/{id}", "PUT /goods/{id}", "DELETE /goods/{id}"})
 	require.Subset(t, routes, []string{
-		"GET /app-store", "GET /app-store/{code}", "POST /app-store/{code}/install",
-		"GET /installed-apps", "POST /installed-apps/{code}/enable", "POST /installed-apps/{code}/disable",
+		"GET /tenant/app-store", "GET /tenant/app-store/{code}", "POST /tenant/app-store/{code}/install",
+		"GET /tenant/installed-apps", "POST /tenant/installed-apps/{code}/enable", "POST /tenant/installed-apps/{code}/disable",
 	})
 
 	public := make(map[string]bool, len(publicRoutes))

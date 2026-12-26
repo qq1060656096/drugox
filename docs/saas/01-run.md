@@ -68,7 +68,7 @@ ls runtime/*.db
 | `account` | 账号和密码 | 没有，给别的模块用 | 公共库 |
 | `tenants` | 注册，登记业务库 | `POST /public/tenant/register` | 公共库 |
 | `oauth` | 登录、续期、退出，检查 token | `POST /oauth/token`、`POST /oauth/revoke` | 公共库 |
-| `apps` | 应用，以及哪家租户开通了哪个 | `/app-store`、`/installed-apps` | 公共库 |
+| `apps` | 应用，以及哪家租户开通了哪个 | `/tenant/app-store`、`/tenant/installed-apps` | 公共库 |
 | `goods` | 商品 | `/goods` 的增删改查 | 业务库 |
 
 它们在 `cmd/app/main.go` 里注册，程序从那里启动。模块共用的代码在 `internal/infra/`，如 `idb` 选业务库，`iauth` 签发和检查 token。

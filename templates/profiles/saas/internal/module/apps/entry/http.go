@@ -25,14 +25,15 @@ const (
 
 // HTTP 是应用模块给租户用的 HTTP 接口，在模块的 Routes 里创建并注册路由：
 //
-//	GET  /app-store                        商店里的应用
-//	GET  /app-store/{code}                 一个应用的详情，带着它依赖的应用
-//	POST /app-store/{code}/install         安装一个免费应用，响应 201
-//	GET  /installed-apps                   开通了的应用，带着能不能用
-//	POST /installed-apps/{code}/enable     启用
-//	POST /installed-apps/{code}/disable    停用；有启用着的应用依赖它时要带请求体 {"confirmed": true}
+//	GET  /tenant/app-store                        商店里的应用
+//	GET  /tenant/app-store/{code}                 一个应用的详情，带着它依赖的应用
+//	POST /tenant/app-store/{code}/install         安装一个免费应用，响应 201
+//	GET  /tenant/installed-apps                   开通了的应用，带着能不能用
+//	POST /tenant/installed-apps/{code}/enable     启用
+//	POST /tenant/installed-apps/{code}/disable    停用；有启用着的应用依赖它时要带请求体 {"confirmed": true}
 //
-// 都只管当前租户，租户从请求的 ctx 里取，要挂在鉴权中间件后面用。
+// 路径在 /tenant 下：这些是当前租户管自己账户的接口。租户从请求的 ctx 里取，路径里不带租户 ID，
+// 要挂在鉴权中间件后面用。
 type HTTP struct {
 	svc *service.SubscriptionService
 }
@@ -44,15 +45,15 @@ func NewHTTP(svc *service.SubscriptionService) *HTTP {
 
 // Routes 在 r 上注册本模块的接口。
 func (h *HTTP) Routes(r chi.Router) {
-	r.Get("/app-store", mhttpx.Handle(h.listStore))
-	r.Get("/app-store/{code}", mhttpx.Handle(h.getStore))
-	r.Post("/app-store/{code}/install", mhttpx.Handle(h.install))
-	r.Get("/installed-apps", mhttpx.Handle(h.listInstalled))
-	r.Post("/installed-apps/{code}/enable", mhttpx.Handle(h.enable))
-	r.Post("/installed-apps/{code}/disable", mhttpx.Handle(h.disable))
+	r.Get("/tenant/app-store", mhttpx.Handle(h.listStore))
+	r.Get("/tenant/app-store/{code}", mhttpx.Handle(h.getStore))
+	r.Post("/tenant/app-store/{code}/install", mhttpx.Handle(h.install))
+	r.Get("/tenant/installed-apps", mhttpx.Handle(h.listInstalled))
+	r.Post("/tenant/installed-apps/{code}/enable", mhttpx.Handle(h.enable))
+	r.Post("/tenant/installed-apps/{code}/disable", mhttpx.Handle(h.disable))
 }
 
-// listStore 处理 GET /app-store。
+// listStore 处理 GET /tenant/app-store。
 func (h *HTTP) listStore(w http.ResponseWriter, r *http.Request) error {
 	out, err := h.svc.ListStoreApps(r.Context())
 	if err != nil {
@@ -61,7 +62,7 @@ func (h *HTTP) listStore(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// getStore 处理 GET /app-store/{code}。
+// getStore 处理 GET /tenant/app-store/{code}。
 func (h *HTTP) getStore(w http.ResponseWriter, r *http.Request) error {
 	out, err := h.svc.GetStoreApp(r.Context(), chi.URLParam(r, "code"))
 	if err != nil {
@@ -70,7 +71,7 @@ func (h *HTTP) getStore(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// install 处理 POST /app-store/{code}/install，不读请求体。
+// install 处理 POST /tenant/app-store/{code}/install，不读请求体。
 func (h *HTTP) install(w http.ResponseWriter, r *http.Request) error {
 	out, err := h.svc.InstallApp(r.Context(), chi.URLParam(r, "code"))
 	if err != nil {
@@ -79,7 +80,7 @@ func (h *HTTP) install(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusCreated, out)
 }
 
-// listInstalled 处理 GET /installed-apps。
+// listInstalled 处理 GET /tenant/installed-apps。
 func (h *HTTP) listInstalled(w http.ResponseWriter, r *http.Request) error {
 	out, err := h.svc.ListInstalledApps(r.Context())
 	if err != nil {
@@ -88,7 +89,7 @@ func (h *HTTP) listInstalled(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// enable 处理 POST /installed-apps/{code}/enable，不读请求体。
+// enable 处理 POST /tenant/installed-apps/{code}/enable，不读请求体。
 func (h *HTTP) enable(w http.ResponseWriter, r *http.Request) error {
 	out, err := h.svc.EnableApp(r.Context(), chi.URLParam(r, "code"))
 	if err != nil {
@@ -97,7 +98,7 @@ func (h *HTTP) enable(w http.ResponseWriter, r *http.Request) error {
 	return mhttpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// disable 处理 POST /installed-apps/{code}/disable。请求体可以不带，带了是 {"confirmed": true}。
+// disable 处理 POST /tenant/installed-apps/{code}/disable。请求体可以不带，带了是 {"confirmed": true}。
 func (h *HTTP) disable(w http.ResponseWriter, r *http.Request) error {
 	var in service.DisableAppInput
 	if r.ContentLength != 0 { // 没带请求体时是 0，分块传的是 -1

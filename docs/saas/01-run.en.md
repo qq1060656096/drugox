@@ -68,7 +68,7 @@ Every directory under `internal/module/` is a module that takes care of one thin
 | `account` | Accounts and passwords | None, other modules use it | Shared database |
 | `tenants` | Sign-up, registering business databases | `POST /public/tenant/register` | Shared database |
 | `oauth` | Login, renewal, logout, checking tokens | `POST /oauth/token`, `POST /oauth/revoke` | Shared database |
-| `apps` | Apps, and which tenant has which | `/app-store`, `/installed-apps` | Shared database |
+| `apps` | Apps, and which tenant has which | `/tenant/app-store`, `/tenant/installed-apps` | Shared database |
 | `goods` | Goods | Create, read, update and delete on `/goods` | Business databases |
 
 They are registered in `cmd/app/main.go`, where the program starts. The code they share is in `internal/infra/`: `idb` chooses the business database, for example, and `iauth` issues and checks the tokens.

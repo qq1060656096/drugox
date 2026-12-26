@@ -68,7 +68,7 @@ func TestModule(t *testing.T) {
 	r := chi.NewRouter()
 	m.Routes(r, a)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/app-store", nil))
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tenant/app-store", nil))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code, "the routes require a login")
 
 	requireShop, err := RequireApp(a, "shop")

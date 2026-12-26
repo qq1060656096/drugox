@@ -236,21 +236,21 @@ func checkApps(t *testing.T, p *project, url string, a, b *shop) {
 	}
 	installed := func(sh *shop) []installedApp {
 		t.Helper()
-		return decode[list[installedApp]](t, expect(t, http.StatusOK, http.MethodGet, url+"/installed-apps", nil, sh.auth()...)).Items
+		return decode[list[installedApp]](t, expect(t, http.StatusOK, http.MethodGet, url+"/tenant/installed-apps", nil, sh.auth()...)).Items
 	}
 
-	assert.Equal(t, "APP_DEPENDENCY_MISSING", errorCode(t, post(http.StatusConflict, "/app-store/coupon/install", nil)))
-	post(http.StatusCreated, "/app-store/shop/install", nil)
-	post(http.StatusCreated, "/app-store/coupon/install", nil)
-	assert.Equal(t, "APP_HAS_DEPENDENTS", errorCode(t, post(http.StatusConflict, "/installed-apps/shop/disable", nil)))
-	post(http.StatusOK, "/installed-apps/shop/disable", map[string]any{"confirmed": true})
+	assert.Equal(t, "APP_DEPENDENCY_MISSING", errorCode(t, post(http.StatusConflict, "/tenant/app-store/coupon/install", nil)))
+	post(http.StatusCreated, "/tenant/app-store/shop/install", nil)
+	post(http.StatusCreated, "/tenant/app-store/coupon/install", nil)
+	assert.Equal(t, "APP_HAS_DEPENDENTS", errorCode(t, post(http.StatusConflict, "/tenant/installed-apps/shop/disable", nil)))
+	post(http.StatusOK, "/tenant/installed-apps/shop/disable", map[string]any{"confirmed": true})
 	assert.Equal(t, []installedApp{
 		{Code: "shop", UnavailableReason: "disabled_by_tenant"},
 		{Code: "coupon", UnavailableReason: "dependency_unavailable"},
 	}, installed(a))
-	post(http.StatusOK, "/installed-apps/shop/enable", nil)
+	post(http.StatusOK, "/tenant/installed-apps/shop/enable", nil)
 
-	assert.Equal(t, "APP_PAID", errorCode(t, post(http.StatusConflict, "/app-store/report/install", nil)))
+	assert.Equal(t, "APP_PAID", errorCode(t, post(http.StatusConflict, "/tenant/app-store/report/install", nil)))
 	p.app("apps", "grant", a.code, "report", "--expires-at", "2030-01-01T00:00:00Z")
 	assert.Equal(t, []installedApp{
 		{Code: "shop", Available: true}, {Code: "coupon", Available: true}, {Code: "report", Available: true},

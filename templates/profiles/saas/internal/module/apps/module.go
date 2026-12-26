@@ -2,8 +2,8 @@
 // app_dependency（应用依赖哪些应用）和 tenant_app（哪家租户开通了哪个应用，按 tenant_id 分租户）。
 // 模块不叫 app：app 是 drugox 的核心配置段，模块不能和它重名。
 //
-//   - 租户用的接口：GET /app-store 看商店，POST /app-store/{code}/install 安装免费应用，
-//     GET /installed-apps 看开通了哪些，enable、disable 启用停用。都要登录。
+//   - 租户用的接口：GET /tenant/app-store 看商店，POST /tenant/app-store/{code}/install 安装免费应用，
+//     GET /tenant/installed-apps 看开通了哪些，enable、disable 启用停用。都要登录。
 //   - 平台用的命令 apps：建应用、加依赖、上架停售停用，给租户开通（收费应用只能这样开通）、设到期时间。
 //     项目没有平台账号，平台的操作只做成命令。
 //   - 拦接口：别的模块用 RequireApp 要求租户能用某个应用。

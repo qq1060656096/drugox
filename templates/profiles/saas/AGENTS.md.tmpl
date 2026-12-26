@@ -80,6 +80,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 - 加一种入口只动 `entry` 和 `module.go`；`service` 缺方法时先在 `service` 加，再让入口调用它。
 - 接口默认不用登录就能调。要登录时挂 `oauth.RequireLogin`：`module.go` 的 `Requires` 写上 `oauth`，`Boot` 里取中间件，`Routes` 里先 `r.Use` 再注册路由，照 `internal/module/goods/module.go`。当前租户只从 token 来，由这个中间件放进 ctx，不要从请求头、路径或请求体里取；命令行{{if .Has "job"}}和后台任务{{end}}的 ctx 里没有租户。
+- 租户管理自己账户的接口（如 `apps` 的应用商店和开通记录）路径放在 `/tenant/` 下，当前租户仍然只从 token 来，路径里不带租户 ID；业务数据的接口（如 `goods`）不加这个前缀。
 - `internal/module/goods/module_test.go` 的 `TestRoutesRequireLogin` 检查接口有没有漏挂登录：新模块加进那里 `newFixture` 的 `modules`，不用登录的接口写进 `publicRoutes`。
 - `Commands`{{if and (ne .Queue "none") (.Has "queue")}}、`Consumers`{{end}} 在 `Boot` 之前调用，那时 `service` 还没创建：交给入口的是取它的函数，如 `func() *service.XxxService { return svc }`，不要直接传 `svc`。
 {{- if and (ne .Queue "none") (.Has "queue")}}

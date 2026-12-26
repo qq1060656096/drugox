@@ -61,7 +61,7 @@ curl -s localhost:8080/healthz
 | `account` | 账号 | 没有自己的接口 | 公共库 |
 | `tenants` | 租户、业务库的登记、注册 | `POST /public/tenant/register`，命令 `tenants database` | 公共库 |
 | `oauth` | 登录、续期、退出、鉴权 | `POST /oauth/token`、`POST /oauth/revoke` | 公共库 |
-| `apps` | 应用和开通记录 | `/app-store`、`/installed-apps`，都要登录；命令 `apps` | 公共库 |
+| `apps` | 应用和开通记录 | `/tenant/app-store`、`/tenant/installed-apps`，都要登录；命令 `apps` | 公共库 |
 | `goods` | 商品 | `/goods` 的增删改查，都要登录 | 业务库 |
 
 下面注册三个商家：A、B 放在同一个业务库，C 放在另一个，再看它们互相看不到。
@@ -245,36 +245,38 @@ go run ./cmd/app apps publish report
 
 `charge_type` 是 1 免费、2 收费；`status` 是 1 草稿、2 上架、3 停售、4 停用。`apps update` 改名字、简介、图标、排序和收费类型，`apps list` 列出全部应用。
 
+租户用的接口在 `/tenant/` 下，说的都是当前登录的这一家，路径里不带租户 ID。
+
 租户在商店里安装免费应用。优惠券依赖商城，要先装商城：
 
 ```bash
-curl -s localhost:8080/app-store -H "Authorization: Bearer $A"
+curl -s localhost:8080/tenant/app-store -H "Authorization: Bearer $A"
 # {"items":[{"code":"shop","name":"商城","icon":"","summary":"","charge_type":1,"installed":false},{"code":"coupon",...},{"code":"report",...}]}
-curl -s -X POST localhost:8080/app-store/coupon/install -H "Authorization: Bearer $A"
+curl -s -X POST localhost:8080/tenant/app-store/coupon/install -H "Authorization: Bearer $A"
 # 409，"detail":"请先开通这些应用：商城"
-curl -s -X POST localhost:8080/app-store/shop/install -H "Authorization: Bearer $A"
+curl -s -X POST localhost:8080/tenant/app-store/shop/install -H "Authorization: Bearer $A"
 # 201，{"code":"shop","name":"商城",...,"status":1,"expires_at":null,"created_at":"...","available":true}
-curl -s -X POST localhost:8080/app-store/coupon/install -H "Authorization: Bearer $A"
+curl -s -X POST localhost:8080/tenant/app-store/coupon/install -H "Authorization: Bearer $A"
 # 201
 ```
 
 租户可以停用、启用开通了的应用。停用商城时优惠券会跟着不能用，所以要带 `confirmed` 确认：
 
 ```bash
-curl -s -X POST localhost:8080/installed-apps/shop/disable -H "Authorization: Bearer $A"
+curl -s -X POST localhost:8080/tenant/installed-apps/shop/disable -H "Authorization: Bearer $A"
 # 409，"detail":"这些启用着的应用依赖它：优惠券。确定要停用时传 confirmed: true"
-curl -s -X POST localhost:8080/installed-apps/shop/disable -H "Authorization: Bearer $A" --json '{"confirmed":true}'
+curl -s -X POST localhost:8080/tenant/installed-apps/shop/disable -H "Authorization: Bearer $A" --json '{"confirmed":true}'
 # {"code":"shop",...,"status":2,...,"available":false,"unavailable_reason":"disabled_by_tenant"}
-curl -s localhost:8080/installed-apps -H "Authorization: Bearer $A"
+curl -s localhost:8080/tenant/installed-apps -H "Authorization: Bearer $A"
 # 优惠券是 "status":1,...,"available":false,"unavailable_reason":"dependency_unavailable"
-curl -s -X POST localhost:8080/installed-apps/shop/enable -H "Authorization: Bearer $A"
+curl -s -X POST localhost:8080/tenant/installed-apps/shop/enable -H "Authorization: Bearer $A"
 # "status":1,...,"available":true，优惠券也跟着能用了
 ```
 
 收费应用只能由平台开通，可以给到期时间；对开通过的再执行一次 `grant` 是改到期时间，不给 `--expires-at` 是不到期：
 
 ```bash
-curl -s -X POST localhost:8080/app-store/report/install -H "Authorization: Bearer $A"
+curl -s -X POST localhost:8080/tenant/app-store/report/install -H "Authorization: Bearer $A"
 # 409，"detail":"这是收费应用，请联系平台开通"
 go run ./cmd/app apps grant GS000001 report --expires-at 2030-01-01T00:00:00Z
 # {
@@ -284,11 +286,11 @@ go run ./cmd/app apps grant GS000001 report --expires-at 2030-01-01T00:00:00Z
 #   ...
 #   "available": true
 # }
-curl -s localhost:8080/installed-apps -H "Authorization: Bearer $B"
+curl -s localhost:8080/tenant/installed-apps -H "Authorization: Bearer $B"
 # {"items":[]}：每家只看到自己开通的
 ```
 
-商店里只显示上架的应用。不再卖一个应用时用 `apps unpublish`（停售）：它从商店里撤下，开通了的租户照常使用，在 `/installed-apps` 里还看得到。`apps disable`（停用）则是开通了的也不能用。
+商店里只显示上架的应用。不再卖一个应用时用 `apps unpublish`（停售）：它从商店里撤下，开通了的租户照常使用，在 `/tenant/installed-apps` 里还看得到。`apps disable`（停用）则是开通了的也不能用。
 
 项目里的接口都没有要求开通应用，`goods` 也是。要让一个模块的接口只给开通了某个应用的租户用，挂 `apps.RequireApp` 给的中间件，
 放在登录的中间件后面：

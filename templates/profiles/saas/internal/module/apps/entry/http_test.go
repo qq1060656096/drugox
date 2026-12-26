@@ -120,46 +120,46 @@ func TestHTTP(t *testing.T) {
 		return serve(ctx, h, http.MethodPost, target, body)
 	}
 
-	rec := get("/app-store")
+	rec := get("/tenant/app-store")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Len(t, decode[service.ListStoreAppsOutput](t, rec).Items, 3)
-	rec = get("/app-store/marketing")
+	rec = get("/tenant/app-store/marketing")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Len(t, decode[service.StoreAppOutput](t, rec).DependsOn, 1)
-	problem(t, get("/app-store/none"), http.StatusNotFound, "", "应用不存在")
+	problem(t, get("/tenant/app-store/none"), http.StatusNotFound, "", "应用不存在")
 
-	problem(t, post("/app-store/marketing/install", ""), http.StatusConflict, "APP_DEPENDENCY_MISSING", "请先开通这些应用：Shop")
-	problem(t, post("/app-store/report/install", ""), http.StatusConflict, "APP_PAID", "这是收费应用，请联系平台开通")
-	problem(t, post("/app-store/none/install", ""), http.StatusNotFound, "", "应用不存在")
-	rec = post("/app-store/shop/install", "")
+	problem(t, post("/tenant/app-store/marketing/install", ""), http.StatusConflict, "APP_DEPENDENCY_MISSING", "请先开通这些应用：Shop")
+	problem(t, post("/tenant/app-store/report/install", ""), http.StatusConflict, "APP_PAID", "这是收费应用，请联系平台开通")
+	problem(t, post("/tenant/app-store/none/install", ""), http.StatusNotFound, "", "应用不存在")
+	rec = post("/tenant/app-store/shop/install", "")
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	assert.True(t, decode[service.InstalledAppOutput](t, rec).Available)
-	problem(t, post("/app-store/shop/install", ""), http.StatusConflict, "APP_ALREADY_INSTALLED", "这个应用已经开通过了")
-	require.Equal(t, http.StatusCreated, post("/app-store/marketing/install", "").Code)
+	problem(t, post("/tenant/app-store/shop/install", ""), http.StatusConflict, "APP_ALREADY_INSTALLED", "这个应用已经开通过了")
+	require.Equal(t, http.StatusCreated, post("/tenant/app-store/marketing/install", "").Code)
 
-	rec = get("/installed-apps")
+	rec = get("/tenant/installed-apps")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Len(t, decode[service.ListInstalledAppsOutput](t, rec).Items, 2)
 
 	for _, body := range []string{"", `{}`, `{"confirmed":false}`} {
-		problem(t, post("/installed-apps/shop/disable", body), http.StatusConflict, "APP_HAS_DEPENDENTS",
+		problem(t, post("/tenant/installed-apps/shop/disable", body), http.StatusConflict, "APP_HAS_DEPENDENTS",
 			"这些启用着的应用依赖它：Marketing。确定要停用时传 confirmed: true")
 	}
-	rec = post("/installed-apps/shop/disable", `{"confirmed":`)
+	rec = post("/tenant/installed-apps/shop/disable", `{"confirmed":`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	rec = post("/installed-apps/shop/disable", `{"confirmed":true}`)
+	rec = post("/tenant/installed-apps/shop/disable", `{"confirmed":true}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, biz.SubscriptionDisabled, decode[service.InstalledAppOutput](t, rec).Status)
-	rec = post("/installed-apps/shop/enable", "")
+	rec = post("/tenant/installed-apps/shop/enable", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, biz.SubscriptionEnabled, decode[service.InstalledAppOutput](t, rec).Status)
 
-	rec = post("/installed-apps/marketing/disable", "") // 没有应用依赖它，不用请求体
+	rec = post("/tenant/installed-apps/marketing/disable", "") // 没有应用依赖它，不用请求体
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	problem(t, post("/installed-apps/report/enable", ""), http.StatusNotFound, "", "还没开通这个应用")
-	problem(t, post("/installed-apps/report/disable", ""), http.StatusNotFound, "", "还没开通这个应用")
-	problem(t, post("/installed-apps/none/enable", ""), http.StatusNotFound, "", "应用不存在")
+	problem(t, post("/tenant/installed-apps/report/enable", ""), http.StatusNotFound, "", "还没开通这个应用")
+	problem(t, post("/tenant/installed-apps/report/disable", ""), http.StatusNotFound, "", "还没开通这个应用")
+	problem(t, post("/tenant/installed-apps/none/enable", ""), http.StatusNotFound, "", "应用不存在")
 }
 
 // TestDisableChunkedBody 检查分块传的请求体（没有 Content-Length）也读得到。
@@ -167,11 +167,11 @@ func TestDisableChunkedBody(t *testing.T) {
 	f := newFixture()
 	h := f.router(t)
 	for _, code := range []string{"shop", "marketing"} {
-		rec := serve(tenant(t), h, http.MethodPost, "/app-store/"+code+"/install", "")
+		rec := serve(tenant(t), h, http.MethodPost, "/tenant/app-store/"+code+"/install", "")
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	}
 	// io.MultiReader 让 httptest 认不出长度
-	req := httptest.NewRequestWithContext(tenant(t), http.MethodPost, "/installed-apps/shop/disable",
+	req := httptest.NewRequestWithContext(tenant(t), http.MethodPost, "/tenant/installed-apps/shop/disable",
 		io.MultiReader(strings.NewReader(`{"confirmed":true}`)))
 	req.Header.Set("Content-Type", "application/json")
 	require.EqualValues(t, -1, req.ContentLength)
@@ -185,12 +185,12 @@ func TestHTTPErrors(t *testing.T) {
 	f := newFixture()
 	h := f.router(t)
 	for _, req := range []struct{ method, target string }{
-		{http.MethodGet, "/app-store"},
-		{http.MethodGet, "/app-store/shop"},
-		{http.MethodPost, "/app-store/shop/install"},
-		{http.MethodGet, "/installed-apps"},
-		{http.MethodPost, "/installed-apps/shop/enable"},
-		{http.MethodPost, "/installed-apps/shop/disable"},
+		{http.MethodGet, "/tenant/app-store"},
+		{http.MethodGet, "/tenant/app-store/shop"},
+		{http.MethodPost, "/tenant/app-store/shop/install"},
+		{http.MethodGet, "/tenant/installed-apps"},
+		{http.MethodPost, "/tenant/installed-apps/shop/enable"},
+		{http.MethodPost, "/tenant/installed-apps/shop/disable"},
 	} {
 		rec := serve(t.Context(), h, req.method, req.target, "")
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, "%s %s without a tenant", req.method, req.target)
