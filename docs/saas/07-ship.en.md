@@ -44,7 +44,7 @@ make init
 
 If port 13306 is taken, choose another one as described in `.env`.
 
-This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, overwrite the files outside `internal/module`, and check with `git diff`. Import the data in SQLite into MySQL yourself.
+This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 
 The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add a database, or another MySQL instance, see [chapter 6](06-database.en.md#what-to-write-with-mysql).
 

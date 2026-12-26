@@ -44,7 +44,7 @@ make init
 
 端口 13306 被占用时，按 `.env` 里的说明换一个。
 
-这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来，再用 `git diff` 检查。SQLite 里已有的数据要自己导进 MySQL。
+这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来。覆盖不会删掉只有 SQLite 才有的文件，要自己删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，留着会编译不过。然后用 `git diff` 检查，把自己改过的配置补回去。SQLite 里已有的数据要自己导进 MySQL。
 
 现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加库，或者加一个 MySQL 实例，见[第 6 章](06-database.md#用-mysql-时怎么写)。
 
