@@ -1,0 +1,32 @@
+["Employee not found"]
+other = "员工不存在"
+
+["Invalid ID"]
+other = "ID 不合法"
+
+["Invalid email address"]
+other = "邮箱格式不对"
+
+["Invalid mobile number"]
+other = "手机号格式不对"
+
+["Login name is already taken"]
+other = "登录名已经被用了"
+
+["Only administrators can do this"]
+other = "只有管理员能做这个操作"
+
+["Password is too long, at most 72 bytes"]
+other = "密码太长，最多 72 个字节（一个汉字占 3 个字节）"
+
+["Password must be at least 8 characters"]
+other = "密码至少要 8 个字符"
+
+["Query parameter {{.Name}} must be an integer"]
+other = "查询参数 {{.Name}} 必须是整数"
+
+["Role not found"]
+other = "角色不存在"
+
+["You cannot disable, delete or change the roles of your own account"]
+other = "不能停用、删除自己的账号或改自己的角色"

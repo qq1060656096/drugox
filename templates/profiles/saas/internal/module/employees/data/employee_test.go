@@ -1,0 +1,388 @@
+package data
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
+	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
+	oauthbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+	oauthdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
+	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
+	rolestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
+)
+
+// start 是测试里建员工的时间，later 是之后改的时间，都精确到微秒。
+var (
+	start = time.Date(2026, 12, 26, 3, 0, 0, 123456000, time.UTC)
+	later = start.Add(time.Hour)
+)
+
+// fixture 是连着临时库的员工仓储，和查账号、角色、refresh token 用的别的模块的仓储。
+type fixture struct {
+	repo     biz.EmployeeRepo
+	dbs      *mdb.Manager
+	accounts *accountbiz.AccountUsecase
+	roles    rolesbiz.RoleRepo
+	tokens   oauthbiz.RefreshTokenRepo
+
+	adminRoles map[uint64]uint64 // 租户 ID → 系统角色 ID
+}
+
+// newFixture 建一个公共库和两个业务库，放三个租户。
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	return &fixture{
+		repo: NewEmployeeRepo(NewData(idb.New(dbs, Tenancy))),
+		dbs:  dbs,
+		accounts: accountbiz.NewAccountUsecase(
+			accountdata.NewAccountRepo(accountdata.NewData(idb.New(dbs, accountdata.Tenancy)))),
+		roles:      rolesdata.NewRoleRepo(rolesdata.NewData(idb.New(dbs, rolesdata.Tenancy))),
+		tokens:     oauthdata.NewRefreshTokenRepo(oauthdata.NewData(dbs.MustDefault())),
+		adminRoles: map[uint64]uint64{},
+	}
+}
+
+// save 用工厂 biz.NewEmployee 造一个员工，登录名是 loginName，存进 ctx 的租户。
+func (f *fixture) save(t *testing.T, ctx context.Context, loginName string) *biz.Employee {
+	t.Helper()
+	e, err := biz.NewEmployee(ctx, biz.CreateEmployeeParams{LoginName: loginName, Password: "correct horse 1", Name: loginName}, start)
+	require.NoError(t, err)
+	saved, err := f.repo.Save(ctx, e, "hash-of-"+loginName)
+	require.NoError(t, err)
+	return saved
+}
+
+// assign 把角色 roleIDs 分给租户 tenantID 的账号 accountID。
+func (f *fixture) assign(t *testing.T, tenantID, accountID uint64, roleIDs ...uint64) {
+	t.Helper()
+	require.NoError(t, idb.New(f.dbs, Tenancy).Transaction(t.Context(), func(tx *gorm.DB) error {
+		if err := rolestxn.Lock(tx, tenantID); err != nil {
+			return err
+		}
+		return rolestxn.SetAccountRoles(tx, tenantID, accountID, roleIDs, start)
+	}))
+}
+
+// admin 在租户 tenantID 建一个管理员员工，这家还没有系统角色时先建。
+func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Employee {
+	t.Helper()
+	roleID, ok := f.adminRoles[tenantID]
+	if !ok {
+		require.NoError(t, idb.New(f.dbs, Tenancy).Transaction(t.Context(), func(tx *gorm.DB) (err error) {
+			roleID, err = rolestxn.CreateAdmin(tx, tenantID, start)
+			return err
+		}))
+		f.adminRoles[tenantID] = roleID
+	}
+	e := f.save(t, idbtest.Context(t, tenantID), loginName)
+	f.assign(t, tenantID, e.AccountID, roleID)
+	return e
+}
+
+// login 给账号存一张 refresh token，返回它的哈希。
+func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
+	t.Helper()
+	hash := fmt.Sprintf("%064d", accountID)
+	_, err := f.tokens.Save(t.Context(), &oauthbiz.RefreshToken{
+		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
+		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
+	})
+	require.NoError(t, err)
+	return hash
+}
+
+// revoked 报告哈希是 hash 的 refresh token 作废了没有。
+func (f *fixture) revoked(t *testing.T, hash string) bool {
+	t.Helper()
+	token, err := f.tokens.FindByHash(t.Context(), hash)
+	require.NoError(t, err)
+	return token.RevokedAt != nil
+}
+
+// account 读租户 tenantID 的账号。
+func (f *fixture) account(t *testing.T, tenantID, id uint64) *accountbiz.Account {
+	t.Helper()
+	a, err := f.accounts.GetAccount(idbtest.Context(t, tenantID), id)
+	require.NoError(t, err)
+	return a
+}
+
+// assigned 返回租户 tenantID 的账号分到的角色 ID。
+func (f *fixture) assigned(t *testing.T, tenantID, accountID uint64) []uint64 {
+	t.Helper()
+	byAccount, err := f.roles.ListByAccounts(idbtest.Context(t, tenantID), []uint64{accountID})
+	require.NoError(t, err)
+	ids := []uint64{}
+	for _, r := range byAccount[accountID] {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
+// names 返回员工的姓名。
+func names(employees []*biz.Employee) []string {
+	out := []string{}
+	for _, e := range employees {
+		out = append(out, e.Name)
+	}
+	return out
+}
+
+// TestSaveAndRead 检查建员工同时建账号，读、分页和修改，以及别家租户看不到。
+func TestSaveAndRead(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+
+	e := f.save(t, ctx, "wang@example.com")
+	require.NotZero(t, e.ID)
+	require.NotZero(t, e.AccountID)
+	a := f.account(t, 1, e.AccountID)
+	assert.Equal(t, accountbiz.TypeInternal, a.Type)
+	assert.Equal(t, "wang@example.com", a.LoginName)
+	assert.Equal(t, accountbiz.LoginNameEmail, a.LoginNameType)
+	assert.Equal(t, "hash-of-wang@example.com", a.PasswordHash)
+	assert.Equal(t, accountbiz.StatusEnabled, a.Status)
+
+	got, err := f.repo.FindByID(ctx, e.ID)
+	require.NoError(t, err)
+	assert.Equal(t, &biz.Employee{
+		ID: e.ID, AccountID: e.AccountID, Name: "wang@example.com", CreatedAt: start, UpdatedAt: start,
+	}, got, "empty contacts read back as empty strings, the account fields are not filled here")
+
+	updated, err := f.repo.Update(ctx, &biz.Employee{
+		ID: e.ID, Name: "王", Mobile: "13800138000", Email: "w@example.com", Position: "经理", UpdatedAt: later,
+	})
+	require.NoError(t, err)
+	want := &biz.Employee{
+		ID: e.ID, AccountID: e.AccountID, Name: "王", Mobile: "13800138000", Email: "w@example.com", Position: "经理",
+		CreatedAt: start, UpdatedAt: later,
+	}
+	assert.Equal(t, want, updated)
+	updated, err = f.repo.Update(ctx, &biz.Employee{ID: e.ID, Name: "王", UpdatedAt: later})
+	require.NoError(t, err)
+	assert.Empty(t, updated.Mobile, "empty strings are written")
+	assert.Empty(t, updated.Position)
+
+	f.save(t, ctx, "li")
+	items, total, err := f.repo.List(ctx, 1, 1)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), total)
+	assert.Equal(t, []string{"li"}, names(items), "newest first")
+	items, _, err = f.repo.List(ctx, 2, 1)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"王"}, names(items))
+
+	// 2 号和 1 号在同一个公共库里
+	other := idbtest.Context(t, 2)
+	items, total, err = f.repo.List(other, 1, 20)
+	require.NoError(t, err)
+	assert.Zero(t, total)
+	assert.Empty(t, items)
+	_, err = f.repo.FindByID(other, e.ID)
+	require.ErrorIs(t, err, biz.ErrNotFound)
+	_, err = f.repo.Update(other, &biz.Employee{ID: e.ID, Name: "x", UpdatedAt: later})
+	require.ErrorIs(t, err, biz.ErrNotFound)
+	got, err = f.repo.FindByID(ctx, e.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "王", got.Name)
+	_, err = f.repo.Update(ctx, &biz.Employee{ID: 999, Name: "x", UpdatedAt: later})
+	require.ErrorIs(t, err, biz.ErrNotFound)
+
+	f.save(t, other, "li") // 别家能用同一个登录名
+}
+
+// TestDuplicateLoginName 检查登录名撞上时整个事务回滚，不会多出员工。
+func TestDuplicateLoginName(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	f.save(t, ctx, "wang")
+
+	_, err := f.repo.Save(ctx, &biz.Employee{LoginName: "wang", Name: "again", CreatedAt: start}, "hash")
+	require.Error(t, err)
+	_, total, err := f.repo.List(ctx, 1, 20)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+}
+
+// TestDisableEnable 检查停用账号并作废它的登录，启用后登录不复活；不能停用自己。
+func TestDisableEnable(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	boss := f.admin(t, 1, "boss")
+	clerk := f.save(t, ctx, "clerk")
+	token, bossToken := f.login(t, 1, clerk.AccountID), f.login(t, 1, boss.AccountID)
+
+	got, err := f.repo.Disable(ctx, boss.AccountID, clerk.ID, later)
+	require.NoError(t, err)
+	assert.Equal(t, clerk.ID, got.ID)
+	assert.Equal(t, clerk.AccountID, got.AccountID)
+	assert.Equal(t, accountbiz.StatusDisabled, f.account(t, 1, clerk.AccountID).Status)
+	assert.True(t, f.revoked(t, token))
+	assert.False(t, f.revoked(t, bossToken))
+	_, err = f.repo.Disable(ctx, boss.AccountID, clerk.ID, later)
+	require.NoError(t, err, "disabling again is not an error")
+
+	_, err = f.repo.Enable(ctx, boss.AccountID, clerk.ID, later)
+	require.NoError(t, err)
+	assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, clerk.AccountID).Status)
+	assert.True(t, f.revoked(t, token), "enabling does not bring the old login back")
+
+	_, err = f.repo.Disable(ctx, boss.AccountID, boss.ID, later)
+	require.ErrorIs(t, err, biz.ErrCannotChangeSelf)
+	assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, boss.AccountID).Status)
+	assert.False(t, f.revoked(t, bossToken))
+	_, err = f.repo.Enable(ctx, boss.AccountID, boss.ID, later)
+	require.NoError(t, err, "enabling yourself changes nothing and is allowed")
+}
+
+// TestOperator 检查事务里复查操作人：要是启用的管理员，这在找员工之前；别家的管理员找不到这家的员工。
+func TestOperator(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
+	clerk := f.save(t, ctx, "clerk")
+
+	refused := func(t *testing.T, operatorID, id uint64, want error) {
+		t.Helper()
+		_, err := f.repo.Disable(ctx, operatorID, id, later)
+		require.ErrorIs(t, err, want, "disable")
+		_, err = f.repo.Enable(ctx, operatorID, id, later)
+		require.ErrorIs(t, err, want, "enable")
+		require.ErrorIs(t, f.repo.Delete(ctx, operatorID, id, later), want, "delete")
+		_, err = f.repo.SetRoles(ctx, operatorID, id, []uint64{f.adminRoles[1]}, later)
+		require.ErrorIs(t, err, want, "set roles")
+	}
+
+	// 不是管理员
+	refused(t, clerk.AccountID, deputy.ID, biz.ErrAdminRequired)
+	refused(t, clerk.AccountID, 999, biz.ErrAdminRequired)
+	// 别家的管理员
+	stranger := f.admin(t, 2, "boss")
+	refused(t, stranger.AccountID, clerk.ID, biz.ErrAdminRequired)
+	_, err := f.repo.Disable(idbtest.Context(t, 2), stranger.AccountID, clerk.ID, later)
+	require.ErrorIs(t, err, biz.ErrNotFound)
+	// 员工不存在
+	refused(t, boss.AccountID, 999, biz.ErrNotFound)
+	assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, deputy.AccountID).Status)
+	assert.Empty(t, f.assigned(t, 1, clerk.AccountID))
+
+	// 停用了的管理员：两个管理员互相停用时后一个在这里被挡住
+	_, err = f.repo.Disable(ctx, boss.AccountID, deputy.ID, later)
+	require.NoError(t, err)
+	refused(t, deputy.AccountID, boss.ID, biz.ErrAdminRequired)
+	assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, boss.AccountID).Status)
+}
+
+// TestConcurrentDisable 检查两个管理员同时互相停用：只有一个成功，这家还剩一个管理员。
+func TestConcurrentDisable(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	a, b := f.admin(t, 1, "a"), f.admin(t, 1, "b")
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, pair := range [][2]*biz.Employee{{a, b}, {b, a}} {
+		wg.Go(func() {
+			_, errs[i] = f.repo.Disable(ctx, pair[0].AccountID, pair[1].ID, later)
+		})
+	}
+	wg.Wait()
+
+	if errs[0] != nil {
+		errs[0], errs[1] = errs[1], errs[0]
+	}
+	require.NoError(t, errs[0])
+	require.ErrorIs(t, errs[1], biz.ErrAdminRequired)
+}
+
+// TestDelete 检查删除员工、账号、登录和角色都在一起，删完同一个登录名能再建。
+func TestDelete(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
+	token := f.login(t, 1, deputy.AccountID)
+
+	require.ErrorIs(t, f.repo.Delete(ctx, boss.AccountID, boss.ID, later), biz.ErrCannotChangeSelf)
+	require.NoError(t, f.repo.Delete(ctx, boss.AccountID, deputy.ID, later))
+
+	_, err := f.repo.FindByID(ctx, deputy.ID)
+	require.ErrorIs(t, err, biz.ErrNotFound)
+	_, total, err := f.repo.List(ctx, 1, 20)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	_, err = f.accounts.GetAccount(ctx, deputy.AccountID)
+	require.ErrorIs(t, err, accountbiz.ErrNotFound)
+	assert.True(t, f.revoked(t, token))
+	assert.Empty(t, f.assigned(t, 1, deputy.AccountID))
+	require.ErrorIs(t, f.repo.Delete(ctx, boss.AccountID, deputy.ID, later), biz.ErrNotFound)
+	_, err = f.repo.Update(ctx, &biz.Employee{ID: deputy.ID, Name: "x", UpdatedAt: later})
+	require.ErrorIs(t, err, biz.ErrNotFound)
+
+	again := f.save(t, ctx, "deputy")
+	assert.NotEqual(t, deputy.ID, again.ID)
+}
+
+// TestSetRoles 检查整体替换角色；有别家的角色时什么都不改。
+func TestSetRoles(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	boss := f.admin(t, 1, "boss")
+	clerk := f.save(t, ctx, "clerk")
+	newRole := func(tenantID uint64, code string) uint64 {
+		ctx := idbtest.Context(t, tenantID)
+		r, err := rolesbiz.NewRole(ctx, rolesbiz.CreateRoleParams{Code: code, Name: code}, start)
+		require.NoError(t, err)
+		saved, err := f.roles.Save(ctx, r)
+		require.NoError(t, err)
+		return saved.ID
+	}
+	sales, foreign := newRole(1, "sales"), newRole(2, "sales")
+
+	got, err := f.repo.SetRoles(ctx, boss.AccountID, clerk.ID, []uint64{sales, sales}, later)
+	require.NoError(t, err)
+	assert.Equal(t, clerk.AccountID, got.AccountID)
+	assert.Equal(t, []uint64{sales}, f.assigned(t, 1, clerk.AccountID))
+
+	_, err = f.repo.SetRoles(ctx, boss.AccountID, clerk.ID, []uint64{sales, foreign}, later)
+	require.ErrorIs(t, err, biz.ErrRoleNotFound)
+	assert.Equal(t, []uint64{sales}, f.assigned(t, 1, clerk.AccountID), "nothing changes")
+
+	_, err = f.repo.SetRoles(ctx, boss.AccountID, clerk.ID, []uint64{}, later)
+	require.NoError(t, err)
+	assert.Empty(t, f.assigned(t, 1, clerk.AccountID))
+
+	_, err = f.repo.SetRoles(ctx, boss.AccountID, boss.ID, []uint64{}, later)
+	require.ErrorIs(t, err, biz.ErrCannotChangeSelf)
+	assert.Equal(t, []uint64{f.adminRoles[1]}, f.assigned(t, 1, boss.AccountID))
+}
+
+// TestUnknownTenant 检查 ctx 里没有租户时什么都读写不到。
+func TestUnknownTenant(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	_, err := f.repo.Save(ctx, &biz.Employee{LoginName: "wang", Name: "wang", CreatedAt: start}, "hash")
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	_, err = f.repo.FindByID(ctx, 1)
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	_, _, err = f.repo.List(ctx, 1, 20)
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	_, err = f.repo.Update(ctx, &biz.Employee{ID: 1, Name: "x", UpdatedAt: later})
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	require.ErrorIs(t, f.repo.Delete(ctx, 1, 1, later), idb.ErrUnknownTenant)
+}

@@ -597,7 +597,7 @@ func TestNewSaaS(t *testing.T) {
 
 	files := listFiles(t, dir)
 	main := readText(t, dir, "cmd/app/main.go")
-	modules := []string{"verification", "account", "tenants", "oauth", "roles", "apps", "goods"}
+	modules := []string{"verification", "account", "tenants", "oauth", "roles", "employees", "apps", "goods"}
 	var registered strings.Builder
 	for _, mod := range modules {
 		assert.Contains(t, main, "\t\"example.com/demo/internal/module/"+mod+"\"\n")
