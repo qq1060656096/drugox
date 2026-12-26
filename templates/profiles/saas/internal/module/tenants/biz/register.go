@@ -65,6 +65,8 @@ type RegisterTenantParams struct {
 	Code string `json:"code" validate:"required"`
 	// TenantName 是租户名，去掉首尾空白后 1 到 64 个字符。
 	TenantName string `json:"tenant_name" validate:"required,max=64"`
+	// Name 是注册人的姓名，去掉首尾空白后最长 64 个字符；空串表示用整理过的手机号当姓名。
+	Name string `json:"name" validate:"max=64"`
 	// Password 是第一个账号的密码，必填，原样使用，不去空白；长短的规则见 iauth.PasswordProblem。
 	Password string `json:"password"`
 	// TenantCode 是自己填的租户编号，用 NormalizeCode 整理后 1 到 32 个半角字母、数字或横线，不能是 GS 加数字；空串表示由系统发一个。
@@ -81,6 +83,8 @@ type Registration struct {
 	CodeID uint64
 	// TenantName 是租户名。
 	TenantName string
+	// Name 是注册人的姓名，写进他的员工资料，不为空：没填时是 Mobile。
+	Name string
 	// TenantCode 是自己填的租户编号，整理过的；空串表示由 RegisterRepo 领一个。
 	TenantCode string
 	// PasswordHash 是密码的哈希，由 RegisterUsecase 填：算它很慢，要等别的都检查完。
@@ -91,13 +95,15 @@ type Registration struct {
 	Now time.Time
 }
 
-// NewRegistration 按 p 造一次在 now 进行的注册：整理手机号、租户名和租户编号，没填时区时用 defaultTimeZone。
+// NewRegistration 按 p 造一次在 now 进行的注册：整理手机号、租户名、姓名和租户编号，
+// 没填姓名时用整理过的手机号，没填时区时用 defaultTimeZone。
 // 内容不对时返回 *mvalid.Error，有问题的项一次都列出来，一项只列一个问题，提示语用 ctx 里的语言翻译。
 //
 // 它不查库，也不验验证码。返回的 Registration 还没有 CodeID 和 PasswordHash；验证码、密码的原文不在里面。
 func NewRegistration(ctx context.Context, p RegisterTenantParams, defaultTimeZone string, now time.Time) (*Registration, error) {
 	filledCode := p.TenantCode != ""
 	p.TenantName = strings.TrimSpace(p.TenantName)
+	p.Name = strings.TrimSpace(p.Name)
 	p.TenantCode = NormalizeCode(p.TenantCode)
 	p.TimeZone = cmp.Or(p.TimeZone, defaultTimeZone)
 
@@ -142,6 +148,7 @@ func NewRegistration(ctx context.Context, p RegisterTenantParams, defaultTimeZon
 	return &Registration{
 		Mobile:     mobile,
 		TenantName: p.TenantName,
+		Name:       cmp.Or(p.Name, mobile),
 		TenantCode: p.TenantCode,
 		TimeZone:   p.TimeZone,
 		Now:        now,
@@ -172,7 +179,8 @@ type CodeChecker interface {
 
 // RegisterRepo 是 RegisterUsecase 需要的存取接口（接口定义在使用方），data 包实现它。
 type RegisterRepo interface {
-	// Register 在一个事务里用掉验证码 reg.CodeID、挑一个业务库、建租户、建第一个账号，返回建好的租户。
+	// Register 在一个事务里用掉验证码 reg.CodeID、挑一个业务库、建租户、建第一个账号，再给租户建系统角色
+	// （管理员）分给这个账号、建这个账号的员工资料（姓名 reg.Name，手机号 reg.Mobile），返回建好的租户。
 	// 失败时什么都不留下，验证码还能再用：
 	//
 	//   - 验证码刚被别的请求用掉，返回 verification 模块的 biz.ErrInvalidCode；
@@ -181,7 +189,8 @@ type RegisterRepo interface {
 	Register(ctx context.Context, reg *Registration) (*Tenant, error)
 }
 
-// RegisterUsecase 是注册租户的业务规则：手机号要收过验证码，一个号只能注册一家；注册好就有业务库和第一个账号。
+// RegisterUsecase 是注册租户的业务规则：手机号要收过验证码，一个号只能注册一家；注册好就有业务库和第一个账号，
+// 这个账号是管理员，有一行员工资料。
 type RegisterUsecase struct {
 	repo            RegisterRepo
 	codes           CodeChecker

@@ -41,7 +41,8 @@ func (h *HTTP) Routes(r chi.Router) {
 }
 
 // registerTenant 处理 POST /public/tenant/register，请求体如
-// {"mobile": "13800000000", "code": "123456", "tenant_name": "Acme", "password": "…"}，还可以带 tenant_code、time_zone。
+// {"mobile": "13800000000", "code": "123456", "tenant_name": "Acme", "password": "…"}，还可以带
+// name（注册人的姓名，不带时用手机号）、tenant_code、time_zone。
 func (h *HTTP) registerTenant(w http.ResponseWriter, r *http.Request) error {
 	var in service.RegisterTenantInput
 	if err := mhttpx.ReadJSON(r, &in); err != nil {

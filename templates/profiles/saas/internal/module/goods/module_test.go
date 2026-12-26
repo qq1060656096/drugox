@@ -32,9 +32,11 @@ import (
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees"
+	employeesservice "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/service"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
@@ -298,10 +300,10 @@ func TestDisabledAtOnce(t *testing.T) {
 	}
 }
 
-// TestPublicRoutes 检查发验证码、注册、登录、退出不带 token 也能用，注册完登录拿到的 token 能建商品。
-func TestPublicRoutes(t *testing.T) {
-	const newMobile = "13800000009"
-	f := newFixture(t)
+// register 登记一个收新租户的业务库，再用真的接口给手机号 newMobile 发验证码、注册一家租户，密码是 password，
+// 返回租户编号。一个 fixture 只能调一次。
+func (f *fixture) register(t *testing.T, newMobile string) string {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	f.exec(t, "INSERT INTO business_database (name, accept_new_tenant, created_at, updated_at) VALUES (?, ?, ?, ?)", "shop_biz_01", 1, now, now)
 
@@ -315,15 +317,56 @@ func TestPublicRoutes(t *testing.T) {
 	rec = f.serve(http.MethodPost, "/public/tenant/register", "",
 		fmt.Sprintf(`{"mobile":"%s","code":"%s","tenant_name":"Acme","password":"%s"}`, newMobile, code[1], password))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	tenantCode := decode[struct {
+	return decode[struct {
 		TenantCode string `json:"tenant_code"`
 	}](t, rec).TenantCode
+}
+
+// TestPublicRoutes 检查发验证码、注册、登录、退出不带 token 也能用，注册完登录拿到的 token 能建商品。
+func TestPublicRoutes(t *testing.T) {
+	const newMobile = "13800000009"
+	f := newFixture(t)
+	tenantCode := f.register(t, newMobile)
 
 	token := f.login(t, tenantCode, newMobile, password)
-	rec = f.serve(http.MethodPost, "/goods", token, `{"name":"Pen","price":150}`)
+	rec := f.serve(http.MethodPost, "/goods", token, `{"name":"Pen","price":150}`)
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	assert.Equal(t, []string{"Pen"}, f.names(t, "/goods", token))
 
 	rec = f.serve(http.MethodPost, "/oauth/revoke", "", "token=not-a-refresh-token", "Content-Type", "application/x-www-form-urlencoded")
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// TestRegisteredAdmin 从注册走到员工接口：注册人登录后就是管理员，有自己的员工资料，能建员工；
+// 员工能登录但不能管员工；管理员停用他以后，他的下一次请求就进不来。
+func TestRegisteredAdmin(t *testing.T) {
+	const newMobile = "13800000009"
+	f := newFixture(t)
+	tenantCode := f.register(t, newMobile)
+	admin := f.login(t, tenantCode, newMobile, password)
+
+	rec := f.serve(http.MethodGet, "/tenant/employees", admin, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	list := decode[employeesservice.ListEmployeeOutput](t, rec)
+	require.Len(t, list.Items, 1)
+	self := list.Items[0]
+	assert.Equal(t, newMobile, self.LoginName)
+	assert.Equal(t, newMobile, self.Name, "the mobile number is the name when none is given")
+	assert.Equal(t, newMobile, self.Mobile)
+	require.Len(t, self.Roles, 1)
+	assert.Equal(t, rolesbiz.CodeAdmin, self.Roles[0].Code)
+
+	rec = f.serve(http.MethodPost, "/tenant/employees", admin, `{"login_name":"wang","password":"`+password+`","name":"王伟"}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	created := decode[employeesservice.EmployeeOutput](t, rec)
+	staff := f.login(t, tenantCode, "wang", password)
+	rec = f.serve(http.MethodGet, "/tenant/employees", staff, "")
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Equal(t, "ADMIN_REQUIRED", decode[mhttpx.Problem](t, rec).Code)
+
+	rec = f.serve(http.MethodPost, fmt.Sprintf("/tenant/employees/%d/disable", created.ID), admin, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.serve(http.MethodGet, "/tenant/employees", staff, "")
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Equal(t, "ACCOUNT_DISABLED", decode[mhttpx.Problem](t, rec).Code)
 }

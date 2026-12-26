@@ -69,14 +69,15 @@ func problems(t *testing.T, err error) []string {
 	return out
 }
 
-// TestNewRegistration 检查整理后的内容：手机号去掉空格和 +86，租户名去掉首尾空白，编号转成大写，没填的时区用默认的。
+// TestNewRegistration 检查整理后的内容：手机号去掉空格和 +86，租户名、姓名去掉首尾空白，编号转成大写，
+// 没填的姓名用整理过的手机号，没填的时区用默认的。
 func TestNewRegistration(t *testing.T) {
 	p := registerParams()
 	p.Mobile, p.TenantName = "+86 138-0000-0000", "  Acme 商店\t"
 	reg, err := NewRegistration(t.Context(), p, "Asia/Shanghai", registeredAt)
 	require.NoError(t, err)
 	assert.Equal(t, &Registration{
-		Mobile: "13800000000", TenantName: "Acme 商店", TimeZone: "Asia/Shanghai", Now: registeredAt,
+		Mobile: "13800000000", TenantName: "Acme 商店", Name: "13800000000", TimeZone: "Asia/Shanghai", Now: registeredAt,
 	}, reg, "the code id and the password hash are filled in later")
 
 	p.TenantCode, p.TimeZone = " acme-1 ", "America/New_York"
@@ -84,6 +85,13 @@ func TestNewRegistration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ACME-1", reg.TenantCode)
 	assert.Equal(t, "America/New_York", reg.TimeZone)
+
+	for name, want := range map[string]string{"  王伟\t": "王伟", " \t　": "13800000000"} {
+		p.Name = name
+		reg, err = NewRegistration(t.Context(), p, "Asia/Shanghai", registeredAt)
+		require.NoError(t, err)
+		assert.Equal(t, want, reg.Name, "%q", name)
+	}
 }
 
 // TestNewRegistrationInvalid 检查每条规则和它的边界：want 为空表示合格，否则是有问题的字段和规则，一项只列一个问题。
@@ -99,6 +107,9 @@ func TestNewRegistrationInvalid(t *testing.T) {
 		{"tenant name blank", func(p *RegisterTenantParams) { p.TenantName = " \t" }, []string{"tenant_name:required"}},
 		{"tenant name 64 characters", func(p *RegisterTenantParams) { p.TenantName = strings.Repeat("店", 64) }, nil},
 		{"tenant name 65 characters", func(p *RegisterTenantParams) { p.TenantName = strings.Repeat("店", 65) }, []string{"tenant_name:max"}},
+		{"name 64 characters", func(p *RegisterTenantParams) { p.Name = strings.Repeat("王", 64) }, nil},
+		{"name 65 characters", func(p *RegisterTenantParams) { p.Name = strings.Repeat("王", 65) }, []string{"name:max"}},
+		{"name 64 characters and spaces around", func(p *RegisterTenantParams) { p.Name = " " + strings.Repeat("王", 64) + " " }, nil},
 		{"password missing", func(p *RegisterTenantParams) { p.Password = "" }, []string{"password:min"}},
 		{"password 7 characters", func(p *RegisterTenantParams) { p.Password = "1234567" }, []string{"password:min"}},
 		{"password 72 bytes", func(p *RegisterTenantParams) { p.Password = strings.Repeat("a", 72) }, nil},
@@ -171,7 +182,7 @@ func TestRegisterTenant(t *testing.T) {
 	require.NotNil(t, repo.got)
 	assert.True(t, iauth.CheckPassword(repo.got.PasswordHash, "passw0rd"), "the hash is of the password as given")
 	assert.Equal(t, &Registration{
-		Mobile: "13800000000", CodeID: 7, TenantName: "Acme", PasswordHash: repo.got.PasswordHash,
+		Mobile: "13800000000", CodeID: 7, TenantName: "Acme", Name: "13800000000", PasswordHash: repo.got.PasswordHash,
 		TimeZone: "Asia/Shanghai", Now: registeredAt,
 	}, repo.got)
 }

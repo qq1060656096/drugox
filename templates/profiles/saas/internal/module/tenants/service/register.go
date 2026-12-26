@@ -14,6 +14,8 @@ type RegisterTenantInput struct {
 	Code string `json:"code"`
 	// TenantName 是租户名，1 到 64 个字符。
 	TenantName string `json:"tenant_name"`
+	// Name 是注册人的姓名，最长 64 个字符；不填时用手机号。
+	Name string `json:"name"`
 	// Password 是第一个账号的密码，8 个字符以上、72 个字节以内。
 	Password string `json:"password"`
 	// TenantCode 是自己填的租户编号，1 到 32 个半角字母、数字或横线，不分大小写，不能是 GS 加数字；不填时由系统发一个。
@@ -45,6 +47,7 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 		Mobile:     in.Mobile,
 		Code:       in.Code,
 		TenantName: in.TenantName,
+		Name:       in.Name,
 		Password:   in.Password,
 		TenantCode: in.TenantCode,
 		TimeZone:   in.TimeZone,

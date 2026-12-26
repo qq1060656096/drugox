@@ -2,6 +2,7 @@ package data
 
 import (
 	"bytes"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	verificationbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	verificationdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
@@ -52,18 +54,21 @@ func (rt *registerTest) registration(t *testing.T, mobile, tenantCode string) *b
 	c, err = verificationdata.NewCodeRepo(verificationdata.NewData(rt.db)).Save(t.Context(), c, verificationbiz.SendInterval)
 	require.NoError(t, err)
 	return &biz.Registration{
-		Mobile: mobile, CodeID: c.ID, TenantName: "Shop " + mobile, TenantCode: tenantCode,
+		Mobile: mobile, CodeID: c.ID, TenantName: "Shop " + mobile, Name: "Owner " + mobile, TenantCode: tenantCode,
 		PasswordHash: "hash of " + mobile, TimeZone: "Asia/Shanghai", Now: at.Add(time.Minute),
 	}
 }
 
 // state 是注册会动到的东西现在的样子。
 type state struct {
-	UsedCodes  int64  // 用掉的验证码有几条
-	LastTenant uint64 // 租户编号发到几了
-	Sequences  int64  // 号段有几个，每家租户的账号编号各一个
-	Tenants    int64
-	Accounts   int64
+	UsedCodes    int64  // 用掉的验证码有几条
+	LastTenant   uint64 // 租户编号发到几了
+	Sequences    int64  // 号段有几个，每家租户的账号编号各一个
+	Tenants      int64
+	Accounts     int64
+	Roles        int64
+	AccountRoles int64 // 角色分配有几条
+	Employees    int64
 }
 
 // state 查出现在的 state。
@@ -75,6 +80,9 @@ func (rt *registerTest) state(t *testing.T) state {
 	require.NoError(t, rt.db.Raw("SELECT COUNT(*) FROM sequence").Scan(&s.Sequences).Error)
 	require.NoError(t, rt.db.Raw("SELECT COUNT(*) FROM tenant").Scan(&s.Tenants).Error)
 	require.NoError(t, rt.db.Raw("SELECT COUNT(*) FROM tenant_account").Scan(&s.Accounts).Error)
+	require.NoError(t, rt.db.Raw("SELECT COUNT(*) FROM tenant_role").Scan(&s.Roles).Error)
+	require.NoError(t, rt.db.Raw("SELECT COUNT(*) FROM tenant_account_role").Scan(&s.AccountRoles).Error)
+	require.NoError(t, rt.db.Raw("SELECT COUNT(*) FROM tenant_employee").Scan(&s.Employees).Error)
 	return s
 }
 
@@ -100,7 +108,8 @@ func (rt *registerTest) hideDuplicates(t *testing.T) {
 	}))
 }
 
-// TestRegister 检查注册成功后各张表里的内容：租户分到了业务库，有第一个账号，验证码用掉了；系统发的编号从 GS000001 开始。
+// TestRegister 检查注册成功后各张表里的内容：租户分到了业务库，有第一个账号，这个账号分了系统角色、有员工资料，
+// 验证码用掉了；系统发的编号从 GS000001 开始。
 func TestRegister(t *testing.T) {
 	rt := newRegisterTest(t)
 	reg := rt.registration(t, "13800000001", "")
@@ -147,7 +156,8 @@ func TestRegister(t *testing.T) {
 	var usedAt time.Time
 	require.NoError(t, rt.db.Raw("SELECT used_at FROM verification_code WHERE verification_code_id = ?", reg.CodeID).Scan(&usedAt).Error)
 	assert.WithinDuration(t, reg.Now, usedAt, 0)
-	assert.Equal(t, state{UsedCodes: 1, LastTenant: 1, Sequences: 2, Tenants: 1, Accounts: 1}, rt.state(t))
+	assert.Equal(t, state{UsedCodes: 1, LastTenant: 1, Sequences: 2, Tenants: 1, Accounts: 1, Roles: 1, AccountRoles: 1, Employees: 1}, rt.state(t))
+	rt.assertAdmin(t, tenant.ID, reg)
 
 	// 自己填编号的不领号，下一家还是接着发
 	tenant, err = rt.repo.Register(t.Context(), rt.registration(t, "13800000002", "ACME"))
@@ -158,7 +168,69 @@ func TestRegister(t *testing.T) {
 	assert.Equal(t, "GS000002", tenant.Code)
 }
 
-// TestRegisterRollback 检查每一步失败后什么都没留下：验证码没用掉，编号没发出去，租户、账号、号段都没多。
+// assertAdmin 检查租户 tenantID 的第一个账号按 reg 成了管理员：有系统角色 admin，分给了这个账号，账号有员工资料。
+// 库里这时要只有这一家注册的租户。
+func (rt *registerTest) assertAdmin(t *testing.T, tenantID uint64, reg *biz.Registration) {
+	t.Helper()
+	var accountID uint64
+	require.NoError(t, rt.db.Raw("SELECT account_id FROM tenant_account WHERE tenant_id = ?", tenantID).Scan(&accountID).Error)
+
+	// 可以为空的列用 sql.NullString 读：Oracle 把空串存成 NULL
+	var role struct {
+		RoleID    uint64
+		TenantID  uint64
+		Type      int8
+		Audience  int8
+		AppID     uint64
+		Code      string
+		Name      sql.NullString
+		CreatedAt time.Time
+	}
+	require.NoError(t, rt.db.Raw("SELECT role_id, tenant_id, type, audience, app_id, code, name, created_at FROM tenant_role").Scan(&role).Error)
+	assert.Equal(t, tenantID, role.TenantID)
+	assert.Equal(t, rolesbiz.TypeSystem, role.Type)
+	assert.Equal(t, rolesbiz.AudienceInternal, role.Audience)
+	assert.Zero(t, role.AppID)
+	assert.Equal(t, rolesbiz.CodeAdmin, role.Code)
+	assert.Empty(t, role.Name.String, "the name of a system role is not stored")
+	assert.WithinDuration(t, reg.Now, role.CreatedAt, 0)
+
+	var assigned struct {
+		TenantID  uint64
+		AccountID uint64
+		RoleID    uint64
+		CreatedAt time.Time
+	}
+	require.NoError(t, rt.db.Raw("SELECT tenant_id, account_id, role_id, created_at FROM tenant_account_role").Scan(&assigned).Error)
+	assert.Equal(t, tenantID, assigned.TenantID)
+	assert.Equal(t, accountID, assigned.AccountID)
+	assert.Equal(t, role.RoleID, assigned.RoleID)
+	assert.WithinDuration(t, reg.Now, assigned.CreatedAt, 0)
+
+	var employee struct {
+		TenantID  uint64
+		AccountID uint64
+		Name      string
+		Mobile    sql.NullString
+		Email     sql.NullString
+		Position  sql.NullString
+		IsDel     int8
+		CreatedAt time.Time
+		UpdatedAt time.Time
+	}
+	require.NoError(t, rt.db.Raw("SELECT tenant_id, account_id, name, mobile, email, position, is_del, created_at, updated_at FROM tenant_employee").Scan(&employee).Error)
+	assert.Equal(t, tenantID, employee.TenantID)
+	assert.Equal(t, accountID, employee.AccountID)
+	assert.Equal(t, reg.Name, employee.Name)
+	assert.Equal(t, reg.Mobile, employee.Mobile.String)
+	assert.Empty(t, employee.Email.String)
+	assert.Empty(t, employee.Position.String)
+	assert.Zero(t, employee.IsDel)
+	assert.WithinDuration(t, reg.Now, employee.CreatedAt, 0)
+	assert.WithinDuration(t, reg.Now, employee.UpdatedAt, 0)
+}
+
+// TestRegisterRollback 检查每一步失败后什么都没留下：验证码没用掉，编号没发出去，租户、账号、号段、角色、员工都没多。
 func TestRegisterRollback(t *testing.T) {
 	const mobile = "13800000001"
 	for _, tt := range []struct {
@@ -188,6 +260,15 @@ func TestRegisterRollback(t *testing.T) {
 		}, errStorage},
 		{"creating the account fails", "", func(t *testing.T, rt *registerTest, _ *biz.Registration) {
 			rt.failCreate(t, "tenant_account")
+		}, errStorage},
+		{"creating the admin role fails", "", func(t *testing.T, rt *registerTest, _ *biz.Registration) {
+			rt.failCreate(t, "tenant_role")
+		}, errStorage},
+		{"assigning the admin role fails", "", func(t *testing.T, rt *registerTest, _ *biz.Registration) {
+			rt.failCreate(t, "tenant_account_role")
+		}, errStorage},
+		{"creating the employee fails", "", func(t *testing.T, rt *registerTest, _ *biz.Registration) {
+			rt.failCreate(t, "tenant_employee")
 		}, errStorage},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -396,12 +477,12 @@ func TestRegisterSameContactConcurrently(t *testing.T) {
 			}
 			require.NoError(t, errs[0], "one of them succeeds")
 			require.ErrorIs(t, errs[1], tt.want)
-			assert.Equal(t, state{UsedCodes: 1, LastTenant: 1, Sequences: 2, Tenants: 1, Accounts: 1}, rt.state(t))
+			assert.Equal(t, state{UsedCodes: 1, LastTenant: 1, Sequences: 2, Tenants: 1, Accounts: 1, Roles: 1, AccountRoles: 1, Employees: 1}, rt.state(t))
 		})
 	}
 }
 
-// TestRegisterConcurrently 检查 10 个不同的号同时注册都成功，每家都有自己的第一个账号：
+// TestRegisterConcurrently 检查 10 个不同的号同时注册都成功，每家都有自己的第一个账号、管理员角色和员工资料：
 // 系统发的编号是 GS000001 往后，一个不重、一个不漏；自己填编号的不在 tenant_code 那一行排队，也不能互相等成死锁。
 func TestRegisterConcurrently(t *testing.T) {
 	const n = 10
@@ -438,7 +519,10 @@ func TestRegisterConcurrently(t *testing.T) {
 				got = append(got, tenants[i].Code)
 			}
 			assert.ElementsMatch(t, want, got)
-			assert.Equal(t, state{UsedCodes: n, LastTenant: uint64(assigned), Sequences: n + 1, Tenants: n, Accounts: n}, rt.state(t))
+			assert.Equal(t, state{
+				UsedCodes: n, LastTenant: uint64(assigned), Sequences: n + 1,
+				Tenants: n, Accounts: n, Roles: n, AccountRoles: n, Employees: n,
+			}, rt.state(t))
 			var codes []string
 			require.NoError(t, rt.db.Raw("SELECT DISTINCT code FROM tenant_account").Scan(&codes).Error)
 			assert.Equal(t, []string{"00000001"}, codes, "each tenant counts its own accounts")

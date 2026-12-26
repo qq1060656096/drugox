@@ -2,7 +2,9 @@
 // 模块不叫 tenant：tenant 是 drugox 的核心配置段，模块不能和它重名。
 //
 //   - 注册租户：HTTP POST /public/tenant/register，用手机号和验证码注册，分到一个业务库，建好第一个账号。
+//     这个账号是管理员（系统角色 admin），有一行员工资料。
 //     验证码由 verification 模块验，账号由 account 模块建，所以要先注册那两个模块。
+//     角色和员工资料只用 roles、employees 模块的 txn 包写，本模块不依赖那两个模块。
 //   - 查租户：别的模块用 NewUsecase 按编号、按 ID 查租户，再用 biz.Tenant 的 Usable 判断能不能用。
 //   - 登记业务库：命令 tenants database add/list/open/close，登记配置里的业务库，决定哪些库收新租户。
 //     一个收新租户的库都没有时，注册接口响应 503。

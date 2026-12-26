@@ -130,7 +130,15 @@ func (f *fixture) tenantCount(t *testing.T) (n int64) {
 	return n
 }
 
-// TestRegisterTenant 检查注册成功响应 200，只有租户编号；登录要用的都写进了库，没填的时区用默认的。
+// employeeName 返回租户 tenantID 的员工的姓名，这家要只有一个员工。
+func (f *fixture) employeeName(t *testing.T, tenantID uint64) (name string) {
+	t.Helper()
+	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).
+		Raw("SELECT name FROM tenant_employee WHERE tenant_id = ?", tenantID).Scan(&name).Error)
+	return name
+}
+
+// TestRegisterTenant 检查注册成功响应 200，只有租户编号；登录要用的都写进了库，没填的姓名用手机号、时区用默认的。
 func TestRegisterTenant(t *testing.T) {
 	f := newFixture(t)
 	database(t, f.dbs, "add", "shop_biz_01", "--accept-new-tenant")
@@ -148,13 +156,16 @@ func TestRegisterTenant(t *testing.T) {
 	assert.Equal(t, "13800000001", account.LoginName)
 	assert.Equal(t, "00000001", account.Code)
 	assert.True(t, iauth.CheckPassword(account.PasswordHash, "passw0rd"))
+	assert.Equal(t, "13800000001", f.employeeName(t, row.TenantID))
 
-	// 自己填编号和时区
-	extra := map[string]string{"tenant_code": " acme ", "time_zone": "America/New_York"}
+	// 自己填姓名、编号和时区
+	extra := map[string]string{"name": " 王伟 ", "tenant_code": " acme ", "time_zone": "America/New_York"}
 	rec = f.post(requestBody(t, "13800000002", f.sendCode(t, "13800000002"), extra))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{"tenant_code": "ACME"}`, rec.Body.String())
-	assert.Equal(t, "America/New_York", f.tenant(t, "ACME").TimeZone)
+	row = f.tenant(t, "ACME")
+	assert.Equal(t, "America/New_York", row.TimeZone)
+	assert.Equal(t, "王伟", f.employeeName(t, row.TenantID))
 	assert.Empty(t, f.log.String())
 }
 
@@ -185,6 +196,9 @@ func TestRegisterTenantInvalid(t *testing.T) {
 		{"blank tenant code and long password", requestBody(t, "13800000001", code, map[string]string{"tenant_code": " ", "password": strings.Repeat("a", 73)}), []mvalid.FieldError{
 			{Field: "tenant_code", Rule: "min", Message: "租户编号不能全是空白"},
 			{Field: "password", Rule: "max", Message: "密码太长，最多 72 个字节（一个汉字占 3 个字节）"},
+		}},
+		{"long name", requestBody(t, "13800000001", code, map[string]string{"name": strings.Repeat("王", 65)}), []mvalid.FieldError{
+			{Field: "name", Rule: "max", Message: "name 长度不能超过 64 个字符"},
 		}},
 		{"full-width tenant code", requestBody(t, "13800000001", code, map[string]string{"tenant_code": "ＧＳ００００６５"}), []mvalid.FieldError{
 			{Field: "tenant_code", Rule: "format", Message: "租户编号只能用半角的英文字母、数字和横线"},

@@ -13,12 +13,15 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+	employeestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/txn"
+	rolestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	verificationtxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/txn"
 )
 
 // registerRepo 是 biz.RegisterRepo 的实现：往表 tenant 插一行，业务库从表 business_database 里挑。
-// 表 verification_code、tenant_account 不归本模块管，用那两个模块的 txn 包在同一个事务里写。
+// 表 verification_code、tenant_account、tenant_role、tenant_account_role、tenant_employee 不归本模块管，
+// 用 verification、account、roles、employees 模块的 txn 包在同一个事务里写。
 type registerRepo struct {
 	data       *Data
 	configured func() ([]string, error)
@@ -31,7 +34,8 @@ func NewRegisterRepo(data *Data, configured func() ([]string, error)) biz.Regist
 	return &registerRepo{data: data, configured: configured, pick: rand.IntN}
 }
 
-// Register 在一个事务里用掉验证码、挑业务库、建租户、建第一个账号，会返回哪些错误见 biz.RegisterRepo。
+// Register 在一个事务里用掉验证码、挑业务库、建租户、建第一个账号、建系统角色分给它、建它的员工资料，
+// 会返回哪些错误见 biz.RegisterRepo。
 //
 // 几步的顺序是固定的，不要换：每次注册都按同一个顺序占住那几行，才不会互相等。领编号放在检查之后，
 // 从领号到事务结束别人都领不了号，所以能提前发现的问题都先查完。
@@ -77,7 +81,7 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 			insertFailed = true
 			return fmt.Errorf("tenants: create tenant: %w", err)
 		}
-		_, err = accounttxn.CreateInternal(tx, accounttxn.NewAccount{
+		account, err := accounttxn.CreateInternal(tx, accounttxn.NewAccount{
 			TenantID:            rec.ID,
 			LoginName:           reg.Mobile,
 			LoginNameType:       accountbiz.LoginNameMobile,
@@ -85,6 +89,24 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 			VerifiedContactType: icontact.Mobile,
 			VerifiedContact:     reg.Mobile,
 			Now:                 reg.Now,
+		})
+		if err != nil {
+			return err
+		}
+		roleID, err := rolestxn.CreateAdmin(tx, rec.ID, reg.Now)
+		if err != nil {
+			return err
+		}
+		// 改角色分配本来要先调 rolestxn.Lock。这家租户是本事务刚建的，别的事务还看不到，不用锁
+		if err := rolestxn.SetAccountRoles(tx, rec.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
+			return err
+		}
+		_, err = employeestxn.Create(tx, employeestxn.NewEmployee{
+			TenantID:  rec.ID,
+			AccountID: account.ID,
+			Name:      reg.Name,
+			Mobile:    reg.Mobile,
+			Now:       reg.Now,
 		})
 		return err
 	})
