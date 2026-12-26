@@ -63,7 +63,7 @@ func (sh *shop) auth(header ...string) []string {
 func (sh *shop) goodsURL(url string) string { return url + "/goods/" + itoa(sh.goods.ID) }
 
 // TestE2ESaaS 验证三个商家互相看不到：A、B 在业务库 shop_biz_01，C 在 shop_biz_02，从注册、登录开始管自己的商品；
-// 再验证开通应用、续期和退出、租户停用和到期、同一个手机号不能注册两次。
+// 再验证开通应用、员工和角色、续期和退出、租户停用和到期、同一个手机号不能注册两次。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "--profile", "saas")
@@ -168,6 +168,7 @@ func TestE2ESaaS(t *testing.T) {
 	assert.NotRegexp(t, accessLog+itoa(tenantID(t, appDB, c))+`\b`, s.output())
 
 	checkApps(t, p, s.url, a, b)
+	checkEmployees(t, s.url, a, b)
 
 	// 续期：新的一对都能用。旧的 refresh token 刚用掉就再用一次，也换得到；过了宽限期再用当成被偷了，这次登录换出来的都不能再续。
 	// 把用掉的时间改早，不用真的等
@@ -256,6 +257,106 @@ func checkApps(t *testing.T, p *project, url string, a, b *shop) {
 		{Code: "shop", Available: true}, {Code: "coupon", Available: true}, {Code: "report", Available: true},
 	}, installed(a))
 	assert.Empty(t, installed(b), "each shop sees only its own apps")
+}
+
+// employee 是一个员工。
+type employee struct {
+	ID        uint64         `json:"employee_id"`
+	LoginName string         `json:"login_name"`
+	Status    int            `json:"status"`
+	Name      string         `json:"name"`
+	Roles     []employeeRole `json:"roles"`
+}
+
+// employeeRole 是员工分到的一个角色，也用来解码角色接口返回的角色。
+type employeeRole struct {
+	ID   uint64 `json:"role_id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// checkEmployees 照项目 README 的“员工和角色”走一遍：注册人 a 是管理员，建角色、建员工、分角色；员工登录后能管商品，
+// 调不了只给管理员的接口；停用后进不来，启用后要重新登录，删除后登录失败。商家 b 看不到 a 的员工和角色。
+// 要在 checkApps 之后跑：应用是它建的。
+func checkEmployees(t *testing.T, url string, a, b *shop) {
+	t.Helper()
+	// send 以 sh 的身份发请求，要求状态码是 status
+	send := func(status int, sh *shop, method, path string, body any) string {
+		t.Helper()
+		return expect(t, status, method, url+path, body, sh.auth()...)
+	}
+	employees := func(sh *shop) []employee {
+		t.Helper()
+		return decode[list[employee]](t, send(http.StatusOK, sh, http.MethodGet, "/tenant/employees", nil)).Items
+	}
+
+	// 注册人自动是管理员，有一份员工资料
+	registrants := employees(a)
+	require.Len(t, registrants, 1)
+	assert.Equal(t, a.mobile, registrants[0].LoginName)
+	require.Len(t, registrants[0].Roles, 1)
+	assert.Equal(t, "admin", registrants[0].Roles[0].Code)
+
+	clerk := decode[employeeRole](t, send(http.StatusCreated, a, http.MethodPost, "/tenant/roles",
+		map[string]any{"code": "clerk", "name": "Clerk"}))
+	require.NotZero(t, clerk.ID)
+
+	staff := &shop{name: "staff of " + a.name, mobile: "wang", password: "password-of-wang", code: a.code, goods: a.goods}
+	created := decode[employee](t, send(http.StatusCreated, a, http.MethodPost, "/tenant/employees",
+		map[string]any{"login_name": staff.mobile, "password": staff.password, "name": "Wang"}))
+	require.NotZero(t, created.ID)
+	assert.Equal(t, employee{ID: created.ID, LoginName: "wang", Status: 1, Name: "Wang", Roles: []employeeRole{}}, created)
+	path := "/tenant/employees/" + itoa(created.ID)
+	assigned := decode[employee](t, send(http.StatusOK, a, http.MethodPut, path+"/roles", map[string]any{"role_ids": []uint64{clerk.ID}}))
+	assert.Equal(t, []employeeRole{clerk}, assigned.Roles)
+
+	// 员工能管自己这家的商品，只给管理员的接口进不去；自定义角色不控制任何接口
+	staff.token = login(t, url, staff)
+	temp := createGoods(t, url, staff, "Goods by staff")
+	expect(t, http.StatusNoContent, http.MethodDelete, url+"/goods/"+itoa(temp.ID), nil, staff.auth()...)
+	assertOwnGoods(t, url, staff)
+	for _, req := range []struct{ method, path string }{
+		{http.MethodGet, "/tenant/employees"},
+		{http.MethodGet, "/tenant/roles"},
+		{http.MethodPost, "/tenant/app-store/report/install"},
+	} {
+		body := send(http.StatusForbidden, staff, req.method, req.path, nil)
+		assert.Equal(t, "ADMIN_REQUIRED", errorCode(t, body), "%s %s", req.method, req.path)
+	}
+	send(http.StatusOK, staff, http.MethodGet, "/tenant/installed-apps", nil)
+
+	// 别家的员工和角色和不存在的一样
+	assert.Len(t, employees(b), 1, "each shop sees only its own employees")
+	rolePath := "/tenant/roles/" + itoa(clerk.ID)
+	send(http.StatusNotFound, b, http.MethodGet, path, nil)
+	send(http.StatusNotFound, b, http.MethodPost, path+"/disable", nil)
+	send(http.StatusNotFound, b, http.MethodDelete, path, nil)
+	send(http.StatusNotFound, b, http.MethodGet, rolePath, nil)
+	send(http.StatusNotFound, b, http.MethodDelete, rolePath, nil)
+
+	// 停用后手里的 access token 马上进不来，也登录不了
+	disabled := decode[employee](t, send(http.StatusOK, a, http.MethodPost, path+"/disable", nil))
+	assert.Equal(t, 2, disabled.Status)
+	body := expect(t, http.StatusForbidden, http.MethodGet, url+"/goods", nil, staff.auth()...)
+	assert.Equal(t, "ACCOUNT_DISABLED", errorCode(t, body))
+	loginFails := func(code string) {
+		t.Helper()
+		body := expectForm(t, http.StatusBadRequest, url+"/oauth/token",
+			"grant_type", "password", "tenant_code", staff.code, "username", staff.mobile, "password", staff.password)
+		assert.Equal(t, code, errorCode(t, body))
+	}
+	loginFails("ACCOUNT_DISABLED")
+
+	// 启用后停用前的 refresh token 还是作废的，要重新登录
+	send(http.StatusOK, a, http.MethodPost, path+"/enable", nil)
+	assertRefreshFails(t, url, staff.token)
+	staff.token = login(t, url, staff)
+
+	// 删除员工连账号一起删
+	send(http.StatusNoContent, a, http.MethodDelete, path, nil)
+	send(http.StatusNotFound, a, http.MethodGet, path, nil)
+	expect(t, http.StatusUnauthorized, http.MethodGet, url+"/goods", nil, staff.auth()...)
+	loginFails("INVALID_CREDENTIALS")
 }
 
 // sendCode 给手机号 mobile 发注册用的验证码，从 serve 的日志里读出来。

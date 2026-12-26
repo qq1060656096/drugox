@@ -53,7 +53,7 @@ curl -s localhost:8080/healthz
 
 ## 示例
 
-本项目是一个 SaaS 的起点：商家注册成租户，注册时分到一个业务库，登录后用 token 开通应用、管自己的商品，看不到别家的。
+本项目是一个 SaaS 的起点：商家注册成租户，注册时分到一个业务库，注册人是管理员；登录后用 token 管自己的商品和员工、开通应用，看不到别家的。
 
 | 模块 | 管什么 | 接口和命令 | 数据在哪 |
 | --- | --- | --- | --- |
@@ -61,7 +61,9 @@ curl -s localhost:8080/healthz
 | `account` | 账号 | 没有自己的接口 | 公共库 |
 | `tenants` | 租户、业务库的登记、注册 | `POST /public/tenant/register`，命令 `tenants database` | 公共库 |
 | `oauth` | 登录、续期、退出、鉴权 | `POST /oauth/token`、`POST /oauth/revoke` | 公共库 |
-| `apps` | 应用和开通记录 | `/tenant/app-store`、`/tenant/installed-apps`，都要登录；命令 `apps` | 公共库 |
+| `roles` | 角色，判断谁是管理员 | `/tenant/roles` 的增删改查，只给管理员 | 公共库 |
+| `employees` | 员工和他们的登录账号 | `/tenant/employees` 的增删改查、停用启用、分角色，只给管理员 | 公共库 |
+| `apps` | 应用和开通记录 | `/tenant/app-store`、`/tenant/installed-apps`，都要登录，安装、启用、停用只给管理员；命令 `apps` | 公共库 |
 | `goods` | 商品 | `/goods` 的增删改查，都要登录 | 业务库 |
 
 下面注册三个商家：A、B 放在同一个业务库，C 放在另一个，再看它们互相看不到。
@@ -107,7 +109,8 @@ curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000001","c
 # {"tenant_code":"GS000001"}
 ```
 
-`tenant_code` 是租户编号，登录时要填。商家 B 也这样注册，同样换上日志里的验证码：
+`tenant_code` 是租户编号，登录时要填。注册人自动是这家的管理员；请求里可以多传一个 `name`（注册人的姓名），不传时姓名用手机号。
+商家 B 也这样注册，同样换上日志里的验证码：
 
 ```bash
 curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000002","purpose":1}'
@@ -219,6 +222,66 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 # 还是 A 的那一个商品
 ```
 
+### 员工和角色
+
+注册人是管理员：账号分到系统角色 `admin`，同时有一份员工资料。员工和角色的接口在 `/tenant/employees`、`/tenant/roles`，连查看都只给管理员：
+
+```bash
+curl -s localhost:8080/tenant/employees -H "Authorization: Bearer $A"
+# {"items":[{"employee_id":1,...,"login_name":"13800000001","status":1,"name":"13800000001",...,"roles":[{"role_id":1,"code":"admin","name":"管理员"}],...}],"total":1,"page":1,"size":20}
+```
+
+先建一个自定义角色。三家注册时各建了一个管理员角色和一份员工资料，ID 1～3 已经用掉，所以下面新建的角色、员工都是 4：
+
+```bash
+curl -s localhost:8080/tenant/roles -H "Authorization: Bearer $A" --json '{"code":"clerk","name":"店员"}'
+# {"role_id":4,"type":2,"code":"clerk","name":"店员",...}
+```
+
+`type` 是 1 系统角色、2 自定义角色。**自定义角色暂时不控制任何接口**：能建、能分给员工，起作用的只有系统角色 `admin`。
+
+建员工时一起建他的登录账号，登录名和密码由管理员填，再给他分角色：
+
+```bash
+curl -s localhost:8080/tenant/employees -H "Authorization: Bearer $A" --json '{"login_name":"wang","password":"password-of-wang","name":"小王","position":"收银"}'
+# {"employee_id":4,"account_id":4,...,"login_name":"wang","status":1,"name":"小王",...,"position":"收银","roles":[],...}
+curl -s -X PUT localhost:8080/tenant/employees/4/roles -H "Authorization: Bearer $A" --json '{"role_ids":[4]}'
+# {"employee_id":4,...,"roles":[{"role_id":4,"code":"clerk","name":"店员"}],...}
+```
+
+`login_name` 可以是手机号、邮箱或自己起的名字，在一家租户里不能重；`mobile`、`email`、`position` 可以不传。分角色是整体替换，`[]` 是全摘掉；把 `admin`（A 的是 1）分给员工，他也是管理员。**员工暂时不能改密码，也没有重置密码**，忘了只能删掉再建。
+
+员工用同一个租户编号和自己的登录名、密码登录。他能管商品，但员工、角色的接口进不去：
+
+```bash
+W=$(signin GS000001 wang password-of-wang | field access_token)
+curl -s localhost:8080/goods -H "Authorization: Bearer $W"
+# {"items":[{"goods_id":1,"name":"A 的钢笔",...}],"total":1,"page":1,"size":20}
+curl -s localhost:8080/tenant/employees -H "Authorization: Bearer $W"
+# 403，"code":"ADMIN_REQUIRED"，"detail":"只有管理员能做这个操作"
+```
+
+停用以后，他手里的 access token 马上进不来，也登录不了：
+
+```bash
+curl -s -X POST localhost:8080/tenant/employees/4/disable -H "Authorization: Bearer $A"
+# {"employee_id":4,...,"status":2,...}
+curl -s localhost:8080/goods -H "Authorization: Bearer $W"
+# 403，"code":"ACCOUNT_DISABLED"，"detail":"账号已停用"
+signin GS000001 wang password-of-wang
+# {"error":"invalid_grant","error_description":"账号已停用","code":"ACCOUNT_DISABLED",...}
+```
+
+`POST .../enable` 重新启用。停用时他的 refresh token 全部作废，启用也不会恢复；停用前发的 access token 要是还没过期（最多 1 小时），启用后又能用。
+`DELETE /tenant/employees/{id}` 把员工和账号一起删掉，同一个登录名能再建。
+管理员不能停用、删除自己，也不能改自己的角色（409 `CANNOT_CHANGE_SELF`），所以一家租户总有启用的管理员。
+别家的员工和角色和不存在的一样：
+
+```bash
+curl -s localhost:8080/tenant/employees/4 -H "Authorization: Bearer $B"
+# 404，"detail":"员工不存在"
+```
+
 ### 开通应用
 
 平台把功能打包成一个个应用，租户开通了才能用。应用由平台用命令 `apps` 管理，新建的是草稿，上架以后租户才看得到。
@@ -247,7 +310,8 @@ go run ./cmd/app apps publish report
 
 租户用的接口在 `/tenant/` 下，说的都是当前登录的这一家，路径里不带租户 ID。
 
-租户在商店里安装免费应用。优惠券依赖商城，要先装商城：
+租户在商店里安装免费应用。安装、启用、停用只有管理员能调，员工调返回 403 `ADMIN_REQUIRED`；看商店和开通记录，任何登录账号都行。
+优惠券依赖商城，要先装商城：
 
 ```bash
 curl -s localhost:8080/tenant/app-store -H "Authorization: Bearer $A"

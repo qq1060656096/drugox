@@ -53,8 +53,9 @@ curl -s localhost:8080/healthz
 
 ## Example
 
-This project is a starting point for a SaaS: a shop signs up as a tenant and is given a business database, then signs in,
-opens apps and manages its own goods with a token, never seeing another shop's.
+This project is a starting point for a SaaS: a shop signs up as a tenant and is given a business database, and the person who
+signed up is its administrator. It then signs in, manages its own goods and employees and opens apps with a token, never
+seeing another shop's.
 
 | Module | What it manages | APIs and commands | Where its data is |
 | --- | --- | --- | --- |
@@ -62,7 +63,9 @@ opens apps and manages its own goods with a token, never seeing another shop's.
 | `account` | accounts | no API of its own | shared database |
 | `tenants` | tenants, the list of business databases, sign-up | `POST /public/tenant/register`, the command `tenants database` | shared database |
 | `oauth` | login, token refresh, logout and authentication | `POST /oauth/token`, `POST /oauth/revoke` | shared database |
-| `apps` | apps and which tenant has which | `/tenant/app-store` and `/tenant/installed-apps`, behind login; the command `apps` | shared database |
+| `roles` | roles, and who is an administrator | create, read, update and delete under `/tenant/roles`, administrators only | shared database |
+| `employees` | employees and their login accounts | create, read, update and delete, disable, enable and role assignment under `/tenant/employees`, administrators only | shared database |
+| `apps` | apps and which tenant has which | `/tenant/app-store` and `/tenant/installed-apps`, behind login, with install, enable and disable for administrators only; the command `apps` | shared database |
 | `goods` | goods | create, read, update and delete under `/goods`, all behind login | business databases |
 
 The steps below sign up three shops: A and B in the same business database, C in another, and show that they cannot see each other.
@@ -111,7 +114,9 @@ curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000001","c
 # {"tenant_code":"GS000001"}
 ```
 
-`tenant_code` is the tenant's code, needed to sign in. Sign up shop B the same way, again with the code from the log:
+`tenant_code` is the tenant's code, needed to sign in. The person who signs up is the shop's administrator; the request may
+also carry `name` (that person's name), which defaults to the mobile number. Sign up shop B the same way, again with the
+code from the log:
 
 ```bash
 curl -s localhost:8080/public/sms/send-code --json '{"mobile":"13800000002","purpose":1}'
@@ -223,6 +228,76 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 # still the one item of A
 ```
 
+### Employees and roles
+
+The person who signed up is an administrator: the account has the system role `admin` and there is an employee record for
+it. The APIs for employees and roles are under `/tenant/employees` and `/tenant/roles`, and only administrators can use
+them, reading included:
+
+```bash
+curl -s localhost:8080/tenant/employees -H "Authorization: Bearer $A"
+# {"items":[{"employee_id":1,...,"login_name":"13800000001","status":1,"name":"13800000001",...,"roles":[{"role_id":1,"code":"admin","name":"Administrator"}],...}],"total":1,"page":1,"size":20}
+```
+
+Create a custom role first. Each of the three sign-ups created one administrator role and one employee record, so IDs 1
+to 3 are taken and the role and the employee created below are both 4:
+
+```bash
+curl -s localhost:8080/tenant/roles -H "Authorization: Bearer $A" --json '{"code":"clerk","name":"Clerk"}'
+# {"role_id":4,"type":2,"code":"clerk","name":"Clerk",...}
+```
+
+`type` is 1 for a system role and 2 for a custom role. **Custom roles do not control any API yet**: you can create them and
+give them to employees, but only the system role `admin` has an effect.
+
+Creating an employee also creates the login account, with the login name and password that the administrator gives; then
+give the employee a role:
+
+```bash
+curl -s localhost:8080/tenant/employees -H "Authorization: Bearer $A" --json '{"login_name":"wang","password":"password-of-wang","name":"Wang","position":"Cashier"}'
+# {"employee_id":4,"account_id":4,...,"login_name":"wang","status":1,"name":"Wang",...,"position":"Cashier","roles":[],...}
+curl -s -X PUT localhost:8080/tenant/employees/4/roles -H "Authorization: Bearer $A" --json '{"role_ids":[4]}'
+# {"employee_id":4,...,"roles":[{"role_id":4,"code":"clerk","name":"Clerk"}],...}
+```
+
+`login_name` can be a mobile number, an email address or a name of your choice, and must be unique within a tenant;
+`mobile`, `email` and `position` are optional. Assigning roles replaces them all, and `[]` removes them all; an employee
+given `admin` (1 for A) is an administrator too. **Employees cannot change their password yet, and there is no password
+reset**: if it is forgotten, delete the employee and create them again.
+
+An employee signs in with the same tenant code and their own login name and password. They can manage goods, but not use
+the APIs for employees and roles:
+
+```bash
+W=$(signin GS000001 wang password-of-wang | field access_token)
+curl -s localhost:8080/goods -H "Authorization: Bearer $W"
+# {"items":[{"goods_id":1,"name":"Pen of A",...}],"total":1,"page":1,"size":20}
+curl -s localhost:8080/tenant/employees -H "Authorization: Bearer $W"
+# 403, "code":"ADMIN_REQUIRED", "detail":"Only administrators can do this"
+```
+
+Once disabled, the access token they hold is refused at once and they cannot sign in:
+
+```bash
+curl -s -X POST localhost:8080/tenant/employees/4/disable -H "Authorization: Bearer $A"
+# {"employee_id":4,...,"status":2,...}
+curl -s localhost:8080/goods -H "Authorization: Bearer $W"
+# 403, "code":"ACCOUNT_DISABLED", "detail":"Account is disabled"
+signin GS000001 wang password-of-wang
+# {"error":"invalid_grant","error_description":"Account is disabled","code":"ACCOUNT_DISABLED",...}
+```
+
+`POST .../enable` enables the account again. Disabling revokes all their refresh tokens, which enabling does not bring back;
+an access token issued before that works again if it has not expired yet (at most 1 hour).
+`DELETE /tenant/employees/{id}` deletes the employee together with the account, and the login name can be used again.
+An administrator cannot disable or delete themselves or change their own roles (409 `CANNOT_CHANGE_SELF`), so a tenant
+always has an enabled administrator. The employees and roles of another shop are as if they did not exist:
+
+```bash
+curl -s localhost:8080/tenant/employees/4 -H "Authorization: Bearer $B"
+# 404, "detail":"Employee not found"
+```
+
 ### Open apps
 
 The platform packages features as apps, and a tenant can use an app only after it has it. The platform manages apps with the
@@ -252,7 +327,9 @@ go run ./cmd/app apps publish report
 
 The tenant's routes are under `/tenant/`. They are about the tenant that is logged in, so no tenant ID is in the path.
 
-Tenants install free apps from the store. Coupons depend on the shop, so the shop comes first:
+Tenants install free apps from the store. Only administrators can install, enable and disable, and employees get 403
+`ADMIN_REQUIRED`; any signed-in account can read the store and the opened apps. Coupons depend on the shop, so the shop
+comes first:
 
 ```bash
 curl -s localhost:8080/tenant/app-store -H "Authorization: Bearer $A"
