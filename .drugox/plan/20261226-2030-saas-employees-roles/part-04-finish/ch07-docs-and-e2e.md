@@ -36,7 +36,7 @@ verify:
 - [x] 7.1 改两份项目 README：模块表加 `roles`、`employees`；示例里在“开通应用”之前加一节“员工和角色”（建角色 → 建员工 → 分角色 → 员工登录 → 员工调管理接口得 403 → 停用）。写明自定义角色暂时不控制接口、员工不能改密码。改 `AGENTS.md.tmpl`
 - [x] 7.2 改 `templates/README.md` 和 profile 的一句话说明
 - [x] 7.3 `e2e_saas_test.go` 加 `checkEmployees`：注册人建角色、建员工、分角色；员工登录、能管商品、调 `/tenant/employees` 得 403；停用后 403；删除后登录失败；另一家看不到这家的员工和角色（404）
-- [ ] 7.4 起临时容器，在 MySQL、PostgreSQL、SQL Server、Oracle 上各跑一遍 `go test -tags drugox_<库> ./templates/profiles/saas/...`（`IDB_TEST_<库>_DSN`），跑完删掉自己起的容器。不碰机器上别人的容器；Oracle 的 `processes` 默认不够，调到 800
+- [x] 7.4 起临时容器，在 MySQL、PostgreSQL、SQL Server、Oracle 上各跑一遍 `go test -tags drugox_<库> ./templates/profiles/saas/...`（`IDB_TEST_<库>_DSN`），跑完删掉自己起的容器。不碰机器上别人的容器；Oracle 的 `processes` 默认不够，调到 800
 
 ## 不要做
 
