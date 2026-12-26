@@ -3,6 +3,8 @@ package entry
 import (
 	"errors"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -31,7 +33,7 @@ const (
 	codeRefreshTokenInvalid = "REFRESH_TOKEN_INVALID"
 )
 
-// errInvalidForm 表示请求体的表单解析不了，或者太大。
+// errInvalidForm 表示请求体的表单解析不了、太大，或者里面的值不是合法的文字。
 var errInvalidForm = errors.New("oauth: invalid form")
 
 // HTTP 是登录模块的 HTTP 接口，在模块的 Routes 里创建并注册路由：
@@ -100,10 +102,18 @@ func noStore(w http.ResponseWriter) {
 
 // parseForm 解析请求体的表单，之后从 r.PostForm 取值，它里面没有地址问号后面的参数。
 // 请求体最大 mhttpx.MaxBodyBytes，超过了或者解析不了返回 errInvalidForm；不是表单（如 JSON）时不报错，r.PostForm 是空的。
+// 值里有空字符、不是合法的 UTF-8 时也返回它：登录名、租户编号要拿去查库，PostgreSQL 遇到这样的值直接报错。
 func parseForm(w http.ResponseWriter, r *http.Request) error {
 	r.Body = http.MaxBytesReader(w, r.Body, mhttpx.MaxBodyBytes)
 	if err := r.ParseForm(); err != nil {
 		return errInvalidForm
+	}
+	for _, values := range r.PostForm {
+		for _, v := range values {
+			if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+				return errInvalidForm
+			}
+		}
 	}
 	return nil
 }

@@ -2,12 +2,13 @@
 -- 已经执行过的迁移不要再改，改表结构时用 go tool drugox migrate new 新增一个迁移。
 -- app、app_dependency 是平台的数据，不分租户；tenant_app 按 tenant_id 分租户。
 -- 文字列用 NVARCHAR：驱动把 Go 的字符串都当 NVARCHAR 传，类型一样时才能直接走索引。
+-- NVARCHAR(n) 的 n 按 UTF-16 的单元数算，一个 emoji 占两个，接收用户输入的列按字数上限的两倍建。
 CREATE TABLE app (
     app_id      BIGINT            IDENTITY(1,1) PRIMARY KEY, -- 应用 id
     app_code    NVARCHAR(64)      NOT NULL,            -- 编码，全平台不重复；小写字母、数字、下划线；定了不能改
-    app_name    NVARCHAR(64)      NOT NULL,            -- 名字，给人看的
-    icon        NVARCHAR(255)     NOT NULL DEFAULT '', -- 图标的地址；空串表示用默认图标
-    summary     NVARCHAR(128)     NOT NULL DEFAULT '', -- 一句话简介，商店列表里显示
+    app_name    NVARCHAR(128)     NOT NULL,            -- 名字，给人看的
+    icon        NVARCHAR(510)     NOT NULL DEFAULT '', -- 图标的地址；空串表示用默认图标
+    summary     NVARCHAR(256)     NOT NULL DEFAULT '', -- 一句话简介，商店列表里显示
     detail      NVARCHAR(MAX)     NULL,                -- 详细介绍，商店详情页显示；NULL 表示没写
     sort        INT               NOT NULL DEFAULT 0,  -- 商店里排第几，小的在前
     charge_type SMALLINT          NOT NULL DEFAULT 1,  -- 1 免费，租户自己安装；2 收费，平台开通

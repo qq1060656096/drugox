@@ -1,7 +1,8 @@
 -- 图书示例 lending 模块的表：读者、借阅记录、本馆的借阅规则。文字列用 NVARCHAR，和驱动传参的类型一样。
+-- NVARCHAR(n) 的 n 按 UTF-16 的单元数算，一个 emoji 占两个，接收用户输入的列按字数上限的两倍建。
 CREATE TABLE readers (
     id           BIGINT            IDENTITY(1,1) PRIMARY KEY, -- 读者 ID
-    name         NVARCHAR(100)     NOT NULL,           -- 姓名
+    name         NVARCHAR(200)     NOT NULL,           -- 姓名
     active_loans INT               NOT NULL DEFAULT 0, -- 借阅未还的数量，借书加 1、还书减 1
     created_at   DATETIMEOFFSET(3) NOT NULL,           -- 登记时间
     CONSTRAINT ck_readers_active_loans CHECK (active_loans >= 0)

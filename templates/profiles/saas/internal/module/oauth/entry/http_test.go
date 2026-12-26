@@ -659,6 +659,8 @@ func TestTokenBadRequest(t *testing.T) {
 		{"values in the query string", formRequest(tokenPath+"?"+full.Encode(), url.Values{}), "invalid_request", "参数缺失或不对"},
 		{"json body", jsonBody, "invalid_request", "参数缺失或不对"},
 		{"malformed form", malformed, "invalid_request", "参数缺失或不对"},
+		{"nul in username", formRequest(tokenPath, passwordForm(gsCode, "a\x00b", zhangPassword)), "invalid_request", "参数缺失或不对"},
+		{"username not utf-8", formRequest(tokenPath, passwordForm(gsCode, "a\xffb", zhangPassword)), "invalid_request", "参数缺失或不对"},
 		{"body too large", formRequest(tokenPath, passwordForm(gsCode, zhangMobile, strings.Repeat("a", mhttpx.MaxBodyBytes))), "invalid_request", "参数缺失或不对"},
 		{"unknown grant_type", formRequest(tokenPath, url.Values{"grant_type": {"client_credentials"}}), "unsupported_grant_type", "不支持这种 grant_type"},
 	} {
