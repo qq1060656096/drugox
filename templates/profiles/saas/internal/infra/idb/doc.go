@@ -298,7 +298,8 @@
 //		total += deleted
 //
 // module.go 的 Jobs：任务执行时 ctx 里没有租户，本包也没有逐个租户执行的方法。在 Run 里查出分了业务库的租户，
-// 一个个用 mtenant.WithID 放进 ctx 再调用 service；import 加 "strconv" 和 "github.com/qq1060656096/drugox/mtenant"：
+// 一个个用 mtenant.WithID 放进 ctx 再调用 service。一家出错时接着执行后面的租户，最后把错误一起返回；
+// import 加 "fmt"、"strconv" 和 "github.com/qq1060656096/drugox/mtenant"：
 //
 //	Run: func(ctx context.Context) error {
 //		var ids []uint64
@@ -307,15 +308,17 @@
 //		if err != nil {
 //			return err
 //		}
+//		var errs []error
 //		for _, id := range ids {
 //			ctx := mtenant.WithID(ctx, strconv.FormatUint(id, 10))
 //			out, err := svc.PurgeInactiveProducts(ctx)
 //			if err != nil {
-//				return err
+//				errs = append(errs, fmt.Errorf("tenant %d: %w", id, err))
+//				continue
 //			}
-//			a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", out.Deleted)
+//			a.Log.Channel("product").InfoContext(ctx, "inactive records purged", mtenant.Key, id, "count", out.Deleted)
 //		}
-//		return nil
+//		return errors.Join(errs...)
 //	},
 //
 // data/product_test.go 的 TestRepoPurgeInactive 里直接改库的那一句，把 db.WithContext(ctx) 换成
