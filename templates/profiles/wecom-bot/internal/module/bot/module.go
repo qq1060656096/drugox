@@ -63,14 +63,13 @@ func Module() app.Module {
 	return app.Module{
 		Name:         moduleName,
 		Translations: tr,
+		CheckConfig: func(a *app.App) error {
+			_, _, err := loadConfig(a)
+			return err
+		},
 		// Boot 不能连企业微信：执行每个命令前都会 Boot，在这里连上会把正在运行的 bot run 踢掉
 		Boot: func(_ context.Context, a *app.App) error {
-			var cfg Config
-			if err := a.Config.Decode(moduleName, &cfg); err != nil {
-				return err
-			}
-			cfg.Agent.DropEnv = []string{"WECOM_BOT_ID", "WECOM_BOT_SECRET"} // CLI 用不到，不让它看到
-			agent, err := iagent.New(cfg.Agent)
+			cfg, agent, err := loadConfig(a)
 			if err != nil {
 				return err
 			}
@@ -94,4 +93,18 @@ func Module() app.Module {
 			}
 		},
 	}
+}
+
+// loadConfig 读配置段 bot，并按其中的 agent 部分创建执行 CLI 的 Runner，配置不对时返回错误。
+func loadConfig(a *app.App) (Config, *iagent.Runner, error) {
+	var cfg Config
+	if err := a.Config.Decode(moduleName, &cfg); err != nil {
+		return Config{}, nil, err
+	}
+	cfg.Agent.DropEnv = []string{"WECOM_BOT_ID", "WECOM_BOT_SECRET"} // CLI 用不到，不让它看到
+	agent, err := iagent.New(cfg.Agent)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	return cfg, agent, nil
 }

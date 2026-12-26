@@ -27,7 +27,7 @@
 
 1. 新建 `internal/module/<名字>/`，名字只用小写字母、数字、下划线，如 `order_item`；`module.go` 里的 `Module()` 返回 `app.Module`。
 2. 在 `cmd/app/main.go` 的 `options()` 里，`Modules` 加上 `<名字>.Module()`。模块按注册顺序启动；用到别的模块时在 `Requires` 里写上它的名字，并把它注册在前面。
-3. 模块要配置时，在 `config/config.yaml` 加一个和模块同名的顶层段，在模块的 `Boot` 里用 `a.Config.Decode("<名字>", &cfg)` 解码。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。
+3. 模块要配置时，在 `config/config.yaml` 加一个和模块同名的顶层段，在模块的 `Boot` 里用 `a.Config.Decode("<名字>", &cfg)` 解码。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。要让 `config check` 也查到它，把读配置、检查配置写成一个函数，`Boot` 和 `app.Module` 的 `CheckConfig` 都用它。
 4. 写测试，处理器用 `httptest` 测，照 `internal/module/hello/handler_test.go`。
 
 ## 约定

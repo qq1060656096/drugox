@@ -45,6 +45,10 @@ type Module struct {
 	Translations fs.FS
 	// Boot 在应用启动时调用，用来组装服务（取 a.DB、a.Cache 等），返回错误时启动失败。
 	Boot func(ctx context.Context, a *App) error
+	// CheckConfig 检查本模块的配置段，有问题时返回错误。config check 不启动应用，用它代替 Boot 检查模块的段：
+	// 这时 a 只有 Name、Env、Config、Modules，日志、数据库等组件都是 nil。
+	// Boot 里读配置用同一个函数，两边查的才一样。为 nil 时 config check 不检查本模块的段。
+	CheckConfig func(a *App) error
 	// Routes 在所有模块 Boot 之后调用，用来注册路由。r 是这个模块单独的路由分组，
 	// 在 r 上 Use 的中间件只作用于本模块的路由。
 	Routes func(r chi.Router, a *App)

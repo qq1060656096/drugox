@@ -50,6 +50,10 @@ func Module() app.Module {
 	return app.Module{
 		Name:         moduleName,
 		Translations: tr,
+		CheckConfig: func(a *app.App) error {
+			_, err := readConfig(a)
+			return err
+		},
 		Boot: func(_ context.Context, a *app.App) error {
 			uc, err := NewUsecase(a)
 			if err != nil {
@@ -68,12 +72,21 @@ func NewUsecase(a *app.App) (*biz.CodeUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("verification: database must be configured (see config/config.yaml)")
 	}
-	var cfg Config
-	if err := a.Config.Decode(moduleName, &cfg); err != nil {
+	cfg, err := readConfig(a)
+	if err != nil {
 		return nil, err
 	}
 	d := data.NewData(a.DB.MustDefault())
 	// 上线前把 sms.NewLog 换成真的短信服务，见 sms 包
 	sender := sms.NewLog(a.Log.Channel(moduleName), cfg.OverseasCodes)
 	return biz.NewCodeUsecase(data.NewCodeRepo(d), sender), nil
+}
+
+// readConfig 读配置段 verification。
+func readConfig(a *app.App) (Config, error) {
+	var cfg Config
+	if err := a.Config.Decode(moduleName, &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }

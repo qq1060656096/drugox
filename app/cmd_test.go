@@ -68,6 +68,34 @@ quiet: {}
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "http.addr: required")
 	})
+
+	t.Run("module sections", func(t *testing.T) {
+		cfg, env := writeConfig(t, baseConfig(t)+"hello: {greeting: hi}\nquiet: {greeting: hi}\n")
+		check := func(name string) func(*App) error {
+			return func(a *App) error {
+				var c struct{ Greeting string }
+				if err := a.Config.Decode(name, &c); err != nil {
+					return err
+				}
+				assert.Equal(t, "test", a.Env)
+				assert.Nil(t, a.DB, "no component is created")
+				return errors.New(name + ".greeting: " + c.Greeting + " is not allowed")
+			}
+		}
+		booted := func(context.Context, *App) error {
+			t.Error("config check must not boot modules")
+			return nil
+		}
+		out, _, err := execute(t, testContext(t), []Module{
+			{Name: "hello", Boot: booted, CheckConfig: check("hello")},
+			{Name: "quiet", CheckConfig: check("quiet")},
+		}, "config", "check", "--config", cfg, "--env-file", env)
+		require.Error(t, err)
+		// 各个模块的错误一次报全
+		assert.ErrorContains(t, err, "app: check config of module hello: hello.greeting: hi is not allowed")
+		assert.ErrorContains(t, err, "app: check config of module quiet: quiet.greeting: hi is not allowed")
+		assert.NotContains(t, out, ": ok")
+	})
 }
 
 func TestMaskDSN(t *testing.T) {

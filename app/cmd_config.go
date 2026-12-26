@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -28,13 +29,17 @@ func configCommand(lctx context.Context, opts *Options) *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "check",
 		Short: mlang.T(lctx, "Load and validate the configuration, print the effective configuration with secrets masked"),
-		Long: mlang.T(lctx, "Load the config file and env file, expand ${VAR}, check section names and validate every section.\n"+
+		Long: mlang.T(lctx, "Load the config file and env file, expand ${VAR}, check section names and validate every section;\n"+
+			"a module checks its own section when it declares CheckConfig.\n"+
 			"On success print the effective configuration (app and http with defaults filled in) as YAML;\n"+
 			"values of keys containing password, secret or token, and passwords in DSNs are masked."),
 		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			src, s, err := loadConfig(*opts)
 			if err != nil {
+				return err
+			}
+			if err := checkModuleConfigs(&App{Name: s.app.Name, Env: s.app.Env, Config: src, Modules: opts.Modules}); err != nil {
 				return err
 			}
 			all := src.AllSettings() // 副本，可以修改；空的段也在里面
@@ -52,6 +57,20 @@ func configCommand(lctx context.Context, opts *Options) *cobra.Command {
 		},
 	})
 	return cmd
+}
+
+// checkModuleConfigs 对每个有 CheckConfig 的模块调用它，所有错误一起返回，每条带着模块名。
+func checkModuleConfigs(a *App) error {
+	var errs []error
+	for _, m := range a.Modules {
+		if m.CheckConfig == nil {
+			continue
+		}
+		if err := m.CheckConfig(a); err != nil {
+			errs = append(errs, fmt.Errorf("app: check config of module %s: %w", m.Name, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // settings 返回填好默认值的 http 段，时间写成 "30s" 这样的字符串。

@@ -169,6 +169,7 @@ time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http me
 | `Requires []string` | 依赖的模块名，见[模块依赖](#模块依赖) |
 | `Translations fs.FS` | 模块的 translations 目录，根目录下直接是 `<语言>.toml`，格式见 [mlang](../mlang/README.md#翻译文件)。用 embed 时先 `fs.Sub` 到 translations 目录 |
 | `Boot func(ctx, a) error` | 启动时组装服务：取 `a.DB`、`a.Redis`、`a.Cache`、`a.Log` 等，返回错误时启动失败 |
+| `CheckConfig func(a) error` | 检查本模块的配置段，`config check` 用它，见[模块配置](#模块配置) |
 | `Routes func(r, a)` | 所有模块 `Boot` 之后注册路由。`r` 是这个模块独立的路由分组，在 `r` 上 `Use` 的中间件只作用于本模块 |
 | `Shutdown func(ctx) error` | 关闭时释放 `Boot` 里申请的资源，按注册顺序的倒序调用，只调用 `Boot` 成功的模块 |
 | `Commands func(lctx, a) []*cobra.Command` | 模块自己的子命令，挂到根命令下，见[模块命令](#模块命令) |
@@ -237,6 +238,26 @@ Boot: func(ctx context.Context, a *app.App) error {
 ```
 
 段不存在时 `Decode` 保持 `cfg` 不变，所以先填默认值再解码。解码是严格的，段里有 `Config` 没有的字段时报错，见 [mconfig](../mconfig/README.md#解码)。
+
+`config check` 不启动应用，不会执行 `Boot`。要让它也查出这个段的问题，把读配置、检查配置写成一个函数，`Boot` 和 `CheckConfig` 都用它：
+
+```go
+func loadConfig(a *app.App) (Config, error) {
+	cfg := Config{PageSize: 10}
+	if err := a.Config.Decode("article", &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, cfg.Validate()
+}
+
+// Module() 返回的 app.Module 里：
+CheckConfig: func(a *app.App) error {
+	_, err := loadConfig(a)
+	return err
+},
+```
+
+`CheckConfig` 拿到的 `a` 只有 `Name`、`Env`、`Config`、`Modules`，数据库、日志等组件都是 nil，只检查配置本身，不连任何服务。按运行环境区分的检查（如 `prod` 下不许用开发密钥）也可以写在里面。
 
 ### 路由分组
 
@@ -729,7 +750,7 @@ Error: app: say which consumer groups to run with their group ids or --all
 
 ### config check
 
-加载配置文件和 `.env`，展开 `${VAR}`，检查段名并校验所有段，成功时把生效的配置打印成 YAML（`app`、`http` 填好默认值），失败时返回非零：
+加载配置文件和 `.env`，展开 `${VAR}`，检查段名并校验所有段（模块的段由设了 [`CheckConfig`](#模块配置) 的模块检查），成功时把生效的配置打印成 YAML（`app`、`http` 填好默认值），失败时返回非零：
 
 ```text
 $ go run ./cmd/shop config check

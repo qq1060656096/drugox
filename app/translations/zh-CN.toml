@@ -109,8 +109,8 @@ other = "列出、创建、运行消费组，查看积压"
 ["Load and validate the configuration, print the effective configuration with secrets masked"]
 other = "加载并校验配置，打印生效的配置（敏感值打码）"
 
-["Load the config file and env file, expand ${VAR}, check section names and validate every section.\nOn success print the effective configuration (app and http with defaults filled in) as YAML;\nvalues of keys containing password, secret or token, and passwords in DSNs are masked."]
-other = "加载配置文件和 env 文件，展开 ${VAR}，检查段名并校验每个段。\n成功时把生效的配置打印成 YAML（app 和 http 段填上默认值）；\n键名含 password、secret、token 的值和 DSN 里的密码会打码。"
+["Load the config file and env file, expand ${VAR}, check section names and validate every section;\na module checks its own section when it declares CheckConfig.\nOn success print the effective configuration (app and http with defaults filled in) as YAML;\nvalues of keys containing password, secret or token, and passwords in DSNs are masked."]
+other = "加载配置文件和 env 文件，展开 ${VAR}，检查段名并校验每个段；\n模块的段由声明了 CheckConfig 的模块检查。\n成功时把生效的配置打印成 YAML（app 和 http 段填上默认值）；\n键名含 password、secret、token 的值和 DSN 里的密码会打码。"
 
 ["Manage interface translations"]
 other = "管理界面翻译"

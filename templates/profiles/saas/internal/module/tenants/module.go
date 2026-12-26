@@ -66,16 +66,17 @@ func Module() app.Module {
 		Name:         moduleName,
 		Requires:     []string{"verification", "account"}, // 这些模块在 main.go 里要注册在前面
 		Translations: tr,
+		CheckConfig: func(a *app.App) error {
+			_, err := readConfig(a)
+			return err
+		},
 		Boot: func(_ context.Context, a *app.App) error {
 			if a.DB == nil {
 				return errNoDatabase
 			}
-			cfg := Config{DefaultTimeZone: defaultTimeZone}
-			if err := a.Config.Decode(moduleName, &cfg); err != nil {
+			cfg, err := readConfig(a)
+			if err != nil {
 				return err
-			}
-			if err := biz.CheckTimeZone(cfg.DefaultTimeZone); err != nil {
-				return fmt.Errorf("tenants.default_time_zone: %w", err)
 			}
 			codes, err := verification.NewUsecase(a)
 			if err != nil {
@@ -102,4 +103,16 @@ func NewUsecase(a *app.App) (*biz.TenantUsecase, error) {
 		return nil, errNoDatabase
 	}
 	return biz.NewTenantUsecase(data.NewTenantRepo(data.NewData(a.DB.MustDefault()))), nil
+}
+
+// readConfig 读配置段 tenants 并检查，没配的项用默认值。
+func readConfig(a *app.App) (Config, error) {
+	cfg := Config{DefaultTimeZone: defaultTimeZone}
+	if err := a.Config.Decode(moduleName, &cfg); err != nil {
+		return Config{}, err
+	}
+	if err := biz.CheckTimeZone(cfg.DefaultTimeZone); err != nil {
+		return Config{}, fmt.Errorf("tenants.default_time_zone: %w", err)
+	}
+	return cfg, nil
 }

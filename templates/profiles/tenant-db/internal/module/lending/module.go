@@ -44,12 +44,16 @@ func Module(hooks ...event.HookFactory) app.Module {
 		Name:         "lending",
 		Requires:     []string{"book"},
 		Translations: tr,
+		CheckConfig: func(a *app.App) error {
+			_, err := loadConfig(a)
+			return err
+		},
 		Boot: func(_ context.Context, a *app.App) error {
 			if a.DB == nil {
 				return errors.New("lending: database must be configured (see config/config.yaml)")
 			}
-			var cfg Config
-			if err := a.Config.Decode("lending", &cfg); err != nil {
+			cfg, err := loadConfig(a)
+			if err != nil {
 				return err
 			}
 			opts := data.Options{FailReturn: cfg.FailReturn}
@@ -71,4 +75,13 @@ func Module(hooks ...event.HookFactory) app.Module {
 			return []*cobra.Command{cmd}
 		},
 	}
+}
+
+// loadConfig 读配置段 lending。
+func loadConfig(a *app.App) (Config, error) {
+	var cfg Config
+	if err := a.Config.Decode("lending", &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }

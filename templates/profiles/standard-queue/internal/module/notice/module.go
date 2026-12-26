@@ -50,6 +50,10 @@ func Module() app.Module {
 		Name:         "notice",
 		Requires:     []string{"book", "lending"},
 		Translations: tr,
+		CheckConfig: func(a *app.App) error {
+			_, err := loadConfig(a)
+			return err
+		},
 		Boot: func(_ context.Context, a *app.App) (err error) {
 			svc, err = newNoticeService(a)
 			return err
@@ -93,8 +97,8 @@ func newNoticeService(a *app.App) (*service.NoticeService, error) {
 	if a.DB == nil || a.Queue == nil {
 		return nil, errors.New("notice: database and queue must be configured (see config/config.yaml)")
 	}
-	cfg := service.Config{PublishAfterCommit: true}
-	if err := a.Config.Decode("notice", &cfg); err != nil {
+	cfg, err := loadConfig(a)
+	if err != nil {
 		return nil, err
 	}
 	p, err := a.Queue.MustConnection(connection).Producer(producer)
@@ -106,4 +110,13 @@ func newNoticeService(a *app.App) (*service.NoticeService, error) {
 	d := data.NewData(a.DB.MustDefault())
 	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(d), cfg.Drill(), log)
 	return service.NewNoticeService(uc, p, topicAvailable, cfg, log), nil
+}
+
+// loadConfig 读配置段 notice，没配的项用默认值。
+func loadConfig(a *app.App) (service.Config, error) {
+	cfg := service.Config{PublishAfterCommit: true}
+	if err := a.Config.Decode("notice", &cfg); err != nil {
+		return service.Config{}, err
+	}
+	return cfg, nil
 }

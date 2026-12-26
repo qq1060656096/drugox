@@ -126,6 +126,10 @@ func Module() app.Module {
 		Name:         moduleName,
 		Requires:     []string{"account", "tenants"}, // 这些模块在 main.go 里要注册在前面
 		Translations: tr,
+		CheckConfig: func(a *app.App) error {
+			_, err := loadConfig(a)
+			return err
+		},
 		Boot: func(_ context.Context, a *app.App) error {
 			d, err := newDeps(a)
 			if err != nil {

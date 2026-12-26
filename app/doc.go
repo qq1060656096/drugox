@@ -43,6 +43,8 @@
 //	              只检查，不会自动加入模块或调整顺序。只写直接依赖的模块。
 //	Translations  translations 目录，根目录下直接是 <语言>.toml，见 mlang 包。
 //	Boot          启动时组装服务：取 a.DB、a.Redis、a.Cache、a.Log 等，返回错误时启动失败。
+//	CheckConfig   检查本模块的配置段。config check 不启动应用，靠它查出 Boot 时才会报的配置问题；
+//	              这时只能用 a.Name、a.Env、a.Config、a.Modules。
 //	Routes        所有模块 Boot 之后注册路由。r 是这个模块独立的路由分组，
 //	              在 r 上 Use 的中间件只作用于本模块。
 //	Shutdown      关闭时释放 Boot 里申请的资源，按注册顺序的倒序调用，只调用 Boot 成功的模块。

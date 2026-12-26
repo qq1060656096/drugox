@@ -101,6 +101,13 @@ func TestBootExampleSecret(t *testing.T) {
 			err := Module().Boot(t.Context(), a)
 			require.ErrorContains(t, err, tt.want)
 			assert.NotContains(t, err.Error(), tt.secret, "the secret is not in the error")
+			// config check 不启动应用、没有数据库：配置的问题要和启动时报得一样，配置没问题时放过
+			checked := Module().CheckConfig(&app.App{Env: tt.env, Config: a.Config})
+			if tt.want == noDatabase {
+				require.NoError(t, checked)
+				return
+			}
+			require.EqualError(t, checked, err.Error())
 		})
 	}
 }
