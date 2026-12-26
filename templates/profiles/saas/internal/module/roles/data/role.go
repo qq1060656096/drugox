@@ -245,11 +245,9 @@ func (r *roleRepo) ListByAccounts(ctx context.Context, accountIDs []uint64) (map
 		if len(links) == 0 {
 			return nil
 		}
-		ids := make([]uint64, len(links))
-		for i, link := range links {
-			ids[i] = link.RoleID
-		}
-		return ordered(rows(tx)).Where("role_id IN ?", ids).Find(&recs).Error
+		// 用子查询，不把查到的角色 ID 一个个列出来：一页账号的分配可能上千条，Oracle 23ai 以前 IN 的列表最多 1000 项
+		assigned := assignments(tx).Select("role_id").Where("account_id IN ?", accountIDs)
+		return ordered(rows(tx)).Where("role_id IN (?)", assigned).Find(&recs).Error
 	})
 	if err != nil {
 		return nil, fmt.Errorf("roles: list roles of accounts: %w", err)
