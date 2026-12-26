@@ -44,6 +44,8 @@ curl -s localhost:8080/public/tenant/register --json '{"mobile":"13800000002","c
 # {"tenant_code":"GS000002"}
 ```
 
+The request can also carry `name`, the name of whoever signs up; without it the mobile number is used. Whoever signs up is the administrator of the shop, and [chapter 7](07-employees.en.md) shows how to create employees.
+
 A code is valid for 10 minutes, and five wrong attempts make it void; a mobile number can get a new one only every 60 seconds. A mobile number can sign up one shop, and a second attempt returns 409.
 
 ## Sign up C, in the other database
@@ -93,7 +95,8 @@ The code is `Register` in `internal/module/tenants/data/register.go`. In one tra
 2. picks one of the business databases that take new shops at random;
 3. checks that the mobile number has not signed up yet, and takes a code such as `GS000001`;
 4. creates the tenant, with the name of the picked database in `db_name`;
-5. creates the first account, whose login name is the mobile number.
+5. creates the first account, whose login name is the mobile number;
+6. creates the system role "administrator", gives it to that account, and creates the employee record of whoever signed up.
 
 If any step fails, everything is undone; the verification code has not been used up either and still works. Sign-up does not touch the business databases, so one transaction is enough.
 

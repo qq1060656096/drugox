@@ -1,6 +1,6 @@
-# 8. 上线
+# 9. 上线
 
-简体中文 | [English](08-ship.en.md)
+简体中文 | [English](09-ship.en.md)
 
 SQLite 只是本地的文件，只能在一台机器上用。这一章换成 MySQL，换掉开发用的密钥，开两个实例，最后列出上线前还要自己补的东西。
 
@@ -46,7 +46,7 @@ make init
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来。覆盖不会删掉只有 SQLite 才有的文件，要自己删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，留着会编译不过。然后用 `git diff` 检查，把自己改过的配置补回去。SQLite 里已有的数据要自己导进 MySQL。
 
-现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加库，或者加一个 MySQL 实例，见[第 7 章](07-database.md#用-mysql-时怎么写)。
+现在的业务库在同一个 MySQL 实例上，配置里 `db_names` 一行就是全部的库名。要加库，或者加一个 MySQL 实例，见[第 8 章](08-database.md#用-mysql-时怎么写)。
 
 ## 换掉密钥
 
@@ -114,7 +114,8 @@ token 不存在哪个实例里，有同一个密钥就能检查，所以实例�
 | 输错密码锁定 | 密码可以一直试 | `internal/module/oauth/biz` |
 | 按 IP 限次 | 换着手机号一直发验证码，拦不住 | 网关，或者自己加一个中间件 |
 | 清理过期数据 | 验证码、refresh token 的表越来越大 | 加一个后台任务 |
-| 角色和权限 | 登录的账号什么都能做，包括开通、停用应用 | 自己加一个模块 |
+| 按角色控制接口 | 员工不管分了什么角色，除了管员工和角色、开通和停用应用，什么都能做 | 在模块里查账号的角色（`roles.NewUsecase`），见[第 7 章](07-employees.md#现在做不到的) |
+| 改密码、重置密码 | 忘了密码的员工只能删掉重建，注册人忘了就进不来了 | `internal/module/account` |
 
 前四样的细节在生成项目 `README.md` 的“上线前要补的”一节。
 

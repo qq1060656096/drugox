@@ -36,15 +36,16 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
   - [4. 开始接单](docs/grow/04-queue.md)：加上消息队列，订单和发货两个模块靠消息协作。
   - [5. 一个实例不够了](docs/grow/05-scale.md)：换成 MySQL 和 Redis，开几个实例。
 - [第 11 章 从零做一个 SaaS](docs/saas/README.md)：从安装开始，用 profile `saas` 做一个给很多商家用的商城后台，不用先看前面的章：
-  - [1. 把项目跑起来](docs/saas/01-run.md)：安装，生成项目，看清楚公共库、业务库和六个模块。
+  - [1. 把项目跑起来](docs/saas/01-run.md)：安装，生成项目，看清楚公共库、业务库和八个模块。
   - [2. 商家注册](docs/saas/02-register.md)：登记业务库，用手机号注册三家，分到两个库。
   - [3. 登录](docs/saas/03-login.md)：拿 token，续期，退出，停用一家。
   - [4. 商品：各管各的](docs/saas/04-goods.md)：同一张表里的两家互相看不到，请求怎么从 token 走到自己的数据。
   - [5. 加自己的模块：客户](docs/saas/05-module.md)：生成模块，放进业务库，登录后才能用。
   - [6. 开通应用](docs/saas/06-apps.md)：把客户做成应用，开通了才能用，收费的由平台开通。
-  - [7. 加一个业务库](docs/saas/07-database.md)：老库快满时加新库，新商家分到新库。
-  - [8. 上线](docs/saas/08-ship.md)：换成 MySQL，换掉密钥，开两个实例，上线前要补什么。
-- [profile](cmd/drugox/README.md#创建项目)：`drugox new --profile` 能选的九种项目。`empty` 是没有业务模块的空项目，不写 `--profile` 时就是它；`hello` 是最小的项目，只有 HTTP、配置、日志和多语言，没有数据库；`saas` 是 SaaS 项目的起点，带租户注册、登录、应用开通和商品；`wecom-bot` 是企业微信机器人，执行本机的 agent CLI 回答问题；其余五个是图书示例，按顺序从基础入门讲到多租户。运行步骤写在生成项目的 `README.md` 里。
+  - [7. 员工和角色](docs/saas/07-employees.md)：给店员开账号，只有管理员能管员工和开通应用。
+  - [8. 加一个业务库](docs/saas/08-database.md)：老库快满时加新库，新商家分到新库。
+  - [9. 上线](docs/saas/09-ship.md)：换成 MySQL，换掉密钥，开两个实例，上线前要补什么。
+- [profile](cmd/drugox/README.md#创建项目)：`drugox new --profile` 能选的九种项目。`empty` 是没有业务模块的空项目，不写 `--profile` 时就是它；`hello` 是最小的项目，只有 HTTP、配置、日志和多语言，没有数据库；`saas` 是 SaaS 项目的起点，带租户注册、登录、员工和角色、应用开通和商品；`wecom-bot` 是企业微信机器人，执行本机的 agent CLI 回答问题；其余五个是图书示例，按顺序从基础入门讲到多租户。运行步骤写在生成项目的 `README.md` 里。
 
 ## 组件参考
 

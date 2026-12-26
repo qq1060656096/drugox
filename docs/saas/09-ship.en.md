@@ -1,6 +1,6 @@
-# 8. Go live
+# 9. Go live
 
-[简体中文](08-ship.md) | English
+[简体中文](09-ship.md) | English
 
 SQLite is only a local file, so it works on one machine only. In this chapter you move to MySQL, replace the development secret, run two instances, and end with a list of what you still have to add before going live.
 
@@ -46,7 +46,7 @@ If port 13306 is taken, choose another one as described in `.env`.
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 
-The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add a database, or another MySQL instance, see [chapter 7](07-database.en.md#what-to-write-with-mysql).
+The business databases are now on one MySQL instance, and the line `db_names` in the configuration lists all of them. To add a database, or another MySQL instance, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
 
 ## Replace the secret
 
@@ -114,7 +114,8 @@ The project does not do the following, so you have to add it yourself:
 | A lock after wrong passwords | Passwords can be tried forever | `internal/module/oauth/biz` |
 | A rate limit by IP | Nothing stops someone who sends codes to one number after another | The gateway, or a middleware of your own |
 | Cleaning up expired data | The tables of codes and refresh tokens keep growing | A background job |
-| Roles and permissions | An account that has logged in can do everything, opening and disabling apps included | A module of your own |
+| Access control by role | Whatever roles employees have, they can do everything except managing employees and roles, and opening and disabling apps | Look up the roles of the account in your module (`roles.NewUsecase`), see [chapter 7](07-employees.en.md#what-it-cannot-do-yet) |
+| Changing and resetting passwords | An employee who forgets theirs has to be deleted and created again; the one who signed up cannot get in any more | `internal/module/account` |
 
 The section "Before you go live" in the `README.en.md` of the generated project has the details of the first four.
 

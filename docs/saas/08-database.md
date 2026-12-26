@@ -1,6 +1,6 @@
-# 7. 加一个业务库
+# 8. 加一个业务库
 
-简体中文 | [English](07-database.en.md)
+简体中文 | [English](08-database.en.md)
 
 商家越来越多，现有的两个业务库快放不下了。这一章加第三个，让新注册的商家分到那里。业务代码一行不用改。
 
@@ -70,7 +70,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## 用 MySQL 时怎么写
 
-[第 8 章](08-ship.md)会换成 MySQL。那时现有的业务库都在一个实例上，是配置里的连接 `cluster_1`。
+[第 9 章](09-ship.md)会换成 MySQL。那时现有的业务库都在一个实例上，是配置里的连接 `cluster_1`。
 
 **同一个实例上加库**：先在这个实例上建库，再把名字加进 `db_names`：
 
@@ -111,4 +111,4 @@ DB_CLUSTER2_DSN=root:drugox@tcp(10.0.0.2:3306)/?parseTime=true&loc=UTC&charset=u
 
 商家分到哪个库，注册时就定了，以后不会变；项目也不带把商家搬到别的库的工具。所以快满时就加新库、关老库，不要等到放不下。
 
-下一章：[8. 上线](08-ship.md)
+下一章：[9. 上线](09-ship.md)

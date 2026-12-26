@@ -9,7 +9,7 @@ The module `apps`, which the project already has, takes care of this. Tell two t
 | | What it is | Who changes it |
 | --- | --- | --- |
 | App | A feature a tenant has to open before using it, such as the customers | The platform, with the command `apps` |
-| Subscription | Which shop has opened which app; it can be disabled and can expire | The shop installs free apps and disables or enables the ones it has; the platform opens paid ones, and only it sets when they expire |
+| Subscription | Which shop has opened which app; it can be disabled and can expire | The administrator of the shop installs free apps and disables or enables the ones it has; the platform opens paid ones, and only it sets when they expire |
 
 ## Create the app and publish it
 
@@ -83,7 +83,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## A opens it
 
-A looks at the app store and installs the app:
+A looks at the app store and installs the app. Only an administrator of the shop can install, disable and enable apps; any account that has logged in can look. Whoever signed up is an administrator, and `$A` and `$B` here are the tokens of those who signed up; for employees see [chapter 7](07-employees.en.md).
 
 ```bash
 curl -s localhost:8080/tenant/app-store -H "Authorization: Bearer $A"
@@ -140,4 +140,4 @@ After it expires the API returns 403 (`APP_EXPIRED`); run `apps grant` again wit
 
 Apps can also depend on each other, be taken off sale or be disabled, see "Open apps" in the project's `README.en.md`.
 
-Next: [7. Add a business database](07-database.en.md)
+Next: [7. Employees and roles](07-employees.en.md)

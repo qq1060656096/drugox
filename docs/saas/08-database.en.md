@@ -1,6 +1,6 @@
-# 7. Add a business database
+# 8. Add a business database
 
-[简体中文](07-database.md) | English
+[简体中文](08-database.md) | English
 
 More and more shops sign up, and the two business databases are filling up. In this chapter you add a third one, and new shops go there. Not a line of business code changes.
 
@@ -70,7 +70,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## What to write with MySQL
 
-[Chapter 8](08-ship.en.md) moves to MySQL. The existing business databases are then all on one instance, the connection `cluster_1` in the configuration.
+[Chapter 9](09-ship.en.md) moves to MySQL. The existing business databases are then all on one instance, the connection `cluster_1` in the configuration.
 
 **A database on the same instance**: create it on that instance, then add its name to `db_names`:
 
@@ -111,4 +111,4 @@ Once a database is registered, a new shop may be put there at any moment. A proc
 
 The database of a shop is decided at sign-up and does not change; the project has no tool to move a shop to another one either. So add a new database and close the old one while it is filling up, not when it is full.
 
-Next: [8. Go live](08-ship.en.md)
+Next: [9. Go live](09-ship.en.md)

@@ -55,10 +55,10 @@ The databases are configured in the `database` section of `config/config.yaml`, 
 
 | Directory | Runs in | Tables |
 | --- | --- | --- |
-| `migrations/default/` | The shared database | Tenants, accounts, verification codes, refresh tokens, apps and which tenant has which |
+| `migrations/default/` | The shared database | Tenants, accounts, employees and roles, verification codes, refresh tokens, apps and which tenant has which |
 | `migrations/business/` | Every business database, once each | Goods |
 
-## Six modules
+## Eight modules
 
 Every directory under `internal/module/` is a module that takes care of one thing:
 
@@ -68,11 +68,13 @@ Every directory under `internal/module/` is a module that takes care of one thin
 | `account` | Accounts and passwords | None, other modules use it | Shared database |
 | `tenants` | Sign-up, registering business databases | `POST /public/tenant/register` | Shared database |
 | `oauth` | Login, renewal, logout, checking tokens | `POST /oauth/token`, `POST /oauth/revoke` | Shared database |
+| `roles` | Roles, and which account has which | `/tenant/roles` | Shared database |
+| `employees` | Employees and the accounts they log in with | `/tenant/employees` | Shared database |
 | `apps` | Apps, and which tenant has which | `/tenant/app-store`, `/tenant/installed-apps` | Shared database |
 | `goods` | Goods | Create, read, update and delete on `/goods` | Business databases |
 
 They are registered in `cmd/app/main.go`, where the program starts. The code they share is in `internal/infra/`: `idb` chooses the business database, for example, and `iauth` issues and checks the tokens.
 
-`apps` comes into play in [chapter 6](06-apps.en.md), where a module of your own becomes an app that shops have to open.
+`apps` comes into play in [chapter 6](06-apps.en.md), where a module of your own becomes an app that shops have to open, and `roles` and `employees` in [chapter 7](07-employees.en.md), where a clerk gets an account.
 
 Next: [2. Shops sign up](02-register.en.md)
