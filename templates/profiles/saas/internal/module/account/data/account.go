@@ -69,6 +69,23 @@ func (r *accountRepo) FindByID(ctx context.Context, id uint64) (*biz.Account, er
 	return r.find(ctx, fmt.Sprintf("find %d", id), "account_id = ? AND is_del = 0", id)
 }
 
+// ListByIDs 返回 ctx 的租户、没删的账号里 id 在 ids 里的，按 id 从小到大排；没有的、删了的、别家租户的不在结果里。
+// ids 不为空。
+func (r *accountRepo) ListByIDs(ctx context.Context, ids []uint64) ([]*biz.Account, error) {
+	var recs []record
+	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
+		return rows(tx).Where("account_id IN ? AND is_del = 0", ids).Order("account_id").Find(&recs).Error
+	})
+	if err != nil {
+		return nil, fmt.Errorf("account: list %d accounts: %w", len(ids), err)
+	}
+	accounts := make([]*biz.Account, len(recs))
+	for i, rec := range recs {
+		accounts[i] = rec.toBiz()
+	}
+	return accounts, nil
+}
+
 // find 在 ctx 的租户的账号里找符合条件 where 的那一个，找不到返回 biz.ErrNotFound；op 是在做什么，写在错误里。
 func (r *accountRepo) find(ctx context.Context, op, where string, args ...any) (*biz.Account, error) {
 	var rec record

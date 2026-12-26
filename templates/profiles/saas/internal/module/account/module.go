@@ -1,8 +1,10 @@
 // Package account 是账号模块：管公共库的表 tenant_account，也就是各个租户里的账号，按 tenant_id 分租户。
 // 它没有自己的接口和命令，给别的模块用：
 //
-//   - 找账号：NewUsecase 返回的 biz.AccountUsecase，登录（oauth 模块）时按登录名找，鉴权时按 id 找；
-//   - 建账号：txn 包的 CreateInternal，注册租户（tenants 模块）时在它的事务里建第一个账号。
+//   - 找账号：NewUsecase 返回的 biz.AccountUsecase，登录（oauth 模块）时按登录名找，鉴权时按 id 找，
+//     也能按一批 id 找（ListAccounts）；
+//   - 建账号：txn 包的 CreateInternal，注册租户（tenants 模块）时在它的事务里建第一个账号；
+//   - 停用、启用、删除账号：txn 包的 SetStatus、Delete，在调用方的事务里做；事务里查账号能不能用是 Enabled。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。
 package account

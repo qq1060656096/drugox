@@ -14,9 +14,13 @@ type recordRepo struct {
 	account *Account // 每个方法返回的账号
 	err     error    // 每个方法返回的错误
 
-	accountType int8   // FindByLoginName 收到的类型
-	loginName   string // FindByLoginName 收到的登录名
-	id          uint64 // FindByID 收到的 id
+	accounts []*Account // ListByIDs 返回的账号
+
+	accountType int8     // FindByLoginName 收到的类型
+	loginName   string   // FindByLoginName 收到的登录名
+	id          uint64   // FindByID 收到的 id
+	ids         []uint64 // ListByIDs 收到的 ids
+	lists       int      // ListByIDs 调了几次
 }
 
 func (r *recordRepo) FindByLoginName(_ context.Context, accountType int8, loginName string) (*Account, error) {
@@ -27,6 +31,12 @@ func (r *recordRepo) FindByLoginName(_ context.Context, accountType int8, loginN
 func (r *recordRepo) FindByID(_ context.Context, id uint64) (*Account, error) {
 	r.id = id
 	return r.account, r.err
+}
+
+func (r *recordRepo) ListByIDs(_ context.Context, ids []uint64) ([]*Account, error) {
+	r.ids = ids
+	r.lists++
+	return r.accounts, r.err
 }
 
 // TestNormalizeLoginName 检查登录名转成小写，别的不动。
@@ -65,6 +75,28 @@ func TestGetAccount(t *testing.T) {
 	assert.Equal(t, uint64(42), repo.id)
 }
 
+// TestListAccounts 检查按一批 id 找账号时 ids 原样传下去，找到的账号原样返回。
+func TestListAccounts(t *testing.T) {
+	accounts := []*Account{{ID: 1, TenantID: 7}, {ID: 2, TenantID: 7}}
+	repo := &recordRepo{accounts: accounts}
+
+	got, err := NewAccountUsecase(repo).ListAccounts(t.Context(), []uint64{2, 1, 3})
+	require.NoError(t, err)
+	assert.Equal(t, accounts, got)
+	assert.Equal(t, []uint64{2, 1, 3}, repo.ids)
+}
+
+// TestListAccountsNoIDs 检查 ids 为空时返回空，不调仓储。
+func TestListAccountsNoIDs(t *testing.T) {
+	repo := &recordRepo{err: errors.New("db down")}
+	for name, ids := range map[string][]uint64{"nil": nil, "empty": {}} {
+		got, err := NewAccountUsecase(repo).ListAccounts(t.Context(), ids)
+		require.NoError(t, err, name)
+		assert.Empty(t, got, name)
+	}
+	assert.Zero(t, repo.lists, "the database is not queried")
+}
+
 // TestRepoErrors 检查仓储返回的错误原样往外传，调用方认得出 ErrNotFound。
 func TestRepoErrors(t *testing.T) {
 	for _, want := range []error{ErrNotFound, errors.New("db down")} {
@@ -73,5 +105,7 @@ func TestRepoErrors(t *testing.T) {
 		require.ErrorIs(t, err, want, "find for login")
 		_, err = uc.GetAccount(t.Context(), 1)
 		require.ErrorIs(t, err, want, "get")
+		_, err = uc.ListAccounts(t.Context(), []uint64{1})
+		require.ErrorIs(t, err, want, "list")
 	}
 }

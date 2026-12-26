@@ -206,6 +206,33 @@ func TestFindDeleted(t *testing.T) {
 	assert.Equal(t, "00000002", got.Code)
 }
 
+// TestListAccounts 检查按一批 id 找：按 id 从小到大排，停用的也在；别家租户的、删了的、没有的不在结果里。
+func TestListAccounts(t *testing.T) {
+	f := newFixture(t)
+	ctx := idbtest.Context(t, 1)
+	first := f.create(t, 1, "13800000001")
+	second := f.create(t, 1, "13800000002")
+	deleted := f.create(t, 1, "13800000003")
+	other := f.create(t, 2, "13800000004")
+	f.create(t, 1, "13800000005") // 没要它
+	f.markDeleted(t, deleted.ID)
+	f.exec(t, "UPDATE tenant_account SET status = ? WHERE account_id = ?", biz.StatusDisabled, second.ID)
+
+	got, err := f.uc.ListAccounts(ctx, []uint64{second.ID, other.ID, deleted.ID, first.ID, other.ID + 1000, first.ID})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for i, id := range []uint64{first.ID, second.ID} {
+		want, err := f.uc.GetAccount(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[i])
+	}
+	assert.Equal(t, biz.StatusDisabled, got[1].Status)
+
+	got, err = f.uc.ListAccounts(ctx, []uint64{other.ID, deleted.ID})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 // TestFindUnknownTenant 检查 ctx 里没有租户、租户不是正整数时返回 idb.ErrUnknownTenant，不会当成找不到。
 func TestFindUnknownTenant(t *testing.T) {
 	f := newFixture(t)
@@ -220,5 +247,9 @@ func TestFindUnknownTenant(t *testing.T) {
 	_, err = f.uc.FindForLogin(notNumber, mobile)
 	require.ErrorIs(t, err, idb.ErrUnknownTenant)
 	_, err = f.uc.GetAccount(notNumber, created.ID)
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	_, err = f.uc.ListAccounts(noTenant, []uint64{created.ID})
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	_, err = f.uc.ListAccounts(notNumber, []uint64{created.ID})
 	require.ErrorIs(t, err, idb.ErrUnknownTenant)
 }

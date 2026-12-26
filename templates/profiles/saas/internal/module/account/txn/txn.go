@@ -1,6 +1,7 @@
 package txn
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -15,6 +16,8 @@ const (
 	codeWidth = 8
 	// firstCredentialVersion 是新账号的凭证版本。
 	firstCredentialVersion = 1
+	// internalWhere 是找某家租户里没删的那一个内部账号的条件，参数依次是租户 id、账号 id、biz.TypeInternal。
+	internalWhere = "tenant_id = ? AND account_id = ? AND account_type = ? AND is_del = 0"
 )
 
 // NewAccount 是建账号要的内容，由调用方整理、校验好。
@@ -43,7 +46,8 @@ type Created struct {
 	Code string
 }
 
-// record 是 CreateInternal 往表 tenant_account 插入的一行。没写的列 deleted_at 是 NULL。
+// record 是 CreateInternal 往表 tenant_account 插入的一行，没写的列 deleted_at 是 NULL；
+// 读账号状态时也用它。
 type record struct {
 	ID                  uint64 `gorm:"column:account_id;primaryKey"` // 自增，插入后 gorm 填上
 	TenantID            uint64
@@ -97,6 +101,69 @@ func CreateInternal(tx *gorm.DB, in NewAccount) (*Created, error) {
 		return nil, fmt.Errorf("account: create internal account of tenant %d: %w", in.TenantID, err)
 	}
 	return &Created{ID: rec.ID, Code: code}, nil
+}
+
+// SetStatus 在调用方的事务 tx 里把租户 tenantID 的内部账号 accountID 的状态改成 status（biz.StatusEnabled 或
+// biz.StatusDisabled），最后修改时间改成 now（存成 UTC、截到微秒）。不看 ctx 里的租户。
+// 没有这个账号、已经删了、是别家租户的或者是外部账号时返回 biz.ErrNotFound；状态本来就是 status 不算错。
+//
+// 停用时要在同一个事务里再调 oauth 模块的 txn.RevokeAccount：停用的账号下一次请求就进不来，
+// 但是 refresh token 不作废的话，账号重新启用后旧的登录会复活。
+func SetStatus(tx *gorm.DB, tenantID, accountID uint64, status int8, now time.Time) error {
+	// 先查有没有这个账号：MySQL 对没改动的行报 0 行受影响，不能靠受影响行数判断
+	_, err := statusOf(tx, tenantID, accountID)
+	if errors.Is(err, biz.ErrNotFound) {
+		return biz.ErrNotFound
+	}
+	if err == nil {
+		err = tx.Exec("UPDATE tenant_account SET status = ?, updated_at = ? WHERE "+internalWhere,
+			status, now.UTC().Truncate(time.Microsecond), tenantID, accountID, biz.TypeInternal).Error
+	}
+	if err != nil {
+		return fmt.Errorf("account: set status of account %d of tenant %d: %w", accountID, tenantID, err)
+	}
+	return nil
+}
+
+// Delete 在调用方的事务 tx 里软删租户 tenantID 的内部账号 accountID：is_del 写它自己的 account_id，
+// deleted_at 和最后修改时间写 now（存成 UTC、截到微秒）。不看 ctx 里的租户。删掉以后同一个登录名能再建账号。
+// 没有这个账号、已经删了、是别家租户的或者是外部账号时返回 biz.ErrNotFound。
+//
+// 同一个事务里要再调 oauth 模块的 txn.RevokeAccount 作废它的登录。
+func Delete(tx *gorm.DB, tenantID, accountID uint64, now time.Time) error {
+	now = now.UTC().Truncate(time.Microsecond)
+	res := tx.Exec("UPDATE tenant_account SET is_del = account_id, deleted_at = ?, updated_at = ? WHERE "+internalWhere,
+		now, now, tenantID, accountID, biz.TypeInternal)
+	if res.Error != nil {
+		return fmt.Errorf("account: delete account %d of tenant %d: %w", accountID, tenantID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return biz.ErrNotFound
+	}
+	return nil
+}
+
+// Enabled 在调用方的事务 tx 里查租户 tenantID 的内部账号 accountID 能不能用：账号存在、没删、启用时返回 true。
+// 不看 ctx 里的租户。没有这个账号、是别家租户的或者是外部账号时返回 false，不算错。
+func Enabled(tx *gorm.DB, tenantID, accountID uint64) (bool, error) {
+	status, err := statusOf(tx, tenantID, accountID)
+	if errors.Is(err, biz.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("account: check account %d of tenant %d: %w", accountID, tenantID, err)
+	}
+	return status == biz.StatusEnabled, nil
+}
+
+// statusOf 读租户 tenantID 里没删的内部账号 accountID 的状态；没有这个账号返回 biz.ErrNotFound。
+func statusOf(tx *gorm.DB, tenantID, accountID uint64) (int8, error) {
+	var rec record
+	err := tx.Select("status").Where(internalWhere, tenantID, accountID, biz.TypeInternal).Take(&rec).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, biz.ErrNotFound
+	}
+	return rec.Status, err
 }
 
 // nextCode 领租户 tenantID 的下一个账号编号；这家还没有号段（在建第一个账号）时先建好再领。

@@ -73,6 +73,8 @@ type AccountRepo interface {
 	FindByLoginName(ctx context.Context, accountType int8, loginName string) (*Account, error)
 	// FindByID 按 id 找；找不到返回 ErrNotFound。
 	FindByID(ctx context.Context, id uint64) (*Account, error)
+	// ListByIDs 返回 id 在 ids 里的账号，按 id 从小到大排；没有的、删了的、别家租户的不在结果里。ids 不为空。
+	ListByIDs(ctx context.Context, ids []uint64) ([]*Account, error)
 }
 
 // AccountUsecase 是找账号的规则。租户从 ctx 里取，调用前要先用 mtenant.WithID 放进去。
@@ -95,4 +97,13 @@ func (uc *AccountUsecase) FindForLogin(ctx context.Context, loginName string) (*
 // GetAccount 按 id 找 ctx 里的租户的账号，鉴权时用；没有这个账号、已经删了，或者是别家租户的，都返回 ErrNotFound。
 func (uc *AccountUsecase) GetAccount(ctx context.Context, id uint64) (*Account, error) {
 	return uc.repo.FindByID(ctx, id)
+}
+
+// ListAccounts 按一批 id 找 ctx 里的租户的账号，按 id 从小到大排；没有的、已经删了的、别家租户的不在结果里，
+// 不算错。ids 为空时返回空，不查库。
+func (uc *AccountUsecase) ListAccounts(ctx context.Context, ids []uint64) ([]*Account, error) {
+	if len(ids) == 0 {
+		return []*Account{}, nil
+	}
+	return uc.repo.ListByIDs(ctx, ids)
 }

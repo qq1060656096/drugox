@@ -1,0 +1,160 @@
+package txn_test
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/txn"
+)
+
+// issuedAt 是测试里发 refresh token 的时刻，精确到微秒。
+var issuedAt = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
+
+// open 建好公共库、放三个租户，返回公共库和建在上面的仓储。
+func open(t *testing.T) (*gorm.DB, biz.RefreshTokenRepo) {
+	t.Helper()
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	db := dbs.MustDefault()
+	return db, data.NewRefreshTokenRepo(data.NewData(db))
+}
+
+// newToken 返回一张还没保存的 refresh token：租户 tenantID 的账号 accountID 的，没用过、没作废。
+// n 不同哈希就不同；每张自成一条链。
+func newToken(n int, tenantID, accountID uint64) *biz.RefreshToken {
+	return &biz.RefreshToken{
+		TokenHash: fmt.Sprintf("%064d", n),
+		TenantID:  tenantID,
+		AccountID: accountID,
+		ChainID:   ulid.Make().String(),
+		ExpiresAt: issuedAt.Add(30 * 24 * time.Hour),
+		CreatedAt: issuedAt,
+	}
+}
+
+// save 保存 token，返回填上 ID 的那条。
+func save(t *testing.T, repo biz.RefreshTokenRepo, token *biz.RefreshToken) *biz.RefreshToken {
+	t.Helper()
+	saved, err := repo.Save(t.Context(), token)
+	require.NoError(t, err)
+	return saved
+}
+
+// revoke 开一个事务作废账号的 refresh token，成功了就提交。
+func revoke(t *testing.T, db *gorm.DB, tenantID, accountID uint64, now time.Time) error {
+	t.Helper()
+	return db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		return txn.RevokeAccount(tx, tenantID, accountID, now)
+	})
+}
+
+// revokedAt 返回 id 那一行的作废时间，没作废时是 nil。
+func revokedAt(t *testing.T, db *gorm.DB, id uint64) *time.Time {
+	t.Helper()
+	var row struct{ RevokedAt *time.Time }
+	require.NoError(t, db.Table("tenant_refresh_token").Where("refresh_token_id = ?", id).Take(&row).Error)
+	return row.RevokedAt
+}
+
+// sameTime 要求 got 有值，而且和 want 是同一个时刻：各种数据库读回来的时区不一样，不能直接比。
+func sameTime(t *testing.T, want time.Time, got *time.Time, what string) {
+	t.Helper()
+	require.NotNil(t, got, what)
+	assert.True(t, want.Equal(*got), "%s: revoked_at is %s, want %s", what, got, want)
+}
+
+// TestRevokeAccount 检查只作废这一个账号的：用过的、没用过的都作废；早就作废的不动；同一家别的账号、
+// 别家租户的不受影响。
+func TestRevokeAccount(t *testing.T) {
+	db, repo := open(t)
+	usedAt, earlier := issuedAt.Add(time.Hour), issuedAt.Add(2*time.Hour)
+	unused := save(t, repo, newToken(1, 1, 1001))
+	in := newToken(2, 1, 1001)
+	in.UsedAt = &usedAt
+	used := save(t, repo, in)
+	in = newToken(3, 1, 1001)
+	in.RevokedAt = &earlier
+	revoked := save(t, repo, in)
+	otherAccount := save(t, repo, newToken(4, 1, 1002))
+	otherTenant := save(t, repo, newToken(5, 2, 1001))
+
+	now := issuedAt.Add(3 * time.Hour)
+	// 传进去的时间带时区和纳秒：存成 UTC、截到微秒
+	require.NoError(t, revoke(t, db, 1, 1001, now.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond)))
+
+	sameTime(t, now, revokedAt(t, db, unused.ID), "unused")
+	sameTime(t, now, revokedAt(t, db, used.ID), "used")
+	sameTime(t, earlier, revokedAt(t, db, revoked.ID), "revoked before")
+	assert.Nil(t, revokedAt(t, db, otherAccount.ID), "another account of the tenant")
+	assert.Nil(t, revokedAt(t, db, otherTenant.ID), "the same account id in another tenant")
+}
+
+// TestRevokeAccountNothing 检查账号一张 refresh token 都没有、或者已经都作废时不算错。
+func TestRevokeAccountNothing(t *testing.T) {
+	db, repo := open(t)
+	bystander := save(t, repo, newToken(1, 1, 1002))
+	require.NoError(t, revoke(t, db, 1, 1001, issuedAt))
+	require.NoError(t, revoke(t, db, 1, 1002, issuedAt))
+	require.NoError(t, revoke(t, db, 1, 1002, issuedAt.Add(time.Hour)), "again")
+	sameTime(t, issuedAt, revokedAt(t, db, bystander.ID), "the first revocation")
+}
+
+// TestRevokeAccountRollback 检查它在调用方的事务里：事务回滚后什么都没作废。
+func TestRevokeAccountRollback(t *testing.T) {
+	db, repo := open(t)
+	token := save(t, repo, newToken(1, 1, 1001))
+	errAbort := errors.New("abort")
+
+	err := db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		if err := txn.RevokeAccount(tx, 1, 1001, issuedAt); err != nil {
+			return err
+		}
+		return errAbort
+	})
+	require.ErrorIs(t, err, errAbort)
+	assert.Nil(t, revokedAt(t, db, token.ID))
+}
+
+// TestRevokeAccountWhileRotating 检查作废的同时正好有请求在续期：不管谁先谁后，结束后这个账号没有还能用的。
+func TestRevokeAccountWhileRotating(t *testing.T) {
+	db, repo := open(t)
+	now := issuedAt.Add(time.Hour)
+	for i := range 10 {
+		account := uint64(1001 + i)
+		old := save(t, repo, newToken(2*i, 1, account))
+
+		var rotateErr, revokeErr error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_, rotateErr = repo.Rotate(t.Context(), old.ID, now, 10*time.Second, newToken(2*i+1, 1, account))
+		})
+		wg.Go(func() { revokeErr = revoke(t, db, 1, account, now) })
+		wg.Wait()
+		require.NoError(t, revokeErr)
+		if rotateErr != nil {
+			require.ErrorIs(t, rotateErr, biz.ErrStale)
+		}
+
+		var alive int64
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM tenant_refresh_token WHERE account_id = ? AND revoked_at IS NULL", account).Scan(&alive).Error)
+		assert.Zero(t, alive, "round %d", i)
+	}
+}
+
+// TestRevokeAccountStorageError 检查库出错时（这里是表没了）返回库的错误。
+func TestRevokeAccountStorageError(t *testing.T) {
+	db, _ := open(t)
+	require.NoError(t, db.Exec("DROP TABLE tenant_refresh_token").Error)
+	require.Error(t, revoke(t, db, 1, 1001, issuedAt))
+}

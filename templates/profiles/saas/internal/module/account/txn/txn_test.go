@@ -237,3 +237,162 @@ func TestCreateInternalRollback(t *testing.T) {
 
 	assert.Equal(t, "00000001", mustCreate(t, db, byMobile(1, "13800000000")).Code, "the code is given back")
 }
+
+// changedAt 是测试里停用、启用、删除账号的时刻：比 createdAt 晚一小时，带微秒。
+var changedAt = createdAt.Add(time.Hour)
+
+// inTx 开一个事务执行 fn，成功了就提交。
+func inTx(t *testing.T, db *idb.DB, fn func(tx *gorm.DB) error) error {
+	t.Helper()
+	return db.Transaction(t.Context(), fn)
+}
+
+// enabled 在事务里调 Enabled。
+func enabled(t *testing.T, db *idb.DB, tenantID, accountID uint64) (ok bool) {
+	t.Helper()
+	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
+		ok, err = txn.Enabled(tx, tenantID, accountID)
+		return err
+	}))
+	return ok
+}
+
+// createExternal 直接往表里插一个租户 tenantID 的外部账号，返回它的 id：现在还没有建外部账号的代码。
+func createExternal(t *testing.T, db *idb.DB, tenantID uint64) uint64 {
+	t.Helper()
+	var id uint64
+	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
+		if err := tx.Exec("INSERT INTO tenant_account (tenant_id, account_type, login_name, login_name_type, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			tenantID, biz.TypeExternal, "buyer", biz.LoginNameCustom, "EXT-1", createdAt, createdAt).Error; err != nil {
+			return err
+		}
+		return tx.Raw("SELECT account_id FROM tenant_account WHERE tenant_id = ? AND code = ?", tenantID, "EXT-1").Scan(&id).Error
+	}))
+	return id
+}
+
+// TestSetStatus 检查停用、启用：改状态和最后修改时间，别的不动；状态本来就是这个值不算错。
+func TestSetStatus(t *testing.T) {
+	db := open(t)
+	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
+	bystander := mustCreate(t, db, byMobile(1, "13900000000")).ID
+	now := changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789 * time.Nanosecond) // 存成 UTC、截到微秒
+
+	for _, status := range []int8{biz.StatusDisabled, biz.StatusDisabled, biz.StatusEnabled, biz.StatusEnabled} {
+		require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.SetStatus(tx, 1, id, status, now) }))
+		row := load(t, db, id)
+		assert.Equal(t, status, row.Status)
+		assert.True(t, changedAt.Equal(row.UpdatedAt), "updated_at is %s, want %s", row.UpdatedAt, changedAt)
+		assert.True(t, createdAt.Equal(row.CreatedAt), "created_at is not changed")
+		assert.Zero(t, row.IsDel)
+		assert.Equal(t, status == biz.StatusEnabled, enabled(t, db, 1, id))
+	}
+	other := load(t, db, bystander)
+	assert.Equal(t, biz.StatusEnabled, other.Status, "another account is not touched")
+	assert.True(t, createdAt.Equal(other.UpdatedAt), "another account is not touched")
+}
+
+// TestDelete 检查软删：is_del 是自己的 id，deleted_at 写删除时间；删完同一个登录名、同一个验证过的号能再建。
+func TestDelete(t *testing.T) {
+	db := open(t)
+	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
+	bystander := mustCreate(t, db, byMobile(1, "13900000000")).ID
+
+	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
+		return txn.Delete(tx, 1, id, changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
+	}))
+	row := load(t, db, id)
+	assert.Equal(t, id, row.IsDel)
+	require.NotNil(t, row.DeletedAt)
+	assert.True(t, changedAt.Equal(*row.DeletedAt), "deleted_at is %s, want %s", row.DeletedAt, changedAt)
+	assert.True(t, changedAt.Equal(row.UpdatedAt), "updated_at is %s, want %s", row.UpdatedAt, changedAt)
+	assert.False(t, enabled(t, db, 1, id))
+	assert.Zero(t, load(t, db, bystander).IsDel, "another account is not touched")
+
+	again := mustCreate(t, db, byMobile(1, "13800000000"))
+	assert.NotEqual(t, id, again.ID)
+	assert.True(t, enabled(t, db, 1, again.ID))
+}
+
+// TestWritesNotFound 检查没有的账号、别家租户的、删了的、外部账号都改不到：SetStatus、Delete 返回 ErrNotFound，
+// 库里那一行不变；Enabled 返回 false。
+func TestWritesNotFound(t *testing.T) {
+	db := open(t)
+	other := mustCreate(t, db, byMobile(2, "13800000000")).ID
+	deleted := mustCreate(t, db, byMobile(1, "13900000000")).ID
+	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.Delete(tx, 1, deleted, changedAt) }))
+	external := createExternal(t, db, 1)
+
+	for name, id := range map[string]uint64{
+		"another tenant": other,
+		"deleted":        deleted,
+		"external":       external,
+		"no such id":     external + 1000,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var before, after stored
+			if name != "no such id" {
+				before = load(t, db, id)
+			}
+			later := changedAt.Add(time.Hour)
+			require.ErrorIs(t, inTx(t, db, func(tx *gorm.DB) error {
+				return txn.SetStatus(tx, 1, id, biz.StatusDisabled, later)
+			}), biz.ErrNotFound)
+			require.ErrorIs(t, inTx(t, db, func(tx *gorm.DB) error {
+				return txn.SetStatus(tx, 1, id, biz.StatusEnabled, later)
+			}), biz.ErrNotFound, "even when the status would not change")
+			require.ErrorIs(t, inTx(t, db, func(tx *gorm.DB) error { return txn.Delete(tx, 1, id, later) }), biz.ErrNotFound)
+			assert.False(t, enabled(t, db, 1, id))
+			if name != "no such id" {
+				after = load(t, db, id)
+				assert.Equal(t, before, after, "the row is not touched")
+			}
+		})
+	}
+}
+
+// TestWritesRollback 检查停用、删除都在调用方的事务里：事务回滚后账号还是原来的样子。
+func TestWritesRollback(t *testing.T) {
+	db := open(t)
+	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
+	errAbort := errors.New("abort")
+
+	err := inTx(t, db, func(tx *gorm.DB) error {
+		if err := txn.SetStatus(tx, 1, id, biz.StatusDisabled, changedAt); err != nil {
+			return err
+		}
+		ok, err := txn.Enabled(tx, 1, id)
+		if err != nil {
+			return err
+		}
+		assert.False(t, ok, "seen inside the transaction")
+		if err := txn.Delete(tx, 1, id, changedAt); err != nil {
+			return err
+		}
+		return errAbort
+	})
+	require.ErrorIs(t, err, errAbort)
+	row := load(t, db, id)
+	assert.Equal(t, biz.StatusEnabled, row.Status)
+	assert.Zero(t, row.IsDel)
+	assert.True(t, enabled(t, db, 1, id))
+}
+
+// TestWritesStorageErrors 检查库出错时（这里是表没了）返回库的错误：不当成找不到，Enabled 也不当成不能用。
+func TestWritesStorageErrors(t *testing.T) {
+	db := open(t)
+	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error { return tx.Exec("DROP TABLE tenant_account").Error }))
+
+	for name, fn := range map[string]func(tx *gorm.DB) error{
+		"SetStatus": func(tx *gorm.DB) error { return txn.SetStatus(tx, 1, 1, biz.StatusDisabled, changedAt) },
+		"Delete":    func(tx *gorm.DB) error { return txn.Delete(tx, 1, 1, changedAt) },
+		"Enabled": func(tx *gorm.DB) error {
+			_, err := txn.Enabled(tx, 1, 1)
+			return err
+		},
+	} {
+		err := inTx(t, db, fn)
+		require.Error(t, err, name)
+		assert.NotErrorIs(t, err, biz.ErrNotFound, name)
+	}
+}
