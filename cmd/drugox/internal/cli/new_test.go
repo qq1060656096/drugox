@@ -579,7 +579,7 @@ func TestNewProfiles(t *testing.T) {
 	}
 }
 
-// TestNewSaaS 检查 profile saas：六个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
+// TestNewSaaS 检查 profile saas：七个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
 // 签名密钥是必填的环境变量，所以用 SQLite 时也提示复制 .env。
 func TestNewSaaS(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
@@ -597,7 +597,7 @@ func TestNewSaaS(t *testing.T) {
 
 	files := listFiles(t, dir)
 	main := readText(t, dir, "cmd/app/main.go")
-	modules := []string{"verification", "account", "tenants", "oauth", "apps", "goods"}
+	modules := []string{"verification", "account", "tenants", "oauth", "roles", "apps", "goods"}
 	var registered strings.Builder
 	for _, mod := range modules {
 		assert.Contains(t, main, "\t\"example.com/demo/internal/module/"+mod+"\"\n")

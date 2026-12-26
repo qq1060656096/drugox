@@ -8,6 +8,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
@@ -27,6 +28,7 @@ func options() app.Options {
 			account.Module(),
 			tenants.Module(),
 			oauth.Module(),
+			roles.Module(),
 			apps.Module(),
 			goods.Module(),
 		},

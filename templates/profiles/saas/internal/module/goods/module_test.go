@@ -33,6 +33,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/service"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
@@ -84,7 +85,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { require.NoError(t, logger.Close()) })
 
 	a := &app.App{DB: dbs, Log: logger, Config: source(t, config)}
-	modules := []app.Module{verification.Module(), account.Module(), tenants.Module(), oauth.Module(), apps.Module(), Module()}
+	modules := []app.Module{verification.Module(), account.Module(), tenants.Module(), oauth.Module(), roles.Module(), apps.Module(), Module()}
 	for _, m := range modules {
 		if m.Boot != nil {
 			require.NoError(t, m.Boot(t.Context(), a), m.Name)
@@ -212,6 +213,9 @@ func TestRoutesRequireLogin(t *testing.T) {
 	require.Subset(t, routes, []string{
 		"GET /tenant/app-store", "GET /tenant/app-store/{code}", "POST /tenant/app-store/{code}/install",
 		"GET /tenant/installed-apps", "POST /tenant/installed-apps/{code}/enable", "POST /tenant/installed-apps/{code}/disable",
+	})
+	require.Subset(t, routes, []string{
+		"GET /tenant/roles", "POST /tenant/roles", "GET /tenant/roles/{id}", "PUT /tenant/roles/{id}", "DELETE /tenant/roles/{id}",
 	})
 
 	public := make(map[string]bool, len(publicRoutes))

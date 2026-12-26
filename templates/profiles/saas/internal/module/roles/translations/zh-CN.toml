@@ -1,0 +1,26 @@
+["Administrator"]
+other = "管理员"
+
+["Invalid ID"]
+other = "ID 不合法"
+
+["Only administrators can do this"]
+other = "只有管理员能做这个操作"
+
+["Only custom roles can be changed or deleted"]
+other = "只有自定义角色能修改和删除"
+
+["Role code admin is reserved for the system role"]
+other = "角色编码 admin 是系统角色专用的"
+
+["Role code can only contain lowercase letters, digits, underscores and hyphens"]
+other = "角色编码只能是小写字母、数字、下划线和横线"
+
+["Role code is already taken"]
+other = "角色编码已经被用了"
+
+["Role not found"]
+other = "角色不存在"
+
+["The role is still assigned to employees, remove it from them first"]
+other = "还有员工分着这个角色，先取消分配"

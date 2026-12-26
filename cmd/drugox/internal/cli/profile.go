@@ -57,7 +57,7 @@ var profiles = []profile{
 	{Name: "standard", Modules: []string{"book", "lending"}, Queue: "none"},
 	{Name: "standard-queue", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
 	{Name: "tenant-db", Modules: []string{"book", "lending", "notice"}, NeedsQueue: true, Queue: "database"},
-	{Name: "saas", Modules: []string{"verification", "account", "tenants", "oauth", "apps", "goods"}, Queue: "none", NeedsEnv: true},
+	{Name: "saas", Modules: []string{"verification", "account", "tenants", "oauth", "roles", "apps", "goods"}, Queue: "none", NeedsEnv: true},
 	{Name: "wecom-bot", Modules: []string{"bot"}, NoHTTP: true, NeedsQueue: true, Queue: "database", NeedsEnv: true},
 }
 
