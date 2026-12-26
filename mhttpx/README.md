@@ -28,7 +28,7 @@ import "github.com/qq1060656096/drugox/mhttpx"
 - **处理器直接返回错误**：`Handle` 包装 `func(w, r) error`，错误交给 `WriteError` 统一写响应，不用每个处理器自己拼错误 JSON。
 - **统一的错误格式**：所有错误响应都是 `application/problem+json`，标准字段之外加了业务错误码 `code`、字段错误 `errors` 和 `request_id`。
 - **内部错误不外泄**：不认识的错误一律 500，响应里不带错误信息；`*Error` 的内部原因 `Err` 只写日志。5xx 自动记日志。
-- **严格的请求体解析**：未知字段、多个 JSON 值、超过 1 MiB 都返回 400，说明告诉客户端具体哪里不对。
+- **严格的请求体解析**：未知字段、多个 JSON 值、字符串里有空字符、超过 1 MiB 都返回 400，说明告诉客户端具体哪里不对。
 - **校验失败统一 422**：`Bind`、`Decode` 用 [mvalid](../mvalid/README.md) 校验，`WriteError` 把 `*mvalid.Error` 写成 422 和字段错误列表；校验写在业务层（如模块的 `biz`）时也一样。
 - **请求 ID 串起响应和日志**：`RequestID` 把同一个 ID 写进响应头、Problem 的 `request_id` 和这次请求的所有日志。
 - **鉴权只定接口**：`Authenticator` 识别身份，`Authenticate`、`RequireAuth` 负责放行和拒绝，令牌怎么签发、怎么校验由业务决定。
@@ -267,6 +267,7 @@ err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 biz 里做
 ```
 
 - 请求体按 JSON 解码，不允许未知字段，最大 `MaxBodyBytes`（1 MiB），只能有一个 JSON 值（后面只能有空白）。
+- 字符串里不能有空字符（JSON 里写作 `\u0000`）：文字里用不到它，PostgreSQL 也存不了。查询参数、表单等不经这里解码的数据，要写进库时自己检查。
 - `Bind`、`Decode` 解码到结构体（`v` 是指向结构体的指针）后用 `mvalid.Validate` 校验；map、切片等只解码不校验。
 - 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在业务层（如模块的 `biz`），HTTP 处理器用 `ReadJSON`，不用校验两遍。
 - `v` 不是非 nil 指针是调用方的错误，原样返回 `*json.InvalidUnmarshalError`，`WriteError` 按 500 处理。
@@ -279,6 +280,7 @@ err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 biz 里做
 | 不是合法 JSON、被截断、后面还有数据 | `Request body is not valid JSON` |
 | 有结构体里没有的字段 | `Request body contains unknown field author`；嵌套的字段写完整路径，如 `author.nick`、`items[1].qty` |
 | 字段类型不对，如 `{"age":"ten"}` | `Field age has an invalid type`；数组元素和校验错误一样写成 `tags[0]`、`items[1].sku` |
+| 字符串里有空字符 `\u0000` | `Request body must not contain the NUL character (U+0000)` |
 | 超过 `MaxBodyBytes` | `Request body must not exceed 1048576 bytes` |
 | 其他，如顶层类型不对（结构体收到数组）、读请求体出错 | `Request body is invalid` |
 

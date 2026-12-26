@@ -56,6 +56,9 @@ other = "网关超时"
 ["Request body is empty"]
 other = "请求体不能为空"
 
+["Request body must not contain the NUL character (U+0000)"]
+other = "请求体里不能有空字符（U+0000）"
+
 ["Request body is not valid JSON"]
 other = "请求体不是合法的 JSON"
 

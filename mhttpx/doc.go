@@ -79,7 +79,7 @@
 // # 请求体解析和校验
 //
 // ReadJSON 解码 JSON 请求体：不允许未知字段，请求体最大 MaxBodyBytes，只能有一个 JSON 值，
-// 有问题时返回 400 的 *Error。Bind、Decode 解码后再用 mvalid.Validate 按 validate 标签校验，
+// 字符串里不能有空字符 U+0000，有问题时返回 400 的 *Error。Bind、Decode 解码后再用 mvalid.Validate 按 validate 标签校验，
 // 校验不通过返回 *mvalid.Error，WriteError 写成 422 和字段错误列表：
 //
 //	type CreateArticleInput struct {

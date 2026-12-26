@@ -53,6 +53,9 @@ func TestBindBadRequest(t *testing.T) {
 		{name: "nested field type", body: `{"name":"a","author":{"name":1}}`, wantDetail: "Field author.name has an invalid type"},
 		{name: "element type", body: `{"name":"a","tags":["x",true]}`, wantDetail: "Field tags[1] has an invalid type"},
 		{name: "body type", body: `["a"]`, wantDetail: "Request body is invalid"},
+		{name: "nul in a string", body: `{"name":"a\u0000b"}`, wantDetail: "Request body must not contain the NUL character (U+0000)"},
+		{name: "nul in a nested string", body: `{"name":"a","tags":["x","\u0000"]}`, wantDetail: "Request body must not contain the NUL character (U+0000)"},
+		{name: "nul after an escaped backslash", body: `{"name":"a\\\u0000"}`, wantDetail: "Request body must not contain the NUL character (U+0000)"},
 		{
 			name:       "too large",
 			body:       `{"name":"` + strings.Repeat("a", MaxBodyBytes) + `"}`,
@@ -71,6 +74,14 @@ func TestBindBadRequest(t *testing.T) {
 			assert.Error(t, he.Err, "the internal cause must be kept for logging")
 		})
 	}
+}
+
+// TestBindBackslashU0000 检查写着 \u0000 这几个字（反斜杠本身被转义）的字符串不算空字符。
+func TestBindBackslashU0000(t *testing.T) {
+	var in testInput
+	require.NoError(t, ReadJSON(newRequest(t.Context(), `{"name":"a\\u0000","email":"\\\\u0000"}`), &in))
+	assert.Equal(t, `a\u0000`, in.Name)
+	assert.Equal(t, `\\u0000`, in.Email)
 }
 
 func TestBindNilBody(t *testing.T) {
