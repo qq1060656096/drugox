@@ -107,7 +107,22 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 ## 给已有模块加功能
 
-不要凭记忆写：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，再删掉参照。公共步骤（看清目标模块、生成参照、改名、清理、检查）见 `docs/agent/module-reference.md`，每项功能另有一份说明：
+不要凭记忆写：先用 `module new` 生成一个临时的参照模块，照着它把需要的部分移进目标模块，再删掉参照。公共步骤（看清目标模块、生成参照、改名、清理、检查）见 `docs/agent/module-reference.md`，每项功能另有一份说明。
+
+**这些说明和参照模块都是不分租户的写法。** 给分租户的模块（`goods`、`account`，或者手工改成分租户的模块）加功能时，移进目标模块的代码要改成分租户的写法，照 `go doc ./internal/infra/idb` 的“把模块改成放在业务库里”一节和 `internal/module/goods`：
+
+- 读写放进 `r.data.db.Use`、`Transaction` 的回调（`Data` 里放的不是 `*gorm.DB`，没有 `WithContext`）；每条查询都从 `rows(tx)` 开始，新建时填上 `tenant_id`，漏了就会读到、改到别家的数据。
+{{- if .Has "serve"}}
+- 读写租户数据的 HTTP 接口挂 `oauth.RequireLogin`：租户只从 token 来。
+{{- end}}
+- 不加命令行子命令：命令行里没有登录，ctx 里没有租户。
+{{- if .Has "job"}}
+- 后台任务的 ctx 里也没有租户：在 `Run` 里查出要处理的租户，一个个用 `mtenant.WithID` 放进 ctx 再调用 `service`（那一节的第 7 步）。
+{{- end}}
+{{- if and (ne .Queue "none") (.Has "queue")}}
+- 消费者的 `consumeError` 把 `idb.ErrUnknownTenant` 当作再试也不会成功的错误，消息直接进死信。
+{{- end}}
+- 测试用 `internal/infra/idb/idbtest`，检查别的租户读不到、改不了、删不掉这家的行。
 
 | 要加的 | 说明 |
 | --- | --- |
