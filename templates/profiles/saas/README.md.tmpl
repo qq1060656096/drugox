@@ -502,7 +502,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 | `Tenancy` | 表在哪 | 什么时候用 | 例子 |
 | --- | --- | --- | --- |
-| `idb.TenantRows` | 公共库 | 登录前后都要用、要跨业务库查的数据 | `account`、`apps` |
+| `idb.TenantRows` | 公共库 | 登录前后都要用、要跨业务库查的数据 | `account`、`roles`、`employees`、`apps` |
 | `idb.TenantShards` | 每个业务库各一张 | 会随租户变多、变大的业务数据，一个业务库放不下时再加一个 | `goods` |
 
 `go tool drugox module new` 生成的模块不分租户，表在公共库里，接口不用登录就能调。要把它放进业务库，照 `internal/infra/idb` 包文档的“把模块改成放在业务库里”一节逐个文件改（`go doc ./internal/infra/idb`）。

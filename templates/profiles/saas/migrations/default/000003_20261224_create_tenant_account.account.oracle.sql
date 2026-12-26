@@ -12,7 +12,7 @@ CREATE TABLE tenant_account (
     status                NUMBER(5)                   DEFAULT 1 NOT NULL, -- 1 启用，2 停用
     is_del                NUMBER(19)                  DEFAULT 0 NOT NULL, -- 0 没删；删的时候写这一行自己的 account_id，让出登录名和手机号
     deleted_at            TIMESTAMP(6) WITH TIME ZONE,                    -- 删除时间（UTC），和 is_del 一起改，没删时为 NULL
-    credential_version    NUMBER(10)                  DEFAULT 1 NOT NULL, -- 每改一次密码加一；和 token 里的不一样就不认
+    credential_version    NUMBER(10)                  DEFAULT 1 NOT NULL, -- 每改一次密码、每停用一次加一；和 token 里的不一样就不认
     verified_contact_type NUMBER(5),                                      -- 1 手机号，2 邮箱；没验过时为 NULL
     verified_contact      VARCHAR2(128 CHAR),                             -- 本人收过验证码的手机号或邮箱，没验过时为 NULL
     created_at            TIMESTAMP(6) WITH TIME ZONE NOT NULL,           -- 创建时间（UTC），精确到微秒

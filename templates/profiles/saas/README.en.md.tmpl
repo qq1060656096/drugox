@@ -544,7 +544,7 @@ A module says how its data is split by tenant with the constant `Tenancy` in its
 
 | `Tenancy` | Where the table is | When to use it | Example |
 | --- | --- | --- | --- |
-| `idb.TenantRows` | the shared database | data needed both before and after login, or queried across business databases | `account`, `apps` |
+| `idb.TenantRows` | the shared database | data needed both before and after login, or queried across business databases | `account`, `roles`, `employees`, `apps` |
 | `idb.TenantShards` | one in every business database | business data that grows with the number of tenants; when one business database cannot hold it, add another | `goods` |
 
 The modules that `go tool drugox module new` generates are not split by tenant: their tables are in the shared database and their APIs need no login. To move one into the business databases, change it file by file as the section “把模块改成放在业务库里” of the package documentation of `internal/infra/idb` (in Chinese) says (`go doc ./internal/infra/idb`).

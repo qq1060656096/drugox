@@ -52,7 +52,7 @@ drugox new myshop --mod-path example.com/myshop
 
 默认组合不需要任何外部服务；SQLite 驱动用 cgo，编译需要 C 编译器。用到 MySQL 等数据库、Redis 或 Kafka 时，项目里会生成 `docker-compose.yml`，由 `make up` 启动它们；PostgreSQL、Oracle 的租户库、业务库是同一个库里的 schema；Oracle 驱动也用 cgo，运行时还要装 Oracle Instant Client。除了 profile `hello` 的，每个项目都有一个业务库（`database.default.default`，应用的默认库），`module new` 生成的模块的表在里面；没有租户的参数，要多租户时选 profile：`tenant-db` 每个租户一个库，`saas` 多个租户合用几个业务库，按租户选库的 `internal/infra/idb` 只有它们带。生成时没选的缓存和消息队列以后可以再加，不用重新生成项目，见[给已有的项目加缓存](#给已有的项目加缓存)和[给已有的项目加消息队列](#给已有的项目加消息队列)。
 
-用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `empty`：没有业务模块的空项目，用 `module new` 加自己的模块。`hello` 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口 `GET /hello`，没有数据库、缓存和消息队列。`saas` 是 SaaS 项目的起点，带租户注册、登录、应用开通和商品。`wecom-bot` 是企业微信的智能机器人：收到问题后执行本机的 agent CLI（如 Codex），把它的回答发回去。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
+用 `--profile` 选项目从哪里开始。一个 profile 是一份完整的项目，从空目录就能运行；drugox 只提供下面这几种起点，业务怎么做由项目自己决定。不写 `--profile` 时是 `empty`：没有业务模块的空项目，用 `module new` 加自己的模块。`hello` 是最小的项目：只有 HTTP、配置、日志和多语言，带一个示例接口 `GET /hello`，没有数据库、缓存和消息队列。`saas` 是 SaaS 项目的起点，带租户注册、登录、员工和角色、应用开通和商品。`wecom-bot` 是企业微信的智能机器人：收到问题后执行本机的 agent CLI（如 Codex），把它的回答发回去。其他的 profile 是图书示例，按表里的顺序从基础入门讲到多租户。查看列表：
 
 ```bash
 drugox profile
@@ -73,7 +73,7 @@ profile 缺的能力会自动补上，指定了的以命令行为准，和 profi
 | `standard` | 事务与并发 | 图书管理（`book`）<br>借阅管理（`lending`） | 数据库事务、并发控制 | 无 |
 | `standard-queue` | 可靠事件 | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 事务发件箱、事件驱动、失败补偿 | `--queue database` |
 | `tenant-db` | 多租户（多图书馆运营） | 图书管理（`book`）<br>借阅管理（`lending`）<br>可借提醒（`notice`） | 独立数据库、租户识别、资源隔离 | `--queue database`，并带上租户库（每个租户一个库） |
-| `saas` | SaaS 项目的起点：租户注册、登录、应用开通和商品 | 验证码（`verification`）<br>账号（`account`）<br>租户（`tenants`）<br>登录（`oauth`）<br>应用（`apps`）<br>商品（`goods`） | 一个公共库加多个业务库、注册、token、租户隔离 | 无，带上一个公共库和两个业务库 |
+| `saas` | SaaS 项目的起点：租户注册、登录、员工和角色、应用开通和商品 | 验证码（`verification`）<br>账号（`account`）<br>租户（`tenants`）<br>登录（`oauth`）<br>角色（`roles`）<br>员工（`employees`）<br>应用（`apps`）<br>商品（`goods`） | 一个公共库加多个业务库、注册、token、租户隔离 | 无，带上一个公共库和两个业务库 |
 | `wecom-bot` | 企业微信机器人 | 机器人（`bot`） | 企业微信长连接，消费者执行 agent CLI、把回答发回去 | `--queue database` |
 
 图书示例、`saas` 和 `wecom-bot` 的操作步骤写在生成项目的 `README.md` 里。`saas` 的每条命令都要有环境变量 `OAUTH_SIGNING_SECRET`，用 SQLite 时也要先 `cp .env.example .env`。带队列的 profile 把 HTTP 服务和消费者分成两个进程：`make run` 不消费消息，要另开一个终端运行 `make consumer`。`wecom-bot` 的模块没有 HTTP 接口，收问题的是 `go run ./cmd/app bot run`，要在 `.env` 里填好机器人的 BotID 和 Secret；从头做一遍见[教程第 9 章](../../docs/tutorial/09-wecom-bot.md)。`.drugox.yaml` 的 `profile` 只记录项目是用哪个 profile 生成的，以后 `module new` 只按 `db` 和 `queue` 检查能用哪些功能。
@@ -288,7 +288,7 @@ drugox module resource add order order_item --dry-run     # 什么都不改，�
 - **只加不改**：已有的代码、注释和迁移都留着，`cmd/app/main.go` 和 `config/config.yaml` 也不动。`module.go` 里只插入：`Routes` 的函数体、`Commands` 的列表原来写在一行时拆成几行，原有的内容不变。要新建的文件、要加的名字或者同名的迁移已经有了时（如同一个资源加第二次）报错，什么都不改。
 - **名字的规则**：模块可能已经用了的名字带上资源名，如 `ErrOrderItemNotFound`、`OrderItemStatusActive`、`OrderItemHTTP`、`OrderItemCommand`、`orderItemRecord`、`orderItemHTTPError`，所以新资源有自己的错误和处理错误的函数，不和模块原有的共用。和业务无关的工具（`parseID`、`queryInt`、`printJSON`、`decode` 等）模块已经有时用它的，不再加一份；还没有的 `service/imports_test.go`、各层的 `doc.go` 一起补上。错误信息的前缀是资源名，如 `order_item: not found`。
 - **`module.go` 接不上时**：`module.go` 不是通常的写法、定不了位置时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数），文件照样新建，`module.go` 不动，要加的几行打印出来，由你手工加；加之前新资源的命令和路由不能用。
-- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`、`account`、`apps`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `Data`、`NewData`、`now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
+- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`、`account`、`apps`、`roles`、`employees`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `Data`、`NewData`、`now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
 - **资源名**：只能用小写字母、数字和下划线，不能和这个模块同名，也不能和项目里别的模块同名：命令名会重。
 - 加完后照打印的下一步做：`make init` 执行新的迁移，再改 `biz`、`data`、`service` 和迁移里的字段；提交前运行 `make check`。
 

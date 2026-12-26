@@ -12,7 +12,7 @@ import (
 )
 
 // ErrAccessTokenInvalid 表示这个 access token 不能认，要重新登录或者续期：签名不对、格式不对、过期了，
-// 里面的租户或账号找不到，或者发出以后账号改过密码。AuthUsecase 返回的错误包着它，后面写着是哪一种，只给日志看。
+// 里面的租户或账号找不到，或者发出以后账号改过密码、停用过。AuthUsecase 返回的错误包着它，后面写着是哪一种，只给日志看。
 var ErrAccessTokenInvalid = errors.New("oauth: access token invalid")
 
 // Identity 是鉴权认出来的人：哪家租户的哪个账号。登录名和编号是账号现在的，不是 token 里的。
@@ -48,7 +48,7 @@ func NewAuthUsecase(accounts Accounts, tenants Tenants, signer *iauth.TokenSigne
 //  2. 租户找不到，或者账号找不到（包括已经删了）：返回包着 ErrAccessTokenInvalid 的错误；
 //  3. 租户停用：返回 ErrTenantDisabled；租户到期：返回 ErrTenantExpired；
 //  4. 账号停用：返回 ErrAccountDisabled；
-//  5. 凭证版本和账号现在的不一样，也就是发出以后改过密码：返回包着 ErrAccessTokenInvalid 的错误。
+//  5. 凭证版本和账号现在的不一样，也就是发出以后改过密码或者停用过：返回包着 ErrAccessTokenInvalid 的错误。
 //
 // 不看这次登录有没有退出：退出后 access token 还能用到它过期，见 TokenUsecase.Revoke。
 func (uc *AuthUsecase) Authenticate(ctx context.Context, accessToken string) (*Identity, error) {

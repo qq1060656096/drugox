@@ -6,7 +6,7 @@
 - 公共的文件每个 profile 各有一份（`internal/infra/idbtest`、`Makefile.tmpl`、同一个模块的代码等），改一处时所有 profile 一起改，`templates/module/` 里有的也一起改。`templates` 包的 `TestProfilesInSync` 检查同一个路径的文件在各处一字不差；故意要不同的文件写进 `templates/profiles_test.go` 的 `different`，只有部分 profile 有的文件写进 `only`，两份名单的键以 `/` 结尾时是整个目录。
 - 多租户只在 `tenant-db` 和 `saas` 里，两个是不同的做法。它们都有按租户选库的 `internal/infra/idb` 和模块 `data` 包的 `Tenancy`，包名一样，代码各写各的，改一份时不用跟着改另一份：
   - `tenant-db`：每个租户一个库，租户由请求头或 `--tenant-id` 指定。命令的 `--tenant-id`、配置的 `tenant` 段和缓存 bin `tenant` 只有它有。
-  - `saas`：一个公共库加几个结构一样的业务库，一个业务库放好几家租户，表里用 `tenant_id` 分开。租户只从登录后的 token 来。它不是图书示例，模块是 `verification`、`account`、`tenants`、`oauth`、`goods`。
+  - `saas`：一个公共库加几个结构一样的业务库，一个业务库放好几家租户，表里用 `tenant_id` 分开。租户只从登录后的 token 来。它不是图书示例，模块是 `verification`、`account`、`tenants`、`oauth`、`roles`、`employees`、`apps`、`goods`。
 - 别的 profile 和模块样板的模块不分租户，`product` 和别的 profile 里的图书模块不受上面两种做法影响；`module new` 在 `tenant-db`、`saas` 的项目里生成的模块也不分租户。不分租户的模块直接用应用的默认库 `a.DB.MustDefault()`，仓储收 `*gorm.DB`，测试用 `internal/infra/idbtest` 连库。`hello` 没有数据库、缓存和队列，公共文件里它自己写死的那几份（`Makefile.tmpl`、`go.mod.tmpl` 等）也列在 `different` 里。
 - `templates/module/` 是 `drugox module new` 的样板，样板模块是 `internal/module/product`。
 - 模块样板和示例模块都直接读库，不用缓存。缓存是模块 `data` 包自己的事：要缓存时仓储自己读、自己在修改和删除后删 key，别的层和别的模块不知道有缓存，给别的模块用的包（如 `book/stock`）不带缓存的函数。`book/stock` 是给借阅模块用的，没有借阅模块的 `lite`、`queue` 不带它。项目的 `cache` 配置、`--cache` 和 `idbtest.Cache` 留给要缓存的模块用。
