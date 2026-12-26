@@ -75,6 +75,14 @@ func count(t *testing.T, db *gorm.DB, table string) int64 {
 	return n
 }
 
+// blanks 返回表 table 里列 column 是空串的行数；Oracle 把空串存成 NULL，也算。
+func blanks(t *testing.T, db *gorm.DB, table, column string) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, db.Raw("SELECT COUNT(*) FROM "+table+" WHERE "+column+" = '' OR "+column+" IS NULL").Scan(&n).Error)
+	return n
+}
+
 // TestTables 往每张表插入一行再读回来：写进去的值不变，时间是同一时刻，没写的列是迁移里定的默认值。
 func TestTables(t *testing.T) {
 	shared, business := open(t)
@@ -121,6 +129,17 @@ func TestTables(t *testing.T) {
 			"tenant_id": int64(7), "app_id": int64(1), "expires_at": now.AddDate(1, 0, 0),
 			"created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"status": 1}},
+		{shared, "tenant_role", "code", row{
+			"tenant_id": int64(7), "type": int64(2), "audience": int64(1), "code": "service", "name": "客服",
+			"created_at": now, "updated_at": now.Add(time.Second),
+		}, map[string]int64{"app_id": 0}},
+		{shared, "tenant_account_role", "account_id", row{
+			"tenant_id": int64(7), "account_id": int64(9), "role_id": int64(3), "created_at": now,
+		}, nil},
+		{shared, "tenant_employee", "account_id", row{
+			"tenant_id": int64(7), "account_id": int64(9), "name": "张三", "mobile": "+8613800000001",
+			"email": "zhangsan@example.com", "position": "店长", "created_at": now, "updated_at": now.Add(time.Second),
+		}, map[string]int64{"is_del": 0}},
 		{business, "goods", "name", row{
 			"tenant_id": int64(7), "name": "苹果", "created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"price": 0, "status": 1}},
@@ -251,4 +270,71 @@ func TestAppUnique(t *testing.T) {
 	}
 	require.NoError(t, depend(2, 1))
 	require.Error(t, depend(2, 1), "a dependency is recorded once")
+}
+
+// TestRoleUnique 检查同一家、同一种 audience 里角色编码不重复，换租户、换 audience 可以重复，没写的名字是空串；
+// 同一个账号的同一个角色只记一次。
+func TestRoleUnique(t *testing.T) {
+	shared, _ := open(t)
+	role := func(tenantID, audience int64, code string) error {
+		return insert(shared, "tenant_role", row{
+			"tenant_id": tenantID, "type": int64(2), "audience": audience, "code": code, "created_at": now, "updated_at": now,
+		})
+	}
+	require.NoError(t, role(1, 1, "service"))
+	require.NoError(t, role(1, 1, "cashier"))
+	require.Error(t, role(1, 1, "service"), "a tenant has a code once per audience")
+	require.NoError(t, role(2, 1, "service"), "another tenant can use the same code")
+	require.NoError(t, role(1, 2, "service"), "another audience can use the same code")
+	assert.EqualValues(t, 4, blanks(t, shared, "tenant_role", "name"), "the name is empty by default")
+
+	assign := func(accountID, roleID int64) error {
+		return insert(shared, "tenant_account_role", row{
+			"tenant_id": int64(1), "account_id": accountID, "role_id": roleID, "created_at": now,
+		})
+	}
+	require.NoError(t, assign(1, 1))
+	require.NoError(t, assign(1, 2), "an account has several roles")
+	require.NoError(t, assign(2, 1), "a role goes to several accounts")
+	require.Error(t, assign(1, 1), "an account has a role once")
+}
+
+// employee 返回租户 1 的账号 accountID 对应的员工。
+func employee(accountID int64) row {
+	return row{"tenant_id": int64(1), "account_id": accountID, "name": "张三", "created_at": now, "updated_at": now}
+}
+
+// TestEmployeeUnique 检查一个账号只对一个没删的员工，员工删掉后账号可以再对一个员工；没写的联系方式和职务是空串。
+func TestEmployeeUnique(t *testing.T) {
+	shared, _ := open(t)
+	add := func(accountID int64) error { return insert(shared, "tenant_employee", employee(accountID)) }
+	require.NoError(t, add(1))
+	require.NoError(t, add(2))
+	require.Error(t, add(1), "an account belongs to one employee")
+	for _, column := range []string{"mobile", "email", "position"} {
+		assert.EqualValues(t, 2, blanks(t, shared, "tenant_employee", column), "%s is empty by default", column)
+	}
+
+	remove := "UPDATE tenant_employee SET is_del = employee_id, deleted_at = ? WHERE account_id = ? AND is_del = 0"
+	require.NoError(t, shared.Exec(remove, now, 1).Error)
+	require.NoError(t, add(1), "a deleted employee gives up the account")
+	require.NoError(t, shared.Exec(remove, now, 1).Error)
+	require.NoError(t, add(1), "deleted employees of an account do not conflict")
+	assert.EqualValues(t, 4, count(t, shared, "tenant_employee"))
+}
+
+// TestEmployeeDeletedCheck 检查 is_del 和 deleted_at 要一起改，只改一个被约束 ck_tenant_employee_deleted 拦住。
+func TestEmployeeDeletedCheck(t *testing.T) {
+	shared, _ := open(t)
+	require.NoError(t, insert(shared, "tenant_employee", employee(1)))
+	assert.Zero(t, read[int64](t, shared, "tenant_employee", "is_del", "account_id", 1), "a new employee is not deleted")
+
+	exec := func(set string, args ...any) error {
+		return shared.Exec("UPDATE tenant_employee SET "+set+" WHERE account_id = 1", args...).Error
+	}
+	require.Error(t, exec("is_del = employee_id"), "is_del alone")
+	require.Error(t, exec("deleted_at = ?", now), "deleted_at alone")
+	require.NoError(t, exec("is_del = employee_id, deleted_at = ?", now))
+	require.Error(t, exec("is_del = 0"), "restoring clears deleted_at too")
+	require.NoError(t, exec("is_del = 0, deleted_at = NULL"))
 }
