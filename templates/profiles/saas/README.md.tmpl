@@ -272,7 +272,7 @@ signin GS000001 wang password-of-wang
 # {"error":"invalid_grant","error_description":"账号已停用","code":"ACCOUNT_DISABLED",...}
 ```
 
-`POST .../enable` 重新启用。停用时他的 refresh token 全部作废，启用也不会恢复；停用前发的 access token 要是还没过期（最多 1 小时），启用后又能用。
+`POST .../enable` 重新启用。停用前的登录不会恢复：他手里的 access token、refresh token 都作废了，要重新登录。
 `DELETE /tenant/employees/{id}` 把员工和账号一起删掉，同一个登录名能再建。
 管理员不能停用、删除自己，也不能改自己的角色（409 `CANNOT_CHANGE_SELF`），所以一家租户总有启用的管理员。
 别家的员工和角色和不存在的一样：

@@ -293,7 +293,7 @@ type EmployeeRepo interface {
 	List(ctx context.Context, page, size int) ([]*Employee, int64, error)
 	// Disable 停用员工 id 的账号，作废它的登录。
 	Disable(ctx context.Context, operatorID, id uint64, now time.Time) (*Employee, error)
-	// Enable 启用员工 id 的账号。对象是操作人自己时不拦。
+	// Enable 启用员工 id 的账号，原来停用着时再作废一次它的登录。对象是操作人自己时不拦。
 	Enable(ctx context.Context, operatorID, id uint64, now time.Time) (*Employee, error)
 	// Delete 删除员工 id 和他的账号，作废它的登录，摘掉它的角色。
 	Delete(ctx context.Context, operatorID, id uint64, now time.Time) error

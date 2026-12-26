@@ -107,8 +107,10 @@ func CreateInternal(tx *gorm.DB, in NewAccount) (*Created, error) {
 // biz.StatusDisabled），最后修改时间改成 now（存成 UTC、截到微秒）。不看 ctx 里的租户。
 // 没有这个账号、已经删了、是别家租户的或者是外部账号时返回 biz.ErrNotFound；状态本来就是 status 不算错。
 //
-// 停用时要在同一个事务里再调 oauth 模块的 txn.RevokeAccount：停用的账号下一次请求就进不来，
-// 但是 refresh token 不作废的话，账号重新启用后旧的登录会复活。
+// status 是停用时凭证版本加一，停用前发的 access token 带的是旧版本，账号重新启用后也不认。
+// refresh token 要调用方在同一个事务里调 oauth 模块的 txn.RevokeAccount 作废：停用时调一次，
+// 从停用改回启用时再调一次（停用那一刻正在用密码登录的请求，可能在第一次作废之后才存下它的 refresh token）。
+// 不作废的话，账号重新启用后旧的登录会复活。
 func SetStatus(tx *gorm.DB, tenantID, accountID uint64, status int8, now time.Time) error {
 	// 先查有没有这个账号：MySQL 对没改动的行报 0 行受影响，不能靠受影响行数判断
 	_, err := statusOf(tx, tenantID, accountID)
@@ -116,7 +118,12 @@ func SetStatus(tx *gorm.DB, tenantID, accountID uint64, status int8, now time.Ti
 		return biz.ErrNotFound
 	}
 	if err == nil {
-		err = tx.Exec("UPDATE tenant_account SET status = ?, updated_at = ? WHERE "+internalWhere,
+		set := "status = ?, updated_at = ?"
+		if status == biz.StatusDisabled {
+			// 凭证版本加一，停用前发的 access token 在账号重新启用后也不认
+			set += ", credential_version = credential_version + 1"
+		}
+		err = tx.Exec("UPDATE tenant_account SET "+set+" WHERE "+internalWhere,
 			status, now.UTC().Truncate(time.Microsecond), tenantID, accountID, biz.TypeInternal).Error
 	}
 	if err != nil {

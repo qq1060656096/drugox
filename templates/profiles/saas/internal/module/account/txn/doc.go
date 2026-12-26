@@ -3,7 +3,7 @@
 //
 //   - CreateInternal：建账号，如注册租户时建这家的第一个账号；
 //   - SetStatus、Delete：停用、启用、软删账号；Enabled：查账号能不能用。停用、删除账号时，同一个事务里再用
-//     oauth 模块的 txn.RevokeAccount 作废它的登录。
+//     oauth 模块的 txn.RevokeAccount 作废它的登录，重新启用停用的账号时再调一次（见 SetStatus）。
 //
 // 表 tenant_account 归账号模块管，别的模块不要直接读写它：建、改账号用这里的函数，找账号用 account.NewUsecase。
 // 这里只管内部账号，删了的账号当作没有。

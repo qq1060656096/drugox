@@ -54,7 +54,7 @@ type Account struct {
 	PasswordHash string
 	// Status 是状态：StatusEnabled 或 StatusDisabled。
 	Status int8
-	// CredentialVersion 是凭证版本：建账号时是 1，每改一次密码加一；和 token 里的不一样，token 就不认。
+	// CredentialVersion 是凭证版本：建账号时是 1，每改一次密码、每停用一次加一；和 token 里的不一样，token 就不认。
 	CredentialVersion uint32
 	// CreatedAt 是创建时间。
 	CreatedAt time.Time

@@ -107,14 +107,17 @@ signin GS000001 wang password-of-wang
 # {"error":"invalid_grant","error_description":"账号已停用","code":"ACCOUNT_DISABLED",...}
 ```
 
-回来了再启用：
+回来了再启用。停用前的登录不会跟着恢复，要重新登录：
 
 ```bash
 curl -s -X POST localhost:8080/tenant/employees/4/enable -H "Authorization: Bearer $A"
 # {"employee_id":4,...,"status":1,...}
+curl -s localhost:8080/goods -H "Authorization: Bearer $W"
+# {...,"status":401,"detail":"凭证无效",...}
+W=$(signin GS000001 wang password-of-wang | field access_token)
 ```
 
-停用时他的 `refresh_token` 全部作废，启用也不会恢复，要重新登录。停用前发的 `access_token` 要是还没过期（最多 1 小时），启用后又能用。
+停用时他的 `refresh_token` 全部作废，停用前发的 `access_token` 启用后也不认了。
 
 离职了就删掉。员工资料和登录账号一起删：
 

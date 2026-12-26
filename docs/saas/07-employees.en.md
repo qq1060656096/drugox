@@ -107,14 +107,17 @@ signin GS000001 wang password-of-wang
 # {"error":"invalid_grant",...,"code":"ACCOUNT_DISABLED",...}
 ```
 
-Enable it again when Wang is back:
+Enable it again when Wang is back. Logins from before the account was disabled do not come back, so Wang logs in again:
 
 ```bash
 curl -s -X POST localhost:8080/tenant/employees/4/enable -H "Authorization: Bearer $A"
 # {"employee_id":4,...,"status":1,...}
+curl -s localhost:8080/goods -H "Authorization: Bearer $W"
+# {...,"status":401,...}
+W=$(signin GS000001 wang password-of-wang | field access_token)
 ```
 
-Disabling voids every `refresh_token` of the employee, and enabling does not bring them back: they have to log in again. An `access_token` issued before the account was disabled that has not expired yet (1 hour at most) works again after enabling.
+Disabling voids every `refresh_token` of the employee, and an `access_token` issued before that is refused after enabling too.
 
 When someone leaves, delete them. The employee record and the account go together:
 

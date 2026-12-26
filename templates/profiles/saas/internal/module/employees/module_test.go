@@ -223,7 +223,7 @@ func TestEmployee(t *testing.T) {
 	rec = f.call(http.MethodPost, location+"/disable", other, "")
 	assert.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 
-	// 停用：原来的 token 进不来，也登录不了；启用后旧的 refresh token 不复活
+	// 停用：原来的 token 进不来，也登录不了；启用后停用前的 access token、refresh token 都不复活
 	rec = f.call(http.MethodPost, location+"/disable", admin, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	rec = f.call(http.MethodGet, "/tenant/employees", employee.AccessToken, "")
@@ -233,6 +233,8 @@ func TestEmployee(t *testing.T) {
 	assert.Equal(t, "ACCOUNT_DISABLED", decode[problem](t, rec).Code, rec.Body.String())
 	rec = f.call(http.MethodPost, location+"/enable", admin, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = f.call(http.MethodGet, "/tenant/employees", employee.AccessToken, "")
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "an access token issued before disabling stays dead: %s", rec.Body.String())
 	rec = f.form(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {employee.RefreshToken}})
 	assert.Equal(t, "REFRESH_TOKEN_INVALID", decode[problem](t, rec).Code, rec.Body.String())
 

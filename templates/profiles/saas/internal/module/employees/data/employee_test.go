@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -101,6 +102,18 @@ func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
 	hash := fmt.Sprintf("%064d", accountID)
 	_, err := f.tokens.Save(t.Context(), &oauthbiz.RefreshToken{
 		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
+		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
+	})
+	require.NoError(t, err)
+	return hash
+}
+
+// lateLogin 给账号再存一张 refresh token，和 login 存的、和别的 mark 存的都不重复，返回它的哈希。
+func (f *fixture) lateLogin(t *testing.T, tenantID, accountID uint64, mark string) string {
+	t.Helper()
+	hash := strings.Repeat(mark, 64)
+	_, err := f.tokens.Save(t.Context(), &oauthbiz.RefreshToken{
+		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: strings.Repeat(mark, 26),
 		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 	})
 	require.NoError(t, err)
@@ -238,10 +251,18 @@ func TestDisableEnable(t *testing.T) {
 	_, err = f.repo.Disable(ctx, boss.AccountID, clerk.ID, later)
 	require.NoError(t, err, "disabling again is not an error")
 
+	// 停用那一刻正在用密码登录的请求，可能在停用之后才存下它的 refresh token：启用时再作废一次
+	late := f.lateLogin(t, 1, clerk.AccountID, "a")
 	_, err = f.repo.Enable(ctx, boss.AccountID, clerk.ID, later)
 	require.NoError(t, err)
 	assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, clerk.AccountID).Status)
 	assert.True(t, f.revoked(t, token), "enabling does not bring the old login back")
+	assert.True(t, f.revoked(t, late), "enabling revokes a token saved while the account was disabled")
+
+	current := f.lateLogin(t, 1, clerk.AccountID, "b")
+	_, err = f.repo.Enable(ctx, boss.AccountID, clerk.ID, later)
+	require.NoError(t, err)
+	assert.False(t, f.revoked(t, current), "enabling an enabled account does not sign it out")
 
 	_, err = f.repo.Disable(ctx, boss.AccountID, boss.ID, later)
 	require.ErrorIs(t, err, biz.ErrCannotChangeSelf)

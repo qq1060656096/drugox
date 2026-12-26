@@ -287,8 +287,8 @@ signin GS000001 wang password-of-wang
 # {"error":"invalid_grant","error_description":"Account is disabled","code":"ACCOUNT_DISABLED",...}
 ```
 
-`POST .../enable` enables the account again. Disabling revokes all their refresh tokens, which enabling does not bring back;
-an access token issued before that works again if it has not expired yet (at most 1 hour).
+`POST .../enable` enables the account again. Logins from before it was disabled stay dead: neither their access tokens
+nor their refresh tokens work, so they sign in again.
 `DELETE /tenant/employees/{id}` deletes the employee together with the account, and the login name can be used again.
 An administrator cannot disable or delete themselves or change their own roles (409 `CANNOT_CHANGE_SELF`), so a tenant
 always has an enabled administrator. The employees and roles of another shop are as if they did not exist:

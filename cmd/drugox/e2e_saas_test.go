@@ -347,8 +347,9 @@ func checkEmployees(t *testing.T, url string, a, b *shop) {
 	}
 	loginFails("ACCOUNT_DISABLED")
 
-	// 启用后停用前的 refresh token 还是作废的，要重新登录
+	// 启用后停用前的登录不恢复：access token 不认，refresh token 作废了，要重新登录
 	send(http.StatusOK, a, http.MethodPost, path+"/enable", nil)
+	expect(t, http.StatusUnauthorized, http.MethodGet, url+"/goods", nil, staff.auth()...)
 	assertRefreshFails(t, url, staff.token)
 	staff.token = login(t, url, staff)
 

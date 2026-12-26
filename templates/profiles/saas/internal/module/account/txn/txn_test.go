@@ -271,17 +271,22 @@ func createExternal(t *testing.T, db *idb.DB, tenantID uint64) uint64 {
 	return id
 }
 
-// TestSetStatus 检查停用、启用：改状态和最后修改时间，别的不动；状态本来就是这个值不算错。
+// TestSetStatus 检查停用、启用：改状态和最后修改时间，每停用一次凭证版本加一，别的不动；状态本来就是这个值不算错。
 func TestSetStatus(t *testing.T) {
 	db := open(t)
 	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
 	bystander := mustCreate(t, db, byMobile(1, "13900000000")).ID
 	now := changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789 * time.Nanosecond) // 存成 UTC、截到微秒
 
+	version := uint32(1)
 	for _, status := range []int8{biz.StatusDisabled, biz.StatusDisabled, biz.StatusEnabled, biz.StatusEnabled} {
 		require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.SetStatus(tx, 1, id, status, now) }))
 		row := load(t, db, id)
 		assert.Equal(t, status, row.Status)
+		if status == biz.StatusDisabled {
+			version++
+		}
+		assert.Equal(t, version, row.CredentialVersion, "only disabling bumps the credential version")
 		assert.True(t, changedAt.Equal(row.UpdatedAt), "updated_at is %s, want %s", row.UpdatedAt, changedAt)
 		assert.True(t, createdAt.Equal(row.CreatedAt), "created_at is not changed")
 		assert.Zero(t, row.IsDel)
@@ -289,6 +294,7 @@ func TestSetStatus(t *testing.T) {
 	}
 	other := load(t, db, bystander)
 	assert.Equal(t, biz.StatusEnabled, other.Status, "another account is not touched")
+	assert.Equal(t, uint32(1), other.CredentialVersion, "another account is not touched")
 	assert.True(t, createdAt.Equal(other.UpdatedAt), "another account is not touched")
 }
 

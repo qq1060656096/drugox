@@ -167,10 +167,21 @@ func (r *employeeRepo) Disable(ctx context.Context, operatorID, id uint64, now t
 	})
 }
 
-// Enable 把员工 id 的账号改成启用。
+// Enable 把员工 id 的账号改成启用。原来是停用的话，再作废一次它的登录。
 func (r *employeeRepo) Enable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
 	return r.change(ctx, operatorID, id, true, func(tx *gorm.DB, tenantID uint64, rec record) error {
-		return accounttxn.SetStatus(tx, tenantID, rec.AccountID, accountbiz.StatusEnabled, now)
+		enabled, err := accounttxn.Enabled(tx, tenantID, rec.AccountID)
+		if err != nil {
+			return err
+		}
+		if err := accounttxn.SetStatus(tx, tenantID, rec.AccountID, accountbiz.StatusEnabled, now); err != nil {
+			return err
+		}
+		if enabled { // 本来就启用着，现在的登录不动
+			return nil
+		}
+		// 停用那一刻正在用密码登录的请求，可能在停用时作废之后才存下它的 refresh token
+		return oauthtxn.RevokeAccount(tx, tenantID, rec.AccountID, now)
 	})
 }
 
