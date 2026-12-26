@@ -70,12 +70,15 @@ func translator(t *testing.T) *mlang.Translator {
 	return tr
 }
 
-// router 返回挂好语言协商中间件和 HTTP 接口的路由。
+// allow 代替 requireAdmin 放行所有请求，给不关心权限的测试用。
+func allow(next http.Handler) http.Handler { return next }
+
+// router 返回挂好语言协商中间件和 HTTP 接口的路由，requireAdmin 一律放行。
 func (f *fixture) router(t *testing.T) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
 	r.Use(translator(t).Middleware)
-	NewHTTP(f.svc).Routes(r)
+	NewHTTP(f.svc, allow).Routes(r)
 	return r
 }
 
@@ -195,5 +198,27 @@ func TestHTTPErrors(t *testing.T) {
 		rec := serve(t.Context(), h, req.method, req.target, "")
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, "%s %s without a tenant", req.method, req.target)
 		assert.NotContains(t, rec.Body.String(), "tenant in context")
+	}
+}
+
+// TestAdminRoutes 检查 requireAdmin 只挂在改开通记录的三个接口上。
+func TestAdminRoutes(t *testing.T) {
+	f := newFixture()
+	r := chi.NewRouter()
+	NewHTTP(f.svc, func(http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+	}).Routes(r)
+
+	for _, target := range []string{"/tenant/app-store", "/tenant/app-store/shop", "/tenant/installed-apps"} {
+		rec := serve(tenant(t), r, http.MethodGet, target, "")
+		assert.Equal(t, http.StatusOK, rec.Code, "GET %s is open to every account", target)
+	}
+	for _, target := range []string{
+		"/tenant/app-store/shop/install",
+		"/tenant/installed-apps/shop/enable",
+		"/tenant/installed-apps/shop/disable",
+	} {
+		rec := serve(tenant(t), r, http.MethodPost, target, "")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "POST %s is for administrators", target)
 	}
 }

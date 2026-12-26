@@ -33,24 +33,28 @@ const (
 //	POST /tenant/installed-apps/{code}/disable    停用；有启用着的应用依赖它时要带请求体 {"confirmed": true}
 //
 // 路径在 /tenant 下：这些是当前租户管自己账户的接口。租户从请求的 ctx 里取，路径里不带租户 ID，
-// 要挂在鉴权中间件后面用。
+// 要挂在鉴权中间件后面用。安装、启用、停用只有管理员能调，三个 GET 任何登录账号都能调。
 type HTTP struct {
-	svc *service.SubscriptionService
+	svc          *service.SubscriptionService
+	requireAdmin func(http.Handler) http.Handler
 }
 
-// NewHTTP 创建调用 svc 的 HTTP 接口。
-func NewHTTP(svc *service.SubscriptionService) *HTTP {
-	return &HTTP{svc: svc}
+// NewHTTP 创建调用 svc 的 HTTP 接口。requireAdmin 是只让管理员通过的中间件（roles.RequireAdmin 返回的那种），
+// 只挂在改开通记录的接口上。
+func NewHTTP(svc *service.SubscriptionService, requireAdmin func(http.Handler) http.Handler) *HTTP {
+	return &HTTP{svc: svc, requireAdmin: requireAdmin}
 }
 
 // Routes 在 r 上注册本模块的接口。
 func (h *HTTP) Routes(r chi.Router) {
 	r.Get("/tenant/app-store", mhttpx.Handle(h.listStore))
 	r.Get("/tenant/app-store/{code}", mhttpx.Handle(h.getStore))
-	r.Post("/tenant/app-store/{code}/install", mhttpx.Handle(h.install))
 	r.Get("/tenant/installed-apps", mhttpx.Handle(h.listInstalled))
-	r.Post("/tenant/installed-apps/{code}/enable", mhttpx.Handle(h.enable))
-	r.Post("/tenant/installed-apps/{code}/disable", mhttpx.Handle(h.disable))
+
+	admin := r.With(h.requireAdmin) // 改开通记录的接口只给管理员
+	admin.Post("/tenant/app-store/{code}/install", mhttpx.Handle(h.install))
+	admin.Post("/tenant/installed-apps/{code}/enable", mhttpx.Handle(h.enable))
+	admin.Post("/tenant/installed-apps/{code}/disable", mhttpx.Handle(h.disable))
 }
 
 // listStore 处理 GET /tenant/app-store。

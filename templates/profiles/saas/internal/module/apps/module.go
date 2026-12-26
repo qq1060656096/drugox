@@ -3,7 +3,7 @@
 // 模块不叫 app：app 是 drugox 的核心配置段，模块不能和它重名。
 //
 //   - 租户用的接口：GET /tenant/app-store 看商店，POST /tenant/app-store/{code}/install 安装免费应用，
-//     GET /tenant/installed-apps 看开通了哪些，enable、disable 启用停用。都要登录。
+//     GET /tenant/installed-apps 看开通了哪些，enable、disable 启用停用。都要登录；安装、启用、停用只有管理员能调。
 //   - 平台用的命令 apps：建应用、加依赖、上架停售停用，给租户开通（收费应用只能这样开通）、设到期时间。
 //     项目没有平台账号，平台的操作只做成命令。
 //   - 拦接口：别的模块用 RequireApp 要求租户能用某个应用。
@@ -27,7 +27,7 @@
 //		h.Routes(r)
 //	},
 //
-// 依赖 oauth 模块（接口要登录）和 tenants 模块（命令按编号找租户）。没有配置段。
+// 依赖 oauth 模块（接口要登录）、roles 模块（开通、启停只给管理员）和 tenants 模块（命令按编号找租户）。没有配置段。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。在 Boot 和 RequireApp 里按 data → biz → service 组装。
 package apps
@@ -50,6 +50,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/entry"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/service"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 )
 
@@ -69,10 +70,11 @@ func Module() app.Module {
 		appService    *service.AppService
 		subscriptions *service.SubscriptionService
 		requireLogin  func(http.Handler) http.Handler
+		requireAdmin  func(http.Handler) http.Handler
 	)
 	return app.Module{
 		Name:         moduleName,
-		Requires:     []string{"tenants", "oauth"}, // 这些模块在 main.go 里要注册在前面
+		Requires:     []string{"tenants", "oauth", "roles"}, // 这些模块在 main.go 里要注册在前面
 		Translations: tr,
 		Boot: func(_ context.Context, a *app.App) (err error) {
 			d, err := newData(a)
@@ -83,12 +85,15 @@ func Module() app.Module {
 				return err
 			}
 			appService = service.NewAppService(biz.NewAppUsecase(data.NewAppRepo(d)))
-			requireLogin, err = oauth.RequireLogin(a)
+			if requireLogin, err = oauth.RequireLogin(a); err != nil {
+				return err
+			}
+			requireAdmin, err = roles.RequireAdmin(a)
 			return err
 		},
 		Routes: func(r chi.Router, _ *app.App) {
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
-			entry.NewHTTP(subscriptions).Routes(r)
+			entry.NewHTTP(subscriptions, requireAdmin).Routes(r)
 		},
 		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
 			return []*cobra.Command{entry.Command(lctx,
