@@ -1,5 +1,5 @@
 // Package biztest 提供应用模块几个接口的内存实现：AppRepo 是 biz.AppRepo，SubscriptionRepo 是 biz.SubscriptionRepo，
-// Tenants 是 biz.Tenants。给 biz、service、entry 的单元测试用，不要在正式代码里引用。
+// Tenants 实现 service.Tenants。给 biz、service、entry 的单元测试用，不要在正式代码里引用。
 //
 // SubscriptionRepo 和真的一样按 ctx 里的租户分开记录；和数据库有关的行为（列怎么存、唯一索引）由 data 包的测试覆盖。
 package biztest
@@ -259,10 +259,8 @@ func (r *SubscriptionRepo) Update(ctx context.Context, s *biz.Subscription) (*bi
 	return clone(*cur), nil
 }
 
-// Tenants 是内存里的 biz.Tenants：编号 → 租户 ID。
+// Tenants 是测试用的租户表：编号 → 租户 ID。
 type Tenants map[string]uint64
-
-var _ biz.Tenants = Tenants(nil)
 
 // GetTenantByCode 返回编号是 code 的租户（不分大小写），没有时返回 tenants 模块的 biz.ErrNotFound。
 func (t Tenants) GetTenantByCode(_ context.Context, code string) (*tenantsbiz.Tenant, error) {

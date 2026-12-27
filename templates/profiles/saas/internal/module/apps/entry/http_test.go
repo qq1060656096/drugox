@@ -55,7 +55,7 @@ func newFixture() *fixture {
 	f.repo.Depend("marketing", "shop")
 	clock := biz.WithClock(func() time.Time { return at })
 	f.apps = service.NewAppService(biz.NewAppUsecase(f.repo, clock))
-	f.svc = service.NewSubscriptionService(biz.NewSubscriptionUsecase(f.repo, f.subscriptions, biztest.Tenants{"SHOP1": 1}, clock))
+	f.svc = service.NewSubscriptionService(biz.NewSubscriptionUsecase(f.repo, f.subscriptions, clock), biztest.Tenants{"SHOP1": 1})
 	return f
 }
 

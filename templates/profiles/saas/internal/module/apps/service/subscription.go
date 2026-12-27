@@ -3,10 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
+
+	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
+	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
 // InstalledAppOutput.UnavailableReason 的取值：开通了的应用现在为什么不能用。
@@ -121,15 +125,22 @@ func installedAppOutput(l *biz.Listing, err error) (*InstalledAppOutput, error) 
 	return &out, nil
 }
 
+// Tenants 按编号找租户（接口定义在使用方），tenants 模块的 biz.TenantUsecase 直接满足它。
+type Tenants interface {
+	// GetTenantByCode 返回编号是 code 的租户，没有时返回 tenants 模块的 biz.ErrNotFound。
+	GetTenantByCode(ctx context.Context, code string) (*tenantsbiz.Tenant, error)
+}
+
 // SubscriptionService 是租户开通应用的应用层，在模块的 Boot 和 RequireApp 里创建。
 // 除了 GrantApp，每个方法都只管 ctx 里那家租户。
 type SubscriptionService struct {
-	uc *biz.SubscriptionUsecase
+	uc      *biz.SubscriptionUsecase
+	tenants Tenants
 }
 
 // NewSubscriptionService 创建 SubscriptionService。
-func NewSubscriptionService(uc *biz.SubscriptionUsecase) *SubscriptionService {
-	return &SubscriptionService{uc: uc}
+func NewSubscriptionService(uc *biz.SubscriptionUsecase, tenants Tenants) *SubscriptionService {
+	return &SubscriptionService{uc: uc, tenants: tenants}
 }
 
 // ListStoreApps 列出商店里的应用，标明当前租户开通了哪些。
@@ -223,11 +234,21 @@ func (s *SubscriptionService) DisableApp(ctx context.Context, in *DisableAppInpu
 
 // GrantApp 是平台给一家租户开通应用，或者改它的到期时间。
 func (s *SubscriptionService) GrantApp(ctx context.Context, in *GrantAppInput) (*InstalledAppOutput, error) {
+	p := biz.GrantAppParams{TenantCode: in.TenantCode, Code: in.Code, ExpiresAt: in.ExpiresAt}
+	if err := p.Validate(ctx); err != nil {
+		return nil, err
+	}
 	var listing *biz.Listing
 	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
-		var err error
-		listing, err = s.uc.GrantApp(ctx,
-			biz.GrantAppParams{TenantCode: in.TenantCode, Code: in.Code, ExpiresAt: in.ExpiresAt})
+		tenant, err := s.tenants.GetTenantByCode(ctx, p.TenantCode)
+		if errors.Is(err, tenantsbiz.ErrNotFound) {
+			return biz.ErrTenantNotFound
+		}
+		if err != nil {
+			return err
+		}
+		ctx = mtenant.WithID(ctx, strconv.FormatUint(tenant.ID, 10))
+		listing, err = s.uc.GrantApp(ctx, p)
 		return err
 	})
 	return installedAppOutput(listing, err)

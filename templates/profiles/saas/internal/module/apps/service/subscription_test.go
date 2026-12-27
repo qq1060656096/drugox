@@ -29,9 +29,9 @@ func newSubscriptionService(t *testing.T) (*SubscriptionService, context.Context
 		biz.App{Code: "report", Name: "Report", ChargeType: biz.ChargePaid, Status: biz.StatusOnSale},
 	)
 	repo.Depend("coupon", "shop")
-	uc := biz.NewSubscriptionUsecase(repo, biztest.NewSubscriptionRepo(), biztest.Tenants{"SHOP1": 1},
+	uc := biz.NewSubscriptionUsecase(repo, biztest.NewSubscriptionRepo(),
 		biz.WithClock(func() time.Time { return at }))
-	return NewSubscriptionService(uc), mtenant.WithID(iscope.WithMemoryRepositories(t.Context()), "1")
+	return NewSubscriptionService(uc, biztest.Tenants{"SHOP1": 1}), mtenant.WithID(iscope.WithMemoryRepositories(t.Context()), "1")
 }
 
 // assertJSON 检查 v 编码成的 JSON 和 want 一样：字段名、哪些项省略是对外的约定。
@@ -109,4 +109,16 @@ func TestUnavailableReason(t *testing.T) {
 	assert.Equal(t, ReasonDependencyUnavailable,
 		unavailableReason(&biz.DependencyError{App: &biz.App{Code: "shop"}, Err: biz.ErrAppDisabled}))
 	assert.Empty(t, unavailableReason(nil))
+}
+
+// TestGrantTenant 检查平台开通按参数选择租户，不沿用调用者的租户。
+func TestGrantTenant(t *testing.T) {
+	svc, ctx := newSubscriptionService(t)
+	other := mtenant.WithID(ctx, "2")
+	_, err := svc.GrantApp(other, &GrantAppInput{TenantCode: "SHOP9", Code: "report"})
+	require.ErrorIs(t, err, biz.ErrTenantNotFound)
+	_, err = svc.GrantApp(other, &GrantAppInput{TenantCode: "shop1", Code: "report"})
+	require.NoError(t, err)
+	require.NoError(t, svc.CheckApp(ctx, "report"))
+	require.ErrorIs(t, svc.CheckApp(other, "report"), biz.ErrNotInstalled)
 }

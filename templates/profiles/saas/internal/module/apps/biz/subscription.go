@@ -4,14 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
-
-	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
 // 开通记录的状态，写在 Subscription.Status 里，和表 tenant_app 的 status 列一样。租户自己改。
@@ -127,12 +123,6 @@ type SubscriptionRepo interface {
 	Update(ctx context.Context, s *Subscription) (*Subscription, error)
 }
 
-// Tenants 按编号找租户（接口定义在使用方），tenants 模块的 biz.TenantUsecase 直接满足它。
-type Tenants interface {
-	// GetTenantByCode 返回编号是 code 的租户，没有时返回 tenants 模块的 biz.ErrNotFound。
-	GetTenantByCode(ctx context.Context, code string) (*tenantsbiz.Tenant, error)
-}
-
 // DisableAppParams 是 SubscriptionUsecase.DisableApp 的参数。
 type DisableAppParams struct {
 	// Code 是应用的编码。
@@ -151,7 +141,7 @@ type GrantAppParams struct {
 	ExpiresAt *time.Time `json:"expires_at"`
 }
 
-// SubscriptionUsecase 是开通应用的业务规则。除了 GrantApp，每个方法都只管 ctx 里那家租户。
+// SubscriptionUsecase 是开通应用的业务规则。每个方法都只管 ctx 里那家租户。
 //
 // 商店里只有上架的应用。停售、停用的应用不在商店里，开通过它的租户在已开通的应用里照常看得到、能启用停用；
 // 草稿租户都看不到。看不到的应用当作没有（ErrNotFound）。
@@ -161,12 +151,11 @@ type SubscriptionUsecase struct {
 	options
 	apps          AppRepo
 	subscriptions SubscriptionRepo
-	tenants       Tenants
 }
 
 // NewSubscriptionUsecase 创建 SubscriptionUsecase。
-func NewSubscriptionUsecase(apps AppRepo, subscriptions SubscriptionRepo, tenants Tenants, opts ...Option) *SubscriptionUsecase {
-	return &SubscriptionUsecase{options: newOptions(opts), apps: apps, subscriptions: subscriptions, tenants: tenants}
+func NewSubscriptionUsecase(apps AppRepo, subscriptions SubscriptionRepo, opts ...Option) *SubscriptionUsecase {
+	return &SubscriptionUsecase{options: newOptions(opts), apps: apps, subscriptions: subscriptions}
 }
 
 // view 是一次读出来的全部应用和当前租户的开通记录。
@@ -427,25 +416,16 @@ func (uc *SubscriptionUsecase) setStatus(ctx context.Context, v *view, a *App, s
 	return v.listing(a), nil
 }
 
+// Validate 在按租户编号查库前校验平台开通参数。
+func (p GrantAppParams) Validate(ctx context.Context) error { return mvalid.Validate(ctx, p) }
+
 // GrantApp 是平台给一家租户开通应用，或者改它的到期时间，返回开通后的样子。免费、收费的应用都能开通。
-// 它是平台的操作，不看 ctx 里的租户。
+// 服务已校验 p，并将按编号找到的租户放到 ctx 中。
 //
 // 没开通过时：应用要上架（草稿返回 ErrDraft，停售、停用返回 ErrNotOnSale），它直接依赖的应用要都开通过
 // （否则返回 *MissingDependenciesError）。开通过时只把到期时间改成 p.ExpiresAt，租户的启用、禁用不动，
 // 停售、停用的应用也能改。
 func (uc *SubscriptionUsecase) GrantApp(ctx context.Context, p GrantAppParams) (*Listing, error) {
-	if err := mvalid.Validate(ctx, p); err != nil {
-		return nil, err
-	}
-	t, err := uc.tenants.GetTenantByCode(ctx, p.TenantCode)
-	if errors.Is(err, tenantsbiz.ErrNotFound) {
-		return nil, ErrTenantNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	// 仓储按 ctx 里的租户读写，换成要开通的这一家
-	ctx = mtenant.WithID(ctx, formatID(t.ID))
 	v, err := uc.load(ctx)
 	if err != nil {
 		return nil, err
@@ -494,6 +474,3 @@ func (uc *SubscriptionUsecase) CheckApp(ctx context.Context, code string) error 
 	}
 	return v.usable(a, map[uint64]bool{})
 }
-
-// formatID 把租户 ID 写成 mtenant 认的样子。
-func formatID(id uint64) string { return strconv.FormatUint(id, 10) }

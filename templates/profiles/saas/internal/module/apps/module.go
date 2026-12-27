@@ -124,5 +124,5 @@ func newSubscriptionService(a *app.App) (*service.SubscriptionService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return service.NewSubscriptionService(biz.NewSubscriptionUsecase(data.NewAppRepo(), data.NewSubscriptionRepo(), tenantUC)), nil
+	return service.NewSubscriptionService(biz.NewSubscriptionUsecase(data.NewAppRepo(), data.NewSubscriptionRepo()), tenantUC), nil
 }

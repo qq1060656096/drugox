@@ -54,7 +54,7 @@ func newFixture() *fixture {
 	f.repo.Depend("marketing", "shop")
 	f.repo.Depend("coupon", "marketing")
 	f.apps = biz.NewAppUsecase(f.repo, biz.WithClock(f.clock.now))
-	f.uc = biz.NewSubscriptionUsecase(f.repo, f.subscriptions, biztest.Tenants{"SHOP1": 1, "SHOP2": 2},
+	f.uc = biz.NewSubscriptionUsecase(f.repo, f.subscriptions,
 		biz.WithClock(f.clock.now))
 	return f
 }
@@ -255,9 +255,9 @@ func TestCheckApp(t *testing.T) {
 // TestGrant 检查平台给租户开通：收费的也能开通，开通过的只改到期时间。
 func TestGrant(t *testing.T) {
 	f := newFixture()
-	// ctx 里是 2 号租户：GrantApp 只认参数里的租户
+	// 服务已经把要开通的租户放进 ctx。
 	grant := func(code string, expiresAt *time.Time) (*biz.Listing, error) {
-		return f.uc.GrantApp(tenant("2"), biz.GrantAppParams{TenantCode: "shop1", Code: code, ExpiresAt: expiresAt})
+		return f.uc.GrantApp(tenant("1"), biz.GrantAppParams{TenantCode: "shop1", Code: code, ExpiresAt: expiresAt})
 	}
 	expiresAt := clockAt.Add(24 * time.Hour)
 
@@ -294,9 +294,7 @@ func TestGrant(t *testing.T) {
 	var missing *biz.MissingDependenciesError
 	require.ErrorAs(t, err, &missing)
 
-	_, err = f.uc.GrantApp(context.Background(), biz.GrantAppParams{TenantCode: "SHOP9", Code: "report"})
-	require.ErrorIs(t, err, biz.ErrTenantNotFound)
-	_, err = f.uc.GrantApp(context.Background(), biz.GrantAppParams{})
+	err = (biz.GrantAppParams{}).Validate(context.Background())
 	assert.Equal(t, []string{"tenant_code:required", "code:required"}, fieldErrors(t, err))
 }
 
@@ -316,7 +314,7 @@ func TestSubscriptionStorageErrors(t *testing.T) {
 		f.subscriptions.FailOn = "update"
 		_, err := f.uc.DisableApp(tenant("1"), biz.DisableAppParams{Code: "shop"})
 		require.ErrorIs(t, err, biztest.ErrStorage)
-		_, err = f.uc.GrantApp(context.Background(), biz.GrantAppParams{TenantCode: "SHOP1", Code: "shop"})
+		_, err = f.uc.GrantApp(tenant("1"), biz.GrantAppParams{TenantCode: "SHOP1", Code: "shop"})
 		require.ErrorIs(t, err, biztest.ErrStorage)
 	})
 	t.Run("no tenant", func(t *testing.T) {

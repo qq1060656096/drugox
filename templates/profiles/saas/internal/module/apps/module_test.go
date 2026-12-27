@@ -26,11 +26,14 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
+	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
-	rolestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 )
@@ -156,10 +159,11 @@ func (f *fixture) command(t *testing.T, args ...string) {
 // 一家只能建一个管理员账号。
 func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin bool) {
 	t.Helper()
+	roleUC := rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo())
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
-		created, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
+		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,
 			LoginNameType: accountbiz.LoginNameCustom,
@@ -169,11 +173,11 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 		if err != nil || !admin {
 			return err
 		}
-		roleID, err := rolestxn.CreateAdmin(ctx, tenantID, time.Now())
+		roleID, err := roleUC.CreateAdmin(ctx, tenantID, time.Now())
 		if err != nil {
 			return err
 		}
-		return rolestxn.SetAccountRoles(ctx, tenantID, created.ID, []uint64{roleID}, time.Now())
+		return roleUC.SetAccountRoles(ctx, tenantID, created.ID, []uint64{roleID}, time.Now())
 	}))
 }
 
