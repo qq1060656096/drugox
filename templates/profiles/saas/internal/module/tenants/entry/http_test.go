@@ -59,9 +59,9 @@ func newFixture(t *testing.T) *fixture {
 		clock:  biztest.NewClock(time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)),
 		log:    new(bytes.Buffer),
 	}
-	f.codes = verificationbiz.NewCodeUsecase(verificationservice.WithCodeSaveTransaction(verificationdata.NewCodeRepo()), f.sender, verificationbiz.WithClock(f.clock.Now))
+	f.codes = verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(), f.sender, verificationbiz.WithClock(f.clock.Now))
 	repo := data.NewRegisterRepo(func() ([]string, error) { return idb.Databases(f.dbs) })
-	uc := biz.NewRegisterUsecase(service.WithRegistrationTransaction(repo), f.codes, "Asia/Shanghai", biz.WithClock(f.clock.Now))
+	uc := biz.NewRegisterUsecase(repo, f.codes, "Asia/Shanghai", biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
 	r.Use(iscope.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
 	NewHTTP(service.NewRegisterService(uc)).Routes(r)

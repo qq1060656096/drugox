@@ -1,6 +1,7 @@
 package biz_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -49,7 +50,7 @@ func newFixture() *fixture {
 // send 给 mobile 发一条注册用的验证码，返回 Sender 收到的原文。
 func (f *fixture) send(t *testing.T) string {
 	t.Helper()
-	require.NoError(t, f.uc.SendCode(t.Context(), register))
+	require.NoError(t, sendCode(f.uc, t.Context(), register))
 	return f.sender.LastCode()
 }
 
@@ -80,7 +81,7 @@ func TestSendCode(t *testing.T) {
 	for _, raw := range []string{"13800000000", "138 0000 0000", "+86 138-0000-0000"} {
 		t.Run(raw, func(t *testing.T) {
 			f := newFixture()
-			require.NoError(t, f.uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: raw, Purpose: 1}))
+			require.NoError(t, sendCode(f.uc, t.Context(), biz.SendCodeParams{Mobile: raw, Purpose: 1}))
 			code := f.sender.LastCode()
 			assert.Regexp(t, `^[0-9]{6}$`, code)
 			assert.Equal(t, []biztest.Message{{ContactType: icontact.Mobile, Contact: mobile, Purpose: biz.PurposeRegister, Code: code}}, f.sender.Sent())
@@ -127,7 +128,7 @@ func TestSendCodeInvalid(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture()
-			assert.Equal(t, tt.want, fieldErrors(t, f.uc.SendCode(t.Context(), tt.params)))
+			assert.Equal(t, tt.want, fieldErrors(t, sendCode(f.uc, t.Context(), tt.params)))
 			assert.Empty(t, f.repo.All())
 			assert.Empty(t, f.sender.Sent())
 		})
@@ -138,7 +139,7 @@ func TestSendCodeInvalid(t *testing.T) {
 func TestSendCodeRegionNotSupported(t *testing.T) {
 	f := newFixture()
 	f.sender.Unsupported = true
-	err := f.uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1})
+	err := sendCode(f.uc, t.Context(), biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1})
 	assert.Equal(t, []mvalid.FieldError{{
 		Field: "mobile", Rule: "region", Message: "Mobile numbers from this region are not supported yet",
 	}}, fieldErrors(t, err))
@@ -154,16 +155,16 @@ func TestSendCodeInterval(t *testing.T) {
 	_, err := f.repo.Save(ctx, &biz.Code{ContactType: icontact.Mobile, Contact: mobile, Purpose: purposeOther, CreatedAt: start}, biz.SendInterval)
 	require.NoError(t, err)
 
-	require.ErrorIs(t, f.uc.SendCode(ctx, register), biz.ErrTooFrequent, "whatever the purpose")
+	require.ErrorIs(t, sendCode(f.uc, ctx, register), biz.ErrTooFrequent, "whatever the purpose")
 	f.clock.Advance(biz.SendInterval - time.Microsecond)
-	require.ErrorIs(t, f.uc.SendCode(ctx, register), biz.ErrTooFrequent)
+	require.ErrorIs(t, sendCode(f.uc, ctx, register), biz.ErrTooFrequent)
 	assert.Len(t, f.repo.All(), 1, "nothing is stored")
 	assert.Empty(t, f.sender.Sent(), "nothing is sent")
-	require.NoError(t, f.uc.SendCode(ctx, biz.SendCodeParams{Mobile: "13900000000", Purpose: 1}), "another number is not limited")
+	require.NoError(t, sendCode(f.uc, ctx, biz.SendCodeParams{Mobile: "13900000000", Purpose: 1}), "another number is not limited")
 
 	f.clock.Advance(time.Microsecond)
-	require.NoError(t, f.uc.SendCode(ctx, register), "60 seconds later")
-	require.ErrorIs(t, f.uc.SendCode(ctx, register), biz.ErrTooFrequent)
+	require.NoError(t, sendCode(f.uc, ctx, register), "60 seconds later")
+	require.ErrorIs(t, sendCode(f.uc, ctx, register), biz.ErrTooFrequent)
 	assert.Len(t, f.repo.All(), 3)
 }
 
@@ -172,18 +173,18 @@ func TestSendCodeSenderFails(t *testing.T) {
 	f := newFixture()
 	errGateway := errors.New("sms gateway down")
 	f.sender.Err = errGateway
-	require.ErrorIs(t, f.uc.SendCode(t.Context(), register), errGateway)
+	require.ErrorIs(t, sendCode(f.uc, t.Context(), register), errGateway)
 	assert.Len(t, f.repo.All(), 1, "the row is kept")
 
 	f.sender.Err = nil
-	require.ErrorIs(t, f.uc.SendCode(t.Context(), register), biz.ErrTooFrequent)
+	require.ErrorIs(t, sendCode(f.uc, t.Context(), register), biz.ErrTooFrequent)
 }
 
 // TestSendCodeStorageError 检查写库出错时原样返回，没存成就不发。
 func TestSendCodeStorageError(t *testing.T) {
 	f := newFixture()
 	f.repo.FailOn = "save"
-	require.ErrorIs(t, f.uc.SendCode(t.Context(), register), biztest.ErrStorage)
+	require.ErrorIs(t, sendCode(f.uc, t.Context(), register), biztest.ErrStorage)
 	assert.Empty(t, f.sender.Sent())
 }
 
@@ -192,7 +193,7 @@ func TestSendCodeTime(t *testing.T) {
 	local := time.Date(2026, 12, 24, 20, 0, 0, 123456789, time.FixedZone("UTC+8", 8*60*60))
 	repo := biztest.NewRepo()
 	uc := biz.NewCodeUsecase(repo, &biztest.Sender{}, biz.WithClock(func() time.Time { return local }))
-	require.NoError(t, uc.SendCode(t.Context(), register))
+	require.NoError(t, sendCode(uc, t.Context(), register))
 	want := time.Date(2026, 12, 24, 12, 0, 0, 123456000, time.UTC)
 	assert.Equal(t, want, repo.All()[0].CreatedAt)
 	assert.Equal(t, want.Add(10*time.Minute), repo.All()[0].ExpiresAt)
@@ -319,4 +320,16 @@ func TestCheckCodeStorageErrors(t *testing.T) {
 			assert.Zero(t, id)
 		})
 	}
+}
+
+// sendCode 用内存仓储依次准备、保存、发送验证码。
+func sendCode(uc *biz.CodeUsecase, ctx context.Context, p biz.SendCodeParams) error {
+	code, err := uc.PrepareCode(ctx, p)
+	if err != nil {
+		return err
+	}
+	if err := uc.SaveCode(ctx, code); err != nil {
+		return err
+	}
+	return uc.SendCode(ctx, code)
 }

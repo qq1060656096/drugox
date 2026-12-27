@@ -84,7 +84,7 @@ func NewUsecase(a *app.App) (*biz.CodeUsecase, error) {
 
 	// 上线前把 sms.NewLog 换成真的短信服务，见 sms 包
 	sender := sms.NewLog(a.Log.Channel(moduleName), cfg.OverseasCodes)
-	return biz.NewCodeUsecase(service.WithCodeSaveTransaction(data.NewCodeRepo()), sender), nil
+	return biz.NewCodeUsecase(data.NewCodeRepo(), sender), nil
 }
 
 // readConfig 读配置段 verification。

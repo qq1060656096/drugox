@@ -2,6 +2,7 @@ package data_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,7 +52,7 @@ func save(t *testing.T, ctx context.Context, repo biz.CodeRepo, c *biz.Code) *bi
 	db, err := iscope.DB(ctx, iscope.Public)
 	require.NoError(t, err)
 	require.NoError(t, db.Exec("DELETE FROM verification_contact WHERE contact = ?", c.Contact).Error)
-	saved, err := repo.Save(ctx, c, biz.SendInterval)
+	saved, err := saveCode(ctx, repo, c, biz.SendInterval)
 	require.NoError(t, err)
 	require.NotZero(t, saved.ID)
 	return saved
@@ -76,7 +77,7 @@ func countCodes(t *testing.T, db *gorm.DB) int64 {
 // TestCodeRepoSave 在临时库上执行项目的实际迁移，检查存一条、读回来每一列都对，时间保留到微秒。
 func TestCodeRepoSave(t *testing.T) {
 	dbs, _ := idbtest.Open(t)
-	repo := service.WithCodeSaveTransaction(data.NewCodeRepo())
+	repo := data.NewCodeRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		in := newCode(mobile, biz.PurposeRegister)
 		saved := save(t, ctx, repo, in)
@@ -100,13 +101,13 @@ func TestCodeRepoSave(t *testing.T) {
 // 也不会让下一次等得更久；别的号不受影响。
 func TestCodeRepoSaveInterval(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithCodeSaveTransaction(data.NewCodeRepo())
+	repo := data.NewCodeRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		saveAt := func(contact string, purpose int8, after time.Duration) error {
 			t.Helper()
 			c := newCode(contact, purpose)
 			c.CreatedAt = sentAt.Add(after)
-			saved, err := repo.Save(ctx, c, biz.SendInterval)
+			saved, err := saveCode(ctx, repo, c, biz.SendInterval)
 			assert.Equal(t, err == nil, saved != nil)
 			return err
 		}
@@ -126,33 +127,50 @@ func TestCodeRepoSaveInterval(t *testing.T) {
 // TestCodeRepoSaveRollsBack 检查验证码插入失败时占的号也退回去了，不用再等 interval。
 func TestCodeRepoSaveRollsBack(t *testing.T) {
 	dbs, _ := idbtest.Open(t)
-	repo := service.WithCodeSaveTransaction(data.NewCodeRepo())
+	repo := data.NewCodeRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		c := newCode(mobile, biz.PurposeRegister)
 		duplicate := *c
 		duplicate.ID = save(t, ctx, repo, newCode("13900000000", biz.PurposeRegister)).ID // 和已有的 ID 重复，插不进去
-		_, err := repo.Save(ctx, &duplicate, biz.SendInterval)
+		_, err := saveCode(ctx, repo, &duplicate, biz.SendInterval)
 		require.ErrorContains(t, err, "verification: create code: ")
 
-		_, err = repo.Save(ctx, c, biz.SendInterval)
+		_, err = saveCode(ctx, repo, c, biz.SendInterval)
 		require.NoError(t, err)
 	})
+}
+
+// TestSendCodeGatewayFailure 检查发送失败不会回滚验证码和发送间隔。
+func TestSendCodeGatewayFailure(t *testing.T) {
+	dbs, db := idbtest.Open(t)
+	ctx := iscope.WithManager(t.Context(), dbs)
+	gatewayErr := errors.New("sms gateway unavailable")
+	sender := &biztest.Sender{Err: gatewayErr}
+	uc := biz.NewCodeUsecase(data.NewCodeRepo(), sender, biz.WithClock(func() time.Time { return sentAt }))
+	svc := service.NewCodeService(uc)
+	in := &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}
+
+	require.ErrorIs(t, svc.SendCode(ctx, in), gatewayErr)
+	assert.Equal(t, int64(1), countCodes(t, db))
+	require.ErrorIs(t, svc.SendCode(ctx, in), biz.ErrTooFrequent)
+	assert.Len(t, sender.Sent(), 1)
 }
 
 // TestSendCodeConcurrently 用真的仓储检查：同一个号同时来 8 个请求，只发出一条，别的都是 biz.ErrTooFrequent，
 // 没发过的号和隔够了的号都一样；同时给几个不同的号发，都发得出去。
 func TestSendCodeConcurrently(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo, sender := service.WithCodeSaveTransaction(data.NewCodeRepo()), &biztest.Sender{}
+	repo, sender := data.NewCodeRepo(), &biztest.Sender{}
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		// send 在发出第一条之后的 after 时刻，同时给 mobiles 里的号各发一条，返回每个的错误
 		send := func(after time.Duration, mobiles ...string) []error {
 			uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt.Add(after) }))
+			svc := service.NewCodeService(uc)
 			errs := make([]error, len(mobiles))
 			var wg sync.WaitGroup
 			for i, m := range mobiles {
 				wg.Go(func() {
-					errs[i] = uc.SendCode(ctx, biz.SendCodeParams{Mobile: m, Purpose: int(biz.PurposeRegister)})
+					errs[i] = svc.SendCode(ctx, &service.SendCodeInput{Mobile: m, Purpose: int(biz.PurposeRegister)})
 				})
 			}
 			wg.Wait()
@@ -190,7 +208,7 @@ func TestSendCodeConcurrently(t *testing.T) {
 // TestCodeRepoFindLatest 检查取的是这个用途里 ID 最大的一条；别的用途、别的号的不算；一条都没有返回 ErrNotFound。
 func TestCodeRepoFindLatest(t *testing.T) {
 	dbs, _ := idbtest.Open(t)
-	repo := service.WithCodeSaveTransaction(data.NewCodeRepo())
+	repo := data.NewCodeRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		save(t, ctx, repo, newCode(mobile, biz.PurposeRegister))
 		register := save(t, ctx, repo, newCode(mobile, biz.PurposeRegister))
@@ -210,7 +228,7 @@ func TestCodeRepoFindLatest(t *testing.T) {
 // TestCodeRepoAttempts 检查占和还：占到上限就占不到了，还不会减到 0 以下，别的行不动；用掉的、没有的都占不到。
 func TestCodeRepoAttempts(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithCodeSaveTransaction(data.NewCodeRepo())
+	repo := data.NewCodeRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		c, other := save(t, ctx, repo, newCode(mobile, biz.PurposeRegister)), save(t, ctx, repo, newCode(mobile, biz.PurposeRegister))
 		take := func(id uint64) bool {
@@ -239,10 +257,10 @@ func TestCodeRepoAttempts(t *testing.T) {
 // TestCheckCodeConcurrently 用真的仓储检查：同时 20 次填错，fail_count 停在 5，之后填对也不行。
 func TestCheckCodeConcurrently(t *testing.T) {
 	dbs, _ := idbtest.Open(t)
-	repo, sender := service.WithCodeSaveTransaction(data.NewCodeRepo()), &biztest.Sender{}
+	repo, sender := data.NewCodeRepo(), &biztest.Sender{}
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt }))
-		require.NoError(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
+		require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
 		code, wrong := sender.LastCode(), "000000"
 		if code == wrong {
 			wrong = "000001"
@@ -268,11 +286,11 @@ func TestCheckCodeConcurrently(t *testing.T) {
 // TestCodeRepoStorageErrors 检查库出错时（这里是表没了）每个方法都返回库的错误，不当成没有验证码，错误里不带手机号。
 func TestCodeRepoStorageErrors(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithCodeSaveTransaction(data.NewCodeRepo())
+	repo := data.NewCodeRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		require.NoError(t, db.Exec("DROP TABLE verification_code").Error)
 
-		_, saveErr := repo.Save(ctx, newCode(mobile, biz.PurposeRegister), biz.SendInterval)
+		_, saveErr := saveCode(ctx, repo, newCode(mobile, biz.PurposeRegister), biz.SendInterval)
 		_, purposeErr := repo.FindLatestByPurpose(ctx, mobile, biz.PurposeRegister)
 		_, takeErr := repo.TakeAttempt(ctx, 1, biz.MaxFails)
 		returnErr := repo.ReturnAttempt(ctx, 1)
@@ -285,4 +303,18 @@ func TestCodeRepoStorageErrors(t *testing.T) {
 			assert.NotContains(t, err.Error(), mobile, name)
 		}
 	})
+}
+
+// saveCode 单独开一个事务，发送间隔和验证码必须一起保存。
+func saveCode(ctx context.Context, repo biz.CodeRepo, c *biz.Code, interval time.Duration) (*biz.Code, error) {
+	var saved *biz.Code
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		saved, err = repo.Save(ctx, c, interval)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return saved, nil
 }

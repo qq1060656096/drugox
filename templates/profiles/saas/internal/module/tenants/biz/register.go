@@ -56,7 +56,7 @@ var reservedCode = regexp.MustCompile(`^GS[0-9]+$`)
 // 以后每次发的都是它，不自己填编号的就都注册不了。
 var codeChars = regexp.MustCompile(`^[0-9A-Z-]*$`)
 
-// RegisterTenantParams 是 RegisterUsecase.RegisterTenant 和 NewRegistration 的参数。json 标签名是校验错误里的字段名，
+// RegisterTenantParams 是 RegisterUsecase.PrepareRegistration 和 NewRegistration 的参数。json 标签名是校验错误里的字段名，
 // 和 HTTP 请求体的一样。没写 validate 标签的项由 NewRegistration 自己检查。
 type RegisterTenantParams struct {
 	// Mobile 是注册人的手机号，必填；可以带空格、横线、+86，境外的写加号和区号，由 icontact 整理和检查。
@@ -221,16 +221,9 @@ func (uc *RegisterUsecase) now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
-// RegisterTenant 注册一家租户，返回建好的租户，按顺序做：
-//
-//  1. 用 NewRegistration 整理、校验 p；
-//  2. 算密码的哈希。它很慢，放在事务外面：注册的事务占着发号的那一行，别人都在等；
-//  3. 验验证码，输错的那一次由 verification 模块记下；
-//  4. 交给 RegisterRepo 在一个事务里写进库。
-//
-// 内容不对、验证码不对都返回 *mvalid.Error，验证码的字段是 code，不说是不对、过期了还是用掉了。
-// 其他错误见 RegisterRepo.Register：ErrNoDatabase、ErrContactRegistered、ErrCodeTaken。
-func (uc *RegisterUsecase) RegisterTenant(ctx context.Context, p RegisterTenantParams) (*Tenant, error) {
+// PrepareRegistration 整理并校验输入、计算密码哈希、核对验证码。
+// 在注册事务外完成，输错验证码的次数要独立保存。
+func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTenantParams) (*Registration, error) {
 	reg, err := NewRegistration(ctx, p, uc.defaultTimeZone, uc.now())
 	if err != nil {
 		return nil, err
@@ -241,6 +234,11 @@ func (uc *RegisterUsecase) RegisterTenant(ctx context.Context, p RegisterTenantP
 	if reg.CodeID, err = uc.codes.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, p.Code); err != nil {
 		return nil, codeError(ctx, err)
 	}
+	return reg, nil
+}
+
+// RegisterTenant 在调用方的事务里用掉验证码，建立租户、账号、角色和员工。
+func (uc *RegisterUsecase) RegisterTenant(ctx context.Context, reg *Registration) (*Tenant, error) {
 	t, err := uc.repo.Register(ctx, reg)
 	if err != nil {
 		return nil, codeError(ctx, err)

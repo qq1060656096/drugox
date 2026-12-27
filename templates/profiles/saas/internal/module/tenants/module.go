@@ -86,7 +86,7 @@ func Module() app.Module {
 
 			configured := func() ([]string, error) { return idb.Databases(a.DB) }
 			databases = service.NewDatabaseService(biz.NewDatabaseUsecase(data.NewDatabaseRepo(), configured))
-			repo := service.WithRegistrationTransaction(data.NewRegisterRepo(configured))
+			repo := data.NewRegisterRepo(configured)
 			register = service.NewRegisterService(biz.NewRegisterUsecase(repo, codes, cfg.DefaultTimeZone))
 			return nil
 		},

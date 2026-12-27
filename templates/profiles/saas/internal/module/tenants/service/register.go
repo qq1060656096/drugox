@@ -44,8 +44,9 @@ func NewRegisterService(uc *biz.RegisterUsecase) *RegisterService {
 // RegisterTenant 注册一家租户，返回它的编号。in 不合法、验证码不对时返回 *mvalid.Error；
 // 号注册过返回 biz.ErrContactRegistered，编号被占返回 biz.ErrCodeTaken，没有业务库能分返回 biz.ErrNoDatabase。
 func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenantInput) (*TenantOutput, error) {
-	t, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.Tenant, error) {
-		return s.uc.RegisterTenant(ctx, biz.RegisterTenantParams{
+	var t *biz.Tenant
+	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+		reg, err := s.uc.PrepareRegistration(ctx, biz.RegisterTenantParams{
 			Mobile:     in.Mobile,
 			Code:       in.Code,
 			TenantName: in.TenantName,
@@ -54,25 +55,17 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 			TenantCode: in.TenantCode,
 			TimeZone:   in.TimeZone,
 		})
+		if err != nil {
+			return err
+		}
+		return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+			var err error
+			t, err = s.uc.RegisterTenant(ctx, reg)
+			return err
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &TenantOutput{TenantCode: t.Code}, nil
-}
-
-// WithRegistrationTransaction 给 RegisterRepo 的 Register 加上公共库事务。
-// 校验验证码和计算密码哈希在事务外，只有消费验证码、领号和建租户一起提交。
-func WithRegistrationTransaction(repo biz.RegisterRepo) biz.RegisterRepo {
-	return &registrationTx{RegisterRepo: repo}
-}
-
-type registrationTx struct {
-	biz.RegisterRepo
-}
-
-func (r *registrationTx) Register(ctx context.Context, reg *biz.Registration) (*biz.Tenant, error) {
-	return iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Tenant, error) {
-		return r.RegisterRepo.Register(ctx, reg)
-	})
 }

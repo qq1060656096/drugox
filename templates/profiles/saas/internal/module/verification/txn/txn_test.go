@@ -33,7 +33,7 @@ func setup(t *testing.T) (ctx context.Context, db *gorm.DB, check func() (uint64
 	dbs, db := idbtest.Open(t)
 	sender := &biztest.Sender{}
 	ctx = iscope.WithManager(t.Context(), dbs)
-	uc := biz.NewCodeUsecase(service.WithCodeSaveTransaction(data.NewCodeRepo()), sender, biz.WithClock(func() time.Time { return now }))
+	uc := biz.NewCodeUsecase(data.NewCodeRepo(), sender, biz.WithClock(func() time.Time { return now }))
 	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
 	code := sender.LastCode()
 	check = func() (uint64, error) {

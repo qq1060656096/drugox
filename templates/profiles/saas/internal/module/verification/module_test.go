@@ -17,6 +17,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/service"
 )
 
 // loadConfig 把 content 写成配置文件再读成配置源。
@@ -40,10 +41,11 @@ func TestNewUsecase(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := iscope.WithManager(t.Context(), dbs)
-	require.NoError(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1}))
-	require.ErrorIs(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1}), biz.ErrTooFrequent)
+	svc := service.NewCodeService(uc)
+	require.NoError(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+44 7911 123456", Purpose: 1}))
+	require.ErrorIs(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+44 7911 123456", Purpose: 1}), biz.ErrTooFrequent)
 	var ve *mvalid.Error
-	require.ErrorAs(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: "+852 1234 5678", Purpose: 1}), &ve)
+	require.ErrorAs(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+852 1234 5678", Purpose: 1}), &ve)
 
 	logged, err := os.ReadFile(logFile)
 	require.NoError(t, err)

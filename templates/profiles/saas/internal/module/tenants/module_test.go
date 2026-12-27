@@ -26,6 +26,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 	verificationbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
+	verificationservice "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/service"
 )
 
 // TestNewUsecase 检查 NewUsecase 给出的业务规则查的是应用的公共库，没配数据库时返回错误。
@@ -86,7 +87,7 @@ func TestModule(t *testing.T) {
 
 	codes, err := verification.NewUsecase(a)
 	require.NoError(t, err)
-	require.NoError(t, codes.SendCode(iscope.WithManager(t.Context(), a.DB), verificationbiz.SendCodeParams{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
+	require.NoError(t, verificationservice.NewCodeService(codes).SendCode(iscope.WithManager(t.Context(), a.DB), &verificationservice.SendCodeInput{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
 	logged, err := os.ReadFile(logFile)
 	require.NoError(t, err)
 	code := regexp.MustCompile(`"code":"([0-9]{6})"`).FindSubmatch(logged)

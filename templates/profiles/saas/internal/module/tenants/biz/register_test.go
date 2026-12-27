@@ -170,7 +170,7 @@ func TestRegisterTenant(t *testing.T) {
 	uc := NewRegisterUsecase(repo, codes, "Asia/Shanghai", WithClock(func() time.Time { return local }))
 	p := registerParams()
 	p.Mobile = "+86 138 0000 0000"
-	tenant, err := uc.RegisterTenant(t.Context(), p)
+	tenant, err := registerTenant(t.Context(), uc, p)
 	require.NoError(t, err)
 	assert.Equal(t, "GS000001", tenant.Code)
 
@@ -193,7 +193,7 @@ func TestRegisterTenantErrors(t *testing.T) {
 	errStorage := errors.New("storage unavailable")
 	t.Run("invalid content", func(t *testing.T) {
 		codes, repo := &fakeCodes{id: 7}, &fakeRegisterRepo{}
-		_, err := NewRegisterUsecase(repo, codes, "Asia/Shanghai").RegisterTenant(t.Context(), RegisterTenantParams{})
+		_, err := NewRegisterUsecase(repo, codes, "Asia/Shanghai").PrepareRegistration(t.Context(), RegisterTenantParams{})
 		assert.ElementsMatch(t, []string{"mobile:mobile", "code:required", "tenant_name:required", "password:min"}, problems(t, err))
 		assert.Zero(t, codes.calls)
 		assert.Nil(t, repo.got)
@@ -215,7 +215,7 @@ func TestRegisterTenantErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &fakeRegisterRepo{err: tt.repoErr}
 			uc := NewRegisterUsecase(repo, &fakeCodes{id: 7, err: tt.codesErr}, "Asia/Shanghai")
-			tenant, err := uc.RegisterTenant(t.Context(), registerParams())
+			tenant, err := registerTenant(t.Context(), uc, registerParams())
 			assert.Nil(t, tenant)
 			if tt.want == nil {
 				assert.Equal(t, []string{"code:invalid"}, problems(t, err))
@@ -225,4 +225,13 @@ func TestRegisterTenantErrors(t *testing.T) {
 			assert.Equal(t, tt.codesErr != nil, repo.got == nil, "nothing is saved unless the code is right")
 		})
 	}
+}
+
+// registerTenant 用内存仓储检查注册前的校验和注册写入。
+func registerTenant(ctx context.Context, uc *RegisterUsecase, p RegisterTenantParams) (*Tenant, error) {
+	reg, err := uc.PrepareRegistration(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return uc.RegisterTenant(ctx, reg)
 }

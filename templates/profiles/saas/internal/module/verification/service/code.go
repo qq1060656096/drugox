@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"time"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
@@ -29,23 +28,16 @@ func NewCodeService(uc *biz.CodeUsecase) *CodeService {
 // SendCode 给 in 里的手机号发一条验证码。只返回错误：验证码不能返回给调用方。
 // in 不合法时返回 *mvalid.Error，这个号刚发过时返回 biz.ErrTooFrequent。
 func (s *CodeService) SendCode(ctx context.Context, in *SendCodeInput) error {
-	return iscope.Public.Use(ctx, func(ctx context.Context) error {
-		return s.uc.SendCode(ctx, biz.SendCodeParams{Mobile: in.Mobile, Purpose: in.Purpose})
+	pending, err := s.uc.PrepareCode(ctx, biz.SendCodeParams{Mobile: in.Mobile, Purpose: in.Purpose})
+	if err != nil {
+		return err
+	}
+	err = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		return s.uc.SaveCode(ctx, pending)
 	})
-}
-
-// WithCodeSaveTransaction 给 CodeRepo 的 Save 加上公共库事务。
-// 保存验证码和占用发送间隔一起提交，提交后才能发短信。
-func WithCodeSaveTransaction(repo biz.CodeRepo) biz.CodeRepo {
-	return &codeSaveTx{CodeRepo: repo}
-}
-
-type codeSaveTx struct {
-	biz.CodeRepo
-}
-
-func (r *codeSaveTx) Save(ctx context.Context, code *biz.Code, interval time.Duration) (*biz.Code, error) {
-	return iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Code, error) {
-		return r.CodeRepo.Save(ctx, code, interval)
-	})
+	if err != nil {
+		return err
+	}
+	// 提交成功后才调用短信网关。即使发送失败，发送间隔也已经生效。
+	return s.uc.SendCode(ctx, pending)
 }

@@ -71,7 +71,7 @@ type Code struct {
 	CreatedAt time.Time
 }
 
-// SendCodeParams 是 NewCode 和 CodeUsecase.SendCode 的参数。json 标签名是校验错误里的字段名，和 HTTP 请求体的一样。
+// SendCodeParams 是 NewCode 和 CodeUsecase.PrepareCode 的参数。json 标签名是校验错误里的字段名，和 HTTP 请求体的一样。
 type SendCodeParams struct {
 	// Mobile 是手机号，可以带空格、横线、+86，境外的写加号和区号。由 icontact 整理和检查，不写 validate 标签。
 	Mobile string `json:"mobile"`
@@ -134,7 +134,7 @@ type Sender interface {
 	SendCode(ctx context.Context, contactType int8, contact string, purpose int8, code string) error
 }
 
-// CodeUsecase 是验证码的业务规则：发验证码（SendCode）、验验证码（CheckCode）。
+// CodeUsecase 是验证码的业务规则：发验证码（PrepareCode、SaveCode、SendCode）、验验证码（CheckCode）。
 // 把验证码标成用掉不在这里：那一步在调用方的事务里做，见 txn 包的 Consume。
 type CodeUsecase struct {
 	repo   CodeRepo
@@ -164,29 +164,36 @@ func (uc *CodeUsecase) now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
-// SendCode 给手机号发一条验证码，按顺序做：
-//
-//  1. 用 NewCode 整理、校验 p，造一条新验证码；
-//  2. 问 Sender 这个号发不发得了；
-//  3. 保存。这个号最近的一条（不分用途）发出还不到 SendInterval 时存不进去，返回 ErrTooFrequent；
-//     同一个号的几个请求同时到，也只有一个存得进去；
-//  4. 存成了再交给 Sender 发。发失败了返回它的错误，那一条留着，所以也要隔够 SendInterval 才能再发。
-//
-// 手机号、用途不对，这个地区的手机号还发不了，都返回 *mvalid.Error。这个号注没注册过不查，也不说。
-func (uc *CodeUsecase) SendCode(ctx context.Context, p SendCodeParams) error {
+// PendingCode 是已校验、待保存和发送的验证码。明文只交给发送方。
+type PendingCode struct {
+	code  *Code
+	plain string
+}
+
+// PrepareCode 校验手机号、用途和发送地区，生成验证码。
+func (uc *CodeUsecase) PrepareCode(ctx context.Context, p SendCodeParams) (*PendingCode, error) {
 	c, plain, err := NewCode(ctx, p, uc.now())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !uc.sender.Supports(c.ContactType, c.Contact) {
-		return &mvalid.Error{Fields: []mvalid.FieldError{{
+		return nil, &mvalid.Error{Fields: []mvalid.FieldError{{
 			Field: "mobile", Rule: ruleRegion, Message: mlang.T(ctx, "Mobile numbers from this region are not supported yet"),
 		}}}
 	}
-	if _, err := uc.repo.Save(ctx, c, SendInterval); err != nil {
-		return err
-	}
-	return uc.sender.SendCode(ctx, c.ContactType, c.Contact, c.Purpose, plain)
+	return &PendingCode{code: c, plain: plain}, nil
+}
+
+// SaveCode 保存验证码，同一个手机号在 SendInterval 内只能保存一条。
+func (uc *CodeUsecase) SaveCode(ctx context.Context, pending *PendingCode) error {
+	_, err := uc.repo.Save(ctx, pending.code, SendInterval)
+	return err
+}
+
+// SendCode 在保存成功后发送验证码。发送失败时仍需等满 SendInterval 才能重发。
+func (uc *CodeUsecase) SendCode(ctx context.Context, pending *PendingCode) error {
+	c := pending.code
+	return uc.sender.SendCode(ctx, c.ContactType, c.Contact, c.Purpose, pending.plain)
 }
 
 // CheckCode 验 code 是不是手机号 mobile、用途 purpose 最新的一条验证码，对了返回这一条的 ID。
