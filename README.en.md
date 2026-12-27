@@ -60,6 +60,7 @@ The README in each package directory explains how to use the package. For functi
 | [mconfig](mconfig/README.md) | Loads configuration files and environment variables |
 | [mlog](mlog/README.md) | Logs by channel on top of slog; one entry can go to several outputs |
 | [mdb](mdb/README.md) | Manages database connection pools by group and connection; several tenant databases can share a pool |
+| [mscope](mscope/README.md) | The databases one call may use: the caller adds them to a scope by name, lower layers get them by name |
 | [mmigrate](mmigrate/README.md) | Runs SQL migrations per database group |
 | [mredis](mredis/README.md) | Manages Redis clients by name, standalone or cluster |
 | [mcache](mcache/README.md) | Manages caches by bin, optionally isolated per tenant |
@@ -79,7 +80,7 @@ The README in each package directory explains how to use the package. For functi
 ## Design
 
 - [Architecture overview](docs/architecture.md): how the parts fit together, how a module is layered, and how the tenant travels from the request to the database.
-- What each component deliberately does not do: [app](app/README.md#不做的事), [mdb](mdb/README.md#不做的事), [mcache](mcache/README.md#不做的事), [mqueue](mqueue/README.md#不做的事), [mjob](mjob/README.md#不做的事), [mhttpx](mhttpx/README.md#不做的事), [mlang](mlang/README.md#不做的事), [mlog](mlog/README.md#不做的事), [mredis](mredis/README.md#不做的事), [mtenant](mtenant/README.md#不做的事).
+- What each component deliberately does not do: [app](app/README.md#不做的事), [mdb](mdb/README.md#不做的事), [mscope](mscope/README.md#不做的事), [mcache](mcache/README.md#不做的事), [mqueue](mqueue/README.md#不做的事), [mjob](mjob/README.md#不做的事), [mhttpx](mhttpx/README.md#不做的事), [mlang](mlang/README.md#不做的事), [mlog](mlog/README.md#不做的事), [mredis](mredis/README.md#不做的事), [mtenant](mtenant/README.md#不做的事).
 
 ## Contributing
 

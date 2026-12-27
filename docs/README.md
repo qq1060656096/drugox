@@ -56,6 +56,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 | [mconfig](../mconfig/README.md) | 加载配置文件和环境变量 |
 | [mlog](../mlog/README.md) | 基于 slog 按通道记录日志，一条日志写到多个输出 |
 | [mdb](../mdb/README.md) | 按分组和连接管理数据库连接池，多个租户库可以共用连接池 |
+| [mscope](../mscope/README.md) | 一次调用能用的数据库：上层按名字放进作用域，下层按名字取 |
 | [mmigrate](../mmigrate/README.md) | 按数据库分组执行 SQL 迁移 |
 | [mredis](../mredis/README.md) | 按名字管理 Redis 客户端，单机或集群 |
 | [mcache](../mcache/README.md) | 按 bin 管理缓存，可以按租户隔离 |
@@ -75,7 +76,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ## 原理
 
 - [架构概览](architecture.md)：各部分怎么配合，模块内怎么分层，租户怎么从请求走到库。
-- 各组件有意不做的事：[app](../app/README.md#不做的事)、[mdb](../mdb/README.md#不做的事)、[mcache](../mcache/README.md#不做的事)、[mqueue](../mqueue/README.md#不做的事)、[mjob](../mjob/README.md#不做的事)、[mhttpx](../mhttpx/README.md#不做的事)、[mlang](../mlang/README.md#不做的事)、[mlog](../mlog/README.md#不做的事)、[mredis](../mredis/README.md#不做的事)、[mtenant](../mtenant/README.md#不做的事)。
+- 各组件有意不做的事：[app](../app/README.md#不做的事)、[mdb](../mdb/README.md#不做的事)、[mscope](../mscope/README.md#不做的事)、[mcache](../mcache/README.md#不做的事)、[mqueue](../mqueue/README.md#不做的事)、[mjob](../mjob/README.md#不做的事)、[mhttpx](../mhttpx/README.md#不做的事)、[mlang](../mlang/README.md#不做的事)、[mlog](../mlog/README.md#不做的事)、[mredis](../mredis/README.md#不做的事)、[mtenant](../mtenant/README.md#不做的事)。
 
 ## 参与开发
 
