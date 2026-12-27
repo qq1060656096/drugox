@@ -98,6 +98,10 @@ func TestTables(t *testing.T) {
 			"tenant_id": int64(7), "name": "account_code", "prefix": "A", "separator_char": "-",
 			"created_at": now, "updated_at": now,
 		}, map[string]int64{"current_value": 0, "pad_width": 6}},
+		{business, "sequence", "name", row{
+			"tenant_id": int64(7), "name": "order_code", "prefix": "SO", "separator_char": "-",
+			"created_at": now, "updated_at": now,
+		}, map[string]int64{"current_value": 0, "pad_width": 6}},
 		{shared, "verification_code", "contact", row{
 			"contact_type": int64(1), "contact": "+8613800000001", "purpose": int64(1), "code_hash": hash,
 			"expires_at": now.Add(10 * time.Minute), "used_at": now.Add(time.Minute), "created_at": now,
@@ -145,7 +149,11 @@ func TestTables(t *testing.T) {
 		}, map[string]int64{"price": 0, "status": 1}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.table, func(t *testing.T) {
+		group := sharedGroup
+		if tt.db == business {
+			group = businessGroup
+		}
+		t.Run(group+"/"+tt.table, func(t *testing.T) {
 			require.NoError(t, insert(tt.db, tt.table, tt.row))
 			value := tt.row[tt.key]
 			for column, want := range tt.row {

@@ -612,12 +612,12 @@ func TestNewSaaS(t *testing.T) {
 	}
 	assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
 
-	// 公共库八个迁移、业务库一个，各从 1 编号，只有项目用的那种数据库的文件
+	// 公共库八个迁移、业务库两个，各从 1 编号，只有项目用的那种数据库的文件
 	checkMigrations := func(t *testing.T, dir, driver string) {
 		t.Helper()
 		for group, want := range map[string][]string{
 			"default":  {"sequence", "verification", "account", "tenants", "oauth", "apps", "roles", "employees"},
-			"business": {"goods"},
+			"business": {"goods", "sequence"},
 		} {
 			var got []string
 			for i, name := range migrationFiles(t, dir, group) {
