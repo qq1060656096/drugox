@@ -184,7 +184,7 @@ func TestPasswordLogin(t *testing.T) {
 	repo := &fakeRepo{}
 	uc, signer := newUsecase(t, repo, &fakeAccounts{account: newAccount(t)}, fakeTenants{tenant: newTenant()})
 
-	pair, err := uc.IssueToken(t.Context(), login(testPassword))
+	pair, err := issueToken(uc, t.Context(), login(testPassword))
 	require.NoError(t, err)
 	assert.Equal(t, 3600, pair.ExpiresIn)
 
@@ -232,7 +232,7 @@ func TestPasswordLoginUsername(t *testing.T) {
 			uc, _ := newUsecase(t, &fakeRepo{}, accounts, fakeTenants{tenant: newTenant()})
 			p := login(testPassword)
 			p.Username = tt.username
-			_, err := uc.IssueToken(mtenant.WithID(t.Context(), "8"), p)
+			_, err := issueToken(uc, mtenant.WithID(t.Context(), "8"), p)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, accounts.loginName)
 			assert.Equal(t, "7", accounts.tenantID)
@@ -299,7 +299,7 @@ func TestIssueTokenInvalid(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// 仓储、账号、租户都是 nil：用到了就会 panic
 			uc, _ := newUsecase(t, nil, nil, nil)
-			pair, err := uc.IssueToken(t.Context(), tt.params)
+			pair, err := issueToken(uc, t.Context(), tt.params)
 			assert.Nil(t, pair)
 			if tt.want == nil {
 				require.ErrorIs(t, err, ErrUnsupportedGrantType)
@@ -340,7 +340,7 @@ func TestPasswordLoginDummyPassword(t *testing.T) {
 			repo := &fakeRepo{}
 			uc, _ := newUsecase(t, repo, tt.accounts, tt.tenants)
 			for _, password := range []string{dummyPassword, testPassword} {
-				pair, err := uc.IssueToken(t.Context(), login(password))
+				pair, err := issueToken(uc, t.Context(), login(password))
 				require.ErrorIs(t, err, ErrInvalidCredentials)
 				assert.Nil(t, pair)
 			}
@@ -355,7 +355,7 @@ func TestRefreshStale(t *testing.T) {
 	accounts := &fakeAccounts{account: newAccount(t)}
 	uc, _ := newUsecase(t, repo, accounts, fakeTenants{tenant: newTenant()})
 
-	pair, err := uc.IssueToken(t.Context(), refreshParams)
+	pair, err := issueToken(uc, t.Context(), refreshParams)
 	require.ErrorIs(t, err, ErrRefreshTokenInvalid)
 	assert.Nil(t, pair)
 	assert.Equal(t, []uint64{5}, repo.rotated, "it did try to rotate")
@@ -384,7 +384,7 @@ func TestRefreshReuseGrace(t *testing.T) {
 			var log bytes.Buffer
 			uc.log = slog.New(slog.NewJSONHandler(&log, nil))
 
-			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			pair, err := issueToken(uc, t.Context(), refreshParams)
 			if !tt.ok {
 				require.ErrorIs(t, err, ErrRefreshTokenInvalid)
 				assert.Nil(t, pair)
@@ -426,7 +426,7 @@ func TestRefreshReuseGraceState(t *testing.T) {
 			token.UsedAt = &testNow
 			repo := &fakeRepo{tokens: stored(token)}
 			uc, _ := newUsecase(t, repo, &fakeAccounts{account: tt.account}, fakeTenants{tenant: tt.tenant})
-			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			pair, err := issueToken(uc, t.Context(), refreshParams)
 			require.ErrorIs(t, err, tt.want)
 			assert.Nil(t, pair)
 			assert.Empty(t, repo.rotated)
@@ -452,7 +452,7 @@ func TestRefreshDeadAndUsed(t *testing.T) {
 			repo := &fakeRepo{tokens: stored(token)}
 			uc, _ := newUsecase(t, repo, &fakeAccounts{account: newAccount(t)}, fakeTenants{tenant: newTenant()})
 
-			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			pair, err := issueToken(uc, t.Context(), refreshParams)
 			require.ErrorIs(t, err, ErrRefreshTokenInvalid)
 			assert.Nil(t, pair)
 			assert.Empty(t, repo.revoked, "the chain is left alone")
@@ -481,7 +481,7 @@ func TestRefreshReplayLog(t *testing.T) {
 			uc := NewTokenUsecase(repo, nil, nil, nil, testRefreshTTL, slog.New(slog.NewJSONHandler(&log, nil)),
 				WithClock(func() time.Time { return testNow }))
 
-			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			pair, err := issueToken(uc, t.Context(), refreshParams)
 			require.ErrorIs(t, err, tt.want)
 			assert.Nil(t, pair)
 			assert.Equal(t, []string{token.ChainID}, repo.revoked)
@@ -541,17 +541,17 @@ func TestStorageErrors(t *testing.T) {
 	ctx := t.Context()
 
 	uc, _ := newUsecase(t, &fakeRepo{}, &fakeAccounts{}, fakeTenants{err: errStorage})
-	_, err := uc.IssueToken(ctx, login(testPassword))
+	_, err := issueToken(uc, ctx, login(testPassword))
 	require.ErrorIs(t, err, errStorage, "finding the tenant fails")
 	assert.NotErrorIs(t, err, ErrInvalidCredentials)
 
 	uc, _ = newUsecase(t, &fakeRepo{}, &fakeAccounts{err: errStorage}, fakeTenants{tenant: newTenant()})
-	_, err = uc.IssueToken(ctx, login(testPassword))
+	_, err = issueToken(uc, ctx, login(testPassword))
 	require.ErrorIs(t, err, errStorage, "finding the account fails")
 	assert.NotErrorIs(t, err, ErrInvalidCredentials)
 
 	uc, _ = newUsecase(t, &fakeRepo{findErr: errStorage}, &fakeAccounts{}, fakeTenants{})
-	_, err = uc.IssueToken(ctx, refreshParams)
+	_, err = issueToken(uc, ctx, refreshParams)
 	require.ErrorIs(t, err, errStorage, "finding the refresh token fails")
 	assert.NotErrorIs(t, err, ErrRefreshTokenInvalid)
 	require.ErrorIs(t, uc.Revoke(ctx, RevokeParams{Token: testPlain}), errStorage)
@@ -563,7 +563,7 @@ func TestStorageErrors(t *testing.T) {
 // TestPasswordLoginSaveFails 检查 refresh token 存不进去时登录失败，不把没存的 token 交出去。
 func TestPasswordLoginSaveFails(t *testing.T) {
 	uc, _ := newUsecase(t, &fakeRepo{saveErr: errStorage}, &fakeAccounts{account: newAccount(t)}, fakeTenants{tenant: newTenant()})
-	pair, err := uc.IssueToken(t.Context(), login(testPassword))
+	pair, err := issueToken(uc, t.Context(), login(testPassword))
 	require.ErrorIs(t, err, errStorage)
 	assert.Nil(t, pair)
 }
@@ -577,7 +577,7 @@ func TestPasswordLoginDummyHashFails(t *testing.T) {
 
 	repo := &fakeRepo{}
 	uc, _ := newUsecase(t, repo, &fakeAccounts{account: newAccount(t)}, fakeTenants{tenant: newTenant()})
-	pair, err := uc.IssueToken(t.Context(), login(testPassword))
+	pair, err := issueToken(uc, t.Context(), login(testPassword))
 	require.ErrorIs(t, err, errHash)
 	assert.Nil(t, pair)
 	assert.Empty(t, repo.saved)
@@ -603,7 +603,7 @@ func TestRefreshStorageErrors(t *testing.T) {
 			token.UsedAt = tt.usedAt
 			tt.repo.tokens = stored(token)
 			uc, _ := newUsecase(t, tt.repo, tt.accounts, tt.tenants)
-			pair, err := uc.IssueToken(t.Context(), refreshParams)
+			pair, err := issueToken(uc, t.Context(), refreshParams)
 			require.ErrorIs(t, err, errStorage)
 			for _, not := range []error{ErrRefreshTokenInvalid, ErrAccountDisabled, ErrTenantDisabled} {
 				assert.NotErrorIs(t, err, not)
@@ -621,10 +621,19 @@ func TestTime(t *testing.T) {
 	require.NoError(t, err)
 	uc := NewTokenUsecase(repo, &fakeAccounts{account: newAccount(t)}, fakeTenants{tenant: newTenant()}, signer, testRefreshTTL, nil,
 		WithClock(func() time.Time { return local }))
-	_, err = uc.IssueToken(t.Context(), login(testPassword))
+	_, err = issueToken(uc, t.Context(), login(testPassword))
 	require.NoError(t, err)
 	want := time.Date(2026, 12, 24, 12, 0, 0, 123456000, time.UTC)
 	require.Len(t, repo.saved, 1)
 	assert.Equal(t, want, repo.saved[0].CreatedAt)
 	assert.Equal(t, want.Add(testRefreshTTL), repo.saved[0].ExpiresAt)
+}
+
+// issueToken 在内存仓储中校验请求，再保存凭证。
+func issueToken(uc *TokenUsecase, ctx context.Context, p IssueTokenParams) (*TokenPair, error) {
+	issue, err := uc.PrepareToken(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return uc.IssueToken(ctx, issue)
 }

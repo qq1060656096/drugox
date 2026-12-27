@@ -138,7 +138,7 @@ func Module() app.Module {
 				return err
 			}
 
-			repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+			repo := data.NewRefreshTokenRepo()
 			uc := biz.NewTokenUsecase(repo, d.accounts, d.tenants, d.signer, d.cfg.RefreshTTL, a.Log.Channel(moduleName))
 			svc = service.NewTokenService(uc)
 			return nil

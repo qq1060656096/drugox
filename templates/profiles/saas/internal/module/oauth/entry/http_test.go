@@ -162,7 +162,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	tenantUC, err := tenants.NewUsecase(a)
 	require.NoError(t, err)
-	uc := biz.NewTokenUsecase(service.WithRotationTransaction(data.NewRefreshTokenRepo()), accounts, tenantUC, signer, refreshTTL,
+	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(), accounts, tenantUC, signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
 	f.router = newRouter(t, iscope.Middleware(f.dbs), uc)
 	f.auth = biz.NewAuthUsecase(accounts, tenantUC, signer)

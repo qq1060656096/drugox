@@ -13,10 +13,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
 )
 
 // grace 是测试里传给 Rotate 的宽限期。
@@ -92,7 +92,7 @@ func sameTime(t *testing.T, want time.Time, got *time.Time, column string) {
 // 链的编号存的是 ULID 的 26 个字符；按哈希找回来和存进去的一样；找不到时返回 biz.ErrNotFound。
 func TestRefreshTokenRepoSaveAndFind(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		chain := ulid.Make().String()
 		require.Len(t, chain, 26)
@@ -146,14 +146,14 @@ func TestRefreshTokenRepoSaveAndFind(t *testing.T) {
 // 根本没有这一张时返回 biz.ErrStale，什么都不存。
 func TestRefreshTokenRepoRotate(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(1, chain))
 
 		usedAt := issuedAt.Add(time.Hour)
 		in := newToken(2, chain)
-		next, err := repo.Rotate(ctx, old.ID, usedAt, grace, in)
+		next, err := rotate(ctx, repo, old.ID, usedAt, grace, in)
 		require.NoError(t, err)
 		assert.Zero(t, in.ID, "the caller's token is not changed")
 		require.NotZero(t, next.ID)
@@ -171,7 +171,7 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 		assert.Nil(t, found.RevokedAt)
 
 		// 用过的过了宽限期再拿来换，正好到也算过：ErrStale，新的没存，原来用掉的时间也没变
-		again, err := repo.Rotate(ctx, old.ID, usedAt.Add(grace), grace, newToken(3, chain))
+		again, err := rotate(ctx, repo, old.ID, usedAt.Add(grace), grace, newToken(3, chain))
 		require.ErrorIs(t, err, biz.ErrStale)
 		assert.Nil(t, again)
 		_, err = repo.FindByHash(ctx, hashN(3))
@@ -181,12 +181,12 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 
 		// 没用过但是作废了的：也不能换，used_at 还是空
 		require.NoError(t, repo.RevokeChain(ctx, chain, usedAt))
-		_, err = repo.Rotate(ctx, next.ID, usedAt.Add(time.Hour), grace, newToken(4, chain))
+		_, err = rotate(ctx, repo, next.ID, usedAt.Add(time.Hour), grace, newToken(4, chain))
 		require.ErrorIs(t, err, biz.ErrStale)
 		assert.Nil(t, load(t, db, next.ID).UsedAt)
 
 		// 根本没有这一张
-		_, err = repo.Rotate(ctx, next.ID+100, usedAt, grace, newToken(5, chain))
+		_, err = rotate(ctx, repo, next.ID+100, usedAt, grace, newToken(5, chain))
 		require.ErrorIs(t, err, biz.ErrStale)
 		assert.EqualValues(t, 2, count(t, db))
 	})
@@ -196,14 +196,14 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 // 第一次用掉的时间不变，所以宽限期不会越用越长；作废以后就不能换了。
 func TestRefreshTokenRepoRotateReuse(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(0, chain))
 
 		usedAt := issuedAt.Add(time.Hour)
 		for i, at := range []time.Time{usedAt, usedAt, usedAt.Add(grace - time.Microsecond)} {
-			next, err := repo.Rotate(ctx, old.ID, at, grace, newToken(i+1, chain))
+			next, err := rotate(ctx, repo, old.ID, at, grace, newToken(i+1, chain))
 			require.NoError(t, err, "use %d", i+1)
 			got := load(t, db, next.ID)
 			assert.Equal(t, chain, got.ChainID)
@@ -215,7 +215,7 @@ func TestRefreshTokenRepoRotateReuse(t *testing.T) {
 		assert.EqualValues(t, 4, count(t, db))
 
 		require.NoError(t, repo.RevokeChain(ctx, chain, usedAt))
-		_, err := repo.Rotate(ctx, old.ID, usedAt, grace, newToken(4, chain))
+		_, err := rotate(ctx, repo, old.ID, usedAt, grace, newToken(4, chain))
 		require.ErrorIs(t, err, biz.ErrStale, "revoked")
 		assert.Equal(t, 2, load(t, db, old.ID).ReuseCount)
 		assert.EqualValues(t, 4, count(t, db))
@@ -241,7 +241,7 @@ func TestRefreshTokenRepoRotateConcurrently(t *testing.T) {
 func rotateConcurrently(t *testing.T, grace time.Duration) (won int, saved int64) {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(0, chain))
@@ -249,7 +249,7 @@ func rotateConcurrently(t *testing.T, grace time.Duration) (won int, saved int64
 		errs := make([]error, 8)
 		var wg sync.WaitGroup
 		for i := range errs {
-			wg.Go(func() { _, errs[i] = repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), grace, newToken(i+1, chain)) })
+			wg.Go(func() { _, errs[i] = rotate(ctx, repo, old.ID, issuedAt.Add(time.Hour), grace, newToken(i+1, chain)) })
 		}
 		wg.Wait()
 
@@ -268,19 +268,19 @@ func rotateConcurrently(t *testing.T, grace time.Duration) (won int, saved int64
 // 旧的那张还是没用过，能再续。
 func TestRefreshTokenRepoRotateRollsBack(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(1, chain))
 
-		next, err := repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), grace, newToken(1, chain))
+		next, err := rotate(ctx, repo, old.ID, issuedAt.Add(time.Hour), grace, newToken(1, chain))
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, biz.ErrStale)
 		assert.Nil(t, next)
 		assert.Nil(t, load(t, db, old.ID).UsedAt, "the old one is not used")
 		assert.EqualValues(t, 1, count(t, db))
 
-		_, err = repo.Rotate(ctx, old.ID, issuedAt.Add(time.Hour), grace, newToken(2, chain))
+		_, err = rotate(ctx, repo, old.ID, issuedAt.Add(time.Hour), grace, newToken(2, chain))
 		require.NoError(t, err)
 	})
 }
@@ -288,7 +288,7 @@ func TestRefreshTokenRepoRotateRollsBack(t *testing.T) {
 // TestRefreshTokenRepoRevokeChain 检查作废一条链：链上没作废的都作废，用过的、没用过的一起；早就作废的不动；别的链不受影响。
 func TestRefreshTokenRepoRevokeChain(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		chain, otherChain := ulid.Make().String(), ulid.Make().String()
 		require.NotEqual(t, chain, otherChain)
@@ -333,19 +333,19 @@ func TestRefreshTokenRepoRevokeWhileRotating(t *testing.T) {
 func revokeWhileRotating(t *testing.T, used bool) {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		now := issuedAt.Add(time.Hour)
 		for i := range 10 {
 			chain := ulid.Make().String()
 			old := save(t, ctx, repo, newToken(3*i, chain))
 			if used {
-				_, err := repo.Rotate(ctx, old.ID, now, grace, newToken(3*i+2, chain))
+				_, err := rotate(ctx, repo, old.ID, now, grace, newToken(3*i+2, chain))
 				require.NoError(t, err)
 			}
 			var rotateErr, revokeErr error
 			var wg sync.WaitGroup
-			wg.Go(func() { _, rotateErr = repo.Rotate(ctx, old.ID, now, grace, newToken(3*i+1, chain)) })
+			wg.Go(func() { _, rotateErr = rotate(ctx, repo, old.ID, now, grace, newToken(3*i+1, chain)) })
 			wg.Go(func() { revokeErr = repo.RevokeChain(ctx, chain, now) })
 			wg.Wait()
 			require.NoError(t, revokeErr)
@@ -363,7 +363,7 @@ func revokeWhileRotating(t *testing.T, used bool) {
 // TestRefreshTokenRepoStorageErrors 检查库出错时（这里是表没了）每个方法都返回库的错误：不当成找不到、已经用过。
 func TestRefreshTokenRepoStorageErrors(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
+	repo := data.NewRefreshTokenRepo()
 	iscopetest.Public(t, dbs, func(ctx context.Context) {
 		require.NoError(t, db.Exec("DROP TABLE tenant_refresh_token").Error)
 		chain := ulid.Make().String()
@@ -372,7 +372,7 @@ func TestRefreshTokenRepoStorageErrors(t *testing.T) {
 		assert.Nil(t, saved)
 		found, findErr := repo.FindByHash(ctx, hashN(1))
 		assert.Nil(t, found)
-		next, rotateErr := repo.Rotate(ctx, 1, issuedAt, grace, newToken(2, chain))
+		next, rotateErr := rotate(ctx, repo, 1, issuedAt, grace, newToken(2, chain))
 		assert.Nil(t, next)
 		for name, err := range map[string]error{
 			"Save": saveErr, "FindByHash": findErr, "Rotate": rotateErr, "RevokeChain": repo.RevokeChain(ctx, chain, issuedAt),
@@ -382,4 +382,18 @@ func TestRefreshTokenRepoStorageErrors(t *testing.T) {
 			assert.NotErrorIs(t, err, biz.ErrStale, name)
 		}
 	})
+}
+
+// rotate 单独开一个事务，旧凭证标为已用和保存新凭证必须一起提交。
+func rotate(ctx context.Context, repo biz.RefreshTokenRepo, oldID uint64, at time.Time, grace time.Duration, next *biz.RefreshToken) (*biz.RefreshToken, error) {
+	var saved *biz.RefreshToken
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		saved, err = repo.Rotate(ctx, oldID, at, grace, next)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return saved, nil
 }
