@@ -100,19 +100,22 @@ func (r *Repo) All() []biz.Code {
 	return slices.Clone(r.items)
 }
 
-// MarkUsed 把验证码 id 标成在 at 用掉，顶替正式代码里 txn 包的 Consume；没有这一条时什么都不做。
-func (r *Repo) MarkUsed(id uint64, at time.Time) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if c := r.item(id); c != nil {
-		c.UsedAt = &at
-	}
-}
-
 // item 返回验证码 id 在 items 里的指针，没有时返回 nil。调用时要拿着 mu。
 func (r *Repo) item(id uint64) *biz.Code {
 	if id == 0 || id > uint64(len(r.items)) {
 		return nil
 	}
 	return &r.items[id-1]
+}
+
+// Consume 标记未使用的验证码，重复使用时返回错误。
+func (r *Repo) Consume(_ context.Context, id uint64, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.item(id)
+	if c == nil || c.UsedAt != nil {
+		return biz.ErrInvalidCode
+	}
+	c.UsedAt = &now
+	return nil
 }

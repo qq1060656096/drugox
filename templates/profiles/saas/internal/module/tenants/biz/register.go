@@ -79,8 +79,6 @@ type RegisterTenantParams struct {
 type Registration struct {
 	// Mobile 是注册人的手机号，整理过的。它也是第一个账号的登录名。
 	Mobile string
-	// CodeID 是验过的那条验证码的 ID，验过后由 RegisterUsecase 填。
-	CodeID uint64
 	// TenantName 是租户名。
 	TenantName string
 	// Name 是注册人的姓名，写进他的员工资料，不为空：没填时是 Mobile。
@@ -99,7 +97,7 @@ type Registration struct {
 // 没填姓名时用整理过的手机号，没填时区时用 defaultTimeZone。
 // 内容不对时返回 *mvalid.Error，有问题的项一次都列出来，一项只列一个问题，提示语用 ctx 里的语言翻译。
 //
-// 它不查库，也不验验证码。返回的 Registration 还没有 CodeID 和 PasswordHash；验证码、密码的原文不在里面。
+// 它不查库，也不验验证码。返回的 Registration 还没有 PasswordHash；验证码、密码的原文不在里面。
 func NewRegistration(ctx context.Context, p RegisterTenantParams, defaultTimeZone string, now time.Time) (*Registration, error) {
 	filledCode := p.TenantCode != ""
 	p.TenantName = strings.TrimSpace(p.TenantName)
@@ -170,30 +168,14 @@ func CheckTimeZone(name string) error {
 	return nil
 }
 
-// CodeChecker 验验证码（接口定义在使用方），verification 模块的 CodeUsecase 直接满足它。
-type CodeChecker interface {
-	// CheckCode 验 code 是不是手机号 mobile、用途 purpose 最新的一条验证码，对了返回这一条的 ID，这时还没标成用掉；
-	// 不对返回 verification 模块的 biz.ErrInvalidCode。它自己提交，不能在注册的事务里调。
-	CheckCode(ctx context.Context, mobile string, purpose int8, code string) (id uint64, err error)
-}
-
-// RegisterRepo 是 RegisterUsecase 需要的存取接口（接口定义在使用方），data 包实现它。
+// RegisterRepo 负责分配业务库、领取编号和保存租户。
 type RegisterRepo interface {
-	// Register 在一个事务里用掉验证码 reg.CodeID、挑一个业务库、建租户、建第一个账号，再给租户建系统角色
-	// （管理员）分给这个账号、建这个账号的员工资料（姓名 reg.Name，手机号 reg.Mobile），返回建好的租户。
-	// 失败时什么都不留下，验证码还能再用：
-	//
-	//   - 验证码刚被别的请求用掉，返回 verification 模块的 biz.ErrInvalidCode；
-	//   - 没有业务库能分，返回 ErrNoDatabase；
-	//   - 这个号注册过，返回 ErrContactRegistered；自己填的编号被占，返回 ErrCodeTaken。
-	Register(ctx context.Context, reg *Registration) (*Tenant, error)
+	Create(ctx context.Context, reg *Registration) (*Tenant, error)
 }
 
-// RegisterUsecase 是注册租户的业务规则：手机号要收过验证码，一个号只能注册一家；注册好就有业务库和第一个账号，
-// 这个账号是管理员，有一行员工资料。
+// RegisterUsecase 负责注册资料的校验和租户的创建。
 type RegisterUsecase struct {
 	repo            RegisterRepo
-	codes           CodeChecker
 	defaultTimeZone string
 	clock           func() time.Time
 }
@@ -206,10 +188,10 @@ func WithClock(now func() time.Time) Option {
 	return func(uc *RegisterUsecase) { uc.clock = now }
 }
 
-// NewRegisterUsecase 创建 RegisterUsecase：验证码用 codes 验，注册的内容由 repo 写进库。
+// NewRegisterUsecase 创建注册租户的用例。
 // defaultTimeZone 是没填时区时用的，要先用 CheckTimeZone 检查过。
-func NewRegisterUsecase(repo RegisterRepo, codes CodeChecker, defaultTimeZone string, opts ...Option) *RegisterUsecase {
-	uc := &RegisterUsecase{repo: repo, codes: codes, defaultTimeZone: defaultTimeZone, clock: time.Now}
+func NewRegisterUsecase(repo RegisterRepo, defaultTimeZone string, opts ...Option) *RegisterUsecase {
+	uc := &RegisterUsecase{repo: repo, defaultTimeZone: defaultTimeZone, clock: time.Now}
 	for _, opt := range opts {
 		opt(uc)
 	}
@@ -221,8 +203,7 @@ func (uc *RegisterUsecase) now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
-// PrepareRegistration 整理并校验输入、计算密码哈希、核对验证码。
-// 在注册事务外完成，输错验证码的次数要独立保存。
+// PrepareRegistration 在借库前校验输入并计算密码哈希。
 func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTenantParams) (*Registration, error) {
 	reg, err := NewRegistration(ctx, p, uc.defaultTimeZone, uc.now())
 	if err != nil {
@@ -231,23 +212,16 @@ func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTe
 	if reg.PasswordHash, err = iauth.HashPassword(p.Password); err != nil {
 		return nil, err
 	}
-	if reg.CodeID, err = uc.codes.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, p.Code); err != nil {
-		return nil, codeError(ctx, err)
-	}
 	return reg, nil
 }
 
-// RegisterTenant 在调用方的事务里用掉验证码，建立租户、账号、角色和员工。
-func (uc *RegisterUsecase) RegisterTenant(ctx context.Context, reg *Registration) (*Tenant, error) {
-	t, err := uc.repo.Register(ctx, reg)
-	if err != nil {
-		return nil, codeError(ctx, err)
-	}
-	return t, nil
+// CreateTenant 保存租户，分配业务库和租户编号。
+func (uc *RegisterUsecase) CreateTenant(ctx context.Context, reg *Registration) (*Tenant, error) {
+	return uc.repo.Create(ctx, reg)
 }
 
-// codeError 把 verification 模块的 biz.ErrInvalidCode 转成字段是 code 的 *mvalid.Error，其他错误原样返回。
-func codeError(ctx context.Context, err error) error {
+// RegistrationError 把 verification 模块的 biz.ErrInvalidCode 转成字段是 code 的 *mvalid.Error，其他错误原样返回。
+func RegistrationError(ctx context.Context, err error) error {
 	if !errors.Is(err, verificationbiz.ErrInvalidCode) {
 		return err
 	}

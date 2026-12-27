@@ -24,6 +24,12 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
+	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
+	employeesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
+	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/service"
@@ -61,10 +67,14 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.codes = verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(), f.sender, verificationbiz.WithClock(f.clock.Now))
 	repo := data.NewRegisterRepo(func() ([]string, error) { return idb.Databases(f.dbs) })
-	uc := biz.NewRegisterUsecase(repo, f.codes, "Asia/Shanghai", biz.WithClock(f.clock.Now))
+	uc := biz.NewRegisterUsecase(repo, "Asia/Shanghai", biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
 	r.Use(iscope.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
-	NewHTTP(service.NewRegisterService(uc)).Routes(r)
+	NewHTTP(service.NewRegisterService(uc, f.codes,
+		accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()),
+		rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo()),
+		employeesbiz.NewEmployeeUsecase(employeesdata.NewEmployeeRepo()),
+	)).Routes(r)
 	f.router = r
 	return f
 }
@@ -219,6 +229,11 @@ func TestRegisterTenantInvalid(t *testing.T) {
 			assert.Zero(t, f.tenantCount(t))
 		})
 	}
+	// 错误次数独立保存，注册失败不能把这次尝试回滚。
+	var failures int
+	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Raw("SELECT fail_count FROM verification_code").Scan(&failures).Error)
+	assert.Equal(t, 1, failures)
+
 	rec := f.post(requestBody(t, "13800000001", code, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }

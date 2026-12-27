@@ -5,5 +5,5 @@
 //
 // 数据不分租户。
 //
-// 别的模块要在自己的事务里用掉验证码时调用 txn 包，不要直接读写这张表。
+// 注册服务通过 biz.CodeUsecase.ConsumeCode 在注册事务中用掉验证码。
 package data

@@ -24,31 +24,14 @@ func registerParams() RegisterTenantParams {
 	return RegisterTenantParams{Mobile: "13800000000", Code: "123456", TenantName: "Acme", Password: "passw0rd"}
 }
 
-// fakeCodes 是 CodeChecker：记下收到的参数，返回 id 和 err。
-type fakeCodes struct {
-	id  uint64
-	err error
-
-	calls   int
-	mobile  string
-	purpose int8
-	code    string
-}
-
-func (c *fakeCodes) CheckCode(_ context.Context, mobile string, purpose int8, code string) (uint64, error) {
-	c.calls++
-	c.mobile, c.purpose, c.code = mobile, purpose, code
-	return c.id, c.err
-}
-
 // fakeRegisterRepo 是只记录调用的 RegisterRepo：记下收到的注册，返回编号是 GS000001 的租户或者 err。
-// 实际怎么写库由 data 包的测试覆盖。
+// 完整的注册事务由 service 包的测试覆盖。
 type fakeRegisterRepo struct {
 	err error
 	got *Registration
 }
 
-func (r *fakeRegisterRepo) Register(_ context.Context, reg *Registration) (*Tenant, error) {
+func (r *fakeRegisterRepo) Create(_ context.Context, reg *Registration) (*Tenant, error) {
 	r.got = reg
 	if r.err != nil {
 		return nil, r.err
@@ -163,75 +146,43 @@ func TestCheckTimeZone(t *testing.T) {
 	}
 }
 
-// TestRegisterTenant 检查用整理过的手机号、注册的用途验验证码，交给仓储的内容带着验证码的 ID、密码的哈希和截到微秒的 UTC 时间。
+// TestRegisterTenant 检查密码哈希、默认值、创建时间和传给仓储的内容。
 func TestRegisterTenant(t *testing.T) {
-	codes, repo := &fakeCodes{id: 7}, &fakeRegisterRepo{}
+	repo := &fakeRegisterRepo{}
 	local := registeredAt.Add(789).In(time.FixedZone("UTC+8", 8*60*60)) // 多 789 纳秒，时区也不是 UTC
-	uc := NewRegisterUsecase(repo, codes, "Asia/Shanghai", WithClock(func() time.Time { return local }))
+	uc := NewRegisterUsecase(repo, "Asia/Shanghai", WithClock(func() time.Time { return local }))
 	p := registerParams()
 	p.Mobile = "+86 138 0000 0000"
-	tenant, err := registerTenant(t.Context(), uc, p)
+	reg, err := uc.PrepareRegistration(t.Context(), p)
+	require.NoError(t, err)
+	tenant, err := uc.CreateTenant(t.Context(), reg)
 	require.NoError(t, err)
 	assert.Equal(t, "GS000001", tenant.Code)
-
-	assert.Equal(t, 1, codes.calls)
-	assert.Equal(t, "13800000000", codes.mobile)
-	assert.Equal(t, verificationbiz.PurposeRegister, codes.purpose)
-	assert.Equal(t, "123456", codes.code)
 
 	require.NotNil(t, repo.got)
 	assert.True(t, iauth.CheckPassword(repo.got.PasswordHash, "passw0rd"), "the hash is of the password as given")
 	assert.Equal(t, &Registration{
-		Mobile: "13800000000", CodeID: 7, TenantName: "Acme", Name: "13800000000", PasswordHash: repo.got.PasswordHash,
+		Mobile: "13800000000", TenantName: "Acme", Name: "13800000000", PasswordHash: repo.got.PasswordHash,
 		TimeZone: "Asia/Shanghai", Now: registeredAt,
 	}, repo.got)
 }
 
-// TestRegisterTenantErrors 检查哪一步出错就停在哪一步：内容不对时不验验证码，验证码不对时不写库；
-// 验证码不对、写库时才发现刚被用掉，都是字段 code 的错误；其他错误原样返回。
-func TestRegisterTenantErrors(t *testing.T) {
-	errStorage := errors.New("storage unavailable")
-	t.Run("invalid content", func(t *testing.T) {
-		codes, repo := &fakeCodes{id: 7}, &fakeRegisterRepo{}
-		_, err := NewRegisterUsecase(repo, codes, "Asia/Shanghai").PrepareRegistration(t.Context(), RegisterTenantParams{})
-		assert.ElementsMatch(t, []string{"mobile:mobile", "code:required", "tenant_name:required", "password:min"}, problems(t, err))
-		assert.Zero(t, codes.calls)
-		assert.Nil(t, repo.got)
-	})
-	for _, tt := range []struct {
-		name     string
-		codesErr error
-		repoErr  error
-		want     error // nil 表示要字段 code 的错误
-	}{
-		{"wrong code", verificationbiz.ErrInvalidCode, nil, nil},
-		{"code used in the meantime", nil, verificationbiz.ErrInvalidCode, nil},
-		{"checking the code fails", errStorage, nil, errStorage},
-		{"contact registered", nil, ErrContactRegistered, ErrContactRegistered},
-		{"tenant code taken", nil, ErrCodeTaken, ErrCodeTaken},
-		{"no database", nil, ErrNoDatabase, ErrNoDatabase},
-		{"saving fails", nil, errStorage, errStorage},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			repo := &fakeRegisterRepo{err: tt.repoErr}
-			uc := NewRegisterUsecase(repo, &fakeCodes{id: 7, err: tt.codesErr}, "Asia/Shanghai")
-			tenant, err := registerTenant(t.Context(), uc, registerParams())
-			assert.Nil(t, tenant)
-			if tt.want == nil {
-				assert.Equal(t, []string{"code:invalid"}, problems(t, err))
-			} else {
-				assert.Equal(t, tt.want, err)
-			}
-			assert.Equal(t, tt.codesErr != nil, repo.got == nil, "nothing is saved unless the code is right")
-		})
-	}
+// TestInvalidRegistration 检查输入不合法时不写库。
+func TestInvalidRegistration(t *testing.T) {
+	repo := &fakeRegisterRepo{}
+	_, err := NewRegisterUsecase(repo, "Asia/Shanghai").PrepareRegistration(t.Context(), RegisterTenantParams{})
+	assert.ElementsMatch(t, []string{"mobile:mobile", "code:required", "tenant_name:required", "password:min"}, problems(t, err))
+	assert.Nil(t, repo.got)
 }
 
-// registerTenant 用内存仓储检查注册前的校验和注册写入。
-func registerTenant(ctx context.Context, uc *RegisterUsecase, p RegisterTenantParams) (*Tenant, error) {
-	reg, err := uc.PrepareRegistration(ctx, p)
-	if err != nil {
-		return nil, err
+// TestRegistrationError 检查核验和消费验证码时的错误统一归到 code 字段，写库错误原样返回。
+func TestRegistrationError(t *testing.T) {
+	err := RegistrationError(t.Context(), verificationbiz.ErrInvalidCode)
+	assert.Equal(t, []string{"code:invalid"}, problems(t, err))
+	for _, cause := range []error{ErrContactRegistered, ErrCodeTaken, ErrNoDatabase, errors.New("storage unavailable")} {
+		uc := NewRegisterUsecase(&fakeRegisterRepo{err: cause}, "Asia/Shanghai")
+		tenant, err := uc.CreateTenant(t.Context(), &Registration{})
+		assert.Nil(t, tenant)
+		assert.ErrorIs(t, RegistrationError(t.Context(), err), cause)
 	}
-	return uc.RegisterTenant(ctx, reg)
 }

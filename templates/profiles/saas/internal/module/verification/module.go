@@ -3,7 +3,7 @@
 //
 // 入口：HTTP POST /public/sms/send-code 发验证码。这一版不真的发短信，验证码打在日志里，上线前要换，见 sms 包。
 // 给别的模块用的有两样：NewUsecase 返回的 CodeUsecase.CheckCode 验验证码，
-// txn 包的 Consume 在调用方的事务里把验证码标成用掉。
+// CodeUsecase.ConsumeCode 在调用方的事务里把验证码标成用掉。
 //
 // 配置段 verification（config/config.yaml）：overseas_codes 是允许发验证码的境外区号，见 Config。
 //

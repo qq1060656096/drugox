@@ -9,20 +9,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
-	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
-	employeestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/txn"
-	rolestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
-	verificationtxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/txn"
 )
 
 // registerRepo 是 biz.RegisterRepo 的实现：往表 tenant 插一行，业务库从表 business_database 里挑。
-// 表 verification_code、tenant_account、tenant_role、tenant_account_role、tenant_employee 不归本模块管，
-// 用 verification、account、roles、employees 模块的 txn 包在同一个事务里写。
 type registerRepo struct {
 	configured func() ([]string, error)
 	pick       func(n int) int // 从 n 个里挑一个，返回下标，测试会换掉它
@@ -34,15 +26,11 @@ func NewRegisterRepo(configured func() ([]string, error)) biz.RegisterRepo {
 	return &registerRepo{configured: configured, pick: rand.IntN}
 }
 
-// Register 在一个事务里用掉验证码、挑业务库、建租户、建第一个账号、建系统角色分给它、建它的员工资料，
-// 会返回哪些错误见 biz.RegisterRepo。
-//
-// 几步的顺序是固定的，不要换：每次注册都按同一个顺序占住那几行，才不会互相等。领编号放在检查之后，
-// 从领号到事务结束别人都领不了号，所以能提前发现的问题都先查完。
+// Create 分配业务库并创建租户。先检查冲突再领号，减少持有号段锁的时间。
 //
 // 同时注册时，先查的那一步可能还看不到别人刚插的行，插入才撞上唯一键。这时整个事务回滚，再到事务外查一次是谁占的：
 // PostgreSQL 上出过错的事务不能再用；各种数据库报唯一键冲突的错误也各不相同，所以不认错误，只看查到什么。
-func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*biz.Tenant, error) {
+func (r *registerRepo) Create(ctx context.Context, reg *biz.Registration) (*biz.Tenant, error) {
 	db, err := iscope.DB(ctx, iscope.Public)
 	if err != nil {
 		return nil, err
@@ -60,9 +48,6 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 		TimeZone:          reg.TimeZone,
 		CreatedAt:         reg.Now,
 		UpdatedAt:         reg.Now,
-	}
-	if err := verificationtxn.Consume(ctx, reg.CodeID, reg.Now); err != nil {
-		return nil, err
 	}
 	database, err := r.pickDatabase(db, names)
 	if err != nil {
@@ -88,36 +73,6 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 			}
 			return taken(db, reg)
 		})
-	}
-	account, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
-		TenantID:            rec.ID,
-		LoginName:           reg.Mobile,
-		LoginNameType:       accountbiz.LoginNameMobile,
-		PasswordHash:        reg.PasswordHash,
-		VerifiedContactType: icontact.Mobile,
-		VerifiedContact:     reg.Mobile,
-		Now:                 reg.Now,
-	})
-	if err != nil {
-		return nil, err
-	}
-	roleID, err := rolestxn.CreateAdmin(ctx, rec.ID, reg.Now)
-	if err != nil {
-		return nil, err
-	}
-	// 改角色分配本来要先调 rolestxn.Lock。这家租户是本事务刚建的，别的事务还看不到，不用锁
-	if err := rolestxn.SetAccountRoles(ctx, rec.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
-		return nil, err
-	}
-	_, err = employeestxn.Create(ctx, employeestxn.NewEmployee{
-		TenantID:  rec.ID,
-		AccountID: account.ID,
-		Name:      reg.Name,
-		Mobile:    reg.Mobile,
-		Now:       reg.Now,
-	})
-	if err != nil {
-		return nil, err
 	}
 	return rec.toBiz(), nil
 }

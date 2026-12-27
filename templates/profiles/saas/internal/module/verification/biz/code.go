@@ -45,7 +45,7 @@ var (
 	// ErrTooFrequent 表示这个号刚发过验证码，还没隔够 SendInterval。CodeRepo.Save 的实现也返回它。
 	ErrTooFrequent = errors.New("verification: sent too frequently")
 	// ErrInvalidCode 表示验证码不对、过期了、用掉了，或者错了太多次，不说是哪一种。
-	// CheckCode 和 txn 包的 Consume 返回的都是它。
+	// CheckCode 和 ConsumeCode 返回的都是它。
 	ErrInvalidCode = errors.New("verification: code invalid or expired")
 )
 
@@ -113,6 +113,8 @@ func NewCode(ctx context.Context, p SendCodeParams, now time.Time) (c *Code, pla
 
 // CodeRepo 是验证码的存取接口（接口定义在使用方），data 包实现它。时间都由调用方给，实现不取当前时间。
 type CodeRepo interface {
+	// Consume 只在验证码未使用时标记为已使用。
+	Consume(ctx context.Context, codeID uint64, now time.Time) error
 	// Save 保存新验证码 c（NewCode 造的），返回填上 ID 的整条记录，不修改 c。
 	// 号 c.Contact 上一条的发出时间离 c.CreatedAt 不到 interval 时什么都不存，返回 ErrTooFrequent，不分用途。
 	// 判断和保存是一个原子操作：同一个号同时来很多条，只存得下一条。interval 要大于 0。
@@ -135,7 +137,7 @@ type Sender interface {
 }
 
 // CodeUsecase 是验证码的业务规则：发验证码（PrepareCode、SaveCode、SendCode）、验验证码（CheckCode）。
-// 把验证码标成用掉不在这里：那一步在调用方的事务里做，见 txn 包的 Consume。
+// 校验和消费分开执行，只有消费步骤进入注册事务。
 type CodeUsecase struct {
 	repo   CodeRepo
 	sender Sender
@@ -197,7 +199,7 @@ func (uc *CodeUsecase) SendCode(ctx context.Context, pending *PendingCode) error
 }
 
 // CheckCode 验 code 是不是手机号 mobile、用途 purpose 最新的一条验证码，对了返回这一条的 ID。
-// 这时还没标成用掉：调用方在自己的事务里用 txn 包的 Consume 标，没标之前再验一次还能过。
+// 这时还没标成用掉：调用方在自己的事务里用 ConsumeCode 标，没标之前再验一次还能过。
 //
 // 不对一律返回 ErrInvalidCode，不说是哪一种：没发过、用掉了、过期了、错了 MaxFails 次，或者 code 对不上。
 // mobile 不是合格的手机号时返回字段是 mobile 的 *mvalid.Error。
@@ -232,6 +234,11 @@ func (uc *CodeUsecase) CheckCode(ctx context.Context, mobile string, purpose int
 		return 0, err
 	}
 	return c.ID, nil
+}
+
+// ConsumeCode 在注册事务中消费验证码，重复使用时返回 ErrInvalidCode。
+func (uc *CodeUsecase) ConsumeCode(ctx context.Context, codeID uint64, now time.Time) error {
+	return uc.repo.Consume(ctx, codeID, now)
 }
 
 // invalidMobile 返回手机号不合格的字段错误。

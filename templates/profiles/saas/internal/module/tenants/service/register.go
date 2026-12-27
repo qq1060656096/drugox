@@ -3,8 +3,13 @@ package service
 import (
 	"context"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
+	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
+	verificationbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 )
 
 // RegisterTenantInput 是 RegisterTenant 的输入。json 标签名是 HTTP 请求体的字段名，由 biz.NewRegistration 整理和校验。
@@ -31,41 +36,87 @@ type TenantOutput struct {
 	TenantCode string `json:"tenant_code"`
 }
 
-// RegisterService 是注册租户的应用层，在模块的 Boot 里创建，交给 entry 包的 HTTP 接口使用。
+// RegisterService 组织租户和第一个管理员的创建。
 type RegisterService struct {
-	uc *biz.RegisterUsecase
+	tenants      *biz.RegisterUsecase
+	verification *verificationbiz.CodeUsecase
+	accounts     *accountbiz.AccountUsecase
+	roles        *rolesbiz.RoleUsecase
+	employees    *employeesbiz.EmployeeUsecase
 }
 
-// NewRegisterService 创建 RegisterService。
-func NewRegisterService(uc *biz.RegisterUsecase) *RegisterService {
-	return &RegisterService{uc: uc}
+// NewRegisterService 创建注册服务。
+func NewRegisterService(tenants *biz.RegisterUsecase, verification *verificationbiz.CodeUsecase,
+	accounts *accountbiz.AccountUsecase, roles *rolesbiz.RoleUsecase, employees *employeesbiz.EmployeeUsecase,
+) *RegisterService {
+	return &RegisterService{tenants: tenants, verification: verification, accounts: accounts, roles: roles, employees: employees}
 }
 
 // RegisterTenant 注册一家租户，返回它的编号。in 不合法、验证码不对时返回 *mvalid.Error；
 // 号注册过返回 biz.ErrContactRegistered，编号被占返回 biz.ErrCodeTaken，没有业务库能分返回 biz.ErrNoDatabase。
 func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenantInput) (*TenantOutput, error) {
-	var t *biz.Tenant
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
-		reg, err := s.uc.PrepareRegistration(ctx, biz.RegisterTenantParams{
-			Mobile:     in.Mobile,
-			Code:       in.Code,
-			TenantName: in.TenantName,
-			Name:       in.Name,
-			Password:   in.Password,
-			TenantCode: in.TenantCode,
-			TimeZone:   in.TimeZone,
-		})
-		if err != nil {
-			return err
-		}
-		return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
-			var err error
-			t, err = s.uc.RegisterTenant(ctx, reg)
-			return err
-		})
+	reg, err := s.tenants.PrepareRegistration(ctx, biz.RegisterTenantParams{
+		Mobile: in.Mobile, Code: in.Code, TenantName: in.TenantName, Name: in.Name,
+		Password: in.Password, TenantCode: in.TenantCode, TimeZone: in.TimeZone,
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &TenantOutput{TenantCode: t.Code}, nil
+
+	var tenant *biz.Tenant
+	err = iscope.Public.Use(ctx, func(ctx context.Context) error {
+		// 验证码输错次数独立提交，不能随注册失败回滚。
+		codeID, err := s.verification.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, in.Code)
+		if err != nil {
+			return err
+		}
+		tenant, err = s.register(ctx, reg, codeID)
+		return err
+	})
+	if err != nil {
+		return nil, biz.RegistrationError(ctx, err)
+	}
+	return &TenantOutput{TenantCode: tenant.Code}, nil
+}
+
+// register 使用已核验的验证码注册租户，所有写入共享公共库事务。
+func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, codeID uint64) (*biz.Tenant, error) {
+	var tenant *biz.Tenant
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		if err := s.verification.ConsumeCode(ctx, codeID, reg.Now); err != nil {
+			return err
+		}
+		var err error
+		tenant, err = s.tenants.CreateTenant(ctx, reg)
+		if err != nil {
+			return err
+		}
+
+		account, err := s.accounts.CreateInternal(ctx, accountbiz.CreateInternalParams{
+			TenantID: tenant.ID, LoginName: reg.Mobile, LoginNameType: accountbiz.LoginNameMobile,
+			PasswordHash: reg.PasswordHash, VerifiedContactType: icontact.Mobile,
+			VerifiedContact: reg.Mobile, Now: reg.Now,
+		})
+		if err != nil {
+			return err
+		}
+
+		roleID, err := s.roles.CreateAdmin(ctx, tenant.ID, reg.Now)
+		if err != nil {
+			return err
+		}
+		// 其他事务还看不到这家新租户，首次分配角色无需加锁。
+		if err := s.roles.SetAccountRoles(ctx, tenant.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
+			return err
+		}
+
+		_, err = s.employees.CreateForAccount(ctx, employeesbiz.CreateForAccountParams{
+			TenantID: tenant.ID, AccountID: account.ID, Name: reg.Name, Mobile: reg.Mobile, Now: reg.Now,
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tenant, nil
 }

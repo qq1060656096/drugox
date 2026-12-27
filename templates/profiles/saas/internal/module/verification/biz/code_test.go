@@ -260,7 +260,7 @@ func TestCheckCodeRejected(t *testing.T) {
 			return err
 		}},
 		{"used", func(t *testing.T, f *fixture, code string) error {
-			f.repo.MarkUsed(1, start)
+			require.NoError(t, f.uc.ConsumeCode(t.Context(), 1, start))
 			_, err := f.check(t, code)
 			return err
 		}},
