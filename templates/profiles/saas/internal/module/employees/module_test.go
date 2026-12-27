@@ -27,12 +27,17 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
+	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
-	employeestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/txn"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
-	rolestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 )
@@ -94,11 +99,12 @@ func newFixture(t *testing.T) *fixture {
 // addAdmin 给租户 tenantID 建一个登录名是 name 的管理员员工，和注册时一样：账号、员工、系统角色。一家只能建一个。
 func (f *fixture) addAdmin(t *testing.T, tenantID uint64, name string) {
 	t.Helper()
+	roleUC := rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo())
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	now := time.Now()
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
-		created, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
+		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,
 			LoginNameType: accountbiz.LoginNameCustom,
@@ -108,16 +114,16 @@ func (f *fixture) addAdmin(t *testing.T, tenantID uint64, name string) {
 		if err != nil {
 			return err
 		}
-		if _, err := employeestxn.Create(ctx, employeestxn.NewEmployee{
+		if _, err := biz.NewEmployeeUsecase(data.NewEmployeeRepo()).CreateForAccount(ctx, biz.CreateForAccountParams{
 			TenantID: tenantID, AccountID: created.ID, Name: name, Now: now,
 		}); err != nil {
 			return err
 		}
-		roleID, err := rolestxn.CreateAdmin(ctx, tenantID, now)
+		roleID, err := roleUC.CreateAdmin(ctx, tenantID, now)
 		if err != nil {
 			return err
 		}
-		return rolestxn.SetAccountRoles(ctx, tenantID, created.ID, []uint64{roleID}, now)
+		return roleUC.SetAccountRoles(ctx, tenantID, created.ID, []uint64{roleID}, now)
 	}))
 }
 

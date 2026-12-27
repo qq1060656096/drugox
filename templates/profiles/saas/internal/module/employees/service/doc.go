@@ -1,5 +1,5 @@
-// Package service 是员工模块的应用层：定义各入口共用的输入和输出类型（Input、Output），把 Input 转成 biz 的 Params
-// 调用 biz.EmployeeUsecase，再把返回的业务对象转成 Output。这一层用 iscope 指定用库和事务边界，校验和业务规则都在 biz。
+// Package service 通过员工、账号、角色和会话用例组织员工管理，控制公共库事务。
+// 修改已有员工的账号或角色时先锁住角色分配，再复查操作人的权限。
 //
 // 它不知道是谁在调用，所以不引用 net/http、mhttpx、cobra。返回的错误：
 //

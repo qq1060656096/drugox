@@ -3,7 +3,7 @@
 //
 //   - 租户管理员用的接口：GET、POST /tenant/employees，GET、PUT、DELETE /tenant/employees/{id}，
 //     POST /tenant/employees/{id}/disable、/enable，PUT /tenant/employees/{id}/roles。都要登录，而且只有管理员能调。
-//   - 事务里建员工：txn 包，注册租户时用。
+//   - 注册租户时，注册服务用 biz.EmployeeUsecase.CreateForAccount 创建第一个管理员的员工资料。
 //
 // 停用、删除、改角色不能对自己做，事务里还要复查操作人仍是管理员、账号启用，所以一家至少剩一个管理员。
 // 本模块不改密码：密码只在建员工时给。
@@ -31,6 +31,8 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/entry"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
+	oauthbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+	oauthdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
 )
 
@@ -75,8 +77,9 @@ func Module() app.Module {
 			}
 
 			repo := data.NewEmployeeRepo()
-			uc := biz.NewEmployeeUsecase(repo, accounts, roleUsecase)
-			h = entry.NewHTTP(service.NewEmployeeService(uc))
+			uc := biz.NewEmployeeUsecase(repo)
+			sessions := oauthbiz.NewSessionUsecase(oauthdata.NewSessionRepo())
+			h = entry.NewHTTP(service.NewEmployeeService(uc, accounts, roleUsecase, sessions))
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {

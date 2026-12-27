@@ -1,4 +1,4 @@
-// Package biztest 提供 biz.EmployeeRepo、biz.Accounts、biz.Roles 的内存实现，给 biz、service、entry 的单元测试用，
+// Package biztest 提供员工仓储和账号、角色、会话用例的内存实现，给 biz、service、entry 的单元测试用，
 // 不要在正式代码里引用。它只当一家租户用，不看 ctx；租户之间互相看不到由 data 包和模块的测试连库检查。
 package biztest
 
@@ -33,7 +33,7 @@ type Store struct {
 	// login（按登录名找账号）、accounts（按 ID 找账号）、account_roles（查账号的角色），这个操作返回 ErrStorage；
 	// 为空时都正常执行。
 	FailOn string
-	// PasswordHashes 是 Save 收到的密码哈希，按账号 ID。
+	// PasswordHashes 是 CreateInternal 收到的密码哈希，按账号 ID。
 	PasswordHashes map[uint64]string
 
 	mu        sync.Mutex
@@ -45,11 +45,7 @@ type Store struct {
 	nextAcct  uint64
 }
 
-var (
-	_ biz.EmployeeRepo = (*Store)(nil)
-	_ biz.Accounts     = (*Store)(nil)
-	_ biz.Roles        = (*Store)(nil)
-)
+var _ biz.EmployeeRepo = (*Store)(nil)
 
 // NewStore 创建只有 AdminRole、ClerkRole 两个角色、没有员工的 Store。
 func NewStore() *Store {
@@ -107,20 +103,34 @@ func (s *Store) DropAccount(accountID uint64) {
 	delete(s.accounts, accountID)
 }
 
-// Save 存员工和账号，返回填上 ID、AccountID 的员工。登录名撞上别的账号时返回错误。
-func (s *Store) Save(_ context.Context, e *biz.Employee, passwordHash string) (*biz.Employee, error) {
+// CreateInternal 保存内部账号并返回带 ID 的副本。
+func (s *Store) CreateInternal(_ context.Context, p accountbiz.CreateInternalParams) (*accountbiz.Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.FailOn == "save" {
 		return nil, ErrStorage
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.findLogin(e.LoginName) != nil {
+	if s.findLogin(p.LoginName) != nil {
 		return nil, errors.New("duplicate login name")
 	}
-	saved := s.add(*e)
-	s.PasswordHashes[saved.AccountID] = passwordHash
-	out := s.employees[saved.ID]
-	return &out, nil
+	a := accountbiz.NewInternalAccount(p)
+	s.nextAcct++
+	a.ID = s.nextAcct
+	a.Code = "00000001"
+	s.accounts[a.ID] = *a
+	s.PasswordHashes[a.ID] = p.PasswordHash
+	return a, nil
+}
+
+// Save 给已有账号保存员工资料。
+func (s *Store) Save(_ context.Context, _ uint64, e *biz.Employee) (*biz.Employee, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	saved := *e
+	saved.ID = s.nextID
+	s.employees[saved.ID] = saved
+	return &saved, nil
 }
 
 // Update 按 e.ID 替换姓名、手机号、邮箱、职务和 UpdatedAt。
@@ -172,95 +182,82 @@ func (s *Store) List(_ context.Context, page, size int) ([]*biz.Employee, int64,
 	return items, total, nil
 }
 
-// Disable 停用员工的账号。
-func (s *Store) Disable(_ context.Context, operatorID, id uint64, _ time.Time) (*biz.Employee, error) {
-	if s.FailOn == "disable" {
-		return nil, ErrStorage
+// LockAssignments 内存仓储不需要数据库行锁。
+func (s *Store) LockAssignments(context.Context, uint64) error { return nil }
+
+// IsAdmin 报告账号是否分到了管理员角色。
+func (s *Store) IsAdmin(_ context.Context, id uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.assigned[id], AdminRole), nil
+}
+
+// Enabled 报告账号是否可用。
+func (s *Store) Enabled(_ context.Context, _, id uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.accounts[id].Status == accountbiz.StatusEnabled, nil
+}
+
+// SetStatus 更新账号状态。
+func (s *Store) SetStatus(_ context.Context, _, id uint64, status int8, _ time.Time) error {
+	if s.FailOn == "enable" && status == accountbiz.StatusEnabled || s.FailOn == "disable" && status == accountbiz.StatusDisabled {
+		return ErrStorage
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, err := s.target(operatorID, id, false)
-	if err != nil {
-		return nil, err
-	}
-	s.setStatus(e.AccountID, accountbiz.StatusDisabled)
-	return &e, nil
+	a := s.accounts[id]
+	a.Status = status
+	s.accounts[id] = a
+	return nil
 }
 
-// Enable 启用员工的账号。
-func (s *Store) Enable(_ context.Context, operatorID, id uint64, _ time.Time) (*biz.Employee, error) {
-	if s.FailOn == "enable" {
-		return nil, ErrStorage
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	e, err := s.target(operatorID, id, true)
-	if err != nil {
-		return nil, err
-	}
-	s.setStatus(e.AccountID, accountbiz.StatusEnabled)
-	return &e, nil
-}
-
-// Delete 删掉员工、账号和他的角色。
-func (s *Store) Delete(_ context.Context, operatorID, id uint64, _ time.Time) error {
+// Delete 清除员工资料。
+func (s *Store) Delete(_ context.Context, id uint64, _ time.Time) error {
 	if s.FailOn == "delete" {
 		return ErrStorage
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, err := s.target(operatorID, id, false)
-	if err != nil {
-		return err
-	}
 	delete(s.employees, id)
-	delete(s.accounts, e.AccountID)
-	delete(s.assigned, e.AccountID)
 	return nil
 }
 
-// SetRoles 换掉员工的角色。
-func (s *Store) SetRoles(_ context.Context, operatorID, id uint64, roleIDs []uint64, _ time.Time) (*biz.Employee, error) {
+// DeleteAccount 删除登录账号。
+func (s *Store) DeleteAccount(_ context.Context, _, id uint64, _ time.Time) error {
+	s.DropAccount(id)
+	return nil
+}
+
+// RevokeAccount 模拟撤销登录。
+func (s *Store) RevokeAccount(context.Context, uint64, uint64, time.Time) error {
+	if s.FailOn == "revoke" {
+		return ErrStorage
+	}
+	return nil
+}
+
+// RemoveAccount 清除账号的角色分配。
+func (s *Store) RemoveAccount(_ context.Context, _, id uint64) error {
+	s.Assign(id)
+	return nil
+}
+
+// SetAccountRoles 替换账号角色。
+func (s *Store) SetAccountRoles(_ context.Context, _, accountID uint64, roleIDs []uint64, _ time.Time) error {
 	if s.FailOn == "roles" {
-		return nil, ErrStorage
+		return ErrStorage
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e, err := s.target(operatorID, id, false)
-	if err != nil {
-		return nil, err
-	}
 	ids := slices.Compact(slices.Sorted(slices.Values(roleIDs)))
-	for _, roleID := range ids {
-		if _, ok := s.roles[roleID]; !ok {
-			return nil, biz.ErrRoleNotFound
+	for _, id := range ids {
+		if _, ok := s.roles[id]; !ok {
+			return rolesbiz.ErrNotFound
 		}
 	}
-	s.assigned[e.AccountID] = ids
-	return &e, nil
-}
-
-// target 按 EmployeeRepo 的顺序检查：操作人是启用的管理员，员工存在，allowSelf 为 false 时员工不是操作人自己。
-func (s *Store) target(operatorID, id uint64, allowSelf bool) (biz.Employee, error) {
-	a, ok := s.accounts[operatorID]
-	if !ok || a.Status != accountbiz.StatusEnabled || !slices.Contains(s.assigned[operatorID], AdminRole) {
-		return biz.Employee{}, biz.ErrAdminRequired
-	}
-	e, ok := s.employees[id]
-	if !ok {
-		return biz.Employee{}, biz.ErrNotFound
-	}
-	if !allowSelf && e.AccountID == operatorID {
-		return biz.Employee{}, biz.ErrCannotChangeSelf
-	}
-	return e, nil
-}
-
-// setStatus 改账号的状态。
-func (s *Store) setStatus(accountID uint64, status int8) {
-	a := s.accounts[accountID]
-	a.Status = status
-	s.accounts[accountID] = a
+	s.assigned[accountID] = ids
+	return nil
 }
 
 // FindForLogin 按登录名找账号。

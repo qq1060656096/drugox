@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/qq1060656096/drugox/mtenant"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 		}
 		return nil, nil
 	})))
-	NewHTTP(service.NewEmployeeService(biz.NewEmployeeUsecase(f.store, f.store, f.store))).Routes(r)
+	NewHTTP(service.NewEmployeeService(biz.NewEmployeeUsecase(f.store), f.store, f.store, f.store)).Routes(r)
 	f.router = r
 	return f
 }
@@ -73,6 +75,7 @@ func (f *fixture) call(t *testing.T, method, target string, id uint64, body stri
 	req := httptest.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
 	if id != 0 {
 		req.Header.Set(accountHeader, strconv.FormatUint(id, 10))
+		req = req.WithContext(mtenant.WithID(req.Context(), "1"))
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")

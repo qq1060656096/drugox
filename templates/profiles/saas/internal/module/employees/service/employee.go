@@ -2,10 +2,14 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 )
 
 // Input 的 json 标签名是 HTTP 请求体的字段名。校验规则不写在这里：写在 biz 里同名的 Params 上，
@@ -164,46 +168,84 @@ func output(e *biz.Employee, err error) (*EmployeeOutput, error) {
 	return &out, nil
 }
 
-// EmployeeService 是员工模块的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口使用。
+// Accounts 是管理员工时需要的账号用例。
+type Accounts interface {
+	FindForLogin(ctx context.Context, loginName string) (*accountbiz.Account, error)
+	ListAccounts(ctx context.Context, ids []uint64) ([]*accountbiz.Account, error)
+	CreateInternal(ctx context.Context, p accountbiz.CreateInternalParams) (*accountbiz.Account, error)
+	SetStatus(ctx context.Context, tenantID, accountID uint64, status int8, now time.Time) error
+	Enabled(ctx context.Context, tenantID, accountID uint64) (bool, error)
+	DeleteAccount(ctx context.Context, tenantID, accountID uint64, now time.Time) error
+}
+
+// Roles 是管理员工时需要的角色用例。
+type Roles interface {
+	ListAccountRoles(ctx context.Context, ids []uint64) (map[uint64][]*rolesbiz.Role, error)
+	LockAssignments(ctx context.Context, tenantID uint64) error
+	IsAdmin(ctx context.Context, accountID uint64) (bool, error)
+	SetAccountRoles(ctx context.Context, tenantID, accountID uint64, ids []uint64, now time.Time) error
+	RemoveAccount(ctx context.Context, tenantID, accountID uint64) error
+}
+
+// Sessions 在账号状态变化时撤销登录。
+type Sessions interface {
+	RevokeAccount(ctx context.Context, tenantID, accountID uint64, now time.Time) error
+}
+
+// EmployeeService 组织员工、账号、角色和登录会话的读写。
 type EmployeeService struct {
-	uc *biz.EmployeeUsecase
+	uc       *biz.EmployeeUsecase
+	accounts Accounts
+	roles    Roles
+	sessions Sessions
 }
 
-// NewEmployeeService 创建 EmployeeService。
-func NewEmployeeService(uc *biz.EmployeeUsecase) *EmployeeService {
-	return &EmployeeService{uc: uc}
+// NewEmployeeService 创建员工服务。
+func NewEmployeeService(uc *biz.EmployeeUsecase, accounts Accounts, roles Roles, sessions Sessions) *EmployeeService {
+	return &EmployeeService{uc: uc, accounts: accounts, roles: roles, sessions: sessions}
 }
 
-// CreateEmployee 建员工和他的登录账号，返回保存后的整个员工。in 不合法时返回 *mvalid.Error。
+// CreateEmployee 在同一事务中创建账号和员工资料。
 func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployeeInput) (*EmployeeOutput, error) {
+	e, hash, err := s.uc.PrepareEmployee(ctx, biz.CreateEmployeeParams{
+		LoginName: in.LoginName, Password: in.Password, Name: in.Name,
+		Mobile: in.Mobile, Email: in.Email, Position: in.Position,
+	})
+	if err != nil {
+		return nil, err
+	}
+	tenantID, err := idb.TenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	var employee *biz.Employee
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
-		e, hash, err := s.uc.PrepareEmployee(ctx, biz.CreateEmployeeParams{
-			LoginName: in.LoginName,
-			Password:  in.Password,
-			Name:      in.Name,
-			Mobile:    in.Mobile,
-			Email:     in.Email,
-			Position:  in.Position,
-		})
-		if err != nil {
+	err = iscope.Public.Use(ctx, func(ctx context.Context) error {
+		if err := s.checkLoginName(ctx, e.LoginName); err != nil {
 			return err
 		}
-		var saved *biz.Employee
-		err = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
-			var err error
-			saved, err = s.uc.CreateEmployee(ctx, e, hash)
+		err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+			account, err := s.accounts.CreateInternal(ctx, accountbiz.CreateInternalParams{
+				TenantID: tenantID, LoginName: e.LoginName, LoginNameType: e.LoginNameType,
+				PasswordHash: hash, Now: e.CreatedAt,
+			})
+			if err != nil {
+				return err
+			}
+			employee, err = s.uc.CreateForAccount(ctx, biz.CreateForAccountParams{
+				TenantID: tenantID, AccountID: account.ID, Name: e.Name,
+				Mobile: e.Mobile, Email: e.Email, Position: e.Position, Now: e.CreatedAt,
+			})
 			return err
 		})
 		if err != nil {
-			// 可能有人在校验后抢先注册了同名账号。回滚后复查，避免返回含手机号的唯一键错误。
-			if taken := s.uc.CheckLoginName(ctx, e.LoginName); taken != nil {
+			// 并发创建撞上唯一键后，回滚再查，避免返回含手机号的插入错误。
+			if taken := s.checkLoginName(ctx, e.LoginName); taken != nil {
 				return taken
 			}
 			return err
 		}
-		employee, err = s.uc.EmployeeDetails(ctx, saved)
-		return err
+		return s.details(ctx, employee)
 	})
 	return output(employee, err)
 }
@@ -220,7 +262,10 @@ func (s *EmployeeService) UpdateEmployee(ctx context.Context, in *UpdateEmployee
 			Email:    in.Email,
 			Position: in.Position,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return s.details(ctx, employee)
 	})
 	return output(employee, err)
 }
@@ -231,7 +276,10 @@ func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*Employee
 	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		employee, err = s.uc.GetEmployee(ctx, id)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.details(ctx, employee)
 	})
 	return output(employee, err)
 }
@@ -242,6 +290,10 @@ func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesIn
 	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		page, err = s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
+		if err != nil {
+			return err
+		}
+		page.Items, err = s.fill(ctx, page.Items)
 		return err
 	})
 	if err != nil {
@@ -254,42 +306,190 @@ func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesIn
 	return out, nil
 }
 
-// DisableEmployee 停用员工，返回改完的员工。
+// DisableEmployee 停用账号并作废登录。
 func (s *EmployeeService) DisableEmployee(ctx context.Context, in *DisableEmployeeInput) (*EmployeeOutput, error) {
-	var employee *biz.Employee
+	var e *biz.Employee
 	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
-		employee, err = s.uc.DisableEmployee(ctx, biz.DisableEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
-		return err
+		var tenantID uint64
+		e, tenantID, err = s.target(ctx, in.OperatorID, in.ID)
+		if err != nil {
+			return err
+		}
+		if err := e.CheckChange(in.OperatorID); err != nil {
+			return err
+		}
+		now := s.uc.Now()
+		if err := s.accounts.SetStatus(ctx, tenantID, e.AccountID, accountbiz.StatusDisabled, now); err != nil {
+			return err
+		}
+		if err := s.sessions.RevokeAccount(ctx, tenantID, e.AccountID, now); err != nil {
+			return err
+		}
+		return s.details(ctx, e)
 	})
-	return output(employee, err)
+	return output(e, err)
 }
 
-// EnableEmployee 启用员工，返回改完的员工。
+// EnableEmployee 重新启用账号。只有之前停用的账号才需要再次作废旧登录。
 func (s *EmployeeService) EnableEmployee(ctx context.Context, in *EnableEmployeeInput) (*EmployeeOutput, error) {
-	var employee *biz.Employee
+	var e *biz.Employee
 	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
-		employee, err = s.uc.EnableEmployee(ctx, biz.EnableEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
-		return err
+		var tenantID uint64
+		e, tenantID, err = s.target(ctx, in.OperatorID, in.ID)
+		if err != nil {
+			return err
+		}
+		enabled, err := s.accounts.Enabled(ctx, tenantID, e.AccountID)
+		if err != nil {
+			return err
+		}
+		now := s.uc.Now()
+		if err := s.accounts.SetStatus(ctx, tenantID, e.AccountID, accountbiz.StatusEnabled, now); err != nil {
+			return err
+		}
+		if !enabled {
+			// 停用时已经通过密码校验的请求，可能在停用提交后才写入令牌。
+			if err := s.sessions.RevokeAccount(ctx, tenantID, e.AccountID, now); err != nil {
+				return err
+			}
+		}
+		return s.details(ctx, e)
 	})
-	return output(employee, err)
+	return output(e, err)
 }
 
-// DeleteEmployee 删除员工和他的账号。
+// DeleteEmployee 删除员工、账号和角色分配，并作废登录。
 func (s *EmployeeService) DeleteEmployee(ctx context.Context, in *DeleteEmployeeInput) error {
 	return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
-		return s.uc.DeleteEmployee(ctx, biz.DeleteEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
+		e, tenantID, err := s.target(ctx, in.OperatorID, in.ID)
+		if err != nil {
+			return err
+		}
+		if err := e.CheckChange(in.OperatorID); err != nil {
+			return err
+		}
+		now := s.uc.Now()
+		if err := s.uc.DeleteEmployee(ctx, e.ID, now); err != nil {
+			return err
+		}
+		if err := s.accounts.DeleteAccount(ctx, tenantID, e.AccountID, now); err != nil {
+			return err
+		}
+		if err := s.sessions.RevokeAccount(ctx, tenantID, e.AccountID, now); err != nil {
+			return err
+		}
+		return s.roles.RemoveAccount(ctx, tenantID, e.AccountID)
 	})
 }
 
-// SetEmployeeRoles 整体替换员工的角色，返回改完的员工。in 不合法时返回 *mvalid.Error。
+// SetEmployeeRoles 整体替换员工的角色。
 func (s *EmployeeService) SetEmployeeRoles(ctx context.Context, in *SetEmployeeRolesInput) (*EmployeeOutput, error) {
-	var employee *biz.Employee
+	p := biz.SetEmployeeRolesParams{RoleIDs: in.RoleIDs}
+	if err := p.Validate(ctx); err != nil {
+		return nil, err
+	}
+	var e *biz.Employee
 	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
-		employee, err = s.uc.SetEmployeeRoles(ctx, biz.SetEmployeeRolesParams{ID: in.ID, OperatorID: in.OperatorID, RoleIDs: in.RoleIDs})
-		return err
+		var tenantID uint64
+		e, tenantID, err = s.target(ctx, in.OperatorID, in.ID)
+		if err != nil {
+			return err
+		}
+		if err := e.CheckChange(in.OperatorID); err != nil {
+			return err
+		}
+		err = s.roles.SetAccountRoles(ctx, tenantID, e.AccountID, p.RoleIDs, s.uc.Now())
+		if errors.Is(err, rolesbiz.ErrNotFound) {
+			return biz.ErrRoleNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return s.details(ctx, e)
 	})
-	return output(employee, err)
+	return output(e, err)
+}
+
+// target 以角色分配锁作为事务的第一条 SQL，再核实管理员身份并查找员工。
+func (s *EmployeeService) target(ctx context.Context, operatorID, id uint64) (*biz.Employee, uint64, error) {
+	tenantID, err := idb.TenantID(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.roles.LockAssignments(ctx, tenantID); err != nil {
+		return nil, 0, err
+	}
+	admin, err := s.roles.IsAdmin(ctx, operatorID)
+	if err != nil {
+		return nil, 0, err
+	}
+	enabled, err := s.accounts.Enabled(ctx, tenantID, operatorID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := biz.CheckOperator(admin, enabled); err != nil {
+		return nil, 0, err
+	}
+	e, err := s.uc.GetEmployee(ctx, id)
+	return e, tenantID, err
+}
+
+func (s *EmployeeService) checkLoginName(ctx context.Context, loginName string) error {
+	_, err := s.accounts.FindForLogin(ctx, loginName)
+	switch {
+	case errors.Is(err, accountbiz.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	return biz.ErrLoginNameTaken
+}
+
+// details 给单个员工补齐账号和角色，账号已经删除时视为员工不存在。
+func (s *EmployeeService) details(ctx context.Context, e *biz.Employee) error {
+	items, err := s.fill(ctx, []*biz.Employee{e})
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return biz.ErrNotFound
+	}
+	return nil
+}
+
+// fill 批量查询账号和角色，跳过账号已被删除的员工。
+func (s *EmployeeService) fill(ctx context.Context, employees []*biz.Employee) ([]*biz.Employee, error) {
+	if len(employees) == 0 {
+		return employees, nil
+	}
+	ids := make([]uint64, len(employees))
+	for i, e := range employees {
+		ids[i] = e.AccountID
+	}
+	accounts, err := s.accounts.ListAccounts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := s.roles.ListAccountRoles(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uint64]*accountbiz.Account, len(accounts))
+	for _, a := range accounts {
+		byID[a.ID] = a
+	}
+	filled := make([]*biz.Employee, 0, len(employees))
+	for _, e := range employees {
+		a, ok := byID[e.AccountID]
+		if !ok {
+			continue
+		}
+		e.AccountCode, e.LoginName, e.LoginNameType, e.Status = a.Code, a.LoginName, a.LoginNameType, a.Status
+		e.Roles = roles[e.AccountID]
+		filled = append(filled, e)
+	}
+	return filled, nil
 }

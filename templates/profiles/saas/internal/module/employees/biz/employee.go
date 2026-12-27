@@ -48,11 +48,11 @@ const (
 // Employee 是当前租户的一个员工，是业务对象：不带 json、validate 标签，新员工用 NewEmployee 造。
 //
 // AccountCode、LoginName、LoginNameType、Status、Roles 是账号和角色上的，不在员工表里：EmployeeRepo 返回的员工
-// 这几项是空的，由 EmployeeUsecase 填上。
+// 这几项是空的，由 EmployeeService 批量查询后填上。
 type Employee struct {
 	// ID 是员工的唯一标识，新建时由 EmployeeRepo 填上。
 	ID uint64
-	// AccountID 是他登录用的账号的 ID，新建时由 EmployeeRepo 填上。
+	// AccountID 是他登录用的账号的 ID，创建账号后由服务传入。
 	AccountID uint64
 	// AccountCode 是账号的编号，如 00000001。
 	AccountCode string
@@ -119,39 +119,29 @@ type ListEmployeesParams struct {
 	Size int `json:"size" validate:"omitempty,min=1,max=100"`
 }
 
-// DisableEmployeeParams 是 EmployeeUsecase.DisableEmployee 的参数。
-type DisableEmployeeParams struct {
-	// ID 是要停用的员工的 ID。
-	ID uint64 `json:"-"`
-	// OperatorID 是操作人的账号 ID。
-	OperatorID uint64 `json:"-"`
-}
-
-// EnableEmployeeParams 是 EmployeeUsecase.EnableEmployee 的参数。
-type EnableEmployeeParams struct {
-	// ID 是要启用的员工的 ID。
-	ID uint64 `json:"-"`
-	// OperatorID 是操作人的账号 ID。
-	OperatorID uint64 `json:"-"`
-}
-
-// DeleteEmployeeParams 是 EmployeeUsecase.DeleteEmployee 的参数。
-type DeleteEmployeeParams struct {
-	// ID 是要删除的员工的 ID。
-	ID uint64 `json:"-"`
-	// OperatorID 是操作人的账号 ID。
-	OperatorID uint64 `json:"-"`
-}
-
-// SetEmployeeRolesParams 是 EmployeeUsecase.SetEmployeeRoles 的参数：把员工的角色整体换成 RoleIDs。
+// SetEmployeeRolesParams 指定要分给员工的角色。
 type SetEmployeeRolesParams struct {
-	// ID 是员工的 ID。
-	ID uint64 `json:"-"`
-	// OperatorID 是操作人的账号 ID。
-	OperatorID uint64 `json:"-"`
 	// RoleIDs 是换成哪些角色，重复的只算一次。要传这一项，空数组是全摘掉；最多 100 个
 	// （Oracle 的 IN 最多 1000 项）。
 	RoleIDs []uint64 `json:"role_ids" validate:"required,max=100,dive,min=1,max=9223372036854775807"`
+}
+
+// CreateForAccountParams 是建员工要的内容，由调用方整理、校验好。
+type CreateForAccountParams struct {
+	// TenantID 是给哪家租户建，大于 0。
+	TenantID uint64
+	// AccountID 是他登录用的账号，同一个事务里或者之前已经建好的。
+	AccountID uint64
+	// Name 是姓名。
+	Name string
+	// Mobile 是手机号，用 icontact.Normalize 整理过的，可以为空。
+	Mobile string
+	// Email 是邮箱，小写，可以为空。
+	Email string
+	// Position 是职务，可以为空。
+	Position string
+	// Now 是现在的时间，写进创建时间和最后修改时间，存成 UTC、截到微秒。
+	Now time.Time
 }
 
 // EmployeePage 是 EmployeeUsecase.ListEmployees 的返回：一页员工。
@@ -167,7 +157,7 @@ type EmployeePage struct {
 }
 
 // NewEmployee 按 p 造一个新员工，now 是创建时间：整理各项，再校验，不合法时返回 *mvalid.Error，
-// 提示语用 ctx 里的语言翻译。返回的员工还没有 ID 和账号，由 EmployeeRepo 的 Save 填上。
+// 提示语用 ctx 里的语言翻译。返回的员工还没有 ID 和账号。
 //
 // 姓名、职务去掉首尾空白；手机号、邮箱不空时用 icontact 整理。登录名的整理办法和登录时一样，不然建了登不进去：
 // 能按手机号整理的存整理后的手机号；否则去掉首尾空白，带 @ 的按邮箱整理，其余是自己起的名字；都转成小写。
@@ -274,54 +264,24 @@ func (f fieldErrors) err() error {
 	return &mvalid.Error{Fields: f}
 }
 
-// EmployeeRepo 是 EmployeeUsecase 需要的存取接口（接口定义在使用方），data 包实现它。
-// 每个方法都只管 ctx 里那家租户的、没删的员工；按 ID 操作时员工不存在、删了或者是别家的，都返回 ErrNotFound。
-// 返回的员工只有员工表里的几项，账号和角色上的是空的。
-//
-// Disable、Enable、Delete、SetRoles 的 operatorID 是操作人的账号 ID。它们各在一个事务里做，同一家的这几种操作串行：
-// 操作人不是管理员或者账号停用了返回 ErrAdminRequired；之后才找员工；Disable、Delete、SetRoles 的对象是操作人
-// 自己时返回 ErrCannotChangeSelf。出错时什么都不改。
+// EmployeeRepo 只读写员工资料。新建时租户 ID 由服务提供，其他操作从 ctx 取租户。
 type EmployeeRepo interface {
-	// Save 在一个事务里建 e 的登录账号（密码的哈希是 passwordHash）和员工，返回保存后的员工（填上 ID、AccountID），
-	// 不修改 e。登录名撞上了别的账号时返回错误。
-	Save(ctx context.Context, e *Employee, passwordHash string) (*Employee, error)
+	// Save 为已经创建的账号保存员工资料。
+	Save(ctx context.Context, tenantID uint64, e *Employee) (*Employee, error)
 	// Update 按 e.ID 替换姓名、手机号、邮箱、职务和 UpdatedAt，返回修改后的员工，不修改 e。
 	Update(ctx context.Context, e *Employee) (*Employee, error)
 	// FindByID 返回 ID 为 id 的员工。
 	FindByID(ctx context.Context, id uint64) (*Employee, error)
 	// List 按 ID 倒序（新的在前）返回第 page 页（从 1 开始）的 size 个员工，以及员工总数。
 	List(ctx context.Context, page, size int) ([]*Employee, int64, error)
-	// Disable 停用员工 id 的账号，作废它的登录。
-	Disable(ctx context.Context, operatorID, id uint64, now time.Time) (*Employee, error)
-	// Enable 启用员工 id 的账号，原来停用着时再作废一次它的登录。对象是操作人自己时不拦。
-	Enable(ctx context.Context, operatorID, id uint64, now time.Time) (*Employee, error)
-	// Delete 删除员工 id 和他的账号，作废它的登录，摘掉它的角色。
-	Delete(ctx context.Context, operatorID, id uint64, now time.Time) error
-	// SetRoles 把员工 id 的角色整体换成 roleIDs，空的是全摘掉；有当前租户没有的角色时返回 ErrRoleNotFound。
-	SetRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*Employee, error)
+	// Delete 软删除当前租户的员工。
+	Delete(ctx context.Context, id uint64, now time.Time) error
 }
 
-// Accounts 找账号（接口定义在使用方），account 模块的 AccountUsecase 直接满足它。是哪家租户从 ctx 里取。
-type Accounts interface {
-	// FindForLogin 按登录名找内部账号，不分大小写；找不到返回 account 模块的 biz.ErrNotFound。
-	FindForLogin(ctx context.Context, loginName string) (*accountbiz.Account, error)
-	// ListAccounts 按一批 id 找账号，没有的、删了的不在结果里。
-	ListAccounts(ctx context.Context, ids []uint64) ([]*accountbiz.Account, error)
-}
-
-// Roles 查账号的角色（接口定义在使用方），roles 模块的 RoleUsecase 直接满足它。是哪家租户从 ctx 里取。
-type Roles interface {
-	// ListAccountRoles 返回 accountIDs 里各账号分到的角色，没分角色的账号不在返回里。
-	ListAccountRoles(ctx context.Context, accountIDs []uint64) (map[uint64][]*rolesbiz.Role, error)
-}
-
-// EmployeeUsecase 是员工的业务规则：整理、校验参数，登录名不能重，读出的员工填上账号和角色。
-// 参数没通过校验时返回 *mvalid.Error。
+// EmployeeUsecase 负责员工资料的校验和读写。
 type EmployeeUsecase struct {
-	repo     EmployeeRepo
-	accounts Accounts
-	roles    Roles
-	clock    func() time.Time
+	repo  EmployeeRepo
+	clock func() time.Time
 }
 
 // Option 是 NewEmployeeUsecase 的选项。
@@ -333,24 +293,21 @@ func WithClock(now func() time.Time) Option {
 }
 
 // NewEmployeeUsecase 创建 EmployeeUsecase。
-func NewEmployeeUsecase(repo EmployeeRepo, accounts Accounts, roles Roles, opts ...Option) *EmployeeUsecase {
-	uc := &EmployeeUsecase{repo: repo, accounts: accounts, roles: roles, clock: time.Now}
+func NewEmployeeUsecase(repo EmployeeRepo, opts ...Option) *EmployeeUsecase {
+	uc := &EmployeeUsecase{repo: repo, clock: time.Now}
 	for _, opt := range opts {
 		opt(uc)
 	}
 	return uc
 }
 
-// now 返回当前时间（UTC），截到微秒，和表里时间列的精度一致。
-func (uc *EmployeeUsecase) now() time.Time { return uc.clock().UTC().Truncate(time.Microsecond) }
+// Now 返回当前时间（UTC），截到微秒，和表里时间列的精度一致。
+func (uc *EmployeeUsecase) Now() time.Time { return uc.clock().UTC().Truncate(time.Microsecond) }
 
-// PrepareEmployee 校验员工资料和登录名，在写入事务外计算密码哈希。
+// PrepareEmployee 在借库前校验资料、计算密码哈希。哈希只交给账号用例，不写入员工资料。
 func (uc *EmployeeUsecase) PrepareEmployee(ctx context.Context, p CreateEmployeeParams) (*Employee, string, error) {
-	e, err := NewEmployee(ctx, p, uc.now())
+	e, err := NewEmployee(ctx, p, uc.Now())
 	if err != nil {
-		return nil, "", err
-	}
-	if err := uc.CheckLoginName(ctx, e.LoginName); err != nil {
 		return nil, "", err
 	}
 	hash, err := iauth.HashPassword(p.Password)
@@ -360,21 +317,11 @@ func (uc *EmployeeUsecase) PrepareEmployee(ctx context.Context, p CreateEmployee
 	return e, hash, nil
 }
 
-// CreateEmployee 在调用方的事务里保存员工和登录账号。
-func (uc *EmployeeUsecase) CreateEmployee(ctx context.Context, e *Employee, passwordHash string) (*Employee, error) {
-	return uc.repo.Save(ctx, e, passwordHash)
-}
-
-// CheckLoginName 查当前租户的内部账号里有没有用 loginName 的，有返回 ErrLoginNameTaken。
-func (uc *EmployeeUsecase) CheckLoginName(ctx context.Context, loginName string) error {
-	_, err := uc.accounts.FindForLogin(ctx, loginName)
-	switch {
-	case errors.Is(err, accountbiz.ErrNotFound):
-		return nil
-	case err != nil:
-		return err
-	}
-	return ErrLoginNameTaken
+// CreateForAccount 保存已校验的资料，账号由调用方在同一个事务里创建。
+func (uc *EmployeeUsecase) CreateForAccount(ctx context.Context, p CreateForAccountParams) (*Employee, error) {
+	now := p.Now.UTC().Truncate(time.Microsecond)
+	e := &Employee{AccountID: p.AccountID, Name: p.Name, Mobile: p.Mobile, Email: p.Email, Position: p.Position, CreatedAt: now, UpdatedAt: now}
+	return uc.repo.Save(ctx, p.TenantID, e)
 }
 
 // UpdateEmployee 用 p 整体替换员工 p.ID 的姓名、手机号、邮箱和职务，返回修改后的整个员工。
@@ -390,22 +337,14 @@ func (uc *EmployeeUsecase) UpdateEmployee(ctx context.Context, p UpdateEmployeeP
 	if err := fields.err(); err != nil {
 		return nil, err
 	}
-	e, err := uc.repo.Update(ctx, &Employee{
-		ID: p.ID, Name: p.Name, Mobile: mobile, Email: email, Position: p.Position, UpdatedAt: uc.now(),
+	return uc.repo.Update(ctx, &Employee{
+		ID: p.ID, Name: p.Name, Mobile: mobile, Email: email, Position: p.Position, UpdatedAt: uc.Now(),
 	})
-	if err != nil {
-		return nil, err
-	}
-	return uc.EmployeeDetails(ctx, e)
 }
 
-// GetEmployee 返回 ID 为 id 的员工，不存在时返回 ErrNotFound。
+// GetEmployee 返回当前租户的员工资料。
 func (uc *EmployeeUsecase) GetEmployee(ctx context.Context, id uint64) (*Employee, error) {
-	e, err := uc.repo.FindByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return uc.EmployeeDetails(ctx, e)
+	return uc.repo.FindByID(ctx, id)
 }
 
 // ListEmployees 按 ID 倒序（新的在前）返回 p 指定的一页员工和总数；p 没指定页码时是第 1 页，没指定每页条数时是 20 个。
@@ -419,92 +358,31 @@ func (uc *EmployeeUsecase) ListEmployees(ctx context.Context, p ListEmployeesPar
 	if err != nil {
 		return nil, err
 	}
-	if items, err = uc.fill(ctx, items); err != nil {
-		return nil, err
-	}
 	return &EmployeePage{Items: items, Total: total, Page: p.Page, Size: p.Size}, nil
 }
 
-// DisableEmployee 停用员工 p.ID：他的账号改成停用，已经登录的也作废。返回改完的员工。
-// 会返回哪些错误见 EmployeeRepo。
-func (uc *EmployeeUsecase) DisableEmployee(ctx context.Context, p DisableEmployeeParams) (*Employee, error) {
-	e, err := uc.repo.Disable(ctx, p.OperatorID, p.ID, uc.now())
-	if err != nil {
-		return nil, err
-	}
-	return uc.EmployeeDetails(ctx, e)
+// DeleteEmployee 删除当前租户的员工资料。
+func (uc *EmployeeUsecase) DeleteEmployee(ctx context.Context, id uint64, now time.Time) error {
+	return uc.repo.Delete(ctx, id, now)
 }
 
-// EnableEmployee 启用员工 p.ID 的账号，返回改完的员工。停用时作废的登录不会恢复，要重新登录。
-// 会返回哪些错误见 EmployeeRepo。
-func (uc *EmployeeUsecase) EnableEmployee(ctx context.Context, p EnableEmployeeParams) (*Employee, error) {
-	e, err := uc.repo.Enable(ctx, p.OperatorID, p.ID, uc.now())
-	if err != nil {
-		return nil, err
-	}
-	return uc.EmployeeDetails(ctx, e)
+// Validate 校验员工角色列表。
+func (p SetEmployeeRolesParams) Validate(ctx context.Context) error {
+	return mvalid.Validate(ctx, p)
 }
 
-// DeleteEmployee 删除员工 p.ID 和他的账号，删掉以后同一个登录名能再建。会返回哪些错误见 EmployeeRepo。
-func (uc *EmployeeUsecase) DeleteEmployee(ctx context.Context, p DeleteEmployeeParams) error {
-	return uc.repo.Delete(ctx, p.OperatorID, p.ID, uc.now())
+// CheckOperator 要求操作人在取得角色分配锁后仍是可用的管理员。
+func CheckOperator(admin, enabled bool) error {
+	if !admin || !enabled {
+		return ErrAdminRequired
+	}
+	return nil
 }
 
-// SetEmployeeRoles 把员工 p.ID 的角色整体换成 p.RoleIDs，返回改完的员工。p 不合法时返回 *mvalid.Error，
-// 别的错误见 EmployeeRepo。
-func (uc *EmployeeUsecase) SetEmployeeRoles(ctx context.Context, p SetEmployeeRolesParams) (*Employee, error) {
-	if err := mvalid.Validate(ctx, p); err != nil {
-		return nil, err
+// CheckChange 禁止对自己的账号执行停用、删除或重新分配角色。
+func (e *Employee) CheckChange(operatorID uint64) error {
+	if e.AccountID == operatorID {
+		return ErrCannotChangeSelf
 	}
-	e, err := uc.repo.SetRoles(ctx, p.OperatorID, p.ID, p.RoleIDs, uc.now())
-	if err != nil {
-		return nil, err
-	}
-	return uc.EmployeeDetails(ctx, e)
-}
-
-// EmployeeDetails 给员工 e 填上账号和角色；账号找不到（刚被删掉）返回 ErrNotFound。
-func (uc *EmployeeUsecase) EmployeeDetails(ctx context.Context, e *Employee) (*Employee, error) {
-	filled, err := uc.fill(ctx, []*Employee{e})
-	if err != nil {
-		return nil, err
-	}
-	if len(filled) == 0 {
-		return nil, ErrNotFound
-	}
-	return filled[0], nil
-}
-
-// fill 给 employees 填上账号和角色上的几项。列表查询期间可能有人删了账号，找不到的从返回里去掉。
-func (uc *EmployeeUsecase) fill(ctx context.Context, employees []*Employee) ([]*Employee, error) {
-	if len(employees) == 0 {
-		return employees, nil
-	}
-	ids := make([]uint64, len(employees))
-	for i, e := range employees {
-		ids[i] = e.AccountID
-	}
-	accounts, err := uc.accounts.ListAccounts(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	roles, err := uc.roles.ListAccountRoles(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[uint64]*accountbiz.Account, len(accounts))
-	for _, a := range accounts {
-		byID[a.ID] = a
-	}
-	filled := make([]*Employee, 0, len(employees))
-	for _, e := range employees {
-		a, ok := byID[e.AccountID]
-		if !ok {
-			continue
-		}
-		e.AccountCode, e.LoginName, e.LoginNameType, e.Status = a.Code, a.LoginName, a.LoginNameType, a.Status
-		e.Roles = roles[e.AccountID]
-		filled = append(filled, e)
-	}
-	return filled, nil
+	return nil
 }

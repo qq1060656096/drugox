@@ -2,6 +2,7 @@ package data_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -23,11 +24,11 @@ import (
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
 	oauthbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	oauthdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
-	rolestxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
 )
 
 // start 是测试里建员工的时间，later 是之后改的时间，都精确到微秒。
@@ -62,50 +63,26 @@ func newFixture(t *testing.T) *fixture {
 	}
 }
 
-// 直接测仓储时，和服务一样为每次账号或角色变更单独开事务。
-func (f *fixture) disable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
-	var employee *biz.Employee
-	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
-		var err error
-		employee, err = f.repo.Disable(ctx, operatorID, id, now)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return employee, nil
+// service 为涉及多个模块的操作组装真实服务。
+func (f *fixture) service(now time.Time) *service.EmployeeService {
+	uc := biz.NewEmployeeUsecase(f.repo, biz.WithClock(func() time.Time { return now }))
+	return service.NewEmployeeService(uc, f.accounts, rolesbiz.NewRoleUsecase(f.roles), oauthbiz.NewSessionUsecase(oauthdata.NewSessionRepo()))
 }
 
-func (f *fixture) enable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
-	var employee *biz.Employee
-	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
-		var err error
-		employee, err = f.repo.Enable(ctx, operatorID, id, now)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return employee, nil
+func (f *fixture) disable(ctx context.Context, operatorID, id uint64, now time.Time) (*service.EmployeeOutput, error) {
+	return f.service(now).DisableEmployee(iscope.WithManager(ctx, f.dbs), &service.DisableEmployeeInput{ID: id, OperatorID: operatorID})
+}
+
+func (f *fixture) enable(ctx context.Context, operatorID, id uint64, now time.Time) (*service.EmployeeOutput, error) {
+	return f.service(now).EnableEmployee(iscope.WithManager(ctx, f.dbs), &service.EnableEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) delete(ctx context.Context, operatorID, id uint64, now time.Time) error {
-	return iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
-		return f.repo.Delete(ctx, operatorID, id, now)
-	})
+	return f.service(now).DeleteEmployee(iscope.WithManager(ctx, f.dbs), &service.DeleteEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
-func (f *fixture) setRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*biz.Employee, error) {
-	var employee *biz.Employee
-	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
-		var err error
-		employee, err = f.repo.SetRoles(ctx, operatorID, id, roleIDs, now)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return employee, nil
+func (f *fixture) setRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*service.EmployeeOutput, error) {
+	return f.service(now).SetEmployeeRoles(iscope.WithManager(ctx, f.dbs), &service.SetEmployeeRolesInput{ID: id, OperatorID: operatorID, RoleIDs: roleIDs})
 }
 
 // save 用工厂 biz.NewEmployee 造一个员工，登录名是 loginName，存进 ctx 的租户。
@@ -121,11 +98,12 @@ func (f *fixture) save(t *testing.T, ctx context.Context, loginName string) *biz
 // assign 把角色 roleIDs 分给租户 tenantID 的账号 accountID。
 func (f *fixture) assign(t *testing.T, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
+	roles := rolesbiz.NewRoleUsecase(f.roles)
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
-		if err := rolestxn.Lock(ctx, tenantID); err != nil {
+		if err := roles.LockAssignments(ctx, tenantID); err != nil {
 			return err
 		}
-		return rolestxn.SetAccountRoles(ctx, tenantID, accountID, roleIDs, start)
+		return roles.SetAccountRoles(ctx, tenantID, accountID, roleIDs, start)
 	}))
 }
 
@@ -135,7 +113,7 @@ func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Em
 	roleID, ok := f.adminRoles[tenantID]
 	if !ok {
 		require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
-			roleID, err = rolestxn.CreateAdmin(ctx, tenantID, start)
+			roleID, err = rolesbiz.NewRoleUsecase(f.roles).CreateAdmin(ctx, tenantID, start)
 			return err
 		}))
 		f.adminRoles[tenantID] = roleID
@@ -441,6 +419,44 @@ func TestDelete(t *testing.T) {
 	})
 }
 
+// failingRoles 在删除角色分配后模拟最后一步失败。
+type failingRoles struct {
+	service.Roles
+	err error
+}
+
+func (r failingRoles) RemoveAccount(ctx context.Context, tenantID, accountID uint64) error {
+	if err := r.Roles.RemoveAccount(ctx, tenantID, accountID); err != nil {
+		return err
+	}
+	return r.err
+}
+
+// TestDeleteRollback 检查员工、账号、会话和角色分配共享同一个事务。
+func TestDeleteRollback(t *testing.T) {
+	f := newFixture(t)
+	boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
+	token := f.login(t, 1, deputy.AccountID)
+	before := f.assigned(t, 1, deputy.AccountID)
+	require.NotEmpty(t, before)
+	failure := errors.New("role removal failed")
+	svc := service.NewEmployeeService(
+		biz.NewEmployeeUsecase(f.repo, biz.WithClock(func() time.Time { return later })),
+		f.accounts, failingRoles{Roles: rolesbiz.NewRoleUsecase(f.roles), err: failure},
+		oauthbiz.NewSessionUsecase(oauthdata.NewSessionRepo()),
+	)
+	ctx := iscope.WithManager(idbtest.Context(t, 1), f.dbs)
+	err := svc.DeleteEmployee(ctx, &service.DeleteEmployeeInput{ID: deputy.ID, OperatorID: boss.AccountID})
+	require.ErrorIs(t, err, failure)
+
+	got, err := svc.GetEmployee(ctx, deputy.ID)
+	require.NoError(t, err)
+	assert.Equal(t, deputy.AccountID, got.AccountID)
+	assert.Equal(t, accountbiz.StatusEnabled, got.Status)
+	assert.False(t, f.revoked(t, token))
+	assert.Equal(t, before, f.assigned(t, 1, deputy.AccountID))
+}
+
 // TestSetRoles 检查整体替换角色；有别家的角色时什么都不改。
 func TestSetRoles(t *testing.T) {
 	f := newFixture(t)
@@ -498,8 +514,19 @@ func TestUnknownTenant(t *testing.T) {
 func (f *fixture) create(ctx context.Context, e *biz.Employee, hash string) (*biz.Employee, error) {
 	var saved *biz.Employee
 	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
-		var err error
-		saved, err = f.repo.Save(ctx, e, hash)
+		tenantID, err := idb.TenantID(ctx)
+		if err != nil {
+			return err
+		}
+		a, err := f.accounts.CreateInternal(ctx, accountbiz.CreateInternalParams{
+			TenantID: tenantID, LoginName: e.LoginName, LoginNameType: e.LoginNameType, PasswordHash: hash, Now: e.CreatedAt,
+		})
+		if err != nil {
+			return err
+		}
+		item := *e
+		item.AccountID = a.ID
+		saved, err = f.repo.Save(ctx, tenantID, &item)
 		return err
 	})
 	if err != nil {
