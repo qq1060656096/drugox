@@ -1,10 +1,13 @@
-package txn_test
+package data_test
 
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
+
+	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,13 +18,12 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
 )
 
 // createdAt 是测试里建系统角色、分配角色的时刻：写死成一个过去的时刻，带微秒。
 var createdAt = time.Date(2026, 1, 1, 8, 30, 15, 123456000, time.UTC)
 
-// stored 是从表 tenant_role 读回来的一行。列在这里另写一遍，不用 txn 包插入用的结构：那边写错了列，这里能查出来。
+// stored 是从表 tenant_role 读回来的一行。列在这里另写一遍，不用仓储插入用的结构：那边写错了列，这里能查出来。
 type stored struct {
 	RoleID    uint64
 	TenantID  uint64
@@ -52,7 +54,7 @@ func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) err
 func createAdmin(t *testing.T, db *mdb.Manager, tenantID uint64) (id uint64) {
 	t.Helper()
 	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
-		id, err = txn.CreateAdmin(ctx, tenantID, createdAt)
+		id, err = biz.NewRoleUsecase(data.NewRoleRepo()).CreateAdmin(ctx, tenantID, createdAt)
 		return err
 	}))
 	return id
@@ -77,11 +79,12 @@ func createRole(t *testing.T, db *mdb.Manager, tenantID uint64, code string) uin
 // set 照调用方的写法，开一个事务、先加锁，再把账号的角色换成 roleIDs。
 func set(t *testing.T, db *mdb.Manager, tenantID, accountID uint64, roleIDs ...uint64) error {
 	t.Helper()
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	return inTx(t, db, func(ctx context.Context) error {
-		if err := txn.Lock(ctx, tenantID); err != nil {
+		if err := roles.LockAssignments(ctx, tenantID); err != nil {
 			return err
 		}
-		return txn.SetAccountRoles(ctx, tenantID, accountID, roleIDs, createdAt)
+		return roles.SetAccountRoles(ctx, tenantID, accountID, roleIDs, createdAt)
 	})
 }
 
@@ -98,7 +101,7 @@ func assigned(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) []uint6
 func isAdmin(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) (ok bool) {
 	t.Helper()
 	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
-		ok, err = txn.IsAdmin(ctx, tenantID, accountID)
+		ok, err = biz.NewRoleUsecase(data.NewRoleRepo()).IsAdmin(mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10)), accountID)
 		return err
 	}))
 	return ok
@@ -114,11 +117,12 @@ func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 
 // TestCreateAdmin 检查系统角色那一行每一列都对，一家只能建一个。
 func TestCreateAdmin(t *testing.T) {
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	db := open(t)
 	var id uint64
 	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
 		// 存成 UTC、截到微秒
-		id, err = txn.CreateAdmin(ctx, 1, createdAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
+		id, err = roles.CreateAdmin(ctx, 1, createdAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
 		return err
 	}))
 	require.NotZero(t, id)
@@ -132,7 +136,7 @@ func TestCreateAdmin(t *testing.T) {
 	}, row)
 
 	require.Error(t, inTx(t, db, func(ctx context.Context) error {
-		_, err := txn.CreateAdmin(ctx, 1, createdAt)
+		_, err := roles.CreateAdmin(ctx, 1, createdAt)
 		return err
 	}), "one tenant has one admin role")
 	assert.NotEqual(t, id, createAdmin(t, db, 2))
@@ -177,7 +181,7 @@ func TestSetAccountRolesNotFound(t *testing.T) {
 	for name, id := range map[string]uint64{"another tenant": other, "external": external, "no such id": external + 1000} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, inTx(t, db, func(ctx context.Context) error {
-				err := txn.SetAccountRoles(ctx, 1, 11, []uint64{sales, id}, createdAt)
+				err := biz.NewRoleUsecase(data.NewRoleRepo()).SetAccountRoles(ctx, 1, 11, []uint64{sales, id}, createdAt)
 				assert.ErrorIs(t, err, biz.ErrNotFound)
 				return nil // 提交：什么都没改
 			}))
@@ -203,6 +207,7 @@ func TestIsAdmin(t *testing.T) {
 
 // TestRemoveAccount 检查只删这家这个账号的分配。
 func TestRemoveAccount(t *testing.T) {
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	db := open(t)
 	admin := createAdmin(t, db, 1)
 	clerk := createRole(t, db, 1, "clerk")
@@ -212,10 +217,10 @@ func TestRemoveAccount(t *testing.T) {
 	remove := func(tenantID, accountID uint64) {
 		t.Helper()
 		require.NoError(t, inTx(t, db, func(ctx context.Context) error {
-			if err := txn.Lock(ctx, tenantID); err != nil {
+			if err := roles.LockAssignments(ctx, tenantID); err != nil {
 				return err
 			}
-			return txn.RemoveAccount(ctx, tenantID, accountID)
+			return roles.RemoveAccount(ctx, tenantID, accountID)
 		}))
 	}
 	remove(2, 11)
@@ -228,27 +233,29 @@ func TestRemoveAccount(t *testing.T) {
 
 // TestLock 检查加锁不改任何东西；这家还没有系统角色时也不算错。
 func TestLock(t *testing.T) {
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	db := open(t)
 	admin := createAdmin(t, db, 1)
 	before := load(t, db, admin)
-	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.Lock(ctx, 1) }))
-	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.Lock(ctx, 2) }))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return roles.LockAssignments(ctx, 1) }))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return roles.LockAssignments(ctx, 2) }))
 	assert.Equal(t, before, load(t, db, admin))
 }
 
 // TestRollback 检查这里的写操作都在调用方的事务里：事务回滚后什么都没留下。
 func TestRollback(t *testing.T) {
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	db := open(t)
 	errAbort := errors.New("abort")
 	var admin uint64
 	err := inTx(t, db, func(ctx context.Context) (err error) {
-		if admin, err = txn.CreateAdmin(ctx, 1, createdAt); err != nil {
+		if admin, err = roles.CreateAdmin(ctx, 1, createdAt); err != nil {
 			return err
 		}
-		if err := txn.SetAccountRoles(ctx, 1, 11, []uint64{admin}, createdAt); err != nil {
+		if err := roles.SetAccountRoles(ctx, 1, 11, []uint64{admin}, createdAt); err != nil {
 			return err
 		}
-		ok, err := txn.IsAdmin(ctx, 1, 11)
+		ok, err := roles.IsAdmin(mtenant.WithID(ctx, strconv.FormatUint(1, 10)), 11)
 		if err != nil {
 			return err
 		}
@@ -264,22 +271,27 @@ func TestRollback(t *testing.T) {
 
 // TestStorageErrors 检查库出错时（这里是表没了）返回库的错误：不当成找不到，IsAdmin 也不当成不是管理员。
 func TestStorageErrors(t *testing.T) {
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	db := open(t)
 	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account_role").Error)
 	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_role").Error)
 
 	for name, fn := range map[string]func(ctx context.Context) error{
-		"Lock": func(ctx context.Context) error { return txn.Lock(ctx, 1) },
+		"Lock": func(ctx context.Context) error { return roles.LockAssignments(ctx, 1) },
 		"CreateAdmin": func(ctx context.Context) error {
-			_, err := txn.CreateAdmin(ctx, 1, createdAt)
+			_, err := roles.CreateAdmin(ctx, 1, createdAt)
 			return err
 		},
 		"IsAdmin": func(ctx context.Context) error {
-			_, err := txn.IsAdmin(ctx, 1, 11)
+			_, err := roles.IsAdmin(mtenant.WithID(ctx, strconv.FormatUint(1, 10)), 11)
 			return err
 		},
-		"SetAccountRoles": func(ctx context.Context) error { return txn.SetAccountRoles(ctx, 1, 11, []uint64{1}, createdAt) },
-		"RemoveAccount":   func(ctx context.Context) error { return txn.RemoveAccount(ctx, 1, 11) },
+		"SetAccountRoles": func(ctx context.Context) error {
+			return roles.SetAccountRoles(ctx, 1, 11, []uint64{1}, createdAt)
+		},
+		"RemoveAccount": func(ctx context.Context) error {
+			return roles.RemoveAccount(ctx, 1, 11)
+		},
 	} {
 		err := inTx(t, db, fn)
 		require.Error(t, err, name)
@@ -289,12 +301,13 @@ func TestStorageErrors(t *testing.T) {
 
 // TestMissingScope 检查漏传公共库作用域时直接返回错误。
 func TestMissingScope(t *testing.T) {
+	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	ctx := t.Context()
-	require.ErrorIs(t, txn.Lock(ctx, 1), iscope.ErrScopeNotFound)
-	_, err := txn.CreateAdmin(ctx, 1, createdAt)
+	require.ErrorIs(t, roles.LockAssignments(ctx, 1), iscope.ErrScopeNotFound)
+	_, err := roles.CreateAdmin(ctx, 1, createdAt)
 	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	_, err = txn.IsAdmin(ctx, 1, 1)
+	_, err = roles.IsAdmin(mtenant.WithID(ctx, strconv.FormatUint(1, 10)), 1)
 	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	require.ErrorIs(t, txn.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), iscope.ErrScopeNotFound)
-	require.ErrorIs(t, txn.RemoveAccount(ctx, 1, 1), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, roles.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, roles.RemoveAccount(ctx, 1, 1), iscope.ErrScopeNotFound)
 }

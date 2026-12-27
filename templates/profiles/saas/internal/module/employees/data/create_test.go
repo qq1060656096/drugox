@@ -1,4 +1,4 @@
-package txn_test
+package data_test
 
 import (
 	"context"
@@ -10,13 +10,14 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/txn"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
 )
 
 // createdAt 是测试里传给 Create 的时刻：带纳秒，存进去要截到微秒。
 var createdAt = time.Date(2026, 1, 1, 8, 30, 15, 123456789, time.UTC)
 
-// stored 是从表 tenant_employee 读回来的一行。列在这里另写一遍，不用 txn 包插入用的 record。
+// stored 是从表 tenant_employee 读回来的一行。列在这里另写一遍，不用仓储插入用的 record。
 type stored struct {
 	TenantID  uint64
 	AccountID uint64
@@ -32,17 +33,20 @@ type stored struct {
 
 // TestCreate 检查插入的一行：时间用传进来的、截到微秒，空的联系方式读回来是空串；一个账号只能有一个没删的员工。
 func TestCreate(t *testing.T) {
+	employees := biz.NewEmployeeUsecase(data.NewEmployeeRepo())
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	db := dbs.MustDefault().WithContext(t.Context())
 
-	in := txn.NewEmployee{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理", Now: createdAt}
-	var id uint64
+	in := biz.CreateForAccountParams{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理", Now: createdAt}
+	var employee *biz.Employee
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		var err error
-		id, err = txn.Create(ctx, in)
+		employee, err = employees.CreateForAccount(ctx, in)
 		return err
 	}))
+	require.NotNil(t, employee)
+	id := employee.ID
 	require.NotZero(t, id)
 
 	var got stored
@@ -54,7 +58,7 @@ func TestCreate(t *testing.T) {
 	assert.Equal(t, stored{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理"}, got)
 
 	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
-		_, err := txn.Create(ctx, in)
+		_, err := employees.CreateForAccount(ctx, in)
 		return err
 	})
 	require.ErrorContains(t, err, "employees: create employee of account 7 of tenant 1")
@@ -63,6 +67,6 @@ func TestCreate(t *testing.T) {
 // TestMissingScope 检查漏传公共库作用域时直接返回错误。
 func TestMissingScope(t *testing.T) {
 	ctx := t.Context()
-	_, err := txn.Create(ctx, txn.NewEmployee{TenantID: 1, AccountID: 1, Name: "Wang", Now: createdAt})
+	_, err := biz.NewEmployeeUsecase(data.NewEmployeeRepo()).CreateForAccount(ctx, biz.CreateForAccountParams{TenantID: 1, AccountID: 1, Name: "Wang", Now: createdAt})
 	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
 }

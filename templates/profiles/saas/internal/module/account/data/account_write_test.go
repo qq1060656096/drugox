@@ -1,4 +1,4 @@
-package txn_test
+package data_test
 
 import (
 	"context"
@@ -15,14 +15,14 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 )
 
 // createdAt 是测试里传给 CreateInternal 的时刻：写死成一个过去的时刻，带微秒。
 // 读回来和它一样，说明存的是传进去的时刻，不是建账号当时的时间，微秒也没丢。
 var createdAt = time.Date(2026, 1, 1, 8, 30, 15, 123456000, time.UTC)
 
-// stored 是从表 tenant_account 读回来的一行。列在这里另写一遍，不用 txn 包插入用的 record：
+// stored 是从表 tenant_account 读回来的一行。列在这里另写一遍，不用仓储插入用的 record：
 // 那边写错了列，这里能查出来。库里可以是 NULL 的列用指针，NULL 读出来是 nil；
 // 文字列在 Oracle 上读出来是空字符串，要查是不是 NULL 时用 IS NULL。
 type stored struct {
@@ -52,8 +52,8 @@ func open(t *testing.T) *mdb.Manager {
 }
 
 // byMobile 返回给租户 tenantID 建账号要的内容：用手机号 mobile 注册的人，登录名和验证过的号都是它。
-func byMobile(tenantID uint64, mobile string) txn.NewAccount {
-	return txn.NewAccount{
+func byMobile(tenantID uint64, mobile string) biz.CreateInternalParams {
+	return biz.CreateInternalParams{
 		TenantID:            tenantID,
 		LoginName:           mobile,
 		LoginNameType:       biz.LoginNameMobile,
@@ -65,22 +65,22 @@ func byMobile(tenantID uint64, mobile string) txn.NewAccount {
 }
 
 // byName 返回给租户 tenantID 建账号要的内容：登录名 name 是自己起的，没有密码，也没有验证过的号。
-func byName(tenantID uint64, name string) txn.NewAccount {
-	return txn.NewAccount{TenantID: tenantID, LoginName: name, LoginNameType: biz.LoginNameCustom, Now: createdAt}
+func byName(tenantID uint64, name string) biz.CreateInternalParams {
+	return biz.CreateInternalParams{TenantID: tenantID, LoginName: name, LoginNameType: biz.LoginNameCustom, Now: createdAt}
 }
 
 // create 开一个事务建一个内部账号，成功了就提交。给哪家建看 in.TenantID，ctx 里没有租户。
-func create(t *testing.T, db *mdb.Manager, in txn.NewAccount) (created *txn.Created, err error) {
+func create(t *testing.T, db *mdb.Manager, in biz.CreateInternalParams) (created *biz.Account, err error) {
 	t.Helper()
 	err = inTx(t, db, func(ctx context.Context) (err error) {
-		created, err = txn.CreateInternal(ctx, in)
+		created, err = biz.NewAccountUsecase(data.NewAccountRepo()).CreateInternal(ctx, in)
 		return err
 	})
 	return created, err
 }
 
 // mustCreate 同 create，建不出来时测试失败。
-func mustCreate(t *testing.T, db *mdb.Manager, in txn.NewAccount) *txn.Created {
+func mustCreate(t *testing.T, db *mdb.Manager, in biz.CreateInternalParams) *biz.Account {
 	t.Helper()
 	created, err := create(t, db, in)
 	require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestCreateInternalTwiceInTransaction(t *testing.T) {
 	db := open(t)
 	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
 		for i, mobile := range []string{"13800000000", "13900000000"} {
-			created, err := txn.CreateInternal(ctx, byMobile(1, mobile))
+			created, err := biz.NewAccountUsecase(data.NewAccountRepo()).CreateInternal(ctx, byMobile(1, mobile))
 			if err != nil {
 				return err
 			}
@@ -184,7 +184,7 @@ func TestCreateInternalTwiceInTransaction(t *testing.T) {
 func TestCreateInternalIgnoresContextTenant(t *testing.T) {
 	db := open(t)
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(idbtest.Context(t, 2), db), func(ctx context.Context) error {
-		_, err := txn.CreateInternal(ctx, byMobile(1, "13800000000"))
+		_, err := biz.NewAccountUsecase(data.NewAccountRepo()).CreateInternal(ctx, byMobile(1, "13800000000"))
 		return err
 	}))
 	assert.EqualValues(t, 1, count(t, db, 1))
@@ -200,7 +200,7 @@ func TestCreateInternalDuplicate(t *testing.T) {
 	sameContact := byMobile(1, "13800000000")
 	sameContact.LoginName = "boss"
 
-	for name, in := range map[string]txn.NewAccount{
+	for name, in := range map[string]biz.CreateInternalParams{
 		"same login name":              byName(1, "wang"),
 		"login name in another case":   byName(1, "WANG"),
 		"same verified contact":        sameContact,
@@ -220,7 +220,7 @@ func TestCreateInternalRollback(t *testing.T) {
 	db := open(t)
 	errAbort := errors.New("abort")
 	err := inTx(t, db, func(ctx context.Context) error {
-		created, err := txn.CreateInternal(ctx, byMobile(1, "13800000000"))
+		created, err := biz.NewAccountUsecase(data.NewAccountRepo()).CreateInternal(ctx, byMobile(1, "13800000000"))
 		if err != nil {
 			return err
 		}
@@ -246,7 +246,7 @@ func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) err
 func enabled(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) (ok bool) {
 	t.Helper()
 	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
-		ok, err = txn.Enabled(ctx, tenantID, accountID)
+		ok, err = biz.NewAccountUsecase(data.NewAccountRepo()).Enabled(ctx, tenantID, accountID)
 		return err
 	}))
 	return ok
@@ -279,7 +279,9 @@ func TestSetStatus(t *testing.T) {
 
 	version := uint32(1)
 	for _, status := range []int8{biz.StatusDisabled, biz.StatusDisabled, biz.StatusEnabled, biz.StatusEnabled} {
-		require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.SetStatus(ctx, 1, id, status, now) }))
+		require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+			return biz.NewAccountUsecase(data.NewAccountRepo()).SetStatus(ctx, 1, id, status, now)
+		}))
 		row := load(t, db, id)
 		assert.Equal(t, status, row.Status)
 		if status == biz.StatusDisabled {
@@ -304,7 +306,7 @@ func TestDelete(t *testing.T) {
 	bystander := mustCreate(t, db, byMobile(1, "13900000000")).ID
 
 	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
-		return txn.Delete(ctx, 1, id, changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
+		return biz.NewAccountUsecase(data.NewAccountRepo()).DeleteAccount(ctx, 1, id, changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
 	}))
 	row := load(t, db, id)
 	assert.Equal(t, id, row.IsDel)
@@ -322,10 +324,13 @@ func TestDelete(t *testing.T) {
 // TestWritesNotFound 检查没有的账号、别家租户的、删了的、外部账号都改不到：SetStatus、Delete 返回 ErrNotFound，
 // 库里那一行不变；Enabled 返回 false。
 func TestWritesNotFound(t *testing.T) {
+	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	db := open(t)
 	other := mustCreate(t, db, byMobile(2, "13800000000")).ID
 	deleted := mustCreate(t, db, byMobile(1, "13900000000")).ID
-	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.Delete(ctx, 1, deleted, changedAt) }))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+		return accounts.DeleteAccount(ctx, 1, deleted, changedAt)
+	}))
 	external := createExternal(t, db, 1)
 
 	for name, id := range map[string]uint64{
@@ -341,12 +346,14 @@ func TestWritesNotFound(t *testing.T) {
 			}
 			later := changedAt.Add(time.Hour)
 			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error {
-				return txn.SetStatus(ctx, 1, id, biz.StatusDisabled, later)
+				return accounts.SetStatus(ctx, 1, id, biz.StatusDisabled, later)
 			}), biz.ErrNotFound)
 			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error {
-				return txn.SetStatus(ctx, 1, id, biz.StatusEnabled, later)
+				return accounts.SetStatus(ctx, 1, id, biz.StatusEnabled, later)
 			}), biz.ErrNotFound, "even when the status would not change")
-			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error { return txn.Delete(ctx, 1, id, later) }), biz.ErrNotFound)
+			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error {
+				return accounts.DeleteAccount(ctx, 1, id, later)
+			}), biz.ErrNotFound)
 			assert.False(t, enabled(t, db, 1, id))
 			if name != "no such id" {
 				after = load(t, db, id)
@@ -358,20 +365,21 @@ func TestWritesNotFound(t *testing.T) {
 
 // TestWritesRollback 检查停用、删除都在调用方的事务里：事务回滚后账号还是原来的样子。
 func TestWritesRollback(t *testing.T) {
+	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	db := open(t)
 	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
 	errAbort := errors.New("abort")
 
 	err := inTx(t, db, func(ctx context.Context) error {
-		if err := txn.SetStatus(ctx, 1, id, biz.StatusDisabled, changedAt); err != nil {
+		if err := accounts.SetStatus(ctx, 1, id, biz.StatusDisabled, changedAt); err != nil {
 			return err
 		}
-		ok, err := txn.Enabled(ctx, 1, id)
+		ok, err := accounts.Enabled(ctx, 1, id)
 		if err != nil {
 			return err
 		}
 		assert.False(t, ok, "seen inside the transaction")
-		if err := txn.Delete(ctx, 1, id, changedAt); err != nil {
+		if err := accounts.DeleteAccount(ctx, 1, id, changedAt); err != nil {
 			return err
 		}
 		return errAbort
@@ -385,14 +393,19 @@ func TestWritesRollback(t *testing.T) {
 
 // TestWritesStorageErrors 检查库出错时（这里是表没了）返回库的错误：不当成找不到，Enabled 也不当成不能用。
 func TestWritesStorageErrors(t *testing.T) {
+	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	db := open(t)
 	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account").Error)
 
 	for name, fn := range map[string]func(ctx context.Context) error{
-		"SetStatus": func(ctx context.Context) error { return txn.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt) },
-		"Delete":    func(ctx context.Context) error { return txn.Delete(ctx, 1, 1, changedAt) },
+		"SetStatus": func(ctx context.Context) error {
+			return accounts.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt)
+		},
+		"Delete": func(ctx context.Context) error {
+			return accounts.DeleteAccount(ctx, 1, 1, changedAt)
+		},
 		"Enabled": func(ctx context.Context) error {
-			_, err := txn.Enabled(ctx, 1, 1)
+			_, err := accounts.Enabled(ctx, 1, 1)
 			return err
 		},
 	} {
@@ -404,11 +417,12 @@ func TestWritesStorageErrors(t *testing.T) {
 
 // TestMissingScope 检查漏传公共库作用域时直接返回错误。
 func TestMissingScope(t *testing.T) {
+	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	ctx := t.Context()
-	_, err := txn.CreateInternal(ctx, byName(1, "wang"))
+	_, err := accounts.CreateInternal(ctx, byName(1, "wang"))
 	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	_, err = txn.Enabled(ctx, 1, 1)
+	_, err = accounts.Enabled(ctx, 1, 1)
 	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	require.ErrorIs(t, txn.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), iscope.ErrScopeNotFound)
-	require.ErrorIs(t, txn.Delete(ctx, 1, 1, changedAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, accounts.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, accounts.DeleteAccount(ctx, 1, 1, changedAt), iscope.ErrScopeNotFound)
 }

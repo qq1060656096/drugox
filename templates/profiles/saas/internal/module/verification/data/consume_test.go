@@ -1,4 +1,4 @@
-package txn_test
+package data_test
 
 import (
 	"context"
@@ -18,11 +18,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/service"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/txn"
 )
-
-// mobile 是测试用的手机号。
-const mobile = "13800000000"
 
 // now 是测试的时钟停着的时刻，精确到微秒：各种数据库的时间列都存得下。
 var now = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
@@ -55,7 +51,7 @@ func setup(t *testing.T) (ctx context.Context, db *gorm.DB, check func() (uint64
 
 // consume 在自己的事务里用掉验证码 id。
 func consume(ctx context.Context, id uint64, at time.Time) error {
-	return iscope.Public.Transaction(ctx, func(ctx context.Context) error { return txn.Consume(ctx, id, at) })
+	return iscope.Public.Transaction(ctx, func(ctx context.Context) error { return data.NewCodeRepo().Consume(ctx, id, at) })
 }
 
 // usedAt 读出验证码 id 用掉的时间，没用时 Valid 是 false。
@@ -86,7 +82,7 @@ func TestConsumeRollback(t *testing.T) {
 	ctx, db, check, id := setup(t)
 	errAbort := errors.New("abort")
 	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
-		if err := txn.Consume(ctx, id, now); err != nil {
+		if err := data.NewCodeRepo().Consume(ctx, id, now); err != nil {
 			return err
 		}
 		return errAbort
@@ -128,5 +124,5 @@ func TestConsumeStorageError(t *testing.T) {
 // TestMissingScope 检查漏传公共库作用域时直接返回错误。
 func TestMissingScope(t *testing.T) {
 	ctx := t.Context()
-	require.ErrorIs(t, txn.Consume(ctx, 1, now), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, data.NewCodeRepo().Consume(ctx, 1, now), iscope.ErrScopeNotFound)
 }
