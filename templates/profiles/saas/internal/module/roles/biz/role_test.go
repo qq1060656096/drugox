@@ -137,15 +137,15 @@ func TestUpdateRole(t *testing.T) {
 // TestDeleteRole 检查删除：只有没有账号分着的自定义角色能删。
 func TestDeleteRole(t *testing.T) {
 	uc, repo := newUsecase()
-	require.ErrorIs(t, uc.DeleteRole(t.Context(), noSuchID), biz.ErrNotFound)
-	require.ErrorIs(t, uc.DeleteRole(t.Context(), adminID), biz.ErrNotEditable)
-	require.ErrorIs(t, uc.DeleteRole(t.Context(), appRole), biz.ErrNotEditable)
+	require.ErrorIs(t, deleteRole(t.Context(), uc, noSuchID), biz.ErrNotFound)
+	require.ErrorIs(t, deleteRole(t.Context(), uc, adminID), biz.ErrNotEditable)
+	require.ErrorIs(t, deleteRole(t.Context(), uc, appRole), biz.ErrNotEditable)
 
 	repo.Assign(7, clerkID)
-	require.ErrorIs(t, uc.DeleteRole(t.Context(), clerkID), biz.ErrInUse)
+	require.ErrorIs(t, deleteRole(t.Context(), uc, clerkID), biz.ErrInUse)
 	repo.Assign(7)
-	require.NoError(t, uc.DeleteRole(t.Context(), clerkID))
-	require.ErrorIs(t, uc.DeleteRole(t.Context(), clerkID), biz.ErrNotFound)
+	require.NoError(t, deleteRole(t.Context(), uc, clerkID))
+	require.ErrorIs(t, deleteRole(t.Context(), uc, clerkID), biz.ErrNotFound)
 }
 
 // TestSystemRoleName 检查系统角色的名字在返回时按请求的语言给，别的角色的名字不动。
@@ -195,7 +195,7 @@ func TestStorageErrors(t *testing.T) {
 			_, err := uc.UpdateRole(t.Context(), biz.UpdateRoleParams{ID: clerkID, Code: "x", Name: "X"})
 			return err
 		},
-		"delete":   func() error { return uc.DeleteRole(t.Context(), clerkID) },
+		"delete":   func() error { return deleteRole(t.Context(), uc, clerkID) },
 		"admin":    func() error { _, err := uc.IsAdmin(t.Context(), 1); return err },
 		"accounts": func() error { _, err := uc.ListAccountRoles(t.Context(), []uint64{1}); return err },
 	} {
@@ -203,5 +203,14 @@ func TestStorageErrors(t *testing.T) {
 		assert.ErrorIs(t, call(), biztest.ErrStorage, op)
 	}
 	repo.FailOn = "find"
-	assert.ErrorIs(t, uc.DeleteRole(t.Context(), clerkID), biztest.ErrStorage, "delete cannot check the type")
+	assert.ErrorIs(t, deleteRole(t.Context(), uc, clerkID), biztest.ErrStorage, "delete cannot check the type")
+}
+
+// deleteRole 按服务层的顺序先读角色，再执行删除。
+func deleteRole(ctx context.Context, uc *biz.RoleUsecase, id uint64) error {
+	role, err := uc.GetRole(ctx, id)
+	if err != nil {
+		return err
+	}
+	return uc.DeleteRole(ctx, role)
 }

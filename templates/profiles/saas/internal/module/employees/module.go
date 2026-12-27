@@ -74,7 +74,7 @@ func Module() app.Module {
 				return err
 			}
 
-			repo := service.WithEmployeeSaveTransaction(data.NewEmployeeRepo())
+			repo := data.NewEmployeeRepo()
 			uc := biz.NewEmployeeUsecase(repo, accounts, roleUsecase)
 			h = entry.NewHTTP(service.NewEmployeeService(uc))
 			return nil

@@ -127,7 +127,11 @@ func TestCreateEmployee(t *testing.T) {
 	uc, store := newUsecase()
 	ctx := context.Background()
 
-	e, err := uc.CreateEmployee(ctx, create(" Wang "))
+	e, hash, err := uc.PrepareEmployee(ctx, create(" Wang "))
+	require.NoError(t, err)
+	saved, err := uc.CreateEmployee(ctx, e, hash)
+	require.NoError(t, err)
+	e, err = uc.EmployeeDetails(ctx, saved)
 	require.NoError(t, err)
 	assert.Equal(t, "wang", e.LoginName)
 	assert.Equal(t, accountbiz.StatusEnabled, e.Status)
@@ -136,43 +140,20 @@ func TestCreateEmployee(t *testing.T) {
 	assert.Equal(t, at, e.CreatedAt)
 	assert.True(t, iauth.CheckPassword(store.PasswordHashes[e.AccountID], password))
 
-	_, err = uc.CreateEmployee(ctx, create("WANG"))
+	_, _, err = uc.PrepareEmployee(ctx, create("WANG"))
 	require.ErrorIs(t, err, biz.ErrLoginNameTaken)
 
-	_, err = uc.CreateEmployee(ctx, biz.CreateEmployeeParams{})
+	_, _, err = uc.PrepareEmployee(ctx, biz.CreateEmployeeParams{})
 	invalid(t, err)
 
 	store.FailOn = "save"
-	_, err = uc.CreateEmployee(ctx, create("li"))
-	require.ErrorIs(t, err, biztest.ErrStorage, "the error of the insert is returned when the name is free")
-	store.FailOn = "login"
-	_, err = uc.CreateEmployee(ctx, create("li"))
+	e, hash, err = uc.PrepareEmployee(ctx, create("li"))
+	require.NoError(t, err)
+	_, err = uc.CreateEmployee(ctx, e, hash)
 	require.ErrorIs(t, err, biztest.ErrStorage)
-}
-
-// racing 在第一次按登录名查时说没人用，之后插入撞上唯一键。
-type racing struct {
-	*biztest.Store
-	checked bool
-}
-
-// FindForLogin 第一次说找不到，之后照实查。
-func (r *racing) FindForLogin(ctx context.Context, loginName string) (*accountbiz.Account, error) {
-	if !r.checked {
-		r.checked = true
-		return nil, accountbiz.ErrNotFound
-	}
-	return r.Store.FindForLogin(ctx, loginName)
-}
-
-// TestCreateEmployeeRace 检查查过以后别人刚用了同一个登录名：插入失败后再查一次，返回 ErrLoginNameTaken。
-func TestCreateEmployeeRace(t *testing.T) {
-	store := biztest.NewStore()
-	store.Add(biz.Employee{LoginName: "wang"})
-	accounts := &racing{Store: store}
-	uc := biz.NewEmployeeUsecase(store, accounts, store)
-	_, err := uc.CreateEmployee(context.Background(), create("wang"))
-	require.ErrorIs(t, err, biz.ErrLoginNameTaken)
+	store.FailOn = "login"
+	_, _, err = uc.PrepareEmployee(ctx, create("li"))
+	require.ErrorIs(t, err, biztest.ErrStorage)
 }
 
 // TestUpdateEmployee 检查修改：整理、校验和不存在。

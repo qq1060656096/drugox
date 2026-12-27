@@ -23,7 +23,6 @@ import (
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
 	oauthbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	oauthdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
@@ -54,7 +53,7 @@ func newFixture(t *testing.T) *fixture {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	return &fixture{
-		repo:       service.WithEmployeeSaveTransaction(data.NewEmployeeRepo()),
+		repo:       data.NewEmployeeRepo(),
 		dbs:        dbs,
 		accounts:   accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()),
 		roles:      rolesdata.NewRoleRepo(),
@@ -65,15 +64,29 @@ func newFixture(t *testing.T) *fixture {
 
 // 直接测仓储时，和服务一样为每次账号或角色变更单独开事务。
 func (f *fixture) disable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
-	return iscope.Value(iscope.WithManager(ctx, f.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
-		return f.repo.Disable(ctx, operatorID, id, now)
+	var employee *biz.Employee
+	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
+		var err error
+		employee, err = f.repo.Disable(ctx, operatorID, id, now)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return employee, nil
 }
 
 func (f *fixture) enable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
-	return iscope.Value(iscope.WithManager(ctx, f.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
-		return f.repo.Enable(ctx, operatorID, id, now)
+	var employee *biz.Employee
+	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
+		var err error
+		employee, err = f.repo.Enable(ctx, operatorID, id, now)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return employee, nil
 }
 
 func (f *fixture) delete(ctx context.Context, operatorID, id uint64, now time.Time) error {
@@ -83,9 +96,16 @@ func (f *fixture) delete(ctx context.Context, operatorID, id uint64, now time.Ti
 }
 
 func (f *fixture) setRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*biz.Employee, error) {
-	return iscope.Value(iscope.WithManager(ctx, f.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
-		return f.repo.SetRoles(ctx, operatorID, id, roleIDs, now)
+	var employee *biz.Employee
+	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
+		var err error
+		employee, err = f.repo.SetRoles(ctx, operatorID, id, roleIDs, now)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return employee, nil
 }
 
 // save 用工厂 biz.NewEmployee 造一个员工，登录名是 loginName，存进 ctx 的租户。
@@ -93,7 +113,7 @@ func (f *fixture) save(t *testing.T, ctx context.Context, loginName string) *biz
 	t.Helper()
 	e, err := biz.NewEmployee(ctx, biz.CreateEmployeeParams{LoginName: loginName, Password: "correct horse 1", Name: loginName}, start)
 	require.NoError(t, err)
-	saved, err := f.repo.Save(iscope.WithManager(ctx, f.dbs), e, "hash-of-"+loginName)
+	saved, err := f.create(ctx, e, "hash-of-"+loginName)
 	require.NoError(t, err)
 	return saved
 }
@@ -129,11 +149,12 @@ func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Em
 func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
 	t.Helper()
 	hash := fmt.Sprintf("%064d", accountID)
-	_, err := iscope.Value(iscope.WithManager(t.Context(), f.dbs), iscope.Public.Use, func(ctx context.Context) (*oauthbiz.RefreshToken, error) {
-		return f.tokens.Save(ctx, &oauthbiz.RefreshToken{
+	err := iscope.Public.Use(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+		_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
 			TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
 			ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 		})
+		return err
 	})
 	require.NoError(t, err)
 	return hash
@@ -143,11 +164,12 @@ func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
 func (f *fixture) lateLogin(t *testing.T, tenantID, accountID uint64, mark string) string {
 	t.Helper()
 	hash := strings.Repeat(mark, 64)
-	_, err := iscope.Value(iscope.WithManager(t.Context(), f.dbs), iscope.Public.Use, func(ctx context.Context) (*oauthbiz.RefreshToken, error) {
-		return f.tokens.Save(ctx, &oauthbiz.RefreshToken{
+	err := iscope.Public.Use(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+		_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
 			TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: strings.Repeat(mark, 26),
 			ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 		})
+		return err
 	})
 	require.NoError(t, err)
 	return hash
@@ -156,8 +178,11 @@ func (f *fixture) lateLogin(t *testing.T, tenantID, accountID uint64, mark strin
 // revoked 报告哈希是 hash 的 refresh token 作废了没有。
 func (f *fixture) revoked(t *testing.T, hash string) bool {
 	t.Helper()
-	token, err := iscope.Value(iscope.WithManager(t.Context(), f.dbs), iscope.Public.Use, func(ctx context.Context) (*oauthbiz.RefreshToken, error) {
-		return f.tokens.FindByHash(ctx, hash)
+	var token *oauthbiz.RefreshToken
+	err := iscope.Public.Use(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+		var err error
+		token, err = f.tokens.FindByHash(ctx, hash)
+		return err
 	})
 	require.NoError(t, err)
 	return token.RevokedAt != nil
@@ -166,8 +191,11 @@ func (f *fixture) revoked(t *testing.T, hash string) bool {
 // account 读租户 tenantID 的账号。
 func (f *fixture) account(t *testing.T, tenantID, id uint64) *accountbiz.Account {
 	t.Helper()
-	a, err := iscope.Value(iscope.WithManager(idbtest.Context(t, tenantID), f.dbs), iscope.Public.Use, func(ctx context.Context) (*accountbiz.Account, error) {
-		return f.accounts.GetAccount(ctx, id)
+	var a *accountbiz.Account
+	err := iscope.Public.Use(iscope.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
+		var err error
+		a, err = f.accounts.GetAccount(ctx, id)
+		return err
 	})
 	require.NoError(t, err)
 	return a
@@ -176,8 +204,11 @@ func (f *fixture) account(t *testing.T, tenantID, id uint64) *accountbiz.Account
 // assigned 返回租户 tenantID 的账号分到的角色 ID。
 func (f *fixture) assigned(t *testing.T, tenantID, accountID uint64) []uint64 {
 	t.Helper()
-	byAccount, err := iscope.Value(iscope.WithManager(idbtest.Context(t, tenantID), f.dbs), iscope.Public.Use, func(ctx context.Context) (map[uint64][]*rolesbiz.Role, error) {
-		return f.roles.ListByAccounts(ctx, []uint64{accountID})
+	var byAccount map[uint64][]*rolesbiz.Role
+	err := iscope.Public.Use(iscope.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
+		var err error
+		byAccount, err = f.roles.ListByAccounts(ctx, []uint64{accountID})
+		return err
 	})
 	require.NoError(t, err)
 	ids := []uint64{}
@@ -268,7 +299,7 @@ func TestDuplicateLoginName(t *testing.T) {
 		ctx := mtenant.WithID(base, "1")
 		f.save(t, ctx, "wang")
 
-		_, err := f.repo.Save(iscope.WithManager(ctx, f.dbs), &biz.Employee{LoginName: "wang", Name: "again", CreatedAt: start}, "hash")
+		_, err := f.create(ctx, &biz.Employee{LoginName: "wang", Name: "again", CreatedAt: start}, "hash")
 		require.Error(t, err)
 		_, total, err := f.repo.List(ctx, 1, 20)
 		require.NoError(t, err)
@@ -451,7 +482,7 @@ func TestUnknownTenant(t *testing.T) {
 	f := newFixture(t)
 	iscopetest.Public(t, f.dbs, func(base context.Context) {
 		ctx := base
-		_, err := f.repo.Save(iscope.WithManager(ctx, f.dbs), &biz.Employee{LoginName: "wang", Name: "wang", CreatedAt: start}, "hash")
+		_, err := f.create(ctx, &biz.Employee{LoginName: "wang", Name: "wang", CreatedAt: start}, "hash")
 		require.ErrorIs(t, err, idb.ErrUnknownTenant)
 		_, err = f.repo.FindByID(ctx, 1)
 		require.ErrorIs(t, err, idb.ErrUnknownTenant)
@@ -461,4 +492,18 @@ func TestUnknownTenant(t *testing.T) {
 		require.ErrorIs(t, err, idb.ErrUnknownTenant)
 		require.ErrorIs(t, f.delete(ctx, 1, 1, later), idb.ErrUnknownTenant)
 	})
+}
+
+// create 和创建员工的服务一样，用公共库事务保存账号和员工。
+func (f *fixture) create(ctx context.Context, e *biz.Employee, hash string) (*biz.Employee, error) {
+	var saved *biz.Employee
+	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
+		var err error
+		saved, err = f.repo.Save(ctx, e, hash)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return saved, nil
 }

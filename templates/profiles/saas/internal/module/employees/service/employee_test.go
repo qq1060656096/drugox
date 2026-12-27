@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz/biztest"
 )
@@ -138,4 +140,32 @@ func TestErrors(t *testing.T) {
 		store.FailOn = op
 		assert.ErrorIs(t, call(), biztest.ErrStorage, op)
 	}
+}
+
+// racing 在第一次按登录名查时说没人用，之后插入撞上唯一键。
+type racing struct {
+	*biztest.Store
+	checked bool
+}
+
+// FindForLogin 第一次说找不到，之后照实查。
+func (r *racing) FindForLogin(ctx context.Context, loginName string) (*accountbiz.Account, error) {
+	if !r.checked {
+		r.checked = true
+		return nil, accountbiz.ErrNotFound
+	}
+	return r.Store.FindForLogin(ctx, loginName)
+}
+
+// TestCreateEmployeeRace 检查查过以后别人刚用了同一个登录名：插入失败后再查一次，返回 ErrLoginNameTaken。
+func TestCreateEmployeeRace(t *testing.T) {
+	store := biztest.NewStore()
+	store.Add(biz.Employee{LoginName: "wang"})
+	accounts := &racing{Store: store}
+	uc := biz.NewEmployeeUsecase(store, accounts, store)
+	svc := NewEmployeeService(uc)
+	_, err := svc.CreateEmployee(iscope.WithMemoryRepositories(t.Context()), &CreateEmployeeInput{
+		LoginName: "wang", Password: "password", Name: "Wang",
+	})
+	require.ErrorIs(t, err, biz.ErrLoginNameTaken)
 }

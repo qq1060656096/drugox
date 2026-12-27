@@ -209,7 +209,11 @@ func (uc *RoleUsecase) CreateRole(ctx context.Context, p CreateRoleParams) (*Rol
 // UpdateRole 用 p 整体替换角色 p.ID 的编码和名字，返回修改后的整个角色。角色不存在时返回 ErrNotFound，
 // 不是自定义角色时返回 ErrNotEditable（这时不看 p 的内容），p 不合法时返回 *mvalid.Error，编码被占时返回 ErrCodeTaken。
 func (uc *RoleUsecase) UpdateRole(ctx context.Context, p UpdateRoleParams) (*Role, error) {
-	if err := uc.checkEditable(ctx, p.ID); err != nil {
+	role, err := uc.repo.FindByID(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := role.checkEditable(); err != nil {
 		return nil, err
 	}
 	p.Code, p.Name = normalizeCode(p.Code), strings.TrimSpace(p.Name)
@@ -219,21 +223,17 @@ func (uc *RoleUsecase) UpdateRole(ctx context.Context, p UpdateRoleParams) (*Rol
 	return uc.repo.Update(ctx, &Role{ID: p.ID, Type: TypeCustom, Code: p.Code, Name: p.Name, UpdatedAt: uc.now()})
 }
 
-// DeleteRole 删除 ID 为 id 的自定义角色。角色不存在时返回 ErrNotFound，不是自定义角色时返回 ErrNotEditable，
-// 还有账号分着它时返回 ErrInUse。
-func (uc *RoleUsecase) DeleteRole(ctx context.Context, id uint64) error {
-	if err := uc.checkEditable(ctx, id); err != nil {
+// DeleteRole 删除调用方在事务前读到的角色。角色的类型建好后不会改变。
+// 这里不再查库，确保删除时先锁住角色分配。
+func (uc *RoleUsecase) DeleteRole(ctx context.Context, role *Role) error {
+	if err := role.checkEditable(); err != nil {
 		return err
 	}
-	return uc.repo.Delete(ctx, id)
+	return uc.repo.Delete(ctx, role.ID)
 }
 
-// checkEditable 要求角色 id 存在而且是自定义角色。类型建好以后不会变，所以可以在改、删之前单独查。
-func (uc *RoleUsecase) checkEditable(ctx context.Context, id uint64) error {
-	r, err := uc.repo.FindByID(ctx, id)
-	if err != nil {
-		return err
-	}
+// checkEditable 只允许修改或删除自定义角色。
+func (r *Role) checkEditable() error {
 	if r.Type != TypeCustom {
 		return ErrNotEditable
 	}

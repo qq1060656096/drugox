@@ -103,7 +103,7 @@ func NewUsecase(a *app.App) (*biz.RoleUsecase, error) {
 		return nil, errors.New("roles: database must be configured (see config/config.yaml)")
 	}
 
-	repo := service.WithRoleDeleteTransaction(data.NewRoleRepo())
+	repo := data.NewRoleRepo()
 	return biz.NewRoleUsecase(repo), nil
 }
 

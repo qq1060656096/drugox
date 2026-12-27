@@ -80,7 +80,7 @@ type Employee struct {
 
 // 参数类型的校验规则写在 validate 标签里；json 标签名是校验错误里的字段名，和 service 里对应的 Input 的一样。
 
-// CreateEmployeeParams 是 NewEmployee 和 EmployeeUsecase.CreateEmployee 的参数。
+// CreateEmployeeParams 是 NewEmployee 和 EmployeeUsecase.PrepareEmployee 的参数。
 type CreateEmployeeParams struct {
 	// LoginName 是登录名，必填，最长 128 个字符，整理办法见 NewEmployee。
 	LoginName string `json:"login_name" validate:"required,max=128"`
@@ -344,35 +344,29 @@ func NewEmployeeUsecase(repo EmployeeRepo, accounts Accounts, roles Roles, opts 
 // now 返回当前时间（UTC），截到微秒，和表里时间列的精度一致。
 func (uc *EmployeeUsecase) now() time.Time { return uc.clock().UTC().Truncate(time.Microsecond) }
 
-// CreateEmployee 用 NewEmployee 按 p 造一个新员工，和他的登录账号一起保存，返回保存后的整个员工。
-// 账号是启用的，没有角色。登录名被占时返回 ErrLoginNameTaken。
-func (uc *EmployeeUsecase) CreateEmployee(ctx context.Context, p CreateEmployeeParams) (*Employee, error) {
+// PrepareEmployee 校验员工资料和登录名，在写入事务外计算密码哈希。
+func (uc *EmployeeUsecase) PrepareEmployee(ctx context.Context, p CreateEmployeeParams) (*Employee, string, error) {
 	e, err := NewEmployee(ctx, p, uc.now())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if err := uc.checkLoginName(ctx, e.LoginName); err != nil {
-		return nil, err
+	if err := uc.CheckLoginName(ctx, e.LoginName); err != nil {
+		return nil, "", err
 	}
-	hash, err := iauth.HashPassword(p.Password) // 很慢，放在事务外面
+	hash, err := iauth.HashPassword(p.Password)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	saved, err := uc.repo.Save(ctx, e, hash)
-	if err != nil {
-		// 查过以后别人刚用了同一个登录名时，插入撞上唯一键，事务已经回滚，再查一次是不是被占了。
-		// 不认数据库的错误类型：各种数据库报唯一键冲突的错误不一样。这次查库也失败时返回查库的错误，
-		// 不返回插入的：数据库报的唯一键冲突里可能带着手机号，会跟着进日志
-		if taken := uc.checkLoginName(ctx, e.LoginName); taken != nil {
-			return nil, taken
-		}
-		return nil, err
-	}
-	return uc.one(ctx, saved)
+	return e, hash, nil
 }
 
-// checkLoginName 查当前租户的内部账号里有没有用 loginName 的，有返回 ErrLoginNameTaken。
-func (uc *EmployeeUsecase) checkLoginName(ctx context.Context, loginName string) error {
+// CreateEmployee 在调用方的事务里保存员工和登录账号。
+func (uc *EmployeeUsecase) CreateEmployee(ctx context.Context, e *Employee, passwordHash string) (*Employee, error) {
+	return uc.repo.Save(ctx, e, passwordHash)
+}
+
+// CheckLoginName 查当前租户的内部账号里有没有用 loginName 的，有返回 ErrLoginNameTaken。
+func (uc *EmployeeUsecase) CheckLoginName(ctx context.Context, loginName string) error {
 	_, err := uc.accounts.FindForLogin(ctx, loginName)
 	switch {
 	case errors.Is(err, accountbiz.ErrNotFound):
@@ -402,7 +396,7 @@ func (uc *EmployeeUsecase) UpdateEmployee(ctx context.Context, p UpdateEmployeeP
 	if err != nil {
 		return nil, err
 	}
-	return uc.one(ctx, e)
+	return uc.EmployeeDetails(ctx, e)
 }
 
 // GetEmployee 返回 ID 为 id 的员工，不存在时返回 ErrNotFound。
@@ -411,7 +405,7 @@ func (uc *EmployeeUsecase) GetEmployee(ctx context.Context, id uint64) (*Employe
 	if err != nil {
 		return nil, err
 	}
-	return uc.one(ctx, e)
+	return uc.EmployeeDetails(ctx, e)
 }
 
 // ListEmployees 按 ID 倒序（新的在前）返回 p 指定的一页员工和总数；p 没指定页码时是第 1 页，没指定每页条数时是 20 个。
@@ -438,7 +432,7 @@ func (uc *EmployeeUsecase) DisableEmployee(ctx context.Context, p DisableEmploye
 	if err != nil {
 		return nil, err
 	}
-	return uc.one(ctx, e)
+	return uc.EmployeeDetails(ctx, e)
 }
 
 // EnableEmployee 启用员工 p.ID 的账号，返回改完的员工。停用时作废的登录不会恢复，要重新登录。
@@ -448,7 +442,7 @@ func (uc *EmployeeUsecase) EnableEmployee(ctx context.Context, p EnableEmployeeP
 	if err != nil {
 		return nil, err
 	}
-	return uc.one(ctx, e)
+	return uc.EmployeeDetails(ctx, e)
 }
 
 // DeleteEmployee 删除员工 p.ID 和他的账号，删掉以后同一个登录名能再建。会返回哪些错误见 EmployeeRepo。
@@ -466,11 +460,11 @@ func (uc *EmployeeUsecase) SetEmployeeRoles(ctx context.Context, p SetEmployeeRo
 	if err != nil {
 		return nil, err
 	}
-	return uc.one(ctx, e)
+	return uc.EmployeeDetails(ctx, e)
 }
 
-// one 给员工 e 填上账号和角色；账号找不到（刚被删掉）返回 ErrNotFound。
-func (uc *EmployeeUsecase) one(ctx context.Context, e *Employee) (*Employee, error) {
+// EmployeeDetails 给员工 e 填上账号和角色；账号找不到（刚被删掉）返回 ErrNotFound。
+func (uc *EmployeeUsecase) EmployeeDetails(ctx context.Context, e *Employee) (*Employee, error) {
 	filled, err := uc.fill(ctx, []*Employee{e})
 	if err != nil {
 		return nil, err
