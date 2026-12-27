@@ -43,7 +43,7 @@ func (t Tenancy) Group() string {
 	return Group
 }
 
-// DB 按租户选择数据库，iscope 在服务调用时用它取得目标库和句柄。
+// DB 按租户选择数据库，iscope 在服务调用时用它借库。
 type DB struct {
 	dbs     *mdb.Manager
 	tenancy Tenancy
@@ -71,18 +71,12 @@ func (d *DB) Tenancy() Tenancy { return d.tenancy }
 // 尤其不要在公共库的事务里用 TenantShards 的 Use：它要再借一个公共库的连接去查租户，
 // SQLite 的公共库只有一个连接，会一直等到 ctx 超时。
 func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	return d.UseTarget(ctx, func(_ mdb.Target, db *gorm.DB) error { return fn(db) })
-}
-
-// UseTarget 同 Use，另把实际选中的库的位置交给 fn，供 iscope 记录。
-// 选库和借连接只做一次，库名和句柄一定对应。
-func (d *DB) UseTarget(ctx context.Context, fn func(mdb.Target, *gorm.DB) error) error {
 	if d.tenancy != TenantShards {
 		db, err := d.dbs.Default()
 		if err != nil {
 			return fmt.Errorf("idb: %w", err)
 		}
-		return fn(mdb.Target{Group: Group, Conn: "default"}, db.WithContext(ctx))
+		return fn(db.WithContext(ctx))
 	}
 	id, err := TenantID(ctx)
 	if err != nil {
@@ -97,13 +91,13 @@ func (d *DB) UseTarget(ctx context.Context, fn func(mdb.Target, *gorm.DB) error)
 		return err
 	}
 	if target.Database != "" {
-		return d.dbs.Use(ctx, target.Group, target.Database, func(db *gorm.DB) error { return fn(target, db) })
+		return d.dbs.Use(ctx, target.Group, target.Database, fn)
 	}
 	db, err := d.dbs.Conn(target.Group, target.Conn)
 	if err != nil {
 		return fmt.Errorf("idb: %w", err)
 	}
-	return fn(target, db.WithContext(ctx))
+	return fn(db.WithContext(ctx))
 }
 
 // Transaction 在 ctx 对应的库上开一个事务执行 fn：fn 返回错误或 panic 时回滚，否则提交。

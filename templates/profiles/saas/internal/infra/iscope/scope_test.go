@@ -36,9 +36,9 @@ func TestMiddleware(t *testing.T) {
 		require.NoError(t, iscope.Business.Use(ctx, func(ctx context.Context) error {
 			_, err := iscope.DB(ctx, iscope.Public)
 			require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-			target, err := iscope.Target(ctx, iscope.Business)
+			db, err := iscope.DB(ctx, iscope.Business)
 			require.NoError(t, err)
-			assert.Equal(t, "shop_biz_02", target.Conn)
+			assert.Same(t, dbs.MustConn(idb.BusinessGroup, "shop_biz_02").Statement.ConnPool, db.Statement.ConnPool)
 			return nil
 		}))
 		w.WriteHeader(http.StatusNoContent)
@@ -211,9 +211,6 @@ func TestReuse(t *testing.T) {
 	require.NoError(t, iscope.Business.Use(ctx, func(outer context.Context) error {
 		db, err := iscope.DB(outer, iscope.Business)
 		require.NoError(t, err)
-		target, err := iscope.Target(outer, iscope.Business)
-		require.NoError(t, err)
-		assert.Equal(t, "shop_biz_01", target.Conn)
 		// 路由变更只对下一次借用生效。再次选库会错误地切到另一个库。
 		require.NoError(t, dbs.MustDefault().WithContext(outer).Exec("UPDATE tenant SET db_name = ? WHERE tenant_id = ?", "shop_biz_02", 1).Error)
 		require.NoError(t, iscope.Business.Use(outer, func(inner context.Context) error {
@@ -226,9 +223,6 @@ func TestReuse(t *testing.T) {
 			tx, err := iscope.DB(txCtx, iscope.Business)
 			require.NoError(t, err)
 			require.NotSame(t, db.Statement.ConnPool, tx.Statement.ConnPool)
-			got, err := iscope.Target(txCtx, iscope.Business)
-			require.NoError(t, err)
-			assert.Equal(t, target, got)
 			return iscope.Business.Use(txCtx, func(inner context.Context) error {
 				again, err := iscope.DB(inner, iscope.Business)
 				require.NoError(t, err)
@@ -245,6 +239,11 @@ func TestReuse(t *testing.T) {
 		assert.EqualValues(t, 1, n)
 		return nil
 	}))
+	// 租户路由虽然已经改变，事务仍然写入最初借到的库。
+	var count int64
+	require.NoError(t, dbs.MustConn(idb.BusinessGroup, "shop_biz_01").WithContext(ctx).
+		Table("goods").Where("name = ?", "first").Count(&count).Error)
+	assert.EqualValues(t, 1, count)
 	require.NoError(t, iscope.Business.Use(ctx, func(ctx context.Context) error {
 		db, err := iscope.DB(ctx, iscope.Business)
 		require.NoError(t, err)

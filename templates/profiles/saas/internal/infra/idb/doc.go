@@ -12,7 +12,7 @@
 //	TenantShards  表在业务库里，每个业务库各有一张，也用 tenant_id 列区分租户。
 //	              会随租户变多、变大的业务数据用它，如商品：一个业务库放不下时再加一个。
 //
-// service 通过 iscope 声明本次调用用哪些库、哪个库需要事务。iscope 调用本包的 UseTarget 选库，
+// service 通过 iscope 声明本次调用用哪些库、哪个库需要事务。iscope 调用本包的 Use 选库，
 // 将句柄按角色放入回调的 ctx。同一角色的 Use 复用已借的句柄，事务内复用事务。
 // biz 透传 ctx，仓储直接调用 iscope.DB(ctx, iscope.Business) 或
 // iscope.DB(ctx, iscope.Public) 取库。事务由服务控制，仓储对两种句柄的用法一样。

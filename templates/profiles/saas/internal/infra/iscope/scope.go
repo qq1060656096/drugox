@@ -38,14 +38,13 @@ type activeKey struct{}
 
 // binding 只在一次借用或事务的回调内有效。同名的内层绑定暂时遮住外层的句柄。
 type binding struct {
-	target   mdb.Target
 	db       *gorm.DB
 	tenantID uint64
 	closed   atomic.Bool
 }
 
-func (d Database) bind(ctx context.Context, target mdb.Target, db *gorm.DB, tenantID uint64, fn func(context.Context) error) error {
-	b := &binding{target: target, db: db, tenantID: tenantID}
+func (d Database) bind(ctx context.Context, db *gorm.DB, tenantID uint64, fn func(context.Context) error) error {
+	b := &binding{db: db, tenantID: tenantID}
 	defer b.closed.Store(true)
 	ctx = context.WithValue(ctx, dbKey(d), b)
 	return fn(context.WithValue(ctx, activeKey{}, b))
@@ -80,18 +79,6 @@ func (d Database) lookup(ctx context.Context) (*binding, error) {
 		}
 	}
 	return b, nil
-}
-
-// Target 返回实际借用的库的位置，可用于日志和诊断，不会触发选库。
-func Target(ctx context.Context, d Database) (mdb.Target, error) {
-	b, err := d.lookup(ctx)
-	if err != nil {
-		return mdb.Target{}, err
-	}
-	if b == nil {
-		return mdb.Target{}, ErrScopeNotFound
-	}
-	return b.target, nil
 }
 
 // DB 只取当前调用已借的库，保留调用方补充的租户、截止时间等信息。
@@ -135,9 +122,9 @@ func (d Database) Use(ctx context.Context, fn func(context.Context) error) error
 		}
 		tenancy = idb.TenantShards
 	}
-	return idb.New(dbs, tenancy).UseTarget(ctx, func(target mdb.Target, db *gorm.DB) error {
+	return idb.New(dbs, tenancy).Use(ctx, func(db *gorm.DB) error {
 		// 保留 mdb.Use 的切库标记，整个下层调用都在借用回调内。
-		return d.bind(db.Statement.Context, target, db, tenantID, fn)
+		return d.bind(db.Statement.Context, db, tenantID, fn)
 	})
 }
 
@@ -157,11 +144,11 @@ func (d Database) Transaction(ctx context.Context, fn func(context.Context) erro
 		}
 		err = b.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			txCtx := context.WithValue(tx.Statement.Context, transactionKey{}, d)
-			return d.bind(txCtx, b.target, tx, b.tenantID, fn)
+			return d.bind(txCtx, tx, b.tenantID, fn)
 		})
 		if check, ok := errors.AsType[*recheck](err); ok {
 			// 已经回滚，外层普通句柄和其他角色的绑定仍然有效。
-			return d.bind(ctx, b.target, b.db, b.tenantID, check.check)
+			return d.bind(ctx, b.db, b.tenantID, check.check)
 		}
 		return err
 	})
