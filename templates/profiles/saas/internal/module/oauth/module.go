@@ -39,7 +39,7 @@
 //
 // # 作废账号的登录
 //
-// 别的模块停用、删除账号时，在同一个事务里调 txn 包的 RevokeAccount，作废这个账号的全部 refresh token：
+// 别的模块停用、删除账号时，在同一个事务里调 biz.SessionUsecase.RevokeAccount，作废这个账号的全部 refresh token：
 // 账号重新启用后，旧的登录不会复活。
 //
 // # 依赖和配置
@@ -139,8 +139,8 @@ func Module() app.Module {
 			}
 
 			repo := data.NewRefreshTokenRepo()
-			uc := biz.NewTokenUsecase(repo, d.accounts, d.tenants, d.signer, d.cfg.RefreshTTL, a.Log.Channel(moduleName))
-			svc = service.NewTokenService(uc)
+			uc := biz.NewTokenUsecase(repo, d.signer, d.cfg.RefreshTTL, a.Log.Channel(moduleName))
+			svc = service.NewTokenService(uc, d.accounts, d.tenants)
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
@@ -157,15 +157,15 @@ func RequireLogin(a *app.App) (func(http.Handler) http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return entry.RequireLogin(service.NewAuthService(biz.NewAuthUsecase(d.accounts, d.tenants, d.signer))), nil
+	return entry.RequireLogin(service.NewAuthService(biz.NewAuthUsecase(d.signer), d.accounts, d.tenants)), nil
 }
 
 // deps 是登录（Module 的 Boot）和鉴权（RequireLogin）都要用的东西，用 newDeps 准备。
 type deps struct {
 	cfg      Config
 	signer   *iauth.TokenSigner
-	accounts biz.Accounts
-	tenants  biz.Tenants
+	accounts service.Accounts
+	tenants  service.Tenants
 }
 
 // newDeps 读配置，建签名器，取找账号、找租户的业务规则：用 account、tenants 模块的，不直接查它们的表。

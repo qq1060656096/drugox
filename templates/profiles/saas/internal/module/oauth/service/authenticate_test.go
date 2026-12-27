@@ -1,4 +1,4 @@
-package biz
+package service_test
 
 import (
 	"testing"
@@ -10,11 +10,14 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
-// 替身（fakeAccounts、fakeTenants）和测试的账号、租户、时刻在 token_test.go。
+// 替身（fakeAccounts、fakeTenants）和测试的账号、租户、时刻在 issue_test.go。
 
 // newSigner 用密钥 key 建一个签名器，access token 1 小时过期。
 func newSigner(t *testing.T, key string) *iauth.TokenSigner {
@@ -24,13 +27,13 @@ func newSigner(t *testing.T, key string) *iauth.TokenSigner {
 	return signer
 }
 
-// newAuthUsecase 用替身建一个 AuthUsecase，时钟停在 testNow。返回的 signer 和它用的是同一个，用来签测试的 access token。
-func newAuthUsecase(t *testing.T, accounts Accounts, tenants Tenants) (*AuthUsecase, *iauth.TokenSigner) {
+// newAuthService 用替身建一个 AuthService，时钟停在 testNow。返回的 signer 和它用的是同一个，用来签测试的 access token。
+func newAuthService(t *testing.T, accounts service.Accounts, tenants service.Tenants) (*service.AuthService, *iauth.TokenSigner) {
 	t.Helper()
 	signer := newSigner(t, "0123456789abcdef0123456789abcdef")
-	uc := NewAuthUsecase(accounts, tenants, signer)
-	uc.clock = func() time.Time { return testNow }
-	return uc, signer
+	auth := biz.NewAuthUsecase(signer, biz.WithClock(func() time.Time { return testNow }))
+	svc := service.NewAuthService(auth, accounts, tenants)
+	return svc, signer
 }
 
 // testClaims 是 newAccount 的账号登录时 access token 里的内容。
@@ -53,21 +56,21 @@ func TestAuthenticate(t *testing.T) {
 	account := newAccount(t)
 	account.LoginName = "wang@example.com" // 登录以后改过登录名
 	accounts := &fakeAccounts{account: account}
-	uc, signer := newAuthUsecase(t, accounts, fakeTenants{tenant: newTenant()})
+	svc, signer := newAuthService(t, accounts, fakeTenants{tenant: newTenant()})
 
 	for _, issuedAt := range []time.Time{testNow, testNow.Add(time.Second - time.Hour)} {
 		token, _ := signer.Sign(testClaims(), issuedAt)
-		id, err := uc.Authenticate(mtenant.WithID(t.Context(), "8"), token)
+		id, err := svc.Authenticate(iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "8")), token)
 		require.NoError(t, err)
-		assert.Equal(t, &Identity{AccountID: 1001, TenantID: 7, LoginName: "wang@example.com", AccountCode: "00000001"}, id)
+		assert.Equal(t, &service.IdentityOutput{AccountID: 1001, TenantID: 7, LoginName: "wang@example.com", AccountCode: "00000001"}, id)
 		assert.Equal(t, "7", accounts.tenantID, "the tenant is the one in the token")
 	}
 }
 
 // TestAuthenticateInvalidToken 检查 token 本身不对：格式不对、签名不对、过期（正好到过期时间也算），
-// 都返回包着 ErrAccessTokenInvalid 的错误，不去找租户和账号。
+// 都返回包着 biz.ErrAccessTokenInvalid 的错误，不去找租户和账号。
 func TestAuthenticateInvalidToken(t *testing.T) {
-	uc, signer := newAuthUsecase(t, nil, nil) // 去找租户、账号就会 panic
+	svc, signer := newAuthService(t, nil, nil) // 去找租户、账号就会 panic
 	valid, _ := signer.Sign(testClaims(), testNow)
 	otherKey, _ := newSigner(t, "another-key-another-key-another-").Sign(testClaims(), testNow)
 	expired, _ := signer.Sign(testClaims(), testNow.Add(-time.Hour))
@@ -83,8 +86,8 @@ func TestAuthenticateInvalidToken(t *testing.T) {
 		{"expired", expired, iauth.ErrTokenExpired},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			id, err := uc.Authenticate(t.Context(), tt.token)
-			require.ErrorIs(t, err, ErrAccessTokenInvalid)
+			id, err := svc.Authenticate(t.Context(), tt.token)
+			require.ErrorIs(t, err, biz.ErrAccessTokenInvalid)
 			require.ErrorIs(t, err, tt.cause, "the cause is kept for the log")
 			assert.Nil(t, id)
 		})
@@ -106,18 +109,18 @@ func TestAuthenticateRejected(t *testing.T) {
 		accountErr error
 		want       error
 	}{
-		{name: "tenant not found", tenantErr: tenantsbiz.ErrNotFound, want: ErrAccessTokenInvalid},
-		{name: "account not found", accountErr: accountbiz.ErrNotFound, want: ErrAccessTokenInvalid},
-		{name: "tenant disabled", tenant: disableTenant, want: ErrTenantDisabled},
-		{name: "tenant expired", tenant: expireTenant, want: ErrTenantExpired},
-		{name: "account disabled", account: disableAccount, want: ErrAccountDisabled},
-		{name: "password changed", account: changePassword, want: ErrAccessTokenInvalid},
-		{name: "credential version went back", account: func(a *accountbiz.Account) { a.CredentialVersion-- }, want: ErrAccessTokenInvalid},
+		{name: "tenant not found", tenantErr: tenantsbiz.ErrNotFound, want: biz.ErrAccessTokenInvalid},
+		{name: "account not found", accountErr: accountbiz.ErrNotFound, want: biz.ErrAccessTokenInvalid},
+		{name: "tenant disabled", tenant: disableTenant, want: biz.ErrTenantDisabled},
+		{name: "tenant expired", tenant: expireTenant, want: biz.ErrTenantExpired},
+		{name: "account disabled", account: disableAccount, want: biz.ErrAccountDisabled},
+		{name: "password changed", account: changePassword, want: biz.ErrAccessTokenInvalid},
+		{name: "credential version went back", account: func(a *accountbiz.Account) { a.CredentialVersion-- }, want: biz.ErrAccessTokenInvalid},
 
-		{name: "account not found before tenant disabled", tenant: disableTenant, accountErr: accountbiz.ErrNotFound, want: ErrAccessTokenInvalid},
-		{name: "tenant disabled before account disabled", tenant: disableTenant, account: disableAccount, want: ErrTenantDisabled},
-		{name: "tenant expired before password changed", tenant: expireTenant, account: changePassword, want: ErrTenantExpired},
-		{name: "account disabled before password changed", account: func(a *accountbiz.Account) { disableAccount(a); changePassword(a) }, want: ErrAccountDisabled},
+		{name: "account not found before tenant disabled", tenant: disableTenant, accountErr: accountbiz.ErrNotFound, want: biz.ErrAccessTokenInvalid},
+		{name: "tenant disabled before account disabled", tenant: disableTenant, account: disableAccount, want: biz.ErrTenantDisabled},
+		{name: "tenant expired before password changed", tenant: expireTenant, account: changePassword, want: biz.ErrTenantExpired},
+		{name: "account disabled before password changed", account: func(a *accountbiz.Account) { disableAccount(a); changePassword(a) }, want: biz.ErrAccountDisabled},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tenant, account := newTenant(), newAccount(t)
@@ -127,10 +130,10 @@ func TestAuthenticateRejected(t *testing.T) {
 			if tt.account != nil {
 				tt.account(account)
 			}
-			uc, signer := newAuthUsecase(t, &fakeAccounts{account: account, err: tt.accountErr}, fakeTenants{tenant: tenant, err: tt.tenantErr})
+			svc, signer := newAuthService(t, &fakeAccounts{account: account, err: tt.accountErr}, fakeTenants{tenant: tenant, err: tt.tenantErr})
 			token, _ := signer.Sign(testClaims(), testNow)
 
-			id, err := uc.Authenticate(t.Context(), token)
+			id, err := svc.Authenticate(iscope.WithMemoryRepositories(t.Context()), token)
 			require.ErrorIs(t, err, tt.want)
 			assert.Nil(t, id)
 		})
@@ -148,11 +151,11 @@ func TestAuthenticateStorageErrors(t *testing.T) {
 		{"account", &fakeAccounts{err: errStorage}, fakeTenants{tenant: newTenant()}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			uc, signer := newAuthUsecase(t, tt.accounts, tt.tenants)
+			svc, signer := newAuthService(t, tt.accounts, tt.tenants)
 			token, _ := signer.Sign(testClaims(), testNow)
-			id, err := uc.Authenticate(t.Context(), token)
+			id, err := svc.Authenticate(iscope.WithMemoryRepositories(t.Context()), token)
 			require.ErrorIs(t, err, errStorage)
-			require.NotErrorIs(t, err, ErrAccessTokenInvalid)
+			require.NotErrorIs(t, err, biz.ErrAccessTokenInvalid)
 			assert.Nil(t, id)
 		})
 	}

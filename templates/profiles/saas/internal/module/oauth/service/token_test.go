@@ -36,9 +36,9 @@ func (r fakeRepo) Save(_ context.Context, t *biz.RefreshToken) (*biz.RefreshToke
 
 func (r fakeRepo) FindByHash(context.Context, string) (*biz.RefreshToken, error) { return nil, r.err }
 
-// fakeAccounts 是只有一个账号的 biz.Accounts。
+// fakeAccounts 是只有一个账号的 Accounts。
 type fakeAccounts struct {
-	biz.Accounts
+	Accounts
 	account *accountbiz.Account
 }
 
@@ -49,8 +49,8 @@ func (a fakeAccounts) FindForLogin(_ context.Context, loginName string) (*accoun
 	return a.account, nil
 }
 
-// fakeTenants 是只有一家租户 GS000001 的 biz.Tenants。
-type fakeTenants struct{ biz.Tenants }
+// fakeTenants 是只有一家租户 GS000001 的 Tenants。
+type fakeTenants struct{ Tenants }
 
 func (fakeTenants) GetTenantByCode(_ context.Context, code string) (*tenantsbiz.Tenant, error) {
 	if code != "GS000001" {
@@ -69,7 +69,7 @@ func newService(t *testing.T, findErr error) *TokenService {
 	accounts := fakeAccounts{account: &accountbiz.Account{
 		ID: 1001, TenantID: 7, LoginName: "13800000000", PasswordHash: hash, Status: accountbiz.StatusEnabled,
 	}}
-	return NewTokenService(biz.NewTokenUsecase(fakeRepo{err: findErr}, accounts, fakeTenants{}, signer, 720*time.Hour, nil))
+	return NewTokenService(biz.NewTokenUsecase(fakeRepo{err: findErr}, signer, 720*time.Hour, nil), accounts, fakeTenants{})
 }
 
 // TestIssueToken 检查输入的每一项都交给了 biz，输出是 biz 返回的那一对，token_type 是 Bearer；

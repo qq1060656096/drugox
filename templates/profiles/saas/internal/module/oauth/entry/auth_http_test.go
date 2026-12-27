@@ -23,7 +23,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
@@ -41,11 +41,11 @@ type who struct {
 }
 
 // newProtectedRouter 返回只有一个接口 GET /who 的路由，它挂着 RequireLogin。called 记它被调用了几次。
-func newProtectedRouter(t *testing.T, middleware func(http.Handler) http.Handler, uc *biz.AuthUsecase) (router http.Handler, called *int) {
+func newProtectedRouter(t *testing.T, middleware func(http.Handler) http.Handler, svc *service.AuthService) (router http.Handler, called *int) {
 	t.Helper()
 	called = new(int)
 	r := newMux(t)
-	r.With(middleware, RequireLogin(service.NewAuthService(uc))).Get(whoPath, mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+	r.With(middleware, RequireLogin(svc)).Get(whoPath, mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 		*called++
 		tenantID, err := mtenant.ID(r.Context())
 		if err != nil {
@@ -70,7 +70,7 @@ func get(h http.Handler, target, authorization string) *httptest.ResponseRecorde
 }
 
 // accessToken 给租户 tenantID 的账号 a 签一张 access token，凭证版本是新账号的 1，发出时间是 issuedAt。
-func (f *fixture) accessToken(tenantID uint64, a *accounttxn.Created, issuedAt time.Time) string {
+func (f *fixture) accessToken(tenantID uint64, a *accountbiz.Account, issuedAt time.Time) string {
 	token, _ := f.signer.Sign(iauth.Claims{
 		AccountID:         a.ID,
 		LoginName:         zhangMobile,
@@ -128,7 +128,7 @@ func TestRequireLoginLogsTenant(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, logger.Close()) })
 
 	r := newMux(t)
-	r.With(iscope.Middleware(f.dbs), mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
+	r.With(iscope.Middleware(f.dbs), mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(f.auth)).
 		Get(whoPath, mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("boom") }))
 	req := httptest.NewRequest(http.MethodGet, whoPath, nil)
 	req.Header.Set("Authorization", "Bearer "+f.accessToken(tenantID, zhang, time.Now()))
@@ -158,18 +158,18 @@ func TestRequireLoginRejected(t *testing.T) {
 		invalidToken = `Bearer error="invalid_token"`
 	)
 	// bearerToken 返回带着老张有效的 token 的请求头
-	bearerToken := func(_ *testing.T, f *fixture, tenantID uint64, a *accounttxn.Created) string {
+	bearerToken := func(_ *testing.T, f *fixture, tenantID uint64, a *accountbiz.Account) string {
 		return "Bearer " + f.accessToken(tenantID, a, time.Now())
 	}
 	// fixed 返回写死的请求头
-	fixed := func(authorization string) func(*testing.T, *fixture, uint64, *accounttxn.Created) string {
-		return func(*testing.T, *fixture, uint64, *accounttxn.Created) string { return authorization }
+	fixed := func(authorization string) func(*testing.T, *fixture, uint64, *accountbiz.Account) string {
+		return func(*testing.T, *fixture, uint64, *accountbiz.Account) string { return authorization }
 	}
 
 	for _, tt := range []struct {
 		name          string
-		authorization func(t *testing.T, f *fixture, tenantID uint64, a *accounttxn.Created) string
-		change        func(t *testing.T, f *fixture, tenantID uint64, a *accounttxn.Created) // 发请求前改库，nil 表示不改
+		authorization func(t *testing.T, f *fixture, tenantID uint64, a *accountbiz.Account) string
+		change        func(t *testing.T, f *fixture, tenantID uint64, a *accountbiz.Account) // 发请求前改库，nil 表示不改
 		status        int
 		code          string
 		detail        string
@@ -184,48 +184,48 @@ func TestRequireLoginRejected(t *testing.T) {
 		{name: "not a jwt", authorization: fixed("Bearer not-a-token"),
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
 		{name: "signed with another key",
-			authorization: func(t *testing.T, f *fixture, tenantID uint64, a *accounttxn.Created) string {
+			authorization: func(t *testing.T, f *fixture, tenantID uint64, a *accountbiz.Account) string {
 				signer, err := iauth.NewTokenSigner([]byte("another-key-another-key-another-"), accessTTL)
 				require.NoError(t, err)
 				return "Bearer " + (&fixture{signer: signer}).accessToken(tenantID, a, time.Now())
 			},
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
 		{name: "expired",
-			authorization: func(_ *testing.T, f *fixture, tenantID uint64, a *accounttxn.Created) string {
+			authorization: func(_ *testing.T, f *fixture, tenantID uint64, a *accountbiz.Account) string {
 				return "Bearer " + f.accessToken(tenantID, a, time.Now().Add(-accessTTL))
 			},
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
 		{name: "tenant not found",
-			authorization: func(_ *testing.T, f *fixture, tenantID uint64, a *accounttxn.Created) string {
+			authorization: func(_ *testing.T, f *fixture, tenantID uint64, a *accountbiz.Account) string {
 				return "Bearer " + f.accessToken(tenantID+1, a, time.Now())
 			},
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
 		{name: "account of another tenant",
-			authorization: func(t *testing.T, f *fixture, _ uint64, a *accounttxn.Created) string {
+			authorization: func(t *testing.T, f *fixture, _ uint64, a *accountbiz.Account) string {
 				return "Bearer " + f.accessToken(f.addTenant(t, "GS000002"), a, time.Now())
 			},
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
 		{name: "account deleted", authorization: bearerToken,
-			change: func(t *testing.T, f *fixture, _ uint64, a *accounttxn.Created) { f.deleteAccount(t, a.ID) },
+			change: func(t *testing.T, f *fixture, _ uint64, a *accountbiz.Account) { f.deleteAccount(t, a.ID) },
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
 		{name: "tenant disabled", authorization: bearerToken,
-			change: func(t *testing.T, f *fixture, tenantID uint64, _ *accounttxn.Created) {
+			change: func(t *testing.T, f *fixture, tenantID uint64, _ *accountbiz.Account) {
 				f.exec(t, "UPDATE tenant SET status = ? WHERE tenant_id = ?", tenantsbiz.StatusDisabled, tenantID)
 			},
 			status: http.StatusForbidden, code: "TENANT_DISABLED", detail: "租户已停用"},
 		{name: "tenant expired", authorization: bearerToken,
-			change: func(t *testing.T, f *fixture, tenantID uint64, _ *accounttxn.Created) {
+			change: func(t *testing.T, f *fixture, tenantID uint64, _ *accountbiz.Account) {
 				past := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
 				f.exec(t, "UPDATE tenant SET expires_at = ? WHERE tenant_id = ?", past, tenantID)
 			},
 			status: http.StatusForbidden, code: "TENANT_EXPIRED", detail: "租户已到期"},
 		{name: "account disabled", authorization: bearerToken,
-			change: func(t *testing.T, f *fixture, _ uint64, a *accounttxn.Created) {
+			change: func(t *testing.T, f *fixture, _ uint64, a *accountbiz.Account) {
 				f.exec(t, "UPDATE tenant_account SET status = ? WHERE account_id = ?", accountbiz.StatusDisabled, a.ID)
 			},
 			status: http.StatusForbidden, code: "ACCOUNT_DISABLED", detail: "账号已停用"},
 		{name: "password changed", authorization: bearerToken,
-			change: func(t *testing.T, f *fixture, _ uint64, a *accounttxn.Created) {
+			change: func(t *testing.T, f *fixture, _ uint64, a *accountbiz.Account) {
 				f.exec(t, "UPDATE tenant_account SET credential_version = 2 WHERE account_id = ?", a.ID)
 			},
 			status: http.StatusUnauthorized, detail: "凭证无效", challenge: invalidToken},
@@ -261,8 +261,8 @@ func TestRequireLoginRejected(t *testing.T) {
 func TestRequireLoginInternalError(t *testing.T) {
 	signer, err := iauth.NewTokenSigner(testSecret, accessTTL)
 	require.NoError(t, err)
-	router, called := newProtectedRouter(t, iscopetest.MemoryMiddleware, biz.NewAuthUsecase(nil, brokenTenants{}, signer))
-	token := (&fixture{signer: signer}).accessToken(1, &accounttxn.Created{ID: 1, Code: "00000001"}, time.Now())
+	router, called := newProtectedRouter(t, iscopetest.MemoryMiddleware, service.NewAuthService(biz.NewAuthUsecase(signer), nil, brokenTenants{}))
+	token := (&fixture{signer: signer}).accessToken(1, &accountbiz.Account{ID: 1, Code: "00000001"}, time.Now())
 
 	rec := get(router, whoPath, "Bearer "+token)
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())

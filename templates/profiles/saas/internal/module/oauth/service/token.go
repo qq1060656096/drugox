@@ -2,9 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
+	"strconv"
+
+	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
 // tokenTypeBearer 是 TokenOutput.TokenType 的值，固定是它。
@@ -52,39 +58,51 @@ func toTokenOutput(p *biz.TokenPair) *TokenOutput {
 	}
 }
 
+// Accounts 找账号（接口定义在使用方），account 模块的 AccountUsecase 直接满足它。
+// 是哪家租户从 ctx 里取；找不到返回 account 模块的 biz.ErrNotFound。
+type Accounts interface {
+	// FindForLogin 按登录名找内部账号。账号停没停用不判断，原样返回。
+	FindForLogin(ctx context.Context, loginName string) (*accountbiz.Account, error)
+	// GetAccount 按 ID 找账号；已经删了的、别家租户的都是找不到。
+	GetAccount(ctx context.Context, id uint64) (*accountbiz.Account, error)
+}
+
+// Tenants 找租户（接口定义在使用方），tenants 模块的 TenantUsecase 直接满足它。
+// 只管找，不判断租户能不能用；找不到返回 tenants 模块的 biz.ErrNotFound。
+type Tenants interface {
+	// GetTenantByCode 按租户编号找，不分大小写，首尾可以有空白。
+	GetTenantByCode(ctx context.Context, code string) (*tenantsbiz.Tenant, error)
+	// GetTenant 按 ID 找。
+	GetTenant(ctx context.Context, id uint64) (*tenantsbiz.Tenant, error)
+}
+
 // TokenService 是登录模块的应用层，在模块的 Boot 里创建，交给 entry 包使用。
 type TokenService struct {
-	uc *biz.TokenUsecase
+	uc       *biz.TokenUsecase
+	accounts Accounts
+	tenants  Tenants
 }
 
 // NewTokenService 创建 TokenService。
-func NewTokenService(uc *biz.TokenUsecase) *TokenService {
-	return &TokenService{uc: uc}
+func NewTokenService(uc *biz.TokenUsecase, accounts Accounts, tenants Tenants) *TokenService {
+	return &TokenService{uc: uc, accounts: accounts, tenants: tenants}
 }
 
-// IssueToken 用密码登录，或者用 refresh token 续期，返回一对新的 token。是哪一种看 in.GrantType。
+// IssueToken 用密码登录，或者用 refresh token 续期，返回一对新的 token。
 func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*TokenOutput, error) {
+	p := biz.IssueTokenParams(*in)
+	if err := p.Validate(ctx); err != nil {
+		return nil, err
+	}
 	var pair *biz.TokenPair
 	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
-		issue, err := s.uc.PrepareToken(ctx, biz.IssueTokenParams{
-			GrantType:    in.GrantType,
-			TenantCode:   in.TenantCode,
-			Username:     in.Username,
-			Password:     in.Password,
-			RefreshToken: in.RefreshToken,
-		})
-		if err != nil {
-			return err
+		var err error
+		if p.GrantType == biz.GrantPassword {
+			pair, err = s.passwordLogin(ctx, p)
+		} else {
+			pair, err = s.refresh(ctx, p.RefreshToken)
 		}
-		if !issue.IsRotation() {
-			pair, err = s.uc.IssueToken(ctx, issue)
-			return err
-		}
-		return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
-			var err error
-			pair, err = s.uc.IssueToken(ctx, issue)
-			return err
-		})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -92,9 +110,71 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 	return toTokenOutput(pair), nil
 }
 
+// passwordLogin 找不到租户或账号时也交给用例验一次密码。
+func (s *TokenService) passwordLogin(ctx context.Context, p biz.IssueTokenParams) (*biz.TokenPair, error) {
+	tenant, err := s.tenants.GetTenantByCode(ctx, p.TenantCode)
+	if errors.Is(err, tenantsbiz.ErrNotFound) {
+		return s.uc.PasswordLogin(ctx, nil, nil, p.Password)
+	}
+	if err != nil {
+		return nil, err
+	}
+	account, err := s.accounts.FindForLogin(withTenant(ctx, tenant.ID), p.Username)
+	if errors.Is(err, accountbiz.ErrNotFound) {
+		return s.uc.PasswordLogin(ctx, tenant, nil, p.Password)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.uc.PasswordLogin(ctx, tenant, account, p.Password)
+}
+
+// refresh 先查旧凭证、账号和租户，只有轮换凭证时才开事务。
+func (s *TokenService) refresh(ctx context.Context, plain string) (*biz.TokenPair, error) {
+	now := s.uc.Now()
+	old, err := s.uc.CheckRefreshToken(ctx, plain, now)
+	if err != nil {
+		return nil, err
+	}
+	account, err := s.accounts.GetAccount(withTenant(ctx, old.TenantID), old.AccountID)
+	if errors.Is(err, accountbiz.ErrNotFound) {
+		return nil, biz.ErrAccountDisabled
+	}
+	if err != nil {
+		return nil, err
+	}
+	if account.Status == accountbiz.StatusDisabled {
+		return nil, biz.ErrAccountDisabled
+	}
+	tenant, err := s.tenants.GetTenant(ctx, old.TenantID)
+	if errors.Is(err, tenantsbiz.ErrNotFound) {
+		return nil, biz.ErrTenantDisabled
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var pair *biz.TokenPair
+	err = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		pair, err = s.uc.RotateToken(ctx, old, account, tenant, now)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pair, nil
+}
+
 // Revoke 退出 in.Token 所在的那次登录。token 不认识、过期了、已经作废了也算成功。
 func (s *TokenService) Revoke(ctx context.Context, in *RevokeInput) error {
 	return iscope.Public.Use(ctx, func(ctx context.Context) error {
 		return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
 	})
+}
+
+// withTenant 把租户 tenantID 放进 ctx：account 模块从 ctx 里取租户，登录、续期的请求不带租户，是本模块查出来的。
+// ctx 里原来带着别的租户时换成这一个。
+func withTenant(ctx context.Context, tenantID uint64) context.Context {
+	return mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10))
 }

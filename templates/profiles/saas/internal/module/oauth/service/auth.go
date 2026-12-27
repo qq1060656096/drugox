@@ -2,9 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
+	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
 // IdentityOutput 是鉴权认出来的人。它只交给入口的中间件，不写进响应，所以没有 json 标签。
@@ -21,21 +25,41 @@ type IdentityOutput struct {
 
 // AuthService 是鉴权的应用层，由模块的 RequireLogin 创建，交给 entry 包的中间件使用。
 type AuthService struct {
-	uc *biz.AuthUsecase
+	uc       *biz.AuthUsecase
+	accounts Accounts
+	tenants  Tenants
 }
 
 // NewAuthService 创建 AuthService。
-func NewAuthService(uc *biz.AuthUsecase) *AuthService {
-	return &AuthService{uc: uc}
+func NewAuthService(uc *biz.AuthUsecase, accounts Accounts, tenants Tenants) *AuthService {
+	return &AuthService{uc: uc, accounts: accounts, tenants: tenants}
 }
 
 // Authenticate 验 accessToken，返回它是谁的。token 不能认返回包着 biz.ErrAccessTokenInvalid 的错误，
 // 租户、账号不能用返回 biz.ErrTenantDisabled、biz.ErrTenantExpired、biz.ErrAccountDisabled。
 func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (*IdentityOutput, error) {
+	claims, err := s.uc.Verify(accessToken)
+	if err != nil {
+		return nil, err
+	}
+
 	var id *biz.Identity
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		id, err = s.uc.Authenticate(ctx, accessToken)
+	err = iscope.Public.Use(ctx, func(ctx context.Context) error {
+		tenant, err := s.tenants.GetTenant(ctx, claims.TenantID)
+		if errors.Is(err, tenantsbiz.ErrNotFound) {
+			return fmt.Errorf("%w: %w", biz.ErrAccessTokenInvalid, err)
+		}
+		if err != nil {
+			return err
+		}
+		account, err := s.accounts.GetAccount(withTenant(ctx, claims.TenantID), claims.AccountID)
+		if errors.Is(err, accountbiz.ErrNotFound) {
+			return fmt.Errorf("%w: %w", biz.ErrAccessTokenInvalid, err)
+		}
+		if err != nil {
+			return err
+		}
+		id, err = s.uc.Authenticate(claims, tenant, account)
 		return err
 	})
 	if err != nil {

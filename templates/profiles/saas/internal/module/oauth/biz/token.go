@@ -113,25 +113,7 @@ type RefreshTokenRepo interface {
 	RevokeChain(ctx context.Context, chainID string, now time.Time) error
 }
 
-// Accounts 找账号（接口定义在使用方），account 模块的 AccountUsecase 直接满足它。
-// 是哪家租户从 ctx 里取；找不到返回 account 模块的 biz.ErrNotFound。
-type Accounts interface {
-	// FindForLogin 按登录名找内部账号。账号停没停用不判断，原样返回。
-	FindForLogin(ctx context.Context, loginName string) (*accountbiz.Account, error)
-	// GetAccount 按 ID 找账号；已经删了的、别家租户的都是找不到。
-	GetAccount(ctx context.Context, id uint64) (*accountbiz.Account, error)
-}
-
-// Tenants 找租户（接口定义在使用方），tenants 模块的 TenantUsecase 直接满足它。
-// 只管找，不判断租户能不能用；找不到返回 tenants 模块的 biz.ErrNotFound。
-type Tenants interface {
-	// GetTenantByCode 按租户编号找，不分大小写，首尾可以有空白。
-	GetTenantByCode(ctx context.Context, code string) (*tenantsbiz.Tenant, error)
-	// GetTenant 按 ID 找。
-	GetTenant(ctx context.Context, id uint64) (*tenantsbiz.Tenant, error)
-}
-
-// IssueTokenParams 是 TokenUsecase.PrepareToken 的参数。json 标签名是校验错误里的字段名，和表单里的一样。
+// IssueTokenParams 是登录或续期的参数。json 标签名是校验错误里的字段名，和表单里的一样。
 type IssueTokenParams struct {
 	// GrantType 是哪一种：GrantPassword 或 GrantRefreshToken，必填。
 	GrantType string `json:"grant_type" validate:"required"`
@@ -161,53 +143,57 @@ type TokenPair struct {
 	RefreshToken string
 }
 
-// TokenUsecase 是登录的业务规则：登录和续期（PrepareToken、IssueToken）、退出（Revoke）。
+// TokenUsecase 是登录的业务规则：登录和续期、退出（Revoke）。
 // 建好以后不再改动，可以同时给多个请求用。
 type TokenUsecase struct {
 	repo       RefreshTokenRepo
-	accounts   Accounts
-	tenants    Tenants
 	signer     *iauth.TokenSigner
 	refreshTTL time.Duration
 	log        *slog.Logger
-	clock      func() time.Time
+	options
 }
 
-// Option 是 NewTokenUsecase 的可选项。
-type Option func(*TokenUsecase)
+type options struct {
+	clock func() time.Time
+}
 
-// WithClock 换掉取当前时间的时钟，测试用它拨时间；不给时用 time.Now。
+// Option 是登录和鉴权用例的可选项。
+type Option func(*options)
+
+// WithClock 指定登录和鉴权的时钟。默认使用 time.Now。
 func WithClock(now func() time.Time) Option {
-	return func(uc *TokenUsecase) { uc.clock = now }
+	return func(o *options) { o.clock = now }
 }
 
-// NewTokenUsecase 创建 TokenUsecase：refresh token 存在 repo 里，账号、租户从 accounts、tenants 找，
+func newOptions(opts []Option) options {
+	o := options{clock: time.Now}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
+}
+
+// NewTokenUsecase 创建 TokenUsecase：refresh token 存在 repo 里，
 // access token 用 signer 签，refresh token 发出后 refreshTTL 过期。
 // log 记录用过的 refresh token 又被拿来用，为 nil 时用 slog.Default()。
-func NewTokenUsecase(repo RefreshTokenRepo, accounts Accounts, tenants Tenants,
-	signer *iauth.TokenSigner, refreshTTL time.Duration, log *slog.Logger, opts ...Option) *TokenUsecase {
+func NewTokenUsecase(repo RefreshTokenRepo, signer *iauth.TokenSigner, refreshTTL time.Duration, log *slog.Logger, opts ...Option) *TokenUsecase {
 	if log == nil {
 		log = slog.Default()
 	}
 	uc := &TokenUsecase{
 		repo:       repo,
-		accounts:   accounts,
-		tenants:    tenants,
 		signer:     signer,
 		refreshTTL: refreshTTL,
 		log:        log,
-		clock:      time.Now,
-	}
-	for _, opt := range opts {
-		opt(uc)
+		options:    newOptions(opts),
 	}
 	// 先把假哈希算好：不然第一个找不到账号的登录要多等一次算哈希的时间。算不出来的错误等登录用到时再报
 	_, _ = dummyPasswordHash()
 	return uc
 }
 
-// now 返回时钟给的当前时间，换成 UTC、截到微秒：和表里时间列的精度一致，存进去的和之后读出来的相同。
-func (uc *TokenUsecase) now() time.Time {
+// Now 返回时钟给的当前时间，换成 UTC、截到微秒：和表里时间列的精度一致，存进去的和之后读出来的相同。
+func (uc *TokenUsecase) Now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
@@ -221,35 +207,20 @@ var dummyPasswordHash = sync.OnceValues(func() (string, error) {
 	return iauth.HashPassword(dummyPassword)
 })
 
-// TokenIssue 保存已校验的发放请求。新的凭证只有写入成功后才交给调用方。
-type TokenIssue struct {
-	old  *RefreshToken
-	next *RefreshToken
-	pair *TokenPair
-}
-
-// IsRotation 报告本次发放是否需要同时用掉旧凭证。
-func (issue *TokenIssue) IsRotation() bool { return issue.old != nil }
-
-// PrepareToken 校验登录或续期请求并生成凭证。密码校验和重放时作废整条链都在轮换事务前完成。
-// 按 p.GrantType 分两种：GrantPassword 是用密码登录，见 passwordLogin；
-// GrantRefreshToken 是续期，见 refresh。少了这一种必填的项返回 *mvalid.Error，别的值返回 ErrUnsupportedGrantType。
-func (uc *TokenUsecase) PrepareToken(ctx context.Context, p IssueTokenParams) (*TokenIssue, error) {
+// Validate 整理登录名和租户编号，按授权方式检查必填项。
+func (p *IssueTokenParams) Validate(ctx context.Context) error {
 	p.TenantCode = strings.TrimSpace(p.TenantCode)
 	p.Username = normalizeUsername(p.Username)
-	if err := mvalid.Validate(ctx, p); err != nil {
-		return nil, err
+	if err := mvalid.Validate(ctx, *p); err != nil {
+		return err
 	}
-	switch p.GrantType {
-	case GrantPassword:
-		return uc.passwordLogin(ctx, p.TenantCode, p.Username, p.Password)
-	case GrantRefreshToken:
-		return uc.refresh(ctx, p.RefreshToken)
+	if p.GrantType != GrantPassword && p.GrantType != GrantRefreshToken {
+		return ErrUnsupportedGrantType
 	}
-	return nil, ErrUnsupportedGrantType
+	return nil
 }
 
-// passwordLogin 验证租户编号、登录名和密码，成功后生成一对新链上的 token。只在内部账号里找人。按顺序判断：
+// PasswordLogin 验证租户编号、登录名和密码，成功后生成一对新链上的 token。只在内部账号里找人。按顺序判断：
 //
 //  1. 租户编号不存在、这家的内部账号里没有这个登录名、账号没有密码、密码不对：返回 ErrInvalidCredentials；
 //  2. 密码对，账号停用：返回 ErrAccountDisabled；
@@ -257,19 +228,14 @@ func (uc *TokenUsecase) PrepareToken(ctx context.Context, p IssueTokenParams) (*
 //  4. 密码对，租户到期：返回 ErrTenantExpired。
 //
 // 一定是先验密码，再看状态：密码不对的时候不说账号、租户停没停用，免得被人试出哪些账号存在。
-func (uc *TokenUsecase) passwordLogin(ctx context.Context, tenantCode, username, password string) (*TokenIssue, error) {
-	now := uc.now()
-	tenant, account, err := uc.findForLogin(ctx, tenantCode, username)
-	if err != nil {
-		return nil, err
-	}
-
+func (uc *TokenUsecase) PasswordLogin(ctx context.Context, tenant *tenantsbiz.Tenant, account *accountbiz.Account, password string) (*TokenPair, error) {
+	now := uc.Now()
 	// 不管找没找到账号都验一次密码：找不到、没有密码时拿假哈希验，结果不用
 	hash, err := dummyPasswordHash()
 	if err != nil {
 		return nil, err
 	}
-	hasPassword := account != nil && account.PasswordHash != ""
+	hasPassword := tenant != nil && account != nil && tenant.ID == account.TenantID && account.PasswordHash != ""
 	if hasPassword {
 		hash = account.PasswordHash
 	}
@@ -285,22 +251,15 @@ func (uc *TokenUsecase) passwordLogin(ctx context.Context, tenantCode, username,
 	}
 
 	next, pair := uc.issue(tenant, account, ulid.Make().String(), now) // 每次登录新开一条链
-	return &TokenIssue{next: next, pair: pair}, nil
+	if _, err := uc.repo.Save(ctx, next); err != nil {
+		return nil, err
+	}
+	return pair, nil
 }
 
-// refresh 校验 refresh token，准备在同一条链上续期。按顺序判断：
-//
-//  1. 找不到这一张、过期了、已经作废：什么都不改，返回 ErrRefreshTokenInvalid；
-//  2. 用过，而且过了 ReuseGrace：当成被偷了，记一条警告日志，作废整条链，返回 ErrRefreshTokenInvalid；
-//  3. 账号找不到（包括已经删了）、账号停用：什么都不改，返回 ErrAccountDisabled；
-//  4. 租户找不到、租户停用：什么都不改，返回 ErrTenantDisabled；
-//  5. 租户到期：什么都不改，返回 ErrTenantExpired；
-//  6. 都正常：生成一对新的。用过还不到 ReuseGrace 的也在这里，前面发的那对照样能用。
-//
-// 新的 refresh token 重新算有效期，不沿用旧的过期时间；新的 access token 里是账号和租户现在的情况，
-// 比如登录之后登录名改了，续期拿到的是新的登录名。
-func (uc *TokenUsecase) refresh(ctx context.Context, plain string) (*TokenIssue, error) {
-	now := uc.now()
+// CheckRefreshToken 校验续期凭证。若发现过了宽限期的重放，先作废整条链再拒绝。
+// 这一步在轮换事务外执行，防止作废操作随错误回滚。
+func (uc *TokenUsecase) CheckRefreshToken(ctx context.Context, plain string, now time.Time) (*RefreshToken, error) {
 	old, err := uc.repo.FindByHash(ctx, iauth.HashRefreshToken(plain))
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrRefreshTokenInvalid
@@ -314,55 +273,36 @@ func (uc *TokenUsecase) refresh(ctx context.Context, plain string) (*TokenIssue,
 	if old.UsedAt != nil && !old.UsedAt.Add(ReuseGrace).After(now) {
 		// 不带 token 和它的哈希：看日志的人不该拿到能查出 token 的东西
 		uc.log.WarnContext(ctx, "used refresh token presented again, revoking its chain",
-			mtenant.Key, tenantKey(old.TenantID), "account_id", old.AccountID, "chain_id", old.ChainID)
+			mtenant.Key, strconv.FormatUint(old.TenantID, 10), "account_id", old.AccountID, "chain_id", old.ChainID)
 		if err := uc.repo.RevokeChain(ctx, old.ChainID, now); err != nil {
 			return nil, err
 		}
 		return nil, ErrRefreshTokenInvalid
 	}
 
-	account, err := uc.accounts.GetAccount(withTenant(ctx, old.TenantID), old.AccountID)
-	if errors.Is(err, accountbiz.ErrNotFound) {
-		return nil, ErrAccountDisabled
-	}
-	if err != nil {
-		return nil, err
+	return old, nil
+}
+
+// RotateToken 用当前账号和租户信息签发新凭证。使用旧凭证和保存新凭证须在同一个事务中完成。
+func (uc *TokenUsecase) RotateToken(ctx context.Context, old *RefreshToken, account *accountbiz.Account, tenant *tenantsbiz.Tenant, now time.Time) (*TokenPair, error) {
+	if old.AccountID != account.ID || old.TenantID != tenant.ID || account.TenantID != tenant.ID {
+		return nil, ErrRefreshTokenInvalid
 	}
 	if account.Status == accountbiz.StatusDisabled {
 		return nil, ErrAccountDisabled
 	}
-	tenant, err := uc.tenants.GetTenant(ctx, old.TenantID)
-	if errors.Is(err, tenantsbiz.ErrNotFound) {
-		return nil, ErrTenantDisabled
+	if err := tenantUsable(tenant, now); err != nil {
+		return nil, err
+	}
+	next, pair := uc.issue(tenant, account, old.ChainID, now)
+	_, err := uc.repo.Rotate(ctx, old.ID, now, ReuseGrace, next)
+	if errors.Is(err, ErrStale) {
+		return nil, ErrRefreshTokenInvalid
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := tenantUsable(tenant, now); err != nil {
-		return nil, err
-	}
-
-	next, pair := uc.issue(tenant, account, old.ChainID, now)
-	return &TokenIssue{old: old, next: next, pair: pair}, nil
-}
-
-// IssueToken 保存新凭证。续期时旧凭证的使用标记和新凭证必须一起写入。
-// 如果这条链在校验后、写入前被作废，返回 ErrRefreshTokenInvalid。
-func (uc *TokenUsecase) IssueToken(ctx context.Context, issue *TokenIssue) (*TokenPair, error) {
-	if !issue.IsRotation() {
-		if _, err := uc.repo.Save(ctx, issue.next); err != nil {
-			return nil, err
-		}
-	} else {
-		_, err := uc.repo.Rotate(ctx, issue.old.ID, issue.next.CreatedAt, ReuseGrace, issue.next)
-		if errors.Is(err, ErrStale) {
-			return nil, ErrRefreshTokenInvalid
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	return issue.pair, nil
+	return pair, nil
 }
 
 // Revoke 退出一次登录：p.Token 是这次登录的 refresh token，用没用过都行，把它那条链作废。
@@ -373,7 +313,7 @@ func (uc *TokenUsecase) Revoke(ctx context.Context, p RevokeParams) error {
 	if err := mvalid.Validate(ctx, p); err != nil {
 		return err
 	}
-	now := uc.now()
+	now := uc.Now()
 	t, err := uc.repo.FindByHash(ctx, iauth.HashRefreshToken(p.Token))
 	if errors.Is(err, ErrNotFound) {
 		return nil
@@ -385,26 +325,6 @@ func (uc *TokenUsecase) Revoke(ctx context.Context, p RevokeParams) error {
 		return nil
 	}
 	return uc.repo.RevokeChain(ctx, t.ChainID, now)
-}
-
-// findForLogin 找登录用的租户和账号。租户编号不存在时两个都是 nil；这家的内部账号里没有这个登录名时账号是 nil。
-// 这两种都不算错，由 passwordLogin 验过密码以后再一起拒绝。
-func (uc *TokenUsecase) findForLogin(ctx context.Context, tenantCode, username string) (*tenantsbiz.Tenant, *accountbiz.Account, error) {
-	tenant, err := uc.tenants.GetTenantByCode(ctx, tenantCode)
-	if errors.Is(err, tenantsbiz.ErrNotFound) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	account, err := uc.accounts.FindForLogin(withTenant(ctx, tenant.ID), username)
-	if errors.Is(err, accountbiz.ErrNotFound) {
-		return tenant, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return tenant, account, nil
 }
 
 // issue 给租户 t 的账号 a 在链 chainID 上发一对新的 token，登录和续期共用。
@@ -446,12 +366,3 @@ func tenantUsable(t *tenantsbiz.Tenant, now time.Time) error {
 	}
 	return err
 }
-
-// withTenant 把租户 tenantID 放进 ctx：account 模块从 ctx 里取租户，登录、续期的请求不带租户，是本模块查出来的。
-// ctx 里原来带着别的租户时换成这一个。
-func withTenant(ctx context.Context, tenantID uint64) context.Context {
-	return mtenant.WithID(ctx, tenantKey(tenantID))
-}
-
-// tenantKey 返回租户 ID 在 ctx 和日志里的写法：十进制的字符串。
-func tenantKey(tenantID uint64) string { return strconv.FormatUint(tenantID, 10) }

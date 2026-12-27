@@ -1,10 +1,8 @@
 package biz
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
@@ -12,7 +10,7 @@ import (
 )
 
 // ErrAccessTokenInvalid 表示这个 access token 不能认，要重新登录或者续期：签名不对、格式不对、过期了，
-// 里面的租户或账号找不到，或者发出以后账号改过密码、停用过。AuthUsecase 返回的错误包着它，后面写着是哪一种，只给日志看。
+// 里面的租户或账号找不到，或者发出以后账号改过密码、停用过。具体原因只给日志看。
 var ErrAccessTokenInvalid = errors.New("oauth: access token invalid")
 
 // Identity 是鉴权认出来的人：哪家租户的哪个账号。登录名和编号是账号现在的，不是 token 里的。
@@ -28,52 +26,31 @@ type Identity struct {
 }
 
 // AuthUsecase 是鉴权的业务规则：判断一个 access token 现在还能不能用。
-// 每次都查租户和账号，不缓存：停用以后，下一次请求就进不来。建好以后不再改动，可以同时给多个请求用。
 type AuthUsecase struct {
-	accounts Accounts
-	tenants  Tenants
-	signer   *iauth.TokenSigner
-	clock    func() time.Time // 取当前时间，本包的测试会换掉它
+	signer *iauth.TokenSigner
+	options
 }
 
-// NewAuthUsecase 创建 AuthUsecase：账号、租户从 accounts、tenants 找，access token 用 signer 验，
-// signer 的密钥要和发 token 时的一样。
-func NewAuthUsecase(accounts Accounts, tenants Tenants, signer *iauth.TokenSigner) *AuthUsecase {
-	return &AuthUsecase{accounts: accounts, tenants: tenants, signer: signer, clock: time.Now}
+// NewAuthUsecase 使用发放 token 时的签名器创建鉴权用例。
+func NewAuthUsecase(signer *iauth.TokenSigner, opts ...Option) *AuthUsecase {
+	return &AuthUsecase{signer: signer, options: newOptions(opts)}
 }
 
-// Authenticate 验 accessToken，返回它是谁的。租户只认 token 里的，ctx 里原来带着别的租户也不算。按顺序判断：
-//
-//  1. 签名不对、格式不对、过期了：返回包着 ErrAccessTokenInvalid 的错误；
-//  2. 租户找不到，或者账号找不到（包括已经删了）：返回包着 ErrAccessTokenInvalid 的错误；
-//  3. 租户停用：返回 ErrTenantDisabled；租户到期：返回 ErrTenantExpired；
-//  4. 账号停用：返回 ErrAccountDisabled；
-//  5. 凭证版本和账号现在的不一样，也就是发出以后改过密码或者停用过：返回包着 ErrAccessTokenInvalid 的错误。
-//
-// 不看这次登录有没有退出：退出后 access token 还能用到它过期，见 TokenUsecase.Revoke。
-func (uc *AuthUsecase) Authenticate(ctx context.Context, accessToken string) (*Identity, error) {
-	now := uc.clock().UTC()
-	claims, err := uc.signer.Verify(accessToken, now)
+// Verify 检查签名、格式和有效期，通过后才能按凭证里的租户和账号查库。
+func (uc *AuthUsecase) Verify(accessToken string) (iauth.Claims, error) {
+	claims, err := uc.signer.Verify(accessToken, uc.clock().UTC())
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrAccessTokenInvalid, err)
+		return iauth.Claims{}, fmt.Errorf("%w: %w", ErrAccessTokenInvalid, err)
 	}
+	return claims, nil
+}
 
-	tenant, err := uc.tenants.GetTenant(ctx, claims.TenantID)
-	if errors.Is(err, tenantsbiz.ErrNotFound) {
-		return nil, fmt.Errorf("%w: %w", ErrAccessTokenInvalid, err)
+// Authenticate 核对租户、账号状态和凭证版本，返回账号当前的身份信息。
+func (uc *AuthUsecase) Authenticate(claims iauth.Claims, tenant *tenantsbiz.Tenant, account *accountbiz.Account) (*Identity, error) {
+	if claims.TenantID != tenant.ID || claims.AccountID != account.ID || account.TenantID != tenant.ID {
+		return nil, ErrAccessTokenInvalid
 	}
-	if err != nil {
-		return nil, err
-	}
-	account, err := uc.accounts.GetAccount(withTenant(ctx, claims.TenantID), claims.AccountID)
-	if errors.Is(err, accountbiz.ErrNotFound) {
-		return nil, fmt.Errorf("%w: %w", ErrAccessTokenInvalid, err)
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	if err := tenantUsable(tenant, now); err != nil {
+	if err := tenantUsable(tenant, uc.clock().UTC()); err != nil {
 		return nil, err
 	}
 	if account.Status == accountbiz.StatusDisabled {

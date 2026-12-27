@@ -36,7 +36,8 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
@@ -130,12 +131,12 @@ func newMux(t *testing.T) *chi.Mux {
 	return r
 }
 
-// newRouter 用业务规则 uc 组装 service 和 HTTP 接口，注册在 newMux 的路由上。
-func newRouter(t *testing.T, middleware func(http.Handler) http.Handler, uc *biz.TokenUsecase) http.Handler {
+// newRouter 用 svc 组装 HTTP 接口，注册在 newMux 的路由上。
+func newRouter(t *testing.T, middleware func(http.Handler) http.Handler, svc *service.TokenService) http.Handler {
 	t.Helper()
 	r := newMux(t)
 	r.Use(middleware)
-	NewHTTP(service.NewTokenService(uc)).Routes(r)
+	NewHTTP(svc).Routes(r)
 	return r
 }
 
@@ -143,10 +144,10 @@ func newRouter(t *testing.T, middleware func(http.Handler) http.Handler, uc *biz
 type fixture struct {
 	dbs    *mdb.Manager
 	router http.Handler
-	clock  *clock             // 业务规则用的钟
-	signer *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token、签 access token
-	auth   *biz.AuthUsecase   // 鉴权的业务规则，用的是真的时间，不是 clock
-	log    *bytes.Buffer      // 业务规则写的日志，一行一条 JSON
+	clock  *clock               // 业务规则用的钟
+	signer *iauth.TokenSigner   // 和业务规则用的是同一个，测试拿它验 access token、签 access token
+	auth   *service.AuthService // 鉴权服务，用的是真的时间，不是 clock
+	log    *bytes.Buffer        // 业务规则写的日志，一行一条 JSON
 }
 
 // newFixture 建一个执行过迁移的临时库，在上面组装账号、租户两个模块的查询和登录模块的各层。
@@ -162,10 +163,10 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	tenantUC, err := tenants.NewUsecase(a)
 	require.NoError(t, err)
-	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(), accounts, tenantUC, signer, refreshTTL,
+	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(), signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
-	f.router = newRouter(t, iscope.Middleware(f.dbs), uc)
-	f.auth = biz.NewAuthUsecase(accounts, tenantUC, signer)
+	f.router = newRouter(t, iscope.Middleware(f.dbs), service.NewTokenService(uc, accounts, tenantUC))
+	f.auth = service.NewAuthService(biz.NewAuthUsecase(signer), accounts, tenantUC)
 	return f
 }
 
@@ -196,14 +197,14 @@ func (f *fixture) addTenant(t *testing.T, code string) uint64 {
 	return f.queryID(t, "SELECT tenant_id FROM tenant WHERE tenant_code = ?", code)
 }
 
-// addAccount 用账号模块的 txn.CreateInternal 给租户 tenantID 建一个内部账号，密码是 plain，返回它的 id 和编号。
-func (f *fixture) addAccount(t *testing.T, tenantID uint64, loginName, plain string) *accounttxn.Created {
+// addAccount 用账号模块的 AccountUsecase.CreateInternal 给租户 tenantID 建一个内部账号，密码是 plain，返回它的 id 和编号。
+func (f *fixture) addAccount(t *testing.T, tenantID uint64, loginName, plain string) *accountbiz.Account {
 	t.Helper()
 	hash := hashOf(t, plain)
-	var created *accounttxn.Created
+	var created *accountbiz.Account
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		var err error
-		created, err = accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
+		created, err = accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     loginName,
 			LoginNameType: accountbiz.LoginNameMobile,
@@ -627,7 +628,7 @@ func TestLoginDeletedAccount(t *testing.T) {
 // TestTokenBadRequest 检查请求不对：少传字段、请求体发的是 JSON 不是表单、表单解析不了，都是 400、invalid_request；
 // grant_type 不认识是 400、unsupported_grant_type。值只从请求体的表单里取，写在地址的问号后面不算。不连库。
 func TestTokenBadRequest(t *testing.T) {
-	router := newRouter(t, iscopetest.MemoryMiddleware, biz.NewTokenUsecase(nil, nil, nil, nil, refreshTTL, nil))
+	router := newRouter(t, iscopetest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
 
 	full := passwordForm(gsCode, zhangMobile, zhangPassword)
 	// without 返回去掉 key 这一项的登录表单
@@ -1068,7 +1069,7 @@ func TestRevokeUnknownOrDeadToken(t *testing.T) {
 
 // TestRevokeBadRequest 检查退出时没传 token、表单解析不了：400、invalid_request。写在地址的问号后面不算。不连库。
 func TestRevokeBadRequest(t *testing.T) {
-	router := newRouter(t, iscopetest.MemoryMiddleware, biz.NewTokenUsecase(nil, nil, nil, nil, refreshTTL, nil))
+	router := newRouter(t, iscopetest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
 	malformed := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader("token=%zz"))
 	malformed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -1091,7 +1092,7 @@ func TestRevokeBadRequest(t *testing.T) {
 // errBroken 是 brokenTenants 返回的错。
 var errBroken = errors.New("tenant storage exploded")
 
-// brokenTenants 是一找就出错的 biz.Tenants，假装库连不上。
+// brokenTenants 是一找就出错的 service.Tenants，假装库连不上。
 type brokenTenants struct{}
 
 func (brokenTenants) GetTenantByCode(context.Context, string) (*tenantsbiz.Tenant, error) {
@@ -1105,7 +1106,7 @@ func (brokenTenants) GetTenant(context.Context, uint64) (*tenantsbiz.Tenant, err
 // TestInternalError 检查程序自己出错（对照表以外的错）：500，这时是 problem+json 的形状，响应里不带内部的错，
 // 照样带着不让缓存的两个头。不连库。
 func TestInternalError(t *testing.T) {
-	router := newRouter(t, iscopetest.MemoryMiddleware, biz.NewTokenUsecase(nil, nil, brokenTenants{}, nil, refreshTTL, nil))
+	router := newRouter(t, iscopetest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, brokenTenants{}))
 	rec := serve(router, formRequest(tokenPath, passwordForm(gsCode, zhangMobile, zhangPassword)))
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
