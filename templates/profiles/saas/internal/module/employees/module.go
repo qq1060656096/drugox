@@ -24,7 +24,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
@@ -73,12 +73,14 @@ func Module() app.Module {
 			if requireAdmin, err = roles.RequireAdmin(a); err != nil {
 				return err
 			}
-			d := data.NewData(idb.New(a.DB, data.Tenancy))
-			h = entry.NewHTTP(service.NewEmployeeService(
-				biz.NewEmployeeUsecase(data.NewEmployeeRepo(d), accounts, roleUsecase)))
+
+			repo := service.WithEmployeeSaveTransaction(data.NewEmployeeRepo())
+			uc := biz.NewEmployeeUsecase(repo, accounts, roleUsecase)
+			h = entry.NewHTTP(service.NewEmployeeService(uc))
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录，而且要是管理员
 			r.Use(requireAdmin)
 			h.Routes(r)

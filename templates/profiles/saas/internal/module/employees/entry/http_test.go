@@ -17,6 +17,7 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
@@ -54,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 	f.clerk = f.store.Add(biz.Employee{Name: "Clerk", LoginName: "clerk"})
 
 	r := chi.NewRouter()
-	r.Use(translator(t).Middleware)
+	r.Use(translator(t).Middleware, iscopetest.MemoryMiddleware)
 	// 和鉴权一样把账号放进 ctx：账号 ID 取自请求头 accountHeader，没带时 ctx 里没有账号
 	r.Use(mhttpx.Authenticate(mhttpx.AuthenticatorFunc(func(r *http.Request) (*mhttpx.Account, error) {
 		if id := r.Header.Get(accountHeader); id != "" {

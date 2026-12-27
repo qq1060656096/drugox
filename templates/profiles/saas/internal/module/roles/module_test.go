@@ -1,6 +1,7 @@
 package roles
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -245,13 +247,16 @@ func TestUsecase(t *testing.T) {
 	uc, err := NewUsecase(f.app)
 	require.NoError(t, err)
 
-	ok, err := uc.IsAdmin(idbtest.Context(t, 1), boss)
-	require.NoError(t, err)
-	assert.True(t, ok)
-	byAccount, err := uc.ListAccountRoles(idbtest.Context(t, 1), []uint64{boss})
-	require.NoError(t, err)
-	require.Len(t, byAccount[boss], 1)
-	assert.Equal(t, "Administrator", byAccount[boss][0].Name)
+	require.NoError(t, iscope.Public.Use(iscope.WithManager(idbtest.Context(t, 1), f.app.DB), func(ctx context.Context) error {
+		ok, err := uc.IsAdmin(ctx, boss)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		byAccount, err := uc.ListAccountRoles(ctx, []uint64{boss})
+		require.NoError(t, err)
+		require.Len(t, byAccount[boss], 1)
+		assert.Equal(t, "Administrator", byAccount[boss][0].Name)
+		return nil
+	}))
 
 	requireAdmin, err := RequireAdmin(f.app)
 	require.NoError(t, err)

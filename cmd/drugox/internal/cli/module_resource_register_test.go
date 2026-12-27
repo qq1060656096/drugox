@@ -210,7 +210,7 @@ func TestResourceRegistration(t *testing.T) {
 	t.Run("saas", func(t *testing.T) {
 		dir := newProject(t, "--profile", "saas")
 
-		// 两个 service 写在 var ( ... ) 块里：新变量另起一条 var，不往块里加
+		// 自带模块没有共享的 Data，这里只测试接线。两个 service 写在 var 块里，新变量另起一条 var
 		t.Run("tenants", func(t *testing.T) {
 			src := readText(t, dir, "internal/module/tenants/module.go")
 			_, out := mustRegisterResource(t, src, "tenants", "tenant_log", true)
@@ -218,14 +218,17 @@ func TestResourceRegistration(t *testing.T) {
 				"\t)\n"+
 				"\tvar tenantLogSvc *service.TenantLogService\n"+
 				"\treturn app.Module{\n")
-			assert.Contains(t, out, "\t\t\ttenantLogSvc = service.NewTenantLogService(biz.NewTenantLogUsecase(data.NewTenantLogRepo(d)))\n"+
-				"\t\t\treturn nil\n", "Boot uses the d it already has")
-			assert.Contains(t, out, "\t\tRoutes: func(r chi.Router, _ *app.App) {\n"+
+			assert.Contains(t, out, "\t\t\ttenantLogSvc = service.NewTenantLogService(biz.NewTenantLogUsecase(data.NewTenantLogRepo(data.NewData(a.DB.MustDefault()))))\n"+
+				"\t\t\treturn nil\n", "Boot has no shared data variable in this module")
+			assert.Contains(t, out, "\t\tRoutes: func(r chi.Router, a *app.App) {\n"+
+				"\t\t\tr.Use(iscope.Middleware(a.DB))\n"+
 				"\t\t\tentry.NewHTTP(register).Routes(r)\n"+
 				"\t\t\tentry.NewTenantLogHTTP(tenantLogSvc).Routes(r)\n"+
 				"\t\t},\n")
 			assert.Contains(t, out, "\t\t\treturn []*cobra.Command{\n"+
-				"\t\t\t\tentry.Command(lctx, func() *service.DatabaseService { return databases }),\n"+
+				"\t\t\t\tentry.Command(lctx, func(ctx context.Context) (context.Context, *service.DatabaseService) {\n"+
+				"\t\t\t\t\treturn iscope.WithManager(ctx, a.DB), databases\n"+
+				"\t\t\t\t}),\n"+
 				"\t\t\t\tentry.TenantLogCommand(lctx, func() *service.TenantLogService { return tenantLogSvc }),\n"+
 				"\t\t\t}\n")
 		})
@@ -239,7 +242,7 @@ func TestResourceRegistration(t *testing.T) {
 			assert.Contains(t, out, "\t)\n"+
 				"\tvar goodsTagSvc *service.GoodsTagService\n"+
 				"\treturn app.Module{\n")
-			assert.Contains(t, out, "\t\t\tgoodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo(d)))\n"+
+			assert.Contains(t, out, "\t\t\tgoodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo(data.NewData(a.DB.MustDefault()))))\n"+
 				"\t\t\treturn nil\n")
 			assert.Contains(t, out, "\t\t\th.Routes(r)\n"+
 				"\t\t\tentry.NewGoodsTagHTTP(goodsTagSvc).Routes(r)\n"+
@@ -254,7 +257,7 @@ func TestResourceRegistration(t *testing.T) {
 				"in Module, before app.Module{...}:",
 				"var goodsTagSvc *service.GoodsTagService",
 				"in Boot, before the final return nil:",
-				"goodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo(d)))",
+				"goodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo(data.NewData(a.DB.MustDefault()))))",
 				"in Routes:",
 				"entry.NewGoodsTagHTTP(goodsTagSvc).Routes(r)",
 				"in app.Module{...}:",

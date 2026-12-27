@@ -14,7 +14,7 @@ drugox module new customer
 
 It generates `internal/module/customer/` with create, read, update and delete, validation, pagination and tests, and registers it in `cmd/app/main.go`.
 
-A generated module knows nothing of tenants: its table is in the shared database, and its API needs no login. Four things have to change: the table, the data layer, the login and the tests.
+A generated module knows nothing of tenants: its table is in the shared database, and its API needs no login. You will change the table, data layer, service, login and tests.
 
 ## The table: into the business databases
 
@@ -42,18 +42,15 @@ CREATE TABLE customers (
 CREATE INDEX idx_customers_tenant ON customers (tenant_id, id);
 ```
 
-## The data layer: choose the database and the rows
+## The data layer: get the database and filter rows
 
-Replace the whole of `internal/module/customer/data/data.go` with the following. `Tenancy` declares that the table is in the business databases, and the database in `Data` becomes a `DB` that is chosen by tenant:
+Replace the contents of `internal/module/customer/data/data.go` with the following code. Keep the clock helper and declare that customer rows live in the business database.
 
 ```go
 package data
 
 import (
-	"context"
 	"time"
-
-	"gorm.io/gorm"
 
 	"shop/internal/infra/idb"
 )
@@ -61,22 +58,6 @@ import (
 // Tenancy is how the data of this module is separated by tenant: the table is in the business database of the
 // current tenant, and the column tenant_id tells the tenants in that database apart.
 const Tenancy = idb.TenantShards
-
-// DB is the business database; the module passes idb.New(a.DB, Tenancy).
-type DB interface {
-	Use(ctx context.Context, fn func(tx *gorm.DB) error) error
-	Transaction(ctx context.Context, fn func(tx *gorm.DB) error) error
-}
-
-// Data is the data source shared by the repositories of this module: the business database.
-type Data struct {
-	db DB
-}
-
-// NewData returns a Data that reads and writes the business database db.
-func NewData(db DB) *Data {
-	return &Data{db: db}
-}
 
 // now returns the current time (UTC) truncated to milliseconds, the precision of the columns in the table.
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
@@ -86,7 +67,7 @@ Replace the whole of `internal/module/customer/data/customer.go` too. It differs
 
 - `record` has one more column, `TenantID`, which `Save` sets to the current tenant;
 - there is a function `rows`, and every other read and write starts from it;
-- all reads and writes are in the callback of `Use` or `Transaction`, where `tx` is the database that was chosen.
+- Each repository method gets the business database with `iscope.DB(ctx, iscope.Business)`. The service controls transactions.
 
 ```go
 package data
@@ -100,6 +81,7 @@ import (
 	"gorm.io/gorm"
 
 	"shop/internal/infra/idb"
+	"shop/internal/infra/iscope"
 	"shop/internal/module/customer/biz"
 )
 
@@ -143,9 +125,9 @@ func toRecord(p *biz.Customer) record {
 
 // rows returns the rows of the current tenant in the table customers. Every read and write of this module except
 // creating starts from it. Without a tenant the query carries an error and does not run.
-func rows(tx *gorm.DB) *gorm.DB {
-	q := tx.Model(&record{})
-	id, err := idb.TenantID(tx.Statement.Context)
+func rows(db *gorm.DB) *gorm.DB {
+	q := db.Model(&record{})
+	id, err := idb.TenantID(db.Statement.Context)
 	if err != nil {
 		_ = q.AddError(err)
 		return q
@@ -154,29 +136,28 @@ func rows(tx *gorm.DB) *gorm.DB {
 }
 
 // customerRepo implements biz.CustomerRepo on the table customers in the business database of the current tenant.
-type customerRepo struct {
-	data *Data
-}
+type customerRepo struct{}
 
-// NewCustomerRepo returns a biz.CustomerRepo that stores customers in the business database of data.
-func NewCustomerRepo(data *Data) biz.CustomerRepo {
-	return &customerRepo{data: data}
+// NewCustomerRepo returns a biz.CustomerRepo that stores customers in the current tenant’s business database.
+func NewCustomerRepo() biz.CustomerRepo {
+	return &customerRepo{}
 }
 
 // Save inserts p for the current tenant and returns the whole record as saved.
 func (r *customerRepo) Save(ctx context.Context, p *biz.Customer) (*biz.Customer, error) {
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, err
+	}
 	rec := toRecord(p)
 	rec.CreatedAt = now()
 	rec.UpdatedAt = rec.CreatedAt
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		tenantID, err := idb.TenantID(tx.Statement.Context)
-		if err != nil {
-			return err
-		}
-		rec.TenantID = tenantID
-		return tx.Create(&rec).Error
-	})
+	tenantID, err := idb.TenantID(ctx)
 	if err != nil {
+		return nil, err
+	}
+	rec.TenantID = tenantID
+	if err := db.Create(&rec).Error; err != nil {
 		return nil, fmt.Errorf("customer: create: %w", err)
 	}
 	return rec.toBiz(), nil
@@ -185,20 +166,20 @@ func (r *customerRepo) Save(ctx context.Context, p *biz.Customer) (*biz.Customer
 // Update updates the customer p.ID of the current tenant and returns the whole record. It returns biz.ErrNotFound
 // when there is none.
 func (r *customerRepo) Update(ctx context.Context, p *biz.Customer) (*biz.Customer, error) {
-	var rec record
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
-		err := rows(tx).Where("id = ?", p.ID).Updates(map[string]any{
-			"name":        p.Name,
-			"description": p.Description,
-			"status":      p.Status,
-			"updated_at":  now(),
-		}).Error
-		if err != nil {
-			return fmt.Errorf("customer: update %d: %w", p.ID, err)
-		}
-		rec, err = find(tx, p.ID) // read the whole row back, which also tells whether it exists
-		return err
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, err
+	}
+	err = rows(db).Where("id = ?", p.ID).Updates(map[string]any{
+		"name":        p.Name,
+		"description": p.Description,
+		"status":      p.Status,
+		"updated_at":  now(),
+	}).Error
+	if err != nil {
+		return nil, fmt.Errorf("customer: update %d: %w", p.ID, err)
+	}
+	rec, err := find(db, p.ID) // read the whole row back, which also tells whether it exists
 	if err != nil {
 		return nil, err
 	}
@@ -207,12 +188,11 @@ func (r *customerRepo) Update(ctx context.Context, p *biz.Customer) (*biz.Custom
 
 // FindByID returns the customer id of the current tenant, or biz.ErrNotFound when there is none.
 func (r *customerRepo) FindByID(ctx context.Context, id uint64) (*biz.Customer, error) {
-	var rec record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		var err error
-		rec, err = find(tx, id)
-		return err
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := find(db, id)
 	if err != nil {
 		return nil, err
 	}
@@ -222,14 +202,16 @@ func (r *customerRepo) FindByID(ctx context.Context, id uint64) (*biz.Customer, 
 // List returns page number page of the customers of the current tenant, size per page and newest first, and the
 // total number of its customers.
 func (r *customerRepo) List(ctx context.Context, page, size int) ([]*biz.Customer, int64, error) {
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int64
 	var recs []record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		if err := rows(tx).Count(&total).Error; err != nil {
-			return err
-		}
-		return rows(tx).Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error
-	})
+	if err := rows(db).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("customer: count: %w", err)
+	}
+	err = rows(db).Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error
 	if err != nil {
 		return nil, 0, fmt.Errorf("customer: list: %w", err)
 	}
@@ -242,22 +224,24 @@ func (r *customerRepo) List(ctx context.Context, page, size int) ([]*biz.Custome
 
 // Delete deletes the customer id of the current tenant, or returns biz.ErrNotFound when there is none.
 func (r *customerRepo) Delete(ctx context.Context, id uint64) error {
-	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		res := rows(tx).Where("id = ?", id).Delete(&record{})
-		if res.Error != nil {
-			return fmt.Errorf("customer: delete %d: %w", id, res.Error)
-		}
-		if res.RowsAffected == 0 {
-			return biz.ErrNotFound
-		}
-		return nil
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return err
+	}
+	res := rows(db).Where("id = ?", id).Delete(&record{})
+	if res.Error != nil {
+		return fmt.Errorf("customer: delete %d: %w", id, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return biz.ErrNotFound
+	}
+	return nil
 }
 
-// find reads the customer id of the current tenant on tx, or returns biz.ErrNotFound when there is none.
-func find(tx *gorm.DB, id uint64) (record, error) {
+// find reads the customer id of the current tenant on db, or returns biz.ErrNotFound when there is none.
+func find(db *gorm.DB, id uint64) (record, error) {
 	var rec record
-	err := rows(tx).Where("id = ?", id).First(&rec).Error
+	err := rows(db).Where("id = ?", id).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return record{}, biz.ErrNotFound
 	}
@@ -268,9 +252,82 @@ func find(tx *gorm.DB, id uint64) (record, error) {
 }
 ```
 
+## The service sets the transaction boundary
+
+In `internal/module/customer/service/customer.go`, add `"shop/internal/infra/iscope"` to the imports. Replace everything from `type CustomerService struct` to the end of the file with the following code. Methods that return a result use `iscope.Value`. The service passes the callback context to the use case. Only `UpdateCustomer` needs a transaction. The business layer stays unchanged.
+
+```go
+type CustomerService struct {
+	uc *biz.CustomerUsecase
+}
+
+// NewCustomerService creates the customer service.
+func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
+	return &CustomerService{uc: uc}
+}
+
+// CreateCustomer creates a customer.
+func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
+	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Customer, error) {
+		return s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := toCustomerOutput(p)
+	return &out, nil
+}
+
+// UpdateCustomer updates and reads back the customer in one transaction.
+func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
+	p, err := iscope.Value(ctx, iscope.Business.Transaction, func(ctx context.Context) (*biz.Customer, error) {
+		return s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := toCustomerOutput(p)
+	return &out, nil
+}
+
+// DeleteCustomer deletes a customer.
+func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
+	return iscope.Business.Use(ctx, func(ctx context.Context) error {
+		return s.uc.DeleteCustomer(ctx, id)
+	})
+}
+
+// GetCustomer returns the requested customer.
+func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
+	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Customer, error) {
+		return s.uc.GetCustomer(ctx, id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := toCustomerOutput(p)
+	return &out, nil
+}
+
+// ListCustomer returns a page of customers.
+func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
+	page, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.CustomerPage, error) {
+		return s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &ListCustomerOutput{Items: make([]CustomerOutput, 0, len(page.Items)), Total: page.Total, Page: page.Page, Size: page.Size}
+	for _, p := range page.Items {
+		out.Items = append(out.Items, toCustomerOutput(p))
+	}
+	return out, nil
+}
+```
+
 ## The login: no entry without it
 
-In `internal/module/customer/module.go`, replace the whole of `Module` with the following. It depends on the `oauth` module, gets the login middleware in `Boot`, and puts it first in `Routes`:
+In `internal/module/customer/module.go`, replace the whole of `Module` with the following. It depends on the `oauth` module, gets the login middleware in `Boot`, and installs it after the database manager middleware in `Routes`.
 
 ```go
 // Module returns the customer module, registered in the Modules of app.Options in cmd/app/main.go.
@@ -294,11 +351,11 @@ func Module() app.Module {
 				return err
 			}
 			requireLogin = mw
-			d := data.NewData(idb.New(a.DB, data.Tenancy)) // the business database of the current tenant
-			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo(d)))
+			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin) // before the routes: every endpoint of this module requires a login
 			entry.NewHTTP(svc).Routes(r)
 		},
@@ -306,7 +363,7 @@ func Module() app.Module {
 }
 ```
 
-In the imports at the top of the file, add `net/http`, `shop/internal/infra/idb` and `shop/internal/module/oauth`, and remove `github.com/spf13/cobra`.
+In the imports at the top of the file, add `net/http`, `shop/internal/infra/iscope` and `shop/internal/module/oauth`, and remove `github.com/spf13/cobra`.
 
 On the command line nobody is logged in, so there is no telling which shop it is. That is why `Commands` is gone above, and its files go too. They contain `seed`, which the tests use, so move it first:
 
@@ -317,23 +374,28 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 ## The tests: check that they are kept apart
 
-Change two places in `internal/module/customer/data/customer_test.go`. In the imports, replace `shop/internal/infra/idbtest` with these two lines:
+The service and HTTP tests use in-memory repositories. Under `internal/module/customer/`, make these two changes.
+
+- In `service/customer_test.go`, import `"shop/internal/infra/iscope"` and replace each `t.Context()` with `iscope.WithMemoryRepositories(t.Context())`.
+- In `entry/http_test.go`, import `"shop/internal/infra/iscope/iscopetest"` and add `r.Use(iscopetest.MemoryMiddleware)` after `r.Use(tr.Middleware)`.
+
+In `internal/module/customer/data/customer_test.go`, add `"context"` to the imports. Replace `"shop/internal/infra/idbtest"` with the following two imports.
 
 ```go
-	"shop/internal/infra/idb"
 	"shop/internal/infra/idb/idbtest"
+	"shop/internal/infra/iscope/iscopetest"
 ```
 
-Replace the first three lines of `TestRepo` (from `_, db := ...` to `ctx := ...`) with:
+Replace the first three lines of `TestRepo` (from `_, db := ...` to `ctx := ...`) with the code below. Keep the rest of the test inside the callback and add `})` before the final `}` of `TestRepo`.
 
 ```go
 	dbs := idbtest.Open(t)
-	idbtest.Seed(t, dbs) // tenants 1 and 2 are in shop_biz_01, tenant 3 is in shop_biz_02
-	repo := NewCustomerRepo(NewData(idb.New(dbs, Tenancy)))
-	ctx := idbtest.Context(t, 1)
+	idbtest.Seed(t, dbs)
+	repo := NewCustomerRepo()
+	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
 ```
 
-Then add a test at the end of the file:
+Add this test at the end of the file. Each tenant has a separate scope.
 
 ```go
 // TestTenantIsolation checks that tenant 2 in the same business database and tenant 3 in another one can neither
@@ -341,24 +403,30 @@ Then add a test at the end of the file:
 func TestTenantIsolation(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	repo := NewCustomerRepo(NewData(idb.New(dbs, Tenancy)))
-	mine, err := repo.Save(idbtest.Context(t, 1), newCustomer(t, biz.CreateCustomerParams{Name: "Alice"}))
-	require.NoError(t, err)
-
-	for _, tenant := range []uint64{2, 3} {
-		ctx := idbtest.Context(t, tenant)
-		_, err := repo.FindByID(ctx, mine.ID)
-		assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d reads", tenant)
-		_, err = repo.Update(ctx, &biz.Customer{ID: mine.ID, Name: "stolen", Status: biz.StatusActive})
-		assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d updates", tenant)
-		assert.ErrorIs(t, repo.Delete(ctx, mine.ID), biz.ErrNotFound, "tenant %d deletes", tenant)
-		_, total, err := repo.List(ctx, 1, 20)
+	repo := NewCustomerRepo()
+	var id uint64
+	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+		mine, err := repo.Save(ctx, newCustomer(t, biz.CreateCustomerParams{Name: "Alice"}))
 		require.NoError(t, err)
-		assert.Zero(t, total, "tenant %d lists", tenant)
+		id = mine.ID
+	})
+	for _, tenant := range []uint64{2, 3} {
+		iscopetest.Business(t, dbs, tenant, func(ctx context.Context) {
+			_, err := repo.FindByID(ctx, id)
+			assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d reads", tenant)
+			_, err = repo.Update(ctx, &biz.Customer{ID: id, Name: "stolen", Status: biz.StatusActive})
+			assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d updates", tenant)
+			assert.ErrorIs(t, repo.Delete(ctx, id), biz.ErrNotFound, "tenant %d deletes", tenant)
+			_, total, err := repo.List(ctx, 1, 20)
+			require.NoError(t, err)
+			assert.Zero(t, total, "tenant %d lists", tenant)
+		})
 	}
-	got, err := repo.FindByID(idbtest.Context(t, 1), mine.ID)
-	require.NoError(t, err)
-	assert.Equal(t, "Alice", got.Name)
+	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+		got, err := repo.FindByID(ctx, id)
+		require.NoError(t, err)
+		assert.Equal(t, "Alice", got.Name)
+	})
 }
 ```
 

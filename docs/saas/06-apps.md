@@ -48,15 +48,15 @@ func Module() app.Module {
 			if a.DB == nil {
 				return errors.New("customer: database must be configured (see config/config.yaml)")
 			}
-			d := data.NewData(idb.New(a.DB, data.Tenancy)) // 当前租户所在的业务库
-			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo(d)))
+			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
 			if requireLogin, err = oauth.RequireLogin(a); err != nil {
 				return err
 			}
 			requireApp, err = apps.RequireApp(a, "customer") // customer 是应用的编码
 			return err
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin, requireApp) // 先登录，才知道查哪一家开通了没有
 			entry.NewHTTP(svc).Routes(r)
 		},

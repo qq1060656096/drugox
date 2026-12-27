@@ -20,7 +20,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/entry"
@@ -54,11 +54,13 @@ func Module() app.Module {
 				return err
 			}
 			requireLogin = mw
-			d := data.NewData(idb.New(a.DB, data.Tenancy))
-			h = entry.NewHTTP(service.NewGoodsService(biz.NewGoodsUsecase(data.NewGoodsRepo(d))))
+
+			uc := biz.NewGoodsUsecase(data.NewGoodsRepo())
+			h = entry.NewHTTP(service.NewGoodsService(uc))
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
 			h.Routes(r)
 		},

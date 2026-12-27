@@ -19,8 +19,9 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/data"
@@ -35,7 +36,7 @@ var at = time.Date(2026, 12, 24, 3, 0, 0, 123456000, time.UTC)
 
 // newTestRouter 用 repo 组装 usecase、service 和 HTTP 接口，返回挂好语言协商中间件的路由；时间停在 at。
 // 和 app 一样先加载 mhttpx、mvalid 的翻译，再加载本模块的翻译（测试的当前目录是 entry/）；默认语言是 zh-CN。
-func newTestRouter(t *testing.T, repo biz.GoodsRepo) http.Handler {
+func newTestRouter(t *testing.T, middleware func(http.Handler) http.Handler, repo biz.GoodsRepo) http.Handler {
 	t.Helper()
 	tr, err := mlang.New(mlang.Config{SourceLanguage: "en", DefaultLanguage: "zh-CN", Languages: []string{"en", "zh-CN"}})
 	require.NoError(t, err)
@@ -43,7 +44,7 @@ func newTestRouter(t *testing.T, repo biz.GoodsRepo) http.Handler {
 	require.NoError(t, tr.Load(mvalid.TranslationsFS()))
 	require.NoError(t, tr.Load(os.DirFS("../translations")))
 	r := chi.NewRouter()
-	r.Use(tr.Middleware)
+	r.Use(tr.Middleware, middleware)
 	uc := biz.NewGoodsUsecase(repo, biz.WithClock(func() time.Time { return at }))
 	NewHTTP(service.NewGoodsService(uc)).Routes(r)
 	return r
@@ -144,7 +145,7 @@ func TestHTTP(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := serve(t.Context(), newTestRouter(t, biztest.NewRepo(seed...)), tt.method, tt.target, tt.body)
+			rec := serve(t.Context(), newTestRouter(t, iscopetest.MemoryMiddleware, biztest.NewRepo(seed...)), tt.method, tt.target, tt.body)
 			require.Equal(t, tt.status, rec.Code, rec.Body.String())
 			if tt.detail != "" {
 				assert.Equal(t, tt.detail, decode[mhttpx.Problem](t, rec).Detail)
@@ -160,7 +161,7 @@ func TestHTTP(t *testing.T) {
 func TestHTTPStorageError(t *testing.T) {
 	repo := biztest.NewRepo(seed...)
 	repo.FailOn = "find"
-	rec := serve(t.Context(), newTestRouter(t, repo), http.MethodGet, "/goods/1", "")
+	rec := serve(t.Context(), newTestRouter(t, iscopetest.MemoryMiddleware, repo), http.MethodGet, "/goods/1", "")
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.NotContains(t, rec.Body.String(), biztest.ErrStorage.Error())
 }
@@ -170,7 +171,7 @@ func TestHTTPStorageError(t *testing.T) {
 func TestHTTPTenants(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	h := newTestRouter(t, data.NewGoodsRepo(data.NewData(idb.New(dbs, data.Tenancy))))
+	h := newTestRouter(t, iscope.Middleware(dbs), data.NewGoodsRepo())
 	owner := idbtest.Context(t, 1)
 
 	rec := serve(owner, h, http.MethodPost, "/goods", `{"name":"Pen","price":150}`)

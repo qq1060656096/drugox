@@ -1,6 +1,7 @@
 package txn_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/txn"
@@ -21,13 +23,13 @@ import (
 // issuedAt 是测试里发 refresh token 的时刻，精确到微秒。
 var issuedAt = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
 
-// open 建好公共库、放三个租户，返回公共库和建在上面的仓储。
-func open(t *testing.T) (*gorm.DB, biz.RefreshTokenRepo) {
+// open 建好公共库、放三个租户，返回公共库和带数据库管理器的 ctx。
+func open(t *testing.T) (*gorm.DB, context.Context) {
 	t.Helper()
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	db := dbs.MustDefault()
-	return db, data.NewRefreshTokenRepo(data.NewData(db))
+	return db, iscope.WithManager(t.Context(), dbs)
 }
 
 // newToken 返回一张还没保存的 refresh token：租户 tenantID 的账号 accountID 的，没用过、没作废。
@@ -44,9 +46,11 @@ func newToken(n int, tenantID, accountID uint64) *biz.RefreshToken {
 }
 
 // save 保存 token，返回填上 ID 的那条。
-func save(t *testing.T, repo biz.RefreshTokenRepo, token *biz.RefreshToken) *biz.RefreshToken {
+func save(t *testing.T, ctx context.Context, token *biz.RefreshToken) *biz.RefreshToken {
 	t.Helper()
-	saved, err := repo.Save(t.Context(), token)
+	saved, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.RefreshToken, error) {
+		return data.NewRefreshTokenRepo().Save(ctx, token)
+	})
 	require.NoError(t, err)
 	return saved
 }
@@ -77,17 +81,17 @@ func sameTime(t *testing.T, want time.Time, got *time.Time, what string) {
 // TestRevokeAccount 检查只作废这一个账号的：用过的、没用过的都作废；早就作废的不动；同一家别的账号、
 // 别家租户的不受影响。
 func TestRevokeAccount(t *testing.T) {
-	db, repo := open(t)
+	db, ctx := open(t)
 	usedAt, earlier := issuedAt.Add(time.Hour), issuedAt.Add(2*time.Hour)
-	unused := save(t, repo, newToken(1, 1, 1001))
+	unused := save(t, ctx, newToken(1, 1, 1001))
 	in := newToken(2, 1, 1001)
 	in.UsedAt = &usedAt
-	used := save(t, repo, in)
+	used := save(t, ctx, in)
 	in = newToken(3, 1, 1001)
 	in.RevokedAt = &earlier
-	revoked := save(t, repo, in)
-	otherAccount := save(t, repo, newToken(4, 1, 1002))
-	otherTenant := save(t, repo, newToken(5, 2, 1001))
+	revoked := save(t, ctx, in)
+	otherAccount := save(t, ctx, newToken(4, 1, 1002))
+	otherTenant := save(t, ctx, newToken(5, 2, 1001))
 
 	now := issuedAt.Add(3 * time.Hour)
 	// 传进去的时间带时区和纳秒：存成 UTC、截到微秒
@@ -102,8 +106,8 @@ func TestRevokeAccount(t *testing.T) {
 
 // TestRevokeAccountNothing 检查账号一张 refresh token 都没有、或者已经都作废时不算错。
 func TestRevokeAccountNothing(t *testing.T) {
-	db, repo := open(t)
-	bystander := save(t, repo, newToken(1, 1, 1002))
+	db, ctx := open(t)
+	bystander := save(t, ctx, newToken(1, 1, 1002))
 	require.NoError(t, revoke(t, db, 1, 1001, issuedAt))
 	require.NoError(t, revoke(t, db, 1, 1002, issuedAt))
 	require.NoError(t, revoke(t, db, 1, 1002, issuedAt.Add(time.Hour)), "again")
@@ -112,8 +116,8 @@ func TestRevokeAccountNothing(t *testing.T) {
 
 // TestRevokeAccountRollback 检查它在调用方的事务里：事务回滚后什么都没作废。
 func TestRevokeAccountRollback(t *testing.T) {
-	db, repo := open(t)
-	token := save(t, repo, newToken(1, 1, 1001))
+	db, ctx := open(t)
+	token := save(t, ctx, newToken(1, 1, 1001))
 	errAbort := errors.New("abort")
 
 	err := db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
@@ -128,16 +132,18 @@ func TestRevokeAccountRollback(t *testing.T) {
 
 // TestRevokeAccountWhileRotating 检查作废的同时正好有请求在续期：不管谁先谁后，结束后这个账号没有还能用的。
 func TestRevokeAccountWhileRotating(t *testing.T) {
-	db, repo := open(t)
+	db, ctx := open(t)
 	now := issuedAt.Add(time.Hour)
 	for i := range 10 {
 		account := uint64(1001 + i)
-		old := save(t, repo, newToken(2*i, 1, account))
+		old := save(t, ctx, newToken(2*i, 1, account))
 
 		var rotateErr, revokeErr error
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			_, rotateErr = repo.Rotate(t.Context(), old.ID, now, 10*time.Second, newToken(2*i+1, 1, account))
+			_, rotateErr = iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.RefreshToken, error) {
+				return data.NewRefreshTokenRepo().Rotate(ctx, old.ID, now, 10*time.Second, newToken(2*i+1, 1, account))
+			})
 		})
 		wg.Go(func() { revokeErr = revoke(t, db, 1, account, now) })
 		wg.Wait()

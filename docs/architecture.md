@@ -24,7 +24,7 @@ translations/              项目级翻译，可以覆盖框架和模块的译�
 docs/agent/                给 AI 编程助手看的说明，AGENTS.md 是索引
 ```
 
-这是带数据库的项目。多租户的 profile `tenant-db`、`saas` 的项目多一个按租户选库的 `internal/infra/idb/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello` 的项目没有数据库，也就没有 `internal/infra/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。`wecom-bot` 的 `internal/infra/` 里多了执行 agent CLI 的 `iagent` 和企业微信的客户端 `iwecom`，另有放资料的 `knowledge/`。
+这是带数据库的项目。多租户的 profile `tenant-db`、`saas` 都用 `internal/infra/idb/` 按租户选库。`saas` 还有管理借库和事务的 `internal/infra/iscope/`，见[租户从请求走到库](#租户从请求走到库)；profile `hello` 的项目没有数据库，也就没有 `internal/infra/`、`migrations/` 和 `docs/agent/`，`main.go` 里不传 `Migrations`。`wecom-bot` 的 `internal/infra/` 里多了执行 agent CLI 的 `iagent` 和企业微信的客户端 `iwecom`，另有放资料的 `knowledge/`。
 
 `main.go` 只做一件事：
 
@@ -74,7 +74,7 @@ entry → service → biz ← data
 | `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的 Input，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
 | `service` | `XxxService`：把 Input 转成 biz 的 Params 调用 usecase，再把返回的业务对象转成 Output；方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`，只要一个 ID 的方法直接收 id | 不校验，不填默认值；不知道是谁在调用，不引用 HTTP 和命令行的包 |
 | `biz` | 业务对象（如 `Order`）和造它的工厂 `NewOrder`、各方法的参数（如 `CreateOrderParams`）、存取接口 `XxxRepo`、业务规则 `XxxUsecase`；校验、整理、默认值都在这里，usecase 的方法收 Params、返回业务对象 | 不依赖 HTTP 和数据库；业务对象不带标签 |
-| `data` | `Data`（业务库）、`XxxRepo` 的实现：方法收发业务对象，表的一行是私有的 `record`；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。profile `tenant-db`、`saas` 里分租户的模块改成经过 `idb` 读写 | 不写业务规则，只留要对着库里的数据才能判断的（如查重），放在事务里；`record` 不出现在别的层 |
+| `data` | `Data`（业务库）、`XxxRepo` 的实现：方法收发业务对象，表的一行是私有的 `record`；用 gorm 读写应用的默认库 `a.DB.MustDefault()` 里的表。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。`tenant-db` 里分租户的模块通过 `idb` 读写，`saas` 自带模块用 `iscope.DB` 从 ctx 取库 | 不写业务规则，只留要对着库里的数据才能判断的（如查重），放在事务里；`record` 不出现在别的层 |
 
 模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
 
@@ -144,13 +144,14 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 
 | 模块的 `Tenancy` | 哪些模块 | 数据在哪 |
 | --- | --- | --- |
-| 没有，不经过 `idb` | `verification`、`tenants`、`oauth`，`module new` 生成的模块 | 公共库（`database.default`），由模块自己决定按什么条件查 |
+| 没有 | `verification`、`tenants`、`oauth` | 通过 `iscope.Public` 访问公共库，由模块自己决定按什么条件查 |
+| 没有 | `module new` 生成的模块 | 直接用 `a.DB.MustDefault()` 访问公共库，不分租户 |
 | `idb.TenantRows` | `account`、`roles`、`employees`、`apps` | 公共库，表有 `tenant_id` 列，仓储按当前租户过滤（`apps` 的应用、依赖两张表是平台的数据，不分租户） |
 | `idb.TenantShards` | `goods`，手工改的模块 | 当前租户的业务库（`database.business`），表有 `tenant_id` 列，仓储按当前租户过滤 |
 
-1. **进来**：要登录的模块在自己的 `Routes` 里挂 `oauth.RequireLogin`。它验 access token 的签名，查公共库里的租户和账号还能不能用，再用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。项目没有 `tenant` 段，不挂 mtenant 的中间件。
-2. **经过**：和 `tenant-db` 一样，service、biz 不碰租户，只把 ctx 传下去。
-3. **落库**：`idb` 按 ctx 里的租户 ID 查公共库的 `tenant.db_name`，切到那个业务库。一个库里有好几家，所以仓储的读写都要从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`。租户记的库不在本进程的配置里时返回 `idb.ErrDatabaseNotConfigured`，和认不出租户的 `idb.ErrUnknownTenant` 分开：前者是部署漏了配置。
+1. **请求入口**先挂 `iscope.Middleware(a.DB)`，只把数据库管理器放入 ctx。需要登录的模块再挂 `oauth.RequireLogin`，验 access token 的签名，查公共库里的租户和账号还能不能用，再用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。
+2. **选库和事务**由服务或中间件按需发起。第一次调用 `iscope.Business.Use` 或 `iscope.Business.Transaction` 时，`idb` 按当前租户 ID 查公共库的 `tenant.db_name`，再选中对应的业务库。认不出租户返回 `idb.ErrUnknownTenant`，租户的库没有配置返回 `idb.ErrDatabaseNotConfigured`。同库嵌套的 `Use` 复用当前句柄，在事务内就复用事务。一次调用可以用两个库，事务只在指定的一个库上生效。
+3. **读写数据**时，`biz` 透传回调里的 ctx，仓储用 `iscope.DB(ctx, iscope.Business)` 或 `iscope.DB(ctx, iscope.Public)` 取库。回调结束就不能再用借到的句柄。一个业务库里有好几家租户，仓储还要用 `rows()` 给读写加上 `tenant_id = 当前租户` 的条件。
 4. **日志**：`oauth.RequireLogin` 用 `mhttpx.WithLogAttrs` 加上 `x-tenant-id`，登录后这次请求的日志（错误、SQL、访问日志等）都带着它。没通过登录检查的请求（401、403）日志里没有租户。
 
 注册时怎么分业务库、怎么把自己的模块放进业务库，见[从零做一个 SaaS](saas/README.md)。

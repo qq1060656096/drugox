@@ -12,6 +12,7 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
@@ -76,24 +77,24 @@ func newService(t *testing.T, findErr error) *TokenService {
 func TestIssueToken(t *testing.T) {
 	svc := newService(t, biz.ErrNotFound)
 	in := &IssueTokenInput{GrantType: "password", TenantCode: "GS000001", Username: "13800000000", Password: password}
-	out, err := svc.IssueToken(t.Context(), in)
+	out, err := svc.IssueToken(iscope.WithMemoryRepositories(t.Context()), in)
 	require.NoError(t, err)
 	assert.NotEmpty(t, out.AccessToken)
 	assert.Equal(t, "Bearer", out.TokenType)
 	assert.Equal(t, 3600, out.ExpiresIn)
 	assert.NotEmpty(t, out.RefreshToken)
 
-	out, err = svc.IssueToken(t.Context(), &IssueTokenInput{GrantType: "password"})
+	out, err = svc.IssueToken(iscope.WithMemoryRepositories(t.Context()), &IssueTokenInput{GrantType: "password"})
 	var ve *mvalid.Error
 	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
 	assert.Nil(t, out)
 
 	in.Password = "wrong horse 1"
-	out, err = svc.IssueToken(t.Context(), in)
+	out, err = svc.IssueToken(iscope.WithMemoryRepositories(t.Context()), in)
 	require.ErrorIs(t, err, biz.ErrInvalidCredentials)
 	assert.Nil(t, out)
 
-	out, err = svc.IssueToken(t.Context(), &IssueTokenInput{GrantType: "refresh_token", RefreshToken: "r1"})
+	out, err = svc.IssueToken(iscope.WithMemoryRepositories(t.Context()), &IssueTokenInput{GrantType: "refresh_token", RefreshToken: "r1"})
 	require.ErrorIs(t, err, biz.ErrRefreshTokenInvalid)
 	assert.Nil(t, out)
 }
@@ -101,9 +102,9 @@ func TestIssueToken(t *testing.T) {
 // TestRevoke 检查退出：token 不认识也算成功；没传 token 返回 *mvalid.Error；库出错时返回它，不当成退出成功。
 func TestRevoke(t *testing.T) {
 	svc := newService(t, biz.ErrNotFound)
-	require.NoError(t, svc.Revoke(t.Context(), &RevokeInput{Token: "r1"}))
+	require.NoError(t, svc.Revoke(iscope.WithMemoryRepositories(t.Context()), &RevokeInput{Token: "r1"}))
 	var ve *mvalid.Error
-	require.ErrorAs(t, svc.Revoke(t.Context(), &RevokeInput{}), &ve)
+	require.ErrorAs(t, svc.Revoke(iscope.WithMemoryRepositories(t.Context()), &RevokeInput{}), &ve)
 
-	require.ErrorIs(t, newService(t, errStorage).Revoke(t.Context(), &RevokeInput{Token: "r1"}), errStorage)
+	require.ErrorIs(t, newService(t, errStorage).Revoke(iscope.WithMemoryRepositories(t.Context()), &RevokeInput{Token: "r1"}), errStorage)
 }

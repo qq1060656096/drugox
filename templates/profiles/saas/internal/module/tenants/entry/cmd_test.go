@@ -17,6 +17,7 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/service"
@@ -36,9 +37,11 @@ func zhContext(t *testing.T) context.Context {
 // runCommand 在 dbs 上组装 service，和模块的 Boot 一样；执行 tenants database 的子命令 args，返回标准输出和错误。
 func runCommand(t *testing.T, dbs *mdb.Manager, args ...string) (string, error) {
 	t.Helper()
-	repo := data.NewDatabaseRepo(data.NewData(dbs.MustDefault()))
+	repo := data.NewDatabaseRepo()
 	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, func() ([]string, error) { return idb.Databases(dbs) }))
-	cmd := Command(t.Context(), func() *service.DatabaseService { return svc })
+	cmd := Command(t.Context(), func(ctx context.Context) (context.Context, *service.DatabaseService) {
+		return iscope.WithManager(ctx, dbs), svc
+	})
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	var out bytes.Buffer
 	cmd.SetOut(&out)
@@ -97,7 +100,9 @@ func TestDatabaseCommandNotConfigured(t *testing.T) {
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_99", AcceptNewTenant: true},
 		time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	_, err = data.NewDatabaseRepo(data.NewData(dbs.MustDefault())).Save(t.Context(), d)
+	_, err = iscope.Value(iscope.WithManager(t.Context(), dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Database, error) {
+		return data.NewDatabaseRepo().Save(ctx, d)
+	})
 	require.NoError(t, err)
 
 	assert.Equal(t, []service.DatabaseOutput{{Name: "shop_biz_99", AcceptNewTenant: true}}, list(t, dbs))

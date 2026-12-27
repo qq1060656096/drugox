@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -43,17 +44,18 @@ func flag(b bool) int8 {
 }
 
 // databaseRepo 是 biz.DatabaseRepo 的实现：读写表 business_database，租户有几家从表 tenant 数。
-type databaseRepo struct {
-	data *Data
-}
+type databaseRepo struct{}
 
-// NewDatabaseRepo 返回在 data 的公共库上存取业务库登记的 biz.DatabaseRepo。
-func NewDatabaseRepo(data *Data) biz.DatabaseRepo { return &databaseRepo{data: data} }
+// NewDatabaseRepo 返回在公共库上存取业务库登记的 biz.DatabaseRepo。
+func NewDatabaseRepo() biz.DatabaseRepo { return &databaseRepo{} }
 
 // Save 登记业务库 d：先按名字查，登记过时返回 biz.ErrDatabaseExists；插入失败时再查一次，
 // 别人刚登记了同一个库（唯一索引冲突）也返回 biz.ErrDatabaseExists。
 func (r *databaseRepo) Save(ctx context.Context, d *biz.Database) (*biz.Database, error) {
-	db := r.data.db.WithContext(ctx)
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	if registered(db, d.Name) {
 		return nil, biz.ErrDatabaseExists
 	}
@@ -75,8 +77,11 @@ func registered(db *gorm.DB, name string) bool {
 
 // Update 改业务库 d.Name 收不收新租户和修改时间，读回来返回；没登记过时返回 biz.ErrDatabaseNotFound。
 func (r *databaseRepo) Update(ctx context.Context, d *biz.Database) (*biz.Database, error) {
-	db := r.data.db.WithContext(ctx)
-	err := db.Exec("UPDATE business_database SET accept_new_tenant = ?, updated_at = ? WHERE name = ?",
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
+	err = db.Exec("UPDATE business_database SET accept_new_tenant = ?, updated_at = ? WHERE name = ?",
 		flag(d.AcceptNewTenant), d.UpdatedAt, d.Name).Error
 	if err != nil {
 		return nil, fmt.Errorf("tenants: update database %q: %w", d.Name, err)
@@ -104,7 +109,10 @@ func findDatabase(db *gorm.DB, name string) (*biz.Database, error) {
 
 // List 按名字的顺序返回登记过的全部业务库。
 func (r *databaseRepo) List(ctx context.Context) ([]*biz.Database, error) {
-	db := r.data.db.WithContext(ctx)
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	var recs []databaseRecord
 	if err := db.Order("name").Find(&recs).Error; err != nil {
 		return nil, fmt.Errorf("tenants: list databases: %w", err)
@@ -113,7 +121,7 @@ func (r *databaseRepo) List(ctx context.Context) ([]*biz.Database, error) {
 		DBName  string `gorm:"column:db_name"`
 		Tenants int64  `gorm:"column:tenants"`
 	}
-	err := db.Raw("SELECT db_name, COUNT(*) AS tenants FROM tenant WHERE db_name IS NOT NULL GROUP BY db_name").Scan(&counts).Error
+	err = db.Raw("SELECT db_name, COUNT(*) AS tenants FROM tenant WHERE db_name IS NOT NULL GROUP BY db_name").Scan(&counts).Error
 	if err != nil {
 		return nil, fmt.Errorf("tenants: count tenants by database: %w", err)
 	}

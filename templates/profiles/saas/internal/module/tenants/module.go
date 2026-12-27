@@ -27,6 +27,7 @@ import (
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/entry"
@@ -82,27 +83,34 @@ func Module() app.Module {
 			if err != nil {
 				return err
 			}
-			d := data.NewData(a.DB.MustDefault())
+
 			configured := func() ([]string, error) { return idb.Databases(a.DB) }
-			databases = service.NewDatabaseService(biz.NewDatabaseUsecase(data.NewDatabaseRepo(d), configured))
-			register = service.NewRegisterService(
-				biz.NewRegisterUsecase(data.NewRegisterRepo(d, configured), codes, cfg.DefaultTimeZone))
+			databases = service.NewDatabaseService(biz.NewDatabaseUsecase(data.NewDatabaseRepo(), configured))
+			repo := service.WithRegistrationTransaction(data.NewRegisterRepo(configured))
+			register = service.NewRegisterService(biz.NewRegisterUsecase(repo, codes, cfg.DefaultTimeZone))
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(register).Routes(r) },
-		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			return []*cobra.Command{entry.Command(lctx, func() *service.DatabaseService { return databases })}
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
+			entry.NewHTTP(register).Routes(r)
+		},
+		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+			return []*cobra.Command{entry.Command(lctx, func(ctx context.Context) (context.Context, *service.DatabaseService) {
+				return iscope.WithManager(ctx, a.DB), databases
+			})}
 		},
 	}
 }
 
 // NewUsecase 用应用的公共库创建查租户的业务规则 TenantUsecase。
 // 其他模块用它查租户，如登录按编号查、鉴权按 token 里的 ID 查；能不能用由它们调 biz.Tenant 的 Usable 判断。
+// 调用时由服务在 ctx 中传入公共库作用域。
 func NewUsecase(a *app.App) (*biz.TenantUsecase, error) {
 	if a.DB == nil {
 		return nil, errNoDatabase
 	}
-	return biz.NewTenantUsecase(data.NewTenantRepo(data.NewData(a.DB.MustDefault()))), nil
+
+	return biz.NewTenantUsecase(data.NewTenantRepo()), nil
 }
 
 // readConfig 读配置段 tenants 并检查，没配的项用默认值。

@@ -23,6 +23,7 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -92,7 +93,7 @@ func TestModule(t *testing.T) {
 	h := requireShop(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	for id, want := range map[uint64]int{3: http.StatusNoContent, 1: http.StatusForbidden} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(idbtest.Context(t, id), http.MethodGet, "/", nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(iscope.WithManager(idbtest.Context(t, id), a.DB), http.MethodGet, "/", nil))
 		assert.Equal(t, want, rec.Code, "tenant %d", id)
 	}
 

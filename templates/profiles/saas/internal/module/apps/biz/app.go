@@ -330,7 +330,7 @@ func (uc *AppUsecase) withDependencies(ctx context.Context, a *App) (*App, error
 // AddDependency 让应用 p.Code 依赖应用 p.DependsOn，返回应用 p.Code；本来就依赖时什么都不改。
 //
 // 两个应用有一个不存在时返回 ErrNotFound；p.Code 不是草稿时返回 ErrNotDraft；依赖自己、或者会绕成一圈时返回
-// ErrDependencyCycle。查环和写入不在一个事务里：这是平台运维的操作，不要两个人同时改依赖。
+// ErrDependencyCycle。查环和写入在同一个事务里，但没有锁住整张依赖表，不要两个人同时改依赖。
 func (uc *AppUsecase) AddDependency(ctx context.Context, p DependencyParams) (*App, error) {
 	a, dep, err := uc.draftAndDependency(ctx, p)
 	if err != nil {

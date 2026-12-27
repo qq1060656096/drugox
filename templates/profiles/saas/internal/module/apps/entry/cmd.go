@@ -30,9 +30,9 @@ import (
 //
 // 都打印 JSON：list 是 {"items": [...]}，grant 是开通记录，其他是改完后的应用。
 //
-// apps、subscriptions 在执行命令时调用，那时应用已经 Boot。
+// apps、subscriptions 在应用 Boot 后调用，返回带数据库管理器的 ctx 和服务。
 // 帮助文字用 lctx 翻译，和应用自带命令的帮助同一种语言；执行时的提示语用 cmd.Context() 翻译，按 lang.default_language。
-func Command(lctx context.Context, apps func() *service.AppService, subscriptions func() *service.SubscriptionService) *cobra.Command {
+func Command(lctx context.Context, apps func(context.Context) (context.Context, *service.AppService), subscriptions func(context.Context) (context.Context, *service.SubscriptionService)) *cobra.Command {
 	cmd := &cobra.Command{Use: "apps", Short: mlang.T(lctx, "Manage apps and grant them to tenants")}
 	cmd.AddCommand(
 		createCommand(lctx, apps),
@@ -73,15 +73,15 @@ func (f *appFlags) chargeType() int8 {
 }
 
 // createCommand 返回 create 子命令。
-func createCommand(lctx context.Context, svc func() *service.AppService) *cobra.Command {
+func createCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.AppService)) *cobra.Command {
 	var f appFlags
 	cmd := &cobra.Command{
 		Use:   "create <code>",
 		Short: mlang.T(lctx, "Create an app as a draft"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			out, err := svc().CreateApp(ctx, &service.CreateAppInput{
+			ctx, svc := provide(cmd.Context())
+			out, err := svc.CreateApp(ctx, &service.CreateAppInput{
 				Code: args[0], Name: f.name, Summary: f.summary, Detail: f.detail, Icon: f.icon, Sort: f.sort,
 				ChargeType: f.chargeType(),
 			})
@@ -96,14 +96,14 @@ func createCommand(lctx context.Context, svc func() *service.AppService) *cobra.
 }
 
 // updateCommand 返回 update 子命令：只改命令行上给了的参数。
-func updateCommand(lctx context.Context, svc func() *service.AppService) *cobra.Command {
+func updateCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.AppService)) *cobra.Command {
 	var f appFlags
 	cmd := &cobra.Command{
 		Use:   "update <code>",
 		Short: mlang.T(lctx, "Change the name, descriptions, position or charge type of an app"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
+			ctx, svc := provide(cmd.Context())
 			in := service.UpdateAppInput{Code: args[0]}
 			given := cmd.Flags().Changed
 			if given("name") {
@@ -125,7 +125,7 @@ func updateCommand(lctx context.Context, svc func() *service.AppService) *cobra.
 				chargeType := f.chargeType()
 				in.ChargeType = &chargeType
 			}
-			out, err := svc().UpdateApp(ctx, &in)
+			out, err := svc.UpdateApp(ctx, &in)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
@@ -137,14 +137,14 @@ func updateCommand(lctx context.Context, svc func() *service.AppService) *cobra.
 }
 
 // listCommand 返回 list 子命令：打印全部应用。
-func listCommand(lctx context.Context, svc func() *service.AppService) *cobra.Command {
+func listCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.AppService)) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: mlang.T(lctx, "Print all apps as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			out, err := svc().ListApp(ctx)
+			ctx, svc := provide(cmd.Context())
+			out, err := svc.ListApp(ctx)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
@@ -154,14 +154,14 @@ func listCommand(lctx context.Context, svc func() *service.AppService) *cobra.Co
 }
 
 // statusCommand 返回 publish、unpublish、disable 子命令：把应用改成状态 status。use 是命令的用法，short 是翻译好的说明。
-func statusCommand(use, short string, status int8, svc func() *service.AppService) *cobra.Command {
+func statusCommand(use, short string, status int8, provide func(context.Context) (context.Context, *service.AppService)) *cobra.Command {
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			out, err := svc().SetAppStatus(ctx, &service.SetAppStatusInput{Code: args[0], Status: status})
+			ctx, svc := provide(cmd.Context())
+			out, err := svc.SetAppStatus(ctx, &service.SetAppStatusInput{Code: args[0], Status: status})
 			if err != nil {
 				return cmdError(ctx, err)
 			}
@@ -171,7 +171,7 @@ func statusCommand(use, short string, status int8, svc func() *service.AppServic
 }
 
 // dependencyCommand 返回 dependency 子命令组：add、remove。
-func dependencyCommand(lctx context.Context, svc func() *service.AppService) *cobra.Command {
+func dependencyCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.AppService)) *cobra.Command {
 	cmd := &cobra.Command{Use: "dependency", Short: mlang.T(lctx, "Change which apps a draft app depends on")}
 	cmd.AddCommand(
 		&cobra.Command{
@@ -179,8 +179,8 @@ func dependencyCommand(lctx context.Context, svc func() *service.AppService) *co
 			Short: mlang.T(lctx, "Make a draft app depend on another app"),
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				ctx := cmd.Context()
-				out, err := svc().AddDependency(ctx, &service.AddDependencyInput{Code: args[0], DependsOn: args[1]})
+				ctx, svc := provide(cmd.Context())
+				out, err := svc.AddDependency(ctx, &service.AddDependencyInput{Code: args[0], DependsOn: args[1]})
 				if err != nil {
 					return cmdError(ctx, err)
 				}
@@ -192,8 +192,8 @@ func dependencyCommand(lctx context.Context, svc func() *service.AppService) *co
 			Short: mlang.T(lctx, "Remove a dependency of a draft app"),
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				ctx := cmd.Context()
-				out, err := svc().RemoveDependency(ctx, &service.RemoveDependencyInput{Code: args[0], DependsOn: args[1]})
+				ctx, svc := provide(cmd.Context())
+				out, err := svc.RemoveDependency(ctx, &service.RemoveDependencyInput{Code: args[0], DependsOn: args[1]})
 				if err != nil {
 					return cmdError(ctx, err)
 				}
@@ -205,14 +205,14 @@ func dependencyCommand(lctx context.Context, svc func() *service.AppService) *co
 }
 
 // grantCommand 返回 grant 子命令：给租户开通应用，或者改到期时间。
-func grantCommand(lctx context.Context, svc func() *service.SubscriptionService) *cobra.Command {
+func grantCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.SubscriptionService)) *cobra.Command {
 	var expiresAt string
 	cmd := &cobra.Command{
 		Use:   "grant <tenant-code> <code>",
 		Short: mlang.T(lctx, "Grant an app to a tenant, or change when it expires"),
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
+			ctx, svc := provide(cmd.Context())
 			in := service.GrantAppInput{TenantCode: args[0], Code: args[1]}
 			if expiresAt != "" {
 				at, err := time.Parse(time.RFC3339, expiresAt)
@@ -221,7 +221,7 @@ func grantCommand(lctx context.Context, svc func() *service.SubscriptionService)
 				}
 				in.ExpiresAt = &at
 			}
-			out, err := svc().GrantApp(ctx, &in)
+			out, err := svc.GrantApp(ctx, &in)
 			if err != nil {
 				return cmdError(ctx, err)
 			}

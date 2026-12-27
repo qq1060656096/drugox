@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -62,7 +63,9 @@ func NewDatabaseService(uc *biz.DatabaseUsecase) *DatabaseService {
 // AddDatabase 登记一个业务库，返回登记后的。不在配置里时返回 *biz.DatabaseNotConfiguredError，
 // 登记过时返回 biz.ErrDatabaseExists，不改原来的。
 func (s *DatabaseService) AddDatabase(ctx context.Context, in *AddDatabaseInput) (*DatabaseOutput, error) {
-	d, err := s.uc.AddDatabase(ctx, biz.AddDatabaseParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
+	d, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.Database, error) {
+		return s.uc.AddDatabase(ctx, biz.AddDatabaseParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +75,9 @@ func (s *DatabaseService) AddDatabase(ctx context.Context, in *AddDatabaseInput)
 
 // SetAcceptNewTenant 改一个登记过的业务库收不收新租户，返回修改后的；没登记过时返回 biz.ErrDatabaseNotFound。
 func (s *DatabaseService) SetAcceptNewTenant(ctx context.Context, in *SetAcceptNewTenantInput) (*DatabaseOutput, error) {
-	d, err := s.uc.SetAcceptNewTenant(ctx, biz.SetAcceptNewTenantParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
+	d, err := iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Database, error) {
+		return s.uc.SetAcceptNewTenant(ctx, biz.SetAcceptNewTenantParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +87,9 @@ func (s *DatabaseService) SetAcceptNewTenant(ctx context.Context, in *SetAcceptN
 
 // ListDatabase 列出登记过的全部业务库。
 func (s *DatabaseService) ListDatabase(ctx context.Context) (*ListDatabaseOutput, error) {
-	items, err := s.uc.ListDatabase(ctx)
+	items, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) ([]*biz.Database, error) {
+		return s.uc.ListDatabase(ctx)
+	})
 	if err != nil {
 		return nil, err
 	}

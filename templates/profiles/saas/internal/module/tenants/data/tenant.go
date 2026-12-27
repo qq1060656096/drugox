@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -44,12 +45,10 @@ func (rec record) toBiz() *biz.Tenant {
 }
 
 // tenantRepo 是 biz.TenantRepo 的实现：读表 tenant。
-type tenantRepo struct {
-	data *Data
-}
+type tenantRepo struct{}
 
-// NewTenantRepo 返回在 data 的公共库上查租户的 biz.TenantRepo。
-func NewTenantRepo(data *Data) biz.TenantRepo { return &tenantRepo{data: data} }
+// NewTenantRepo 返回在公共库上查租户的 biz.TenantRepo。
+func NewTenantRepo() biz.TenantRepo { return &tenantRepo{} }
 
 // FindByCode 返回编号是 code 的租户，没有时返回 biz.ErrNotFound。code 要先用 biz.NormalizeCode 整理：
 // 库里存的是大写，有的数据库比较时分大小写。
@@ -73,9 +72,13 @@ func (r *tenantRepo) FindByID(ctx context.Context, id uint64) (*biz.Tenant, erro
 // find 返回符合条件 cond 的那家租户，cond 是带一个 ? 的条件，arg 是它的参数。没有时返回 biz.ErrNotFound；
 // 别的错误原样返回，由调用它的方法说明是按什么查的。停用的、到期的租户照样返回。
 func (r *tenantRepo) find(ctx context.Context, cond string, arg any) (*biz.Tenant, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	var rec record
 	// 条件里的列都有唯一键，最多一行：用 Take，不用排序
-	err := r.data.db.WithContext(ctx).Where(cond, arg).Take(&rec).Error
+	err = db.Where(cond, arg).Take(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrNotFound
 	}

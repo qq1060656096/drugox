@@ -607,7 +607,7 @@ func TestNewSaaS(t *testing.T) {
 		}
 	}
 	assert.Contains(t, main, registered.String(), "modules are registered after the ones they require")
-	for _, pkg := range []string{"idb", "iauth", "icontact", "isequence"} {
+	for _, pkg := range []string{"idb", "iscope", "iauth", "icontact", "isequence"} {
 		assert.Contains(t, files, "internal/infra/"+pkg+"/doc.go")
 	}
 	assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")

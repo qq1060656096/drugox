@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 )
 
@@ -48,13 +49,11 @@ func (rec record) toBiz() *biz.Account {
 }
 
 // accountRepo 是 biz.AccountRepo 的实现：用 gorm 读表 tenant_account，不用缓存。
-type accountRepo struct {
-	data *Data
-}
+type accountRepo struct{}
 
-// NewAccountRepo 返回在 data 的公共库上找账号的 biz.AccountRepo。
-func NewAccountRepo(data *Data) biz.AccountRepo {
-	return &accountRepo{data: data}
+// NewAccountRepo 返回在公共库上找账号的 biz.AccountRepo。
+func NewAccountRepo() biz.AccountRepo {
+	return &accountRepo{}
 }
 
 // FindByLoginName 在 ctx 的租户、类型是 accountType、没删的账号里按登录名找，loginName 是整理过的（小写）；
@@ -72,10 +71,12 @@ func (r *accountRepo) FindByID(ctx context.Context, id uint64) (*biz.Account, er
 // ListByIDs 返回 ctx 的租户、没删的账号里 id 在 ids 里的，按 id 从小到大排；没有的、删了的、别家租户的不在结果里。
 // ids 不为空。
 func (r *accountRepo) ListByIDs(ctx context.Context, ids []uint64) ([]*biz.Account, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	var recs []record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return rows(tx).Where("account_id IN ? AND is_del = 0", ids).Order("account_id").Find(&recs).Error
-	})
+	err = rows(db).Where("account_id IN ? AND is_del = 0", ids).Order("account_id").Find(&recs).Error
 	if err != nil {
 		return nil, fmt.Errorf("account: list %d accounts: %w", len(ids), err)
 	}
@@ -88,10 +89,12 @@ func (r *accountRepo) ListByIDs(ctx context.Context, ids []uint64) ([]*biz.Accou
 
 // find 在 ctx 的租户的账号里找符合条件 where 的那一个，找不到返回 biz.ErrNotFound；op 是在做什么，写在错误里。
 func (r *accountRepo) find(ctx context.Context, op, where string, args ...any) (*biz.Account, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	var rec record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return rows(tx).Where(where, args...).Take(&rec).Error
-	})
+	err = rows(db).Where(where, args...).Take(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrNotFound
 	}

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 )
 
@@ -70,46 +71,42 @@ func toRecord(c *biz.Code) record {
 
 // codeRepo 是 biz.CodeRepo 的实现：用 gorm 读写表 verification_code、verification_contact（表结构见 migrations/default 里模块是 verification 的迁移）。
 // 错误的文字里不带手机号：它不会跟着错误进日志。
-type codeRepo struct {
-	data *Data
-}
+type codeRepo struct{}
 
-// NewCodeRepo 返回在 data 的公共库上存取的 biz.CodeRepo。
-func NewCodeRepo(data *Data) biz.CodeRepo {
-	return &codeRepo{data: data}
+// NewCodeRepo 返回在公共库上存取的 biz.CodeRepo。
+func NewCodeRepo() biz.CodeRepo {
+	return &codeRepo{}
 }
 
 // Save 在一个事务里先占住这个号，再插入验证码 c，返回填上 ID 的整条记录，不修改 c。
 // 离上一条不到 interval 时占不到，返回 biz.ErrTooFrequent；插入失败时事务回滚，占的也退回去。
 func (r *codeRepo) Save(ctx context.Context, c *biz.Code, interval time.Duration) (*biz.Code, error) {
-	rec := toRecord(c)
-	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		ok, err := occupy(tx, c.Contact, c.CreatedAt, interval)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return biz.ErrTooFrequent
-		}
-		if err := tx.Create(&rec).Error; err != nil {
-			return fmt.Errorf("verification: create code: %w", err)
-		}
-		return nil
-	})
+	db, err := iscope.DB(ctx, iscope.Public)
 	if err != nil {
 		return nil, err
+	}
+	rec := toRecord(c)
+	ok, err := occupy(db, c.Contact, c.CreatedAt, interval)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, biz.ErrTooFrequent
+	}
+	if err := db.Create(&rec).Error; err != nil {
+		return nil, fmt.Errorf("verification: create code: %w", err)
 	}
 	return rec.toBiz(), nil
 }
 
-// occupy 在事务 tx 里把号 contact 最近一次发验证码的时间改成 now，返回改没改成：离上一次不到 interval 时不改，返回 false。
+// occupy 在事务 db 里把号 contact 最近一次发验证码的时间改成 now，返回改没改成：离上一次不到 interval 时不改，返回 false。
 //
 // 没发过的号插入一行；已经有了就用一条带条件的 UPDATE 改。同时来的几个请求在这一行上排队，等前一个事务结束，
 // 那时时间已经改过，条件不成立，所以只有一个改得到。
 //
 // 先插入，不先 UPDATE：MySQL 上 UPDATE 不存在的行会锁住那一段空隙，几个事务都锁了再各自插入就会死锁。
-func occupy(tx *gorm.DB, contact string, now time.Time, interval time.Duration) (bool, error) {
-	res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "contact"}}, DoNothing: true}).
+func occupy(db *gorm.DB, contact string, now time.Time, interval time.Duration) (bool, error) {
+	res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "contact"}}, DoNothing: true}).
 		Create(&contactRecord{Contact: contact, SentAt: now})
 	if res.Error != nil {
 		return false, fmt.Errorf("verification: create contact: %w", res.Error)
@@ -117,7 +114,7 @@ func occupy(tx *gorm.DB, contact string, now time.Time, interval time.Duration) 
 	if res.RowsAffected > 0 {
 		return true, nil
 	}
-	res = tx.Exec("UPDATE verification_contact SET sent_at = ? WHERE contact = ? AND sent_at <= ?", now, contact, now.Add(-interval))
+	res = db.Exec("UPDATE verification_contact SET sent_at = ? WHERE contact = ? AND sent_at <= ?", now, contact, now.Add(-interval))
 	if res.Error != nil {
 		return false, fmt.Errorf("verification: update contact: %w", res.Error)
 	}
@@ -126,8 +123,12 @@ func occupy(tx *gorm.DB, contact string, now time.Time, interval time.Duration) 
 
 // FindLatestByPurpose 返回号 contact、用途 purpose 最新的一条（ID 最大的）；一条都没有返回 biz.ErrNotFound。
 func (r *codeRepo) FindLatestByPurpose(ctx context.Context, contact string, purpose int8) (*biz.Code, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	var rec record
-	err := r.data.db.WithContext(ctx).Where("contact = ? AND purpose = ?", contact, purpose).
+	err = db.Where("contact = ? AND purpose = ?", contact, purpose).
 		Order("verification_code_id DESC").Take(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrNotFound
@@ -141,7 +142,11 @@ func (r *codeRepo) FindLatestByPurpose(ctx context.Context, contact string, purp
 // TakeAttempt 用一条带条件的 UPDATE 把验证码 id 的 fail_count 加一：没用掉、fail_count 小于 maxFails 才改。
 // 同时来的几条 UPDATE 在这一行上排队，后面的按前面改过的值判断，所以 fail_count 不会超过 maxFails。
 func (r *codeRepo) TakeAttempt(ctx context.Context, id uint64, maxFails int) (bool, error) {
-	res := r.data.db.WithContext(ctx).Exec(
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return false, err
+	}
+	res := db.Exec(
 		"UPDATE verification_code SET fail_count = fail_count + 1 WHERE verification_code_id = ? AND used_at IS NULL AND fail_count < ?",
 		id, maxFails)
 	if res.Error != nil {
@@ -152,7 +157,11 @@ func (r *codeRepo) TakeAttempt(ctx context.Context, id uint64, maxFails int) (bo
 
 // ReturnAttempt 用一条带条件的 UPDATE 把验证码 id 的 fail_count 减一，已经是 0 时不改。
 func (r *codeRepo) ReturnAttempt(ctx context.Context, id uint64) error {
-	err := r.data.db.WithContext(ctx).Exec(
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return err
+	}
+	err = db.Exec(
 		"UPDATE verification_code SET fail_count = fail_count - 1 WHERE verification_code_id = ? AND fail_count > 0", id).Error
 	if err != nil {
 		return fmt.Errorf("verification: return attempt of code %d: %w", id, err)

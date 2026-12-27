@@ -19,6 +19,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest" // 和上面的同名，起个别名
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
@@ -362,6 +363,39 @@ func TestSwitchDatabases(t *testing.T) {
 		return assert.AnError
 	}))
 	assert.Equal(t, []string{"cherry"}, goodsNames(t, db, ctx), "rolled back")
+
+	// service 通过 iscope 借库，事务中的第二次读取要复用这条固定连接，不能退回连接池。
+	for _, id := range []uint64{1, 3, 2, 3} {
+		ctx, cancel := context.WithTimeout(iscope.WithManager(idbtest.Context(t, id), dbs), 10*time.Second)
+		err := iscope.Business.Use(ctx, func(outer context.Context) error {
+			before, err := iscope.DB(outer, iscope.Business)
+			require.NoError(t, err)
+			err = iscope.Business.Transaction(outer, func(ctx context.Context) error {
+				tx, err := iscope.DB(ctx, iscope.Business)
+				require.NoError(t, err)
+				require.ErrorIs(t, dbs.Use(ctx, idb.BusinessGroup, one, func(*gorm.DB) error { return assert.AnError }), mdb.ErrNestedUse)
+				require.NoError(t, insertGoods(ctx, tx, "rollback"))
+				return iscope.Business.Use(ctx, func(ctx context.Context) error {
+					db, err := iscope.DB(ctx, iscope.Business)
+					require.NoError(t, err)
+					var names []string
+					require.NoError(t, db.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error)
+					if id == 3 {
+						assert.Equal(t, []string{"cherry", "rollback"}, names)
+					} else {
+						assert.Equal(t, []string{"apple", "banana", "rollback"}, names)
+					}
+					return assert.AnError
+				})
+			})
+			after, getErr := iscope.DB(outer, iscope.Business)
+			require.NoError(t, getErr)
+			assert.Same(t, before.Statement.ConnPool, after.Statement.ConnPool)
+			return err
+		})
+		cancel()
+		require.ErrorIs(t, err, assert.AnError)
+	}
 
 	// 登记了库的连接本身不是业务库：按连接名找到它会读写到上一次切到的库
 	setDatabase(t, dbs, 1, "cluster_1")

@@ -20,6 +20,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
@@ -39,11 +40,11 @@ type who struct {
 }
 
 // newProtectedRouter 返回只有一个接口 GET /who 的路由，它挂着 RequireLogin。called 记它被调用了几次。
-func newProtectedRouter(t *testing.T, uc *biz.AuthUsecase) (router http.Handler, called *int) {
+func newProtectedRouter(t *testing.T, middleware func(http.Handler) http.Handler, uc *biz.AuthUsecase) (router http.Handler, called *int) {
 	t.Helper()
 	called = new(int)
 	r := newMux(t)
-	r.With(RequireLogin(service.NewAuthService(uc))).Get(whoPath, mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+	r.With(middleware, RequireLogin(service.NewAuthService(uc))).Get(whoPath, mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
 		*called++
 		tenantID, err := mtenant.ID(r.Context())
 		if err != nil {
@@ -89,7 +90,7 @@ func TestRequireLogin(t *testing.T) {
 	tenantID := f.addTenant(t, gsCode)
 	zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
 	other := f.addTenant(t, "GS000002")
-	router, _ := newProtectedRouter(t, f.auth)
+	router, _ := newProtectedRouter(t, f.middleware, f.auth)
 	token := f.accessToken(tenantID, zhang, time.Now())
 
 	want := who{
@@ -126,7 +127,7 @@ func TestRequireLoginLogsTenant(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, logger.Close()) })
 
 	r := newMux(t)
-	r.With(mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
+	r.With(f.middleware, mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
 		Get(whoPath, mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("boom") }))
 	req := httptest.NewRequest(http.MethodGet, whoPath, nil)
 	req.Header.Set("Authorization", "Bearer "+f.accessToken(tenantID, zhang, time.Now()))
@@ -232,7 +233,7 @@ func TestRequireLoginRejected(t *testing.T) {
 			f := newFixture(t)
 			tenantID := f.addTenant(t, gsCode)
 			zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
-			router, called := newProtectedRouter(t, f.auth)
+			router, called := newProtectedRouter(t, f.middleware, f.auth)
 			authorization := tt.authorization(t, f, tenantID, zhang)
 			if tt.change != nil {
 				tt.change(t, f, tenantID, zhang)
@@ -259,7 +260,7 @@ func TestRequireLoginRejected(t *testing.T) {
 func TestRequireLoginInternalError(t *testing.T) {
 	signer, err := iauth.NewTokenSigner(testSecret, accessTTL)
 	require.NoError(t, err)
-	router, called := newProtectedRouter(t, biz.NewAuthUsecase(nil, brokenTenants{}, signer))
+	router, called := newProtectedRouter(t, iscopetest.MemoryMiddleware, biz.NewAuthUsecase(nil, brokenTenants{}, signer))
 	token := (&fixture{signer: signer}).accessToken(1, &accounttxn.Created{ID: 1, Code: "00000001"}, time.Now())
 
 	rec := get(router, whoPath, "Bearer "+token)

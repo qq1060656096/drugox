@@ -1,6 +1,7 @@
 package txn_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -9,8 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
@@ -33,21 +36,21 @@ type stored struct {
 }
 
 // open 建好公共库、放三个租户，返回角色模块用的库。
-func open(t *testing.T) *idb.DB {
+func open(t *testing.T) *mdb.Manager {
 	t.Helper()
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	return idb.New(dbs, data.Tenancy)
+	return dbs
 }
 
 // inTx 开一个事务执行 fn，成功了就提交。
-func inTx(t *testing.T, db *idb.DB, fn func(tx *gorm.DB) error) error {
+func inTx(t *testing.T, db *mdb.Manager, fn func(tx *gorm.DB) error) error {
 	t.Helper()
-	return db.Transaction(t.Context(), fn)
+	return db.MustDefault().WithContext(t.Context()).Transaction(fn)
 }
 
 // createAdmin 给租户 tenantID 建系统角色，返回它的 ID。
-func createAdmin(t *testing.T, db *idb.DB, tenantID uint64) (id uint64) {
+func createAdmin(t *testing.T, db *mdb.Manager, tenantID uint64) (id uint64) {
 	t.Helper()
 	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
 		id, err = txn.CreateAdmin(tx, tenantID, createdAt)
@@ -57,18 +60,20 @@ func createAdmin(t *testing.T, db *idb.DB, tenantID uint64) (id uint64) {
 }
 
 // createRole 给租户 tenantID 建一个编码是 code 的自定义角色，返回它的 ID。
-func createRole(t *testing.T, db *idb.DB, tenantID uint64, code string) uint64 {
+func createRole(t *testing.T, db *mdb.Manager, tenantID uint64, code string) uint64 {
 	t.Helper()
 	ctx := idbtest.Context(t, tenantID)
 	r, err := biz.NewRole(ctx, biz.CreateRoleParams{Code: code, Name: code}, createdAt)
 	require.NoError(t, err)
-	saved, err := data.NewRoleRepo(data.NewData(db)).Save(ctx, r)
+	saved, err := iscope.Value(iscope.WithManager(ctx, db), iscope.Public.Transaction, func(ctx context.Context) (*biz.Role, error) {
+		return data.NewRoleRepo().Save(ctx, r)
+	})
 	require.NoError(t, err)
 	return saved.ID
 }
 
 // set 照调用方的写法，开一个事务、先加锁，再把账号的角色换成 roleIDs。
-func set(t *testing.T, db *idb.DB, tenantID, accountID uint64, roleIDs ...uint64) error {
+func set(t *testing.T, db *mdb.Manager, tenantID, accountID uint64, roleIDs ...uint64) error {
 	t.Helper()
 	return inTx(t, db, func(tx *gorm.DB) error {
 		if err := txn.Lock(tx, tenantID); err != nil {
@@ -79,18 +84,16 @@ func set(t *testing.T, db *idb.DB, tenantID, accountID uint64, roleIDs ...uint64
 }
 
 // assigned 返回租户 tenantID 的账号 accountID 分到的角色 ID，从小到大。
-func assigned(t *testing.T, db *idb.DB, tenantID, accountID uint64) []uint64 {
+func assigned(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) []uint64 {
 	t.Helper()
 	ids := []uint64{}
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-		return tx.Raw("SELECT role_id FROM tenant_account_role WHERE tenant_id = ? AND account_id = ? ORDER BY role_id",
-			tenantID, accountID).Scan(&ids).Error
-	}))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Raw("SELECT role_id FROM tenant_account_role WHERE tenant_id = ? AND account_id = ? ORDER BY role_id",
+		tenantID, accountID).Scan(&ids).Error)
 	return ids
 }
 
 // isAdmin 在事务里调 IsAdmin。
-func isAdmin(t *testing.T, db *idb.DB, tenantID, accountID uint64) (ok bool) {
+func isAdmin(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) (ok bool) {
 	t.Helper()
 	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
 		ok, err = txn.IsAdmin(tx, tenantID, accountID)
@@ -100,12 +103,10 @@ func isAdmin(t *testing.T, db *idb.DB, tenantID, accountID uint64) (ok bool) {
 }
 
 // load 从表里读角色 id 的那一行。
-func load(t *testing.T, db *idb.DB, id uint64) stored {
+func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 	t.Helper()
 	var row stored
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-		return tx.Table("tenant_role").Where("role_id = ?", id).Take(&row).Error
-	}))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_role").Where("role_id = ?", id).Take(&row).Error)
 	return row
 }
 
@@ -164,9 +165,7 @@ func TestSetAccountRolesNotFound(t *testing.T) {
 			1, biz.TypeCustom, biz.AudienceExternal, "buyer", "Buyer", createdAt, createdAt).Error
 	}))
 	var external uint64
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-		return tx.Raw("SELECT role_id FROM tenant_role WHERE tenant_id = ? AND code = ?", 1, "buyer").Scan(&external).Error
-	}))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Raw("SELECT role_id FROM tenant_role WHERE tenant_id = ? AND code = ?", 1, "buyer").Scan(&external).Error)
 	require.NoError(t, set(t, db, 1, 11, clerk))
 
 	for name, id := range map[string]uint64{"another tenant": other, "external": external, "no such id": external + 1000} {
@@ -253,17 +252,15 @@ func TestRollback(t *testing.T) {
 	require.ErrorIs(t, err, errAbort)
 	assert.Empty(t, assigned(t, db, 1, 11))
 	var n int64
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-		return tx.Table("tenant_role").Count(&n).Error
-	}))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_role").Count(&n).Error)
 	assert.Zero(t, n)
 }
 
 // TestStorageErrors 检查库出错时（这里是表没了）返回库的错误：不当成找不到，IsAdmin 也不当成不是管理员。
 func TestStorageErrors(t *testing.T) {
 	db := open(t)
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error { return tx.Exec("DROP TABLE tenant_account_role").Error }))
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error { return tx.Exec("DROP TABLE tenant_role").Error }))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account_role").Error)
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_role").Error)
 
 	for name, fn := range map[string]func(tx *gorm.DB) error{
 		"Lock": func(tx *gorm.DB) error { return txn.Lock(tx, 1) },

@@ -7,8 +7,11 @@
 //
 //	dbs := idbtest.Open(t)
 //	idbtest.Seed(t, dbs)
-//	repo := NewGoodsRepo(NewData(idb.New(dbs, Tenancy)))
-//	ctx := idbtest.Context(t, 1)
+//	repo := NewGoodsRepo()
+//	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+//		_, _, err := repo.List(ctx, 1, 20)
+//		require.NoError(t, err)
+//	})
 package idbtest
 
 import (

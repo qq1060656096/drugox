@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 )
 
@@ -51,11 +52,11 @@ func toRecord(tenantID uint64, g *biz.Goods) record {
 	}
 }
 
-// rows 返回在 tx 上读写表 goods 里 ctx 的租户的行的查询，除了新建，本模块的读写都从它开始。
+// rows 返回在 db 上读写表 goods 里 ctx 的租户的行的查询，除了新建，本模块的读写都从它开始。
 // 取不到租户时查询带着错误，不会执行。
-func rows(tx *gorm.DB) *gorm.DB {
-	q := tx.Model(&record{})
-	id, err := idb.TenantID(tx.Statement.Context)
+func rows(db *gorm.DB) *gorm.DB {
+	q := db.Model(&record{})
+	id, err := idb.TenantID(db.Statement.Context)
 	if err != nil {
 		_ = q.AddError(err)
 		return q
@@ -64,50 +65,49 @@ func rows(tx *gorm.DB) *gorm.DB {
 }
 
 // goodsRepo 是 biz.GoodsRepo 的实现：读写当前租户所在的业务库的表 goods。
-type goodsRepo struct {
-	data *Data
-}
+type goodsRepo struct{}
 
-// NewGoodsRepo 返回在 data 的业务库上存取的 biz.GoodsRepo。
-func NewGoodsRepo(data *Data) biz.GoodsRepo { return &goodsRepo{data: data} }
+// NewGoodsRepo 返回在业务库上存取的 biz.GoodsRepo。
+func NewGoodsRepo() biz.GoodsRepo { return &goodsRepo{} }
 
 // Save 给当前租户插入商品 g，返回保存后的整个商品（填上 ID）。
 func (r *goodsRepo) Save(ctx context.Context, g *biz.Goods) (*biz.Goods, error) {
-	var rec record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		tenantID, err := idb.TenantID(tx.Statement.Context)
-		if err != nil {
-			return err
-		}
-		rec = toRecord(tenantID, g)
-		return tx.Create(&rec).Error // 时间不是零值，gorm 不会再自动设置
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, err
+	}
+	tenantID, err := idb.TenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rec := toRecord(tenantID, g)
+	err = db.Create(&rec).Error // 时间不是零值，gorm 不会再自动设置
 	if err != nil {
 		return nil, fmt.Errorf("goods: create: %w", err)
 	}
 	return rec.toBiz(), nil
 }
 
-// Update 按 g.ID 更新名字、单价、状态和修改时间，再在同一个事务里读回整行返回。
+// Update 按 g.ID 更新名字、单价、状态和修改时间，再读回整行返回。
 // 当前租户没有这个商品时返回 biz.ErrNotFound。
 func (r *goodsRepo) Update(ctx context.Context, g *biz.Goods) (*biz.Goods, error) {
-	var rec record
-	err := r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
-		// 用 map 只更新这几列，零值（如单价 0）也会写进去；map 里写了 updated_at，gorm 就不会再用它自己的当前时间覆盖
-		err := rows(tx).Where("goods_id = ?", g.ID).Updates(map[string]any{
-			"name":       g.Name,
-			"price":      g.Price,
-			"status":     g.Status,
-			"updated_at": g.UpdatedAt,
-		}).Error
-		if err != nil {
-			return fmt.Errorf("goods: update %d: %w", g.ID, err)
-		}
-		// 读回整行，补上 CreatedAt，也用它判断商品是否存在：
-		// MySQL 默认只统计值真正变了的行，RowsAffected 为 0 不一定是不存在
-		rec, err = find(tx, g.ID)
-		return err
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, err
+	}
+	// 用 map 只更新这几列，零值（如单价 0）也会写进去；map 里写了 updated_at，gorm 就不会再用它自己的当前时间覆盖
+	err = rows(db).Where("goods_id = ?", g.ID).Updates(map[string]any{
+		"name":       g.Name,
+		"price":      g.Price,
+		"status":     g.Status,
+		"updated_at": g.UpdatedAt,
+	}).Error
+	if err != nil {
+		return nil, fmt.Errorf("goods: update %d: %w", g.ID, err)
+	}
+	// 读回整行，补上 CreatedAt，也用它判断商品是否存在：
+	// MySQL 默认只统计值真正变了的行，RowsAffected 为 0 不一定是不存在
+	rec, err := find(db, g.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -116,12 +116,11 @@ func (r *goodsRepo) Update(ctx context.Context, g *biz.Goods) (*biz.Goods, error
 
 // FindByID 返回当前租户的商品 id，没有时返回 biz.ErrNotFound。
 func (r *goodsRepo) FindByID(ctx context.Context, id uint64) (*biz.Goods, error) {
-	var rec record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		var err error
-		rec, err = find(tx, id)
-		return err
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := find(db, id)
 	if err != nil {
 		return nil, err
 	}
@@ -130,14 +129,16 @@ func (r *goodsRepo) FindByID(ctx context.Context, id uint64) (*biz.Goods, error)
 
 // List 按 ID 倒序返回当前租户第 page 页的 size 个商品，以及这家租户的商品总数。
 func (r *goodsRepo) List(ctx context.Context, page, size int) ([]*biz.Goods, int64, error) {
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int64
 	var recs []record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		if err := rows(tx).Count(&total).Error; err != nil {
-			return err
-		}
-		return rows(tx).Order("goods_id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error
-	})
+	if err := rows(db).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("goods: count: %w", err)
+	}
+	err = rows(db).Order("goods_id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error
 	if err != nil {
 		return nil, 0, fmt.Errorf("goods: list: %w", err)
 	}
@@ -150,22 +151,24 @@ func (r *goodsRepo) List(ctx context.Context, page, size int) ([]*biz.Goods, int
 
 // Delete 删除当前租户的商品 id，没有时返回 biz.ErrNotFound。
 func (r *goodsRepo) Delete(ctx context.Context, id uint64) error {
-	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		res := rows(tx).Where("goods_id = ?", id).Delete(&record{})
-		if res.Error != nil {
-			return fmt.Errorf("goods: delete %d: %w", id, res.Error)
-		}
-		if res.RowsAffected == 0 {
-			return biz.ErrNotFound
-		}
-		return nil
-	})
+	db, err := iscope.DB(ctx, iscope.Business)
+	if err != nil {
+		return err
+	}
+	res := rows(db).Where("goods_id = ?", id).Delete(&record{})
+	if res.Error != nil {
+		return fmt.Errorf("goods: delete %d: %w", id, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return biz.ErrNotFound
+	}
+	return nil
 }
 
-// find 在 tx 上读当前租户的商品 id，没有时返回 biz.ErrNotFound。
-func find(tx *gorm.DB, id uint64) (record, error) {
+// find 在 db 上读当前租户的商品 id，没有时返回 biz.ErrNotFound。
+func find(db *gorm.DB, id uint64) (record, error) {
 	var rec record
-	err := rows(tx).Where("goods_id = ?", id).First(&rec).Error
+	err := rows(db).Where("goods_id = ?", id).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return record{}, biz.ErrNotFound
 	}

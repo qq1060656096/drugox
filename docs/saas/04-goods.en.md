@@ -54,9 +54,9 @@ Take `GET /goods/1` of A:
 the request carries a token
   → oauth.RequireLogin   checks the signature, whether the tenant and the account may be used, and notes tenant 1
   → entry                takes the goods ID from the address
-  → service → biz        the business rules
-  → data                 chooses the database: the shared database says tenant 1 is in shop_biz_01
-                         then the rows: WHERE tenant_id = 1 AND goods_id = 1
+  → service              asks iscope for the business database, which idb resolves to shop_biz_01
+  → biz                  applies the business rules and passes ctx to the repository
+  → data                 uses the scoped database and filters by tenant_id = 1 AND goods_id = 1
 ```
 
 A module has four layers. Those of `goods` are the four directories under `internal/module/goods/`:
@@ -64,19 +64,20 @@ A module has four layers. Those of `goods` are the four directories under `inter
 | Directory | What it does |
 | --- | --- |
 | `entry` | The API: parses the request, writes the response |
-| `service` | Converts between the input and output of the API and the business objects |
+| `service` | Selects databases, sets transaction boundaries and converts inputs and outputs |
 | `biz` | Business rules: validation, default values |
 | `data` | Reads and writes the database |
 
-Only two places keep the shops apart, and both are worth a look:
+Three steps keep the shops apart.
 
-- **Requiring a login**: in `Routes` of `internal/module/goods/module.go`, `r.Use(requireLogin)` comes before the endpoints are registered.
-- **Choosing the database and the rows**: in `internal/module/goods/data/`. `data.go` declares with `Tenancy = idb.TenantShards` that the table is in the business databases, and `idb` then chooses the database by the current tenant; `rows` in `goods.go` adds the condition on the tenant:
+- **Login**. In `internal/module/goods/module.go`, `Routes` installs `iscope.Middleware(a.DB)` to pass the database manager through the context before the login middleware runs.
+- **Database selection**. In `service/goods.go`, `iscope.Business.Use` borrows the business database on demand. `UpdateGoods` uses `iscope.Business.Transaction` so the update and the subsequent read share a transaction. The service passes the callback context through `biz` to the repository.
+- **Row selection**. In `data/data.go`, `Tenancy = idb.TenantShards` describes how goods are partitioned. In `data/goods.go`, `iscope.DB(ctx, iscope.Business)` retrieves the business database and `rows` filters by tenant.
 
 ```go
-func rows(tx *gorm.DB) *gorm.DB {
-	q := tx.Model(&record{})
-	id, err := idb.TenantID(tx.Statement.Context)
+func rows(db *gorm.DB) *gorm.DB {
+	q := db.Model(&record{})
+	id, err := idb.TenantID(db.Statement.Context)
 	if err != nil {
 		_ = q.AddError(err)
 		return q

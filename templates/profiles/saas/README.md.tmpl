@@ -365,7 +365,7 @@ curl -s localhost:8080/tenant/installed-apps -H "Authorization: Bearer $B"
 requireLogin, err = oauth.RequireLogin(a)
 requireShop, err = apps.RequireApp(a, "shop") // shop 是应用的编码
 // Routes 里
-r.Use(requireLogin, requireShop)
+r.Use(iscope.Middleware(a.DB), requireLogin, requireShop)
 ```
 
 没开通、租户停用了它、到期、平台停用、它依赖的应用不能用时，接口返回 403，业务错误码分别是 `APP_NOT_INSTALLED`、
@@ -495,6 +495,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 - 公共库是 `config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`；业务库是 `database.business`，有好几个，结构都一样，迁移在 `migrations/business/`，对每个业务库各执行一遍。一个业务库里放好几家租户。
 - 租户在哪个业务库，注册时定下来，记在公共库的表 `tenant` 的 `db_name` 列。每个请求由鉴权中间件从 token 里取出租户，`internal/infra/idb` 再按它找到业务库。
+- HTTP 入口在鉴权前挂 `iscope.Middleware(a.DB)`，命令执行时用 `iscope.WithManager(ctx, a.DB)`。服务用 `iscope.Public.Use` 或 `iscope.Business.Use` 按需借库，同库嵌套时复用句柄。`Transaction` 在回调内把该库的句柄换成事务。`biz` 传递回调里的 `ctx`，仓储直接调用 `iscope.DB(ctx, iscope.Public)` 或 `iscope.DB(ctx, iscope.Business)` 取库。一次调用可以同时用公共库和业务库，只有指定的一个库参与事务。
 - 两种库里分租户的表都有 `tenant_id` 列。`idb` 只选库，不替查询加条件：`data` 包的每条读写都从 `rows()` 开始，它带着 `tenant_id` 的条件。以后加的查询、Join 和原生 SQL 也要从它开始，漏了就会读到别家的数据。
 - 停用一家租户、给它设到期时间，现在没有命令，直接改公共库的表 `tenant`：`status` 改成 2 是停用，`expires_at` 是到期时间（UTC）。下一次请求就进不来，返回 403。
 

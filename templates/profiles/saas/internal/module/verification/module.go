@@ -21,6 +21,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/entry"
@@ -62,12 +63,16 @@ func Module() app.Module {
 			svc = service.NewCodeService(uc)
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
+			entry.NewHTTP(svc).Routes(r)
+		},
 	}
 }
 
 // NewUsecase 用应用的默认库（公共库）、日志和配置段 verification 创建验证码的业务规则 CodeUsecase。
 // 其他模块用它验验证码，如注册租户。
+// 调用时由服务在 ctx 中传入公共库作用域。
 func NewUsecase(a *app.App) (*biz.CodeUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("verification: database must be configured (see config/config.yaml)")
@@ -76,10 +81,10 @@ func NewUsecase(a *app.App) (*biz.CodeUsecase, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := data.NewData(a.DB.MustDefault())
+
 	// 上线前把 sms.NewLog 换成真的短信服务，见 sms 包
 	sender := sms.NewLog(a.Log.Channel(moduleName), cfg.OverseasCodes)
-	return biz.NewCodeUsecase(data.NewCodeRepo(d), sender), nil
+	return biz.NewCodeUsecase(service.WithCodeSaveTransaction(data.NewCodeRepo()), sender), nil
 }
 
 // readConfig 读配置段 verification。

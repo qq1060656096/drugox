@@ -1,5 +1,5 @@
 // Package service 是登录模块的应用层：各入口共用的输入和输出类型，登录、续期、退出调用 biz.TokenUsecase，鉴权调用 biz.AuthUsecase。
-// 这一层只转换类型：把 Input 拼成 biz 的 Params，把结果转成 Output。校验、分登录还是续期和业务规则都在 biz 里。
+// 这一层用 iscope 指定用库和事务边界。把 Input 拼成 biz 的 Params，把结果转成 Output。校验、分登录还是续期和业务规则都在 biz 里。
 //
 // 它不知道是谁在调用，所以不引用 net/http、mhttpx、cobra。返回的错误：
 //

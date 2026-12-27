@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 )
 
@@ -84,7 +85,9 @@ func NewGoodsService(uc *biz.GoodsUsecase) *GoodsService {
 
 // CreateGoods 新建商品，返回保存后的整个商品。in 不合法时返回 *mvalid.Error。
 func (s *GoodsService) CreateGoods(ctx context.Context, in *CreateGoodsInput) (*GoodsOutput, error) {
-	g, err := s.uc.CreateGoods(ctx, biz.CreateGoodsParams{Name: in.Name, Price: in.Price, Status: in.Status})
+	g, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Goods, error) {
+		return s.uc.CreateGoods(ctx, biz.CreateGoodsParams{Name: in.Name, Price: in.Price, Status: in.Status})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +97,9 @@ func (s *GoodsService) CreateGoods(ctx context.Context, in *CreateGoodsInput) (*
 
 // UpdateGoods 用 in 整体替换商品，返回修改后的整个商品。in 不合法时返回 *mvalid.Error。
 func (s *GoodsService) UpdateGoods(ctx context.Context, in *UpdateGoodsInput) (*GoodsOutput, error) {
-	g, err := s.uc.UpdateGoods(ctx, biz.UpdateGoodsParams{ID: in.ID, Name: in.Name, Price: in.Price, Status: in.Status})
+	g, err := iscope.Value(ctx, iscope.Business.Transaction, func(ctx context.Context) (*biz.Goods, error) {
+		return s.uc.UpdateGoods(ctx, biz.UpdateGoodsParams{ID: in.ID, Name: in.Name, Price: in.Price, Status: in.Status})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -104,12 +109,16 @@ func (s *GoodsService) UpdateGoods(ctx context.Context, in *UpdateGoodsInput) (*
 
 // DeleteGoods 删除 ID 为 id 的商品。
 func (s *GoodsService) DeleteGoods(ctx context.Context, id uint64) error {
-	return s.uc.DeleteGoods(ctx, id)
+	return iscope.Business.Use(ctx, func(ctx context.Context) error {
+		return s.uc.DeleteGoods(ctx, id)
+	})
 }
 
 // GetGoods 返回 ID 为 id 的商品。
 func (s *GoodsService) GetGoods(ctx context.Context, id uint64) (*GoodsOutput, error) {
-	g, err := s.uc.GetGoods(ctx, id)
+	g, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Goods, error) {
+		return s.uc.GetGoods(ctx, id)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +128,9 @@ func (s *GoodsService) GetGoods(ctx context.Context, id uint64) (*GoodsOutput, e
 
 // ListGoods 按 ID 倒序（新的在前）分页列出商品。in 不合法时返回 *mvalid.Error。
 func (s *GoodsService) ListGoods(ctx context.Context, in *ListGoodsInput) (*ListGoodsOutput, error) {
-	page, err := s.uc.ListGoods(ctx, biz.ListGoodsParams{Page: in.Page, Size: in.Size})
+	page, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.GoodsPage, error) {
+		return s.uc.ListGoods(ctx, biz.ListGoodsParams{Page: in.Page, Size: in.Size})
+	})
 	if err != nil {
 		return nil, err
 	}

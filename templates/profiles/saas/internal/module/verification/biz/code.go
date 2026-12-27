@@ -196,7 +196,7 @@ func (uc *CodeUsecase) SendCode(ctx context.Context, p SendCodeParams) error {
 // mobile 不是合格的手机号时返回字段是 mobile 的 *mvalid.Error。
 //
 // 先占一次机会再比，对了才还回去：同时发来很多次猜测，也只有 MaxFails 次能比。占和还各自立即提交，
-// 不要在调用方的事务里调用它：那边回滚不影响错的次数，SQLite 只有一个连接，在事务里调用还会一直等。
+// 调用方先验验证码，再开写入事务，保证写入回滚不影响输错的次数。
 func (uc *CodeUsecase) CheckCode(ctx context.Context, mobile string, purpose int8, code string) (id uint64, err error) {
 	contact, err := icontact.Normalize(icontact.Mobile, mobile)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -23,15 +24,14 @@ import (
 // 表 verification_code、tenant_account、tenant_role、tenant_account_role、tenant_employee 不归本模块管，
 // 用 verification、account、roles、employees 模块的 txn 包在同一个事务里写。
 type registerRepo struct {
-	data       *Data
 	configured func() ([]string, error)
 	pick       func(n int) int // 从 n 个里挑一个，返回下标，测试会换掉它
 }
 
-// NewRegisterRepo 返回在 data 的公共库上注册租户的 biz.RegisterRepo。
+// NewRegisterRepo 返回在公共库上注册租户的 biz.RegisterRepo。
 // configured 返回本进程的配置里有哪些业务库，模块里用 idb.Databases：只有这些库连得上，才能分给新租户。
-func NewRegisterRepo(data *Data, configured func() ([]string, error)) biz.RegisterRepo {
-	return &registerRepo{data: data, configured: configured, pick: rand.IntN}
+func NewRegisterRepo(configured func() ([]string, error)) biz.RegisterRepo {
+	return &registerRepo{configured: configured, pick: rand.IntN}
 }
 
 // Register 在一个事务里用掉验证码、挑业务库、建租户、建第一个账号、建系统角色分给它、建它的员工资料，
@@ -43,11 +43,15 @@ func NewRegisterRepo(data *Data, configured func() ([]string, error)) biz.Regist
 // 同时注册时，先查的那一步可能还看不到别人刚插的行，插入才撞上唯一键。这时整个事务回滚，再到事务外查一次是谁占的：
 // PostgreSQL 上出过错的事务不能再用；各种数据库报唯一键冲突的错误也各不相同，所以不认错误，只看查到什么。
 func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*biz.Tenant, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	names, err := r.configured()
 	if err != nil {
 		return nil, err
 	}
-	db := r.data.db.WithContext(ctx)
+
 	rec := record{
 		Code:              reg.TenantCode,
 		Name:              reg.TenantName,
@@ -57,76 +61,72 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 		CreatedAt:         reg.Now,
 		UpdatedAt:         reg.Now,
 	}
-	insertFailed := false
-	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := verificationtxn.Consume(tx, reg.CodeID, reg.Now); err != nil {
-			return err
+	if err := verificationtxn.Consume(db, reg.CodeID, reg.Now); err != nil {
+		return nil, err
+	}
+	database, err := r.pickDatabase(db, names)
+	if err != nil {
+		return nil, err
+	}
+	rec.DBName = &database
+	if err := taken(db, reg); err != nil {
+		return nil, err
+	}
+	if rec.Code == "" {
+		if rec.Code, err = isequence.Next(db, 0, isequence.TenantCode, reg.Now); err != nil {
+			return nil, err
 		}
-		database, err := r.pickDatabase(tx, names)
-		if err != nil {
-			return err
-		}
-		rec.DBName = &database
-		if err := taken(tx, reg); err != nil {
-			return err
-		}
-		if rec.Code == "" {
-			if rec.Code, err = isequence.Next(tx, 0, isequence.TenantCode, reg.Now); err != nil {
+	}
+	// 这一条不写 SQL 日志：撞上唯一键不算故障，日志里的 SQL 和数据库报的错却都可能带着手机号。
+	// 别的错误会返回，由调用方记
+	if err := db.Session(&gorm.Session{Logger: logger.Discard}).Create(&rec).Error; err != nil {
+		// 事务回滚后再查，查库失败时也不能把可能含手机号的插入错误带进日志。
+		return nil, iscope.Recheck(ctx, fmt.Errorf("tenants: create tenant: %w", err), func(ctx context.Context) error {
+			db, err := iscope.DB(ctx, iscope.Public)
+			if err != nil {
 				return err
 			}
-		}
-		// 这一条不写 SQL 日志：撞上唯一键不算故障，日志里的 SQL 和数据库报的错却都可能带着手机号。
-		// 别的错误会返回，由调用方记
-		if err := tx.Session(&gorm.Session{Logger: logger.Discard}).Create(&rec).Error; err != nil {
-			insertFailed = true
-			return fmt.Errorf("tenants: create tenant: %w", err)
-		}
-		account, err := accounttxn.CreateInternal(tx, accounttxn.NewAccount{
-			TenantID:            rec.ID,
-			LoginName:           reg.Mobile,
-			LoginNameType:       accountbiz.LoginNameMobile,
-			PasswordHash:        reg.PasswordHash,
-			VerifiedContactType: icontact.Mobile,
-			VerifiedContact:     reg.Mobile,
-			Now:                 reg.Now,
+			return taken(db, reg)
 		})
-		if err != nil {
-			return err
-		}
-		roleID, err := rolestxn.CreateAdmin(tx, rec.ID, reg.Now)
-		if err != nil {
-			return err
-		}
-		// 改角色分配本来要先调 rolestxn.Lock。这家租户是本事务刚建的，别的事务还看不到，不用锁
-		if err := rolestxn.SetAccountRoles(tx, rec.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
-			return err
-		}
-		_, err = employeestxn.Create(tx, employeestxn.NewEmployee{
-			TenantID:  rec.ID,
-			AccountID: account.ID,
-			Name:      reg.Name,
-			Mobile:    reg.Mobile,
-			Now:       reg.Now,
-		})
-		return err
+	}
+	account, err := accounttxn.CreateInternal(db, accounttxn.NewAccount{
+		TenantID:            rec.ID,
+		LoginName:           reg.Mobile,
+		LoginNameType:       accountbiz.LoginNameMobile,
+		PasswordHash:        reg.PasswordHash,
+		VerifiedContactType: icontact.Mobile,
+		VerifiedContact:     reg.Mobile,
+		Now:                 reg.Now,
 	})
-	if err == nil {
-		return rec.toBiz(), nil
+	if err != nil {
+		return nil, err
 	}
-	if insertFailed {
-		// 这时又查不了库的话返回查库的错误，不返回插入的：数据库报的唯一键冲突里可能带着手机号，会跟着进日志
-		if dup := taken(db, reg); dup != nil {
-			return nil, dup
-		}
+	roleID, err := rolestxn.CreateAdmin(db, rec.ID, reg.Now)
+	if err != nil {
+		return nil, err
 	}
-	return nil, err
+	// 改角色分配本来要先调 rolestxn.Lock。这家租户是本事务刚建的，别的事务还看不到，不用锁
+	if err := rolestxn.SetAccountRoles(db, rec.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
+		return nil, err
+	}
+	_, err = employeestxn.Create(db, employeestxn.NewEmployee{
+		TenantID:  rec.ID,
+		AccountID: account.ID,
+		Name:      reg.Name,
+		Mobile:    reg.Mobile,
+		Now:       reg.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rec.toBiz(), nil
 }
 
 // pickDatabase 从收新租户、而且在 names（本进程配置里的业务库）里的业务库中随机挑一个，返回库名；
 // 一个都没有时返回 biz.ErrNoDatabase。
-func (r *registerRepo) pickDatabase(tx *gorm.DB, names []string) (string, error) {
+func (r *registerRepo) pickDatabase(db *gorm.DB, names []string) (string, error) {
 	var open []string
-	err := tx.Model(&databaseRecord{}).Where("accept_new_tenant = ?", flag(true)).Order("name").Pluck("name", &open).Error
+	err := db.Model(&databaseRecord{}).Where("accept_new_tenant = ?", flag(true)).Order("name").Pluck("name", &open).Error
 	if err != nil {
 		return "", fmt.Errorf("tenants: find databases that accept new tenants: %w", err)
 	}

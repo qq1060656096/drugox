@@ -23,12 +23,14 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/service"
 	verificationbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz/biztest"
 	verificationdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
+	verificationservice "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/service"
 )
 
 // fixture 是注册租户的 HTTP 接口：临时库、能拨的时钟，验证码发到 sender，错误日志记在 log 里。
@@ -57,12 +59,11 @@ func newFixture(t *testing.T) *fixture {
 		clock:  biztest.NewClock(time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)),
 		log:    new(bytes.Buffer),
 	}
-	db := f.dbs.MustDefault()
-	f.codes = verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(verificationdata.NewData(db)), f.sender, verificationbiz.WithClock(f.clock.Now))
-	repo := data.NewRegisterRepo(data.NewData(db), func() ([]string, error) { return idb.Databases(f.dbs) })
-	uc := biz.NewRegisterUsecase(repo, f.codes, "Asia/Shanghai", biz.WithClock(f.clock.Now))
+	f.codes = verificationbiz.NewCodeUsecase(verificationservice.WithCodeSaveTransaction(verificationdata.NewCodeRepo()), f.sender, verificationbiz.WithClock(f.clock.Now))
+	repo := data.NewRegisterRepo(func() ([]string, error) { return idb.Databases(f.dbs) })
+	uc := biz.NewRegisterUsecase(service.WithRegistrationTransaction(repo), f.codes, "Asia/Shanghai", biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
-	r.Use(tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
+	r.Use(iscope.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
 	NewHTTP(service.NewRegisterService(uc)).Routes(r)
 	f.router = r
 	return f
@@ -80,7 +81,8 @@ func (f *fixture) post(body string) *httptest.ResponseRecorder {
 // sendCode 给手机号 mobile 发一条注册用的验证码，返回验证码的原文。
 func (f *fixture) sendCode(t *testing.T, mobile string) string {
 	t.Helper()
-	require.NoError(t, f.codes.SendCode(t.Context(), verificationbiz.SendCodeParams{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}))
+	svc := verificationservice.NewCodeService(f.codes)
+	require.NoError(t, svc.SendCode(iscope.WithManager(t.Context(), f.dbs), &verificationservice.SendCodeInput{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}))
 	return f.sender.LastCode()
 }
 

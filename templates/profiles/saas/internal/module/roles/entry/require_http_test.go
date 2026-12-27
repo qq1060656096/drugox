@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/qq1060656096/drugox/mhttpx"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 )
 
 // accountHeader 是测试里指定登录账号的请求头。
@@ -25,7 +27,7 @@ func loggedIn(next http.Handler) http.Handler {
 
 // get 让账号 id（空串表示没登录）请求 h。
 func get(t *testing.T, h http.Handler, id string) *httptest.ResponseRecorder {
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	req := httptest.NewRequestWithContext(iscope.WithMemoryRepositories(t.Context()), http.MethodGet, "/", nil)
 	if id != "" {
 		req.Header.Set(accountHeader, id)
 	}

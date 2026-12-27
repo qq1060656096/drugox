@@ -32,6 +32,8 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -129,21 +131,23 @@ func newMux(t *testing.T) *chi.Mux {
 }
 
 // newRouter 用业务规则 uc 组装 service 和 HTTP 接口，注册在 newMux 的路由上。
-func newRouter(t *testing.T, uc *biz.TokenUsecase) http.Handler {
+func newRouter(t *testing.T, middleware func(http.Handler) http.Handler, uc *biz.TokenUsecase) http.Handler {
 	t.Helper()
 	r := newMux(t)
+	r.Use(middleware)
 	NewHTTP(service.NewTokenService(uc)).Routes(r)
 	return r
 }
 
 // fixture 是一个测试的临时公共库，和建在它上面的整个登录模块：账号、租户两个模块用真的，钟是能拨的假钟。
 type fixture struct {
-	router http.Handler
-	db     *gorm.DB           // 临时公共库，测试直接往表里插行、改行、读行用
-	clock  *clock             // 业务规则用的钟
-	signer *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token、签 access token
-	auth   *biz.AuthUsecase   // 鉴权的业务规则，用的是真的时间，不是 clock
-	log    *bytes.Buffer      // 业务规则写的日志，一行一条 JSON
+	middleware func(http.Handler) http.Handler
+	router     http.Handler
+	db         *gorm.DB           // 临时公共库，测试直接往表里插行、改行、读行用
+	clock      *clock             // 业务规则用的钟
+	signer     *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token、签 access token
+	auth       *biz.AuthUsecase   // 鉴权的业务规则，用的是真的时间，不是 clock
+	log        *bytes.Buffer      // 业务规则写的日志，一行一条 JSON
 }
 
 // newFixture 建一个执行过迁移的临时库，在上面组装账号、租户两个模块的查询和登录模块的各层。
@@ -152,16 +156,16 @@ func newFixture(t *testing.T) *fixture {
 	dbs, db := idbtest.Open(t)
 	signer, err := iauth.NewTokenSigner(testSecret, accessTTL)
 	require.NoError(t, err)
-	f := &fixture{db: db, clock: &clock{now: start}, signer: signer, log: new(bytes.Buffer)}
+	f := &fixture{middleware: iscope.Middleware(dbs), db: db, clock: &clock{now: start}, signer: signer, log: new(bytes.Buffer)}
 
 	a := &app.App{DB: dbs}
 	accounts, err := account.NewUsecase(a)
 	require.NoError(t, err)
 	tenantUC, err := tenants.NewUsecase(a)
 	require.NoError(t, err)
-	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(data.NewData(db)), accounts, tenantUC, signer, refreshTTL,
+	uc := biz.NewTokenUsecase(service.WithRotationTransaction(data.NewRefreshTokenRepo()), accounts, tenantUC, signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
-	f.router = newRouter(t, uc)
+	f.router = newRouter(t, f.middleware, uc)
 	f.auth = biz.NewAuthUsecase(accounts, tenantUC, signer)
 	return f
 }
@@ -624,7 +628,7 @@ func TestLoginDeletedAccount(t *testing.T) {
 // TestTokenBadRequest 检查请求不对：少传字段、请求体发的是 JSON 不是表单、表单解析不了，都是 400、invalid_request；
 // grant_type 不认识是 400、unsupported_grant_type。值只从请求体的表单里取，写在地址的问号后面不算。不连库。
 func TestTokenBadRequest(t *testing.T) {
-	router := newRouter(t, biz.NewTokenUsecase(nil, nil, nil, nil, refreshTTL, nil))
+	router := newRouter(t, iscopetest.MemoryMiddleware, biz.NewTokenUsecase(nil, nil, nil, nil, refreshTTL, nil))
 
 	full := passwordForm(gsCode, zhangMobile, zhangPassword)
 	// without 返回去掉 key 这一项的登录表单
@@ -1065,7 +1069,7 @@ func TestRevokeUnknownOrDeadToken(t *testing.T) {
 
 // TestRevokeBadRequest 检查退出时没传 token、表单解析不了：400、invalid_request。写在地址的问号后面不算。不连库。
 func TestRevokeBadRequest(t *testing.T) {
-	router := newRouter(t, biz.NewTokenUsecase(nil, nil, nil, nil, refreshTTL, nil))
+	router := newRouter(t, iscopetest.MemoryMiddleware, biz.NewTokenUsecase(nil, nil, nil, nil, refreshTTL, nil))
 	malformed := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader("token=%zz"))
 	malformed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -1102,7 +1106,7 @@ func (brokenTenants) GetTenant(context.Context, uint64) (*tenantsbiz.Tenant, err
 // TestInternalError 检查程序自己出错（对照表以外的错）：500，这时是 problem+json 的形状，响应里不带内部的错，
 // 照样带着不让缓存的两个头。不连库。
 func TestInternalError(t *testing.T) {
-	router := newRouter(t, biz.NewTokenUsecase(nil, nil, brokenTenants{}, nil, refreshTTL, nil))
+	router := newRouter(t, iscopetest.MemoryMiddleware, biz.NewTokenUsecase(nil, nil, brokenTenants{}, nil, refreshTTL, nil))
 	rec := serve(router, formRequest(tokenPath, passwordForm(gsCode, zhangMobile, zhangPassword)))
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))

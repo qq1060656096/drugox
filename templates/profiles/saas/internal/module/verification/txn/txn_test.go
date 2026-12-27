@@ -1,6 +1,7 @@
 package txn_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"sync"
@@ -12,9 +13,11 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/service"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/txn"
 )
 
@@ -24,17 +27,23 @@ const mobile = "13800000000"
 // now 是测试的时钟停着的时刻，精确到微秒：各种数据库的时间列都存得下。
 var now = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
 
-// setup 建一个临时库，发一条验证码并验过它，返回库、业务规则、验证码的原文和 ID，和注册租户时用掉它之前一样。
-func setup(t *testing.T) (db *gorm.DB, uc *biz.CodeUsecase, code string, id uint64) {
+// setup 建一个临时库，发一条验证码并验过它，返回库、复查验证码的函数和 ID，和注册租户时用掉它之前一样。
+func setup(t *testing.T) (db *gorm.DB, check func() (uint64, error), id uint64) {
 	t.Helper()
-	_, db = idbtest.Open(t)
+	dbs, db := idbtest.Open(t)
 	sender := &biztest.Sender{}
-	uc = biz.NewCodeUsecase(data.NewCodeRepo(data.NewData(db)), sender, biz.WithClock(func() time.Time { return now }))
-	require.NoError(t, uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
-	code = sender.LastCode()
-	id, err := uc.CheckCode(t.Context(), mobile, biz.PurposeRegister, code)
+	ctx := iscope.WithManager(t.Context(), dbs)
+	uc := biz.NewCodeUsecase(service.WithCodeSaveTransaction(data.NewCodeRepo()), sender, biz.WithClock(func() time.Time { return now }))
+	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
+	code := sender.LastCode()
+	check = func() (uint64, error) {
+		return iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (uint64, error) {
+			return uc.CheckCode(ctx, mobile, biz.PurposeRegister, code)
+		})
+	}
+	id, err := check()
 	require.NoError(t, err)
-	return db, uc, code, id
+	return db, check, id
 }
 
 // consume 在自己的事务里用掉验证码 id。
@@ -52,10 +61,10 @@ func usedAt(t *testing.T, db *gorm.DB, id uint64) sql.NullTime {
 
 // TestConsume 检查用掉后记下时间，再验、再用都是 ErrInvalidCode，记下的时间不变；没有这一条也是 ErrInvalidCode。
 func TestConsume(t *testing.T) {
-	db, uc, code, id := setup(t)
+	db, check, id := setup(t)
 	require.NoError(t, consume(db, id, now))
 
-	_, err := uc.CheckCode(t.Context(), mobile, biz.PurposeRegister, code)
+	_, err := check()
 	require.ErrorIs(t, err, biz.ErrInvalidCode)
 	require.ErrorIs(t, consume(db, id, now.Add(time.Second)), biz.ErrInvalidCode)
 	require.ErrorIs(t, consume(db, id+100, now), biz.ErrInvalidCode, "no such code")
@@ -67,7 +76,7 @@ func TestConsume(t *testing.T) {
 
 // TestConsumeRollback 检查调用方的事务回滚后，验证码变回没用过，还能验过、还能用。
 func TestConsumeRollback(t *testing.T) {
-	db, uc, code, id := setup(t)
+	db, check, id := setup(t)
 	errAbort := errors.New("abort")
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := txn.Consume(tx, id, now); err != nil {
@@ -78,7 +87,7 @@ func TestConsumeRollback(t *testing.T) {
 	require.ErrorIs(t, err, errAbort)
 	assert.False(t, usedAt(t, db, id).Valid)
 
-	again, err := uc.CheckCode(t.Context(), mobile, biz.PurposeRegister, code)
+	again, err := check()
 	require.NoError(t, err)
 	assert.Equal(t, id, again)
 	require.NoError(t, consume(db, id, now))
@@ -86,7 +95,7 @@ func TestConsumeRollback(t *testing.T) {
 
 // TestConsumeConcurrently 检查两个事务同时用同一条验证码，只有一个成功，另一个是 ErrInvalidCode。
 func TestConsumeConcurrently(t *testing.T) {
-	db, _, _, id := setup(t)
+	db, _, id := setup(t)
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	for i := range errs {
@@ -102,7 +111,7 @@ func TestConsumeConcurrently(t *testing.T) {
 
 // TestConsumeStorageError 检查库出错时（这里是表没了）返回库的错误，不说成验证码不对。
 func TestConsumeStorageError(t *testing.T) {
-	db, _, _, id := setup(t)
+	db, _, id := setup(t)
 	require.NoError(t, db.Exec("DROP TABLE verification_code").Error)
 	err := consume(db, id, now)
 	require.Error(t, err)

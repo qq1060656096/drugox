@@ -54,9 +54,9 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 请求带着 token
   → oauth.RequireLogin   检查签名，查租户和账号能不能用，记下当前租户是 1
   → entry                从地址里取出商品 ID
-  → service → biz        业务规则
-  → data                 先选库：查公共库，1 号租户在 shop_biz_01
-                         再选行：WHERE tenant_id = 1 AND goods_id = 1
+  → service              用 iscope 声明要用业务库，idb 查到 1 号租户在 shop_biz_01
+  → biz                  执行业务规则，向仓储传递 ctx
+  → data                 从作用域取库，按 tenant_id = 1 AND goods_id = 1 选行
 ```
 
 一个模块分四层，`goods` 的四层在 `internal/module/goods/` 下的四个目录里：
@@ -64,19 +64,20 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 | 目录 | 管什么 |
 | --- | --- |
 | `entry` | 接口：解析请求，写响应 |
-| `service` | 把接口的输入输出和业务对象互相转换 |
+| `service` | 指定要用的库和事务边界，转换输入输出 |
 | `biz` | 业务规则：校验、默认值 |
 | `data` | 读写数据库 |
 
-隔开商家的只有两处，都值得看一眼：
+商家之间的隔离分三步完成。
 
-- **要登录**：`internal/module/goods/module.go` 的 `Routes` 里，`r.Use(requireLogin)` 写在注册接口前面。
-- **选库、选行**：在 `internal/module/goods/data/`。`data.go` 用 `Tenancy = idb.TenantShards` 声明表在业务库里，`idb` 就会按当前租户选库；`goods.go` 的 `rows` 加上租户的条件：
+- **登录**。`internal/module/goods/module.go` 的 `Routes` 先用 `iscope.Middleware(a.DB)` 把数据库管理器放入 context，再挂登录中间件。
+- **选库**。`service/goods.go` 用 `iscope.Business.Use` 按需借用业务库。`UpdateGoods` 用 `iscope.Business.Transaction` 把更新和读回放进同一个事务。服务把回调里的 `ctx` 交给 `biz`，再传到仓储。
+- **选行**。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `iscope.DB(ctx, iscope.Business)` 取业务库，`rows` 给查询加上租户条件。
 
 ```go
-func rows(tx *gorm.DB) *gorm.DB {
-	q := tx.Model(&record{})
-	id, err := idb.TenantID(tx.Statement.Context)
+func rows(db *gorm.DB) *gorm.DB {
+	q := db.Model(&record{})
+	id, err := idb.TenantID(db.Statement.Context)
 	if err != nil {
 		_ = q.AddError(err)
 		return q

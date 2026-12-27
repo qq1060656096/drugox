@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz/biztest"
 )
@@ -30,7 +30,7 @@ func newService() (*EmployeeService, *biztest.Store, biz.Employee) {
 // TestEmployeeService 走一遍建、改、查、停用启用、分角色、删，检查输出的字段。
 func TestEmployeeService(t *testing.T) {
 	svc, _, boss := newService()
-	ctx := context.Background()
+	ctx := iscope.WithMemoryRepositories(t.Context())
 
 	created, err := svc.CreateEmployee(ctx, &CreateEmployeeInput{
 		LoginName: "Wang", Password: "correct horse 1", Name: " 王伟 ", Position: "店员",
@@ -86,7 +86,7 @@ func TestEmployeeService(t *testing.T) {
 // TestEmptyList 检查没有员工的那一页 items 是空数组，不是 null。
 func TestEmptyList(t *testing.T) {
 	svc, _, _ := newService()
-	list, err := svc.ListEmployees(context.Background(), &ListEmployeesInput{Page: 9})
+	list, err := svc.ListEmployees(iscope.WithMemoryRepositories(t.Context()), &ListEmployeesInput{Page: 9})
 	require.NoError(t, err)
 	body, err := json.Marshal(list)
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestEmptyList(t *testing.T) {
 // TestErrors 检查各个方法把错误原样返回。
 func TestErrors(t *testing.T) {
 	svc, store, boss := newService()
-	ctx := context.Background()
+	ctx := iscope.WithMemoryRepositories(t.Context())
 
 	var invalid *mvalid.Error
 	_, err := svc.CreateEmployee(ctx, &CreateEmployeeInput{})

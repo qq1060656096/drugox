@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 )
 
@@ -175,35 +176,43 @@ func NewEmployeeService(uc *biz.EmployeeUsecase) *EmployeeService {
 
 // CreateEmployee 建员工和他的登录账号，返回保存后的整个员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployeeInput) (*EmployeeOutput, error) {
-	return output(s.uc.CreateEmployee(ctx, biz.CreateEmployeeParams{
-		LoginName: in.LoginName,
-		Password:  in.Password,
-		Name:      in.Name,
-		Mobile:    in.Mobile,
-		Email:     in.Email,
-		Position:  in.Position,
+	return output(iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.Employee, error) {
+		return s.uc.CreateEmployee(ctx, biz.CreateEmployeeParams{
+			LoginName: in.LoginName,
+			Password:  in.Password,
+			Name:      in.Name,
+			Mobile:    in.Mobile,
+			Email:     in.Email,
+			Position:  in.Position,
+		})
 	}))
 }
 
 // UpdateEmployee 用 in 整体替换员工资料，返回修改后的整个员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) UpdateEmployee(ctx context.Context, in *UpdateEmployeeInput) (*EmployeeOutput, error) {
-	return output(s.uc.UpdateEmployee(ctx, biz.UpdateEmployeeParams{
-		ID:       in.ID,
-		Name:     in.Name,
-		Mobile:   in.Mobile,
-		Email:    in.Email,
-		Position: in.Position,
+	return output(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
+		return s.uc.UpdateEmployee(ctx, biz.UpdateEmployeeParams{
+			ID:       in.ID,
+			Name:     in.Name,
+			Mobile:   in.Mobile,
+			Email:    in.Email,
+			Position: in.Position,
+		})
 	}))
 }
 
 // GetEmployee 返回 ID 为 id 的员工。
 func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*EmployeeOutput, error) {
-	return output(s.uc.GetEmployee(ctx, id))
+	return output(iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.Employee, error) {
+		return s.uc.GetEmployee(ctx, id)
+	}))
 }
 
 // ListEmployees 按 ID 倒序（新的在前）分页列出员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesInput) (*ListEmployeeOutput, error) {
-	page, err := s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
+	page, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.EmployeePage, error) {
+		return s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -216,20 +225,44 @@ func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesIn
 
 // DisableEmployee 停用员工，返回改完的员工。
 func (s *EmployeeService) DisableEmployee(ctx context.Context, in *DisableEmployeeInput) (*EmployeeOutput, error) {
-	return output(s.uc.DisableEmployee(ctx, biz.DisableEmployeeParams{ID: in.ID, OperatorID: in.OperatorID}))
+	return output(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
+		return s.uc.DisableEmployee(ctx, biz.DisableEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
+	}))
 }
 
 // EnableEmployee 启用员工，返回改完的员工。
 func (s *EmployeeService) EnableEmployee(ctx context.Context, in *EnableEmployeeInput) (*EmployeeOutput, error) {
-	return output(s.uc.EnableEmployee(ctx, biz.EnableEmployeeParams{ID: in.ID, OperatorID: in.OperatorID}))
+	return output(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
+		return s.uc.EnableEmployee(ctx, biz.EnableEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
+	}))
 }
 
 // DeleteEmployee 删除员工和他的账号。
 func (s *EmployeeService) DeleteEmployee(ctx context.Context, in *DeleteEmployeeInput) error {
-	return s.uc.DeleteEmployee(ctx, biz.DeleteEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
+	return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		return s.uc.DeleteEmployee(ctx, biz.DeleteEmployeeParams{ID: in.ID, OperatorID: in.OperatorID})
+	})
 }
 
 // SetEmployeeRoles 整体替换员工的角色，返回改完的员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) SetEmployeeRoles(ctx context.Context, in *SetEmployeeRolesInput) (*EmployeeOutput, error) {
-	return output(s.uc.SetEmployeeRoles(ctx, biz.SetEmployeeRolesParams{ID: in.ID, OperatorID: in.OperatorID, RoleIDs: in.RoleIDs}))
+	return output(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
+		return s.uc.SetEmployeeRoles(ctx, biz.SetEmployeeRolesParams{ID: in.ID, OperatorID: in.OperatorID, RoleIDs: in.RoleIDs})
+	}))
+}
+
+// WithEmployeeSaveTransaction 给 EmployeeRepo 的 Save 加上公共库事务。
+// 只把账号和员工的写入放进事务，计算密码哈希、冲突后复查登录名都在外面。
+func WithEmployeeSaveTransaction(repo biz.EmployeeRepo) biz.EmployeeRepo {
+	return &employeeSaveTx{EmployeeRepo: repo}
+}
+
+type employeeSaveTx struct {
+	biz.EmployeeRepo
+}
+
+func (r *employeeSaveTx) Save(ctx context.Context, employee *biz.Employee, passwordHash string) (*biz.Employee, error) {
+	return iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Employee, error) {
+		return r.EmployeeRepo.Save(ctx, employee, passwordHash)
+	})
 }

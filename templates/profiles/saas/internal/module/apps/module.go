@@ -22,7 +22,8 @@
 //		requireShop, err = apps.RequireApp(a, "shop") // shop 是应用的编码
 //		return err
 //	},
-//	Routes: func(r chi.Router, _ *app.App) {
+//	Routes: func(r chi.Router, a *app.App) {
+//		r.Use(iscope.Middleware(a.DB))
 //		r.Use(requireLogin, requireShop)
 //		h.Routes(r)
 //	},
@@ -44,7 +45,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/entry"
@@ -77,28 +78,29 @@ func Module() app.Module {
 		Requires:     []string{"tenants", "oauth", "roles"}, // 这些模块在 main.go 里要注册在前面
 		Translations: tr,
 		Boot: func(_ context.Context, a *app.App) (err error) {
-			d, err := newData(a)
-			if err != nil {
+			if subscriptions, err = newSubscriptionService(a); err != nil {
 				return err
 			}
-			if subscriptions, err = newSubscriptionService(a, d); err != nil {
-				return err
-			}
-			appService = service.NewAppService(biz.NewAppUsecase(data.NewAppRepo(d)))
+			appService = service.NewAppService(biz.NewAppUsecase(data.NewAppRepo()))
 			if requireLogin, err = oauth.RequireLogin(a); err != nil {
 				return err
 			}
 			requireAdmin, err = roles.RequireAdmin(a)
 			return err
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
 			entry.NewHTTP(subscriptions, requireAdmin).Routes(r)
 		},
-		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
+		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
 			return []*cobra.Command{entry.Command(lctx,
-				func() *service.AppService { return appService },
-				func() *service.SubscriptionService { return subscriptions })}
+				func(ctx context.Context) (context.Context, *service.AppService) {
+					return iscope.WithManager(ctx, a.DB), appService
+				},
+				func(ctx context.Context) (context.Context, *service.SubscriptionService) {
+					return iscope.WithManager(ctx, a.DB), subscriptions
+				})}
 		},
 	}
 }
@@ -106,31 +108,21 @@ func Module() app.Module {
 // RequireApp 返回要求当前租户能用应用 code 的中间件，挂在 oauth.RequireLogin 后面，写法见包文档；
 // 它做什么、没过时响应什么见 entry.Require。没配数据库时返回错误。
 func RequireApp(a *app.App, code string) (func(http.Handler) http.Handler, error) {
-	d, err := newData(a)
-	if err != nil {
-		return nil, err
-	}
-	subscriptions, err := newSubscriptionService(a, d)
+	subscriptions, err := newSubscriptionService(a)
 	if err != nil {
 		return nil, err
 	}
 	return entry.Require(subscriptions, code), nil
 }
 
-// newData 返回本模块在应用公共库上的数据源。
-func newData(a *app.App) (*data.Data, error) {
+// newSubscriptionService 组装开通应用的应用层。按编号找租户用 tenants 模块的，不直接查它的表。
+func newSubscriptionService(a *app.App) (*service.SubscriptionService, error) {
 	if a.DB == nil {
 		return nil, errors.New("apps: database must be configured (see config/config.yaml)")
 	}
-	return data.NewData(idb.New(a.DB, data.Tenancy)), nil
-}
-
-// newSubscriptionService 组装开通应用的应用层。按编号找租户用 tenants 模块的，不直接查它的表。
-func newSubscriptionService(a *app.App, d *data.Data) (*service.SubscriptionService, error) {
 	tenantUC, err := tenants.NewUsecase(a)
 	if err != nil {
 		return nil, err
 	}
-	return service.NewSubscriptionService(
-		biz.NewSubscriptionUsecase(data.NewAppRepo(d), data.NewSubscriptionRepo(d), tenantUC)), nil
+	return service.NewSubscriptionService(biz.NewSubscriptionUsecase(data.NewAppRepo(), data.NewSubscriptionRepo(), tenantUC)), nil
 }

@@ -16,7 +16,6 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 )
@@ -38,10 +37,11 @@ func Module() app.Module {
 
 // NewUsecase 用应用的公共库创建找账号的 AccountUsecase，登录、鉴权的模块在自己的 Boot 里调用。
 // 应用没配数据库时返回错误。
+// 调用时由服务在 ctx 中传入公共库作用域。
 func NewUsecase(a *app.App) (*biz.AccountUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("account: database must be configured (see config/config.yaml)")
 	}
-	d := data.NewData(idb.New(a.DB, data.Tenancy))
-	return biz.NewAccountUsecase(data.NewAccountRepo(d)), nil
+
+	return biz.NewAccountUsecase(data.NewAccountRepo()), nil
 }

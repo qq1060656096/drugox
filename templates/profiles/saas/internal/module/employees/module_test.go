@@ -188,6 +188,33 @@ func TestModule(t *testing.T) {
 	require.ErrorContains(t, m.Boot(t.Context(), a), "oauth.signing_secret")
 }
 
+// TestUpdateEmployeeRollback 检查员工仓储写完后，账号仓储查询失败会让服务回滚整笔修改。
+func TestUpdateEmployeeRollback(t *testing.T) {
+	f := newFixture(t)
+	f.addAdmin(t, 1, "boss")
+	token := f.login(t, "SHOP1", "boss").AccessToken
+
+	var updated, failed bool
+	require.NoError(t, f.db.Callback().Update().After("gorm:update").Register("test:employee_updated", func(tx *gorm.DB) {
+		if tx.Statement.Table == "tenant_employee" && tx.RowsAffected == 1 {
+			updated = true
+		}
+	}))
+	require.NoError(t, f.db.Callback().Query().Before("gorm:query").Register("test:fail_account_lookup", func(tx *gorm.DB) {
+		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); updated && inTx && tx.Statement.Table == "tenant_account" {
+			failed = true
+			_ = tx.AddError(assert.AnError)
+		}
+	}))
+
+	rec := f.call(http.MethodPut, "/tenant/employees/1", token, `{"name":"After"}`)
+	require.True(t, failed, "the account lookup should run after the employee update in the transaction: %s", rec.Body.String())
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	var name string
+	require.NoError(t, f.db.Raw("SELECT name FROM tenant_employee WHERE employee_id = 1").Scan(&name).Error)
+	assert.Equal(t, "boss", name)
+}
+
 // TestEmployee 从登录走到员工接口：管理员建员工，员工能登录但不能管员工；分了管理员角色能管；停用、启用、删除马上生效。
 func TestEmployee(t *testing.T) {
 	f := newFixture(t)

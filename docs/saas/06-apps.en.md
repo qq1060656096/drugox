@@ -48,15 +48,15 @@ func Module() app.Module {
 			if a.DB == nil {
 				return errors.New("customer: database must be configured (see config/config.yaml)")
 			}
-			d := data.NewData(idb.New(a.DB, data.Tenancy)) // the business database of the current tenant
-			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo(d)))
+			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
 			if requireLogin, err = oauth.RequireLogin(a); err != nil {
 				return err
 			}
 			requireApp, err = apps.RequireApp(a, "customer") // customer is the code of the app
 			return err
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin, requireApp) // log in first: the check needs to know which shop it is
 			entry.NewHTTP(svc).Routes(r)
 		},

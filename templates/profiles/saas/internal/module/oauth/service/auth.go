@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 )
 
@@ -31,7 +32,9 @@ func NewAuthService(uc *biz.AuthUsecase) *AuthService {
 // Authenticate 验 accessToken，返回它是谁的。token 不能认返回包着 biz.ErrAccessTokenInvalid 的错误，
 // 租户、账号不能用返回 biz.ErrTenantDisabled、biz.ErrTenantExpired、biz.ErrAccountDisabled。
 func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (*IdentityOutput, error) {
-	id, err := s.uc.Authenticate(ctx, accessToken)
+	id, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.Identity, error) {
+		return s.uc.Authenticate(ctx, accessToken)
+	})
 	if err != nil {
 		return nil, err
 	}

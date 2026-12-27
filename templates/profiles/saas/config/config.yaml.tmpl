@@ -37,7 +37,7 @@ lang:
 
 # 数据库：分组 → 连接，每个连接一个连接池。
 # default 分组的 default 连接是公共库，只有一个：租户、账号、验证码、发号都在这里，go tool drugox module new 生成的模块的表也在这里。
-# 模块用 a.DB.MustDefault() 读写，迁移在 migrations/default/。
+# 自带模块从调用作用域取公共库，新生成的非租户模块用 a.DB.MustDefault()。迁移在 migrations/default/。
 database:
   default:
 {{- if eq .DB "sqlite"}}

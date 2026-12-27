@@ -23,7 +23,8 @@
 //		requireAdmin, err = roles.RequireAdmin(a)
 //		return err
 //	},
-//	Routes: func(r chi.Router, _ *app.App) {
+//	Routes: func(r chi.Router, a *app.App) {
+//		r.Use(iscope.Middleware(a.DB))
 //		r.Use(requireLogin, requireAdmin)
 //		h.Routes(r)
 //	},
@@ -44,7 +45,7 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
@@ -85,7 +86,8 @@ func Module() app.Module {
 			h = entry.NewHTTP(svc)
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) {
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录，而且要是管理员
 			r.Use(requireAdmin)
 			h.Routes(r)
@@ -94,13 +96,15 @@ func Module() app.Module {
 }
 
 // NewUsecase 用应用的公共库创建角色的 RoleUsecase，别的模块要查账号的角色时在自己的 Boot 里调用。
-// 应用没配数据库时返回错误。不要在事务里调它的方法，事务里用 txn 包。
+// 应用没配数据库时返回错误。
+// 调用时由服务在 ctx 中传入公共库作用域。
 func NewUsecase(a *app.App) (*biz.RoleUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("roles: database must be configured (see config/config.yaml)")
 	}
-	d := data.NewData(idb.New(a.DB, data.Tenancy))
-	return biz.NewRoleUsecase(data.NewRoleRepo(d)), nil
+
+	repo := service.WithRoleDeleteTransaction(data.NewRoleRepo())
+	return biz.NewRoleUsecase(repo), nil
 }
 
 // RequireAdmin 返回只让当前租户的管理员通过的中间件，挂在 oauth.RequireLogin 后面，写法见包文档；

@@ -2,6 +2,7 @@ package data
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -15,8 +16,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
@@ -32,16 +36,27 @@ var errStorage = errors.New("storage unavailable")
 type registerTest struct {
 	db   *gorm.DB
 	repo *registerRepo
+	dbs  *mdb.Manager
 }
 
 // newRegisterTest 在临时库上执行项目的实际迁移，组装 registerTest。
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
-	_, db := idbtest.Open(t)
-	_, err := NewDatabaseRepo(NewData(db)).Save(t.Context(), newDatabase(t, "shop_biz_01", true))
+	dbs, db := idbtest.Open(t)
+	_, err := iscope.Value(iscope.WithManager(t.Context(), dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Database, error) {
+		return NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
+	})
 	require.NoError(t, err)
 	configured := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
-	return &registerTest{db: db.WithContext(t.Context()), repo: NewRegisterRepo(NewData(db), configured).(*registerRepo)}
+	return &registerTest{db: db, dbs: dbs, repo: NewRegisterRepo(configured).(*registerRepo)}
+}
+
+// register 和注册服务一样，每次注册都在公共库上开一个独立事务。
+func (rt *registerTest) register(t *testing.T, reg *biz.Registration) (*biz.Tenant, error) {
+	t.Helper()
+	return iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Tenant, error) {
+		return rt.repo.Register(ctx, reg)
+	})
 }
 
 // registration 给手机号 mobile 存一条注册用的验证码，返回用它注册的内容；tenantCode 是自己填的编号，空串由系统领。
@@ -51,7 +66,9 @@ func (rt *registerTest) registration(t *testing.T, mobile, tenantCode string) *b
 	require.NoError(t, err)
 	// 忘掉这个号上次是什么时候发的：同一个号可以连着存，不用隔够时间
 	require.NoError(t, rt.db.Exec("DELETE FROM verification_contact WHERE contact = ?", mobile).Error)
-	c, err = verificationdata.NewCodeRepo(verificationdata.NewData(rt.db)).Save(t.Context(), c, verificationbiz.SendInterval)
+	c, err = iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*verificationbiz.Code, error) {
+		return verificationdata.NewCodeRepo().Save(ctx, c, verificationbiz.SendInterval)
+	})
 	require.NoError(t, err)
 	return &biz.Registration{
 		Mobile: mobile, CodeID: c.ID, TenantName: "Shop " + mobile, Name: "Owner " + mobile, TenantCode: tenantCode,
@@ -113,12 +130,14 @@ func (rt *registerTest) hideDuplicates(t *testing.T) {
 func TestRegister(t *testing.T) {
 	rt := newRegisterTest(t)
 	reg := rt.registration(t, "13800000001", "")
-	tenant, err := rt.repo.Register(t.Context(), reg)
+	tenant, err := rt.register(t, reg)
 	require.NoError(t, err)
 
 	want := record{ID: tenant.ID, Code: "GS000001", Name: "Shop 13800000001", Status: biz.StatusEnabled, TimeZone: "Asia/Shanghai", CreatedAt: reg.Now, UpdatedAt: reg.Now}
 	assertTenant(t, want, tenant)
-	stored, err := NewTenantRepo(NewData(rt.db)).FindByCode(t.Context(), "GS000001")
+	stored, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Tenant, error) {
+		return NewTenantRepo().FindByCode(ctx, "GS000001")
+	})
 	require.NoError(t, err)
 	assertTenant(t, want, stored)
 	var row struct {
@@ -160,10 +179,10 @@ func TestRegister(t *testing.T) {
 	rt.assertAdmin(t, tenant.ID, reg)
 
 	// 自己填编号的不领号，下一家还是接着发
-	tenant, err = rt.repo.Register(t.Context(), rt.registration(t, "13800000002", "ACME"))
+	tenant, err = rt.register(t, rt.registration(t, "13800000002", "ACME"))
 	require.NoError(t, err)
 	assert.Equal(t, "ACME", tenant.Code)
-	tenant, err = rt.repo.Register(t.Context(), rt.registration(t, "13800000003", ""))
+	tenant, err = rt.register(t, rt.registration(t, "13800000003", ""))
 	require.NoError(t, err)
 	assert.Equal(t, "GS000002", tenant.Code)
 }
@@ -276,7 +295,7 @@ func TestRegisterRollback(t *testing.T) {
 			reg := rt.registration(t, mobile, tt.code)
 			tt.prepare(t, rt, reg)
 			before := rt.state(t)
-			tenant, err := rt.repo.Register(t.Context(), reg)
+			tenant, err := rt.register(t, reg)
 			assert.Nil(t, tenant)
 			require.ErrorIs(t, err, tt.want)
 			assert.Equal(t, before, rt.state(t))
@@ -289,11 +308,11 @@ func TestRegisterRetry(t *testing.T) {
 	rt := newRegisterTest(t)
 	reg := rt.registration(t, "13800000001", "")
 	require.NoError(t, rt.db.Exec("UPDATE business_database SET accept_new_tenant = 0").Error)
-	_, err := rt.repo.Register(t.Context(), reg)
+	_, err := rt.register(t, reg)
 	require.ErrorIs(t, err, biz.ErrNoDatabase)
 
 	require.NoError(t, rt.db.Exec("UPDATE business_database SET accept_new_tenant = 1").Error)
-	tenant, err := rt.repo.Register(t.Context(), reg)
+	tenant, err := rt.register(t, reg)
 	require.NoError(t, err)
 	assert.Equal(t, "GS000001", tenant.Code)
 }
@@ -324,7 +343,7 @@ func TestRegisterDuplicate(t *testing.T) {
 			before := rt.state(t)
 			rt.hideDuplicates(t)
 
-			_, err := rt.repo.Register(t.Context(), reg)
+			_, err := rt.register(t, reg)
 			if tt.want != nil {
 				require.Equal(t, tt.want, err)
 			} else {
@@ -345,14 +364,14 @@ func TestRegisterDuplicateNotLogged(t *testing.T) {
 	reg := rt.registration(t, mobile, "ACME")
 	insertTenant(t, rt.db, tenantRow("ACME"), nil)
 	var log bytes.Buffer
-	rt.repo.data = NewData(rt.db.Session(&gorm.Session{Logger: logger.NewSlogLogger(
-		slog.New(slog.NewTextHandler(&log, nil)), logger.Config{LogLevel: logger.Warn})}))
+	rt.db.Logger = logger.NewSlogLogger(
+		slog.New(slog.NewTextHandler(&log, nil)), logger.Config{LogLevel: logger.Warn})
 	rt.hideDuplicates(t)
 
-	_, err := rt.repo.Register(t.Context(), reg)
+	_, err := rt.register(t, reg)
 	require.Equal(t, biz.ErrCodeTaken, err)
 	require.NoError(t, rt.db.Exec("UPDATE tenant SET registrant_contact = ?", mobile).Error)
-	_, err = rt.repo.Register(t.Context(), reg)
+	_, err = rt.register(t, reg)
 	require.Equal(t, biz.ErrContactRegistered, err)
 	assert.Empty(t, log.String())
 }
@@ -372,7 +391,7 @@ func TestRegisterDuplicateLookupFails(t *testing.T) {
 		}
 	}))
 
-	tenant, err := rt.repo.Register(t.Context(), reg)
+	tenant, err := rt.register(t, reg)
 	assert.Nil(t, tenant)
 	require.ErrorIs(t, err, errStorage)
 	assert.NotContains(t, err.Error(), mobile)
@@ -385,14 +404,16 @@ func TestRegisterSimilarCodes(t *testing.T) {
 	want := make(map[string]uint64) // 编号对应的租户 ID
 	for i, code := range []string{"GS-000001", "GS000001-", "-GS000001", "GS00000-1", "GS000001A", "GS00000L", "GSO00001", ""} {
 		reg := rt.registration(t, fmt.Sprintf("1380000%04d", i), code)
-		tenant, err := rt.repo.Register(t.Context(), reg)
+		tenant, err := rt.register(t, reg)
 		require.NoError(t, err, "%q", code)
 		want[tenant.Code] = tenant.ID
 	}
 	require.Contains(t, want, "GS000001", "the system still assigns its own code")
 	require.Len(t, want, 8)
 	for code, id := range want {
-		got, err := NewTenantRepo(NewData(rt.db)).FindByCode(t.Context(), code)
+		got, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Tenant, error) {
+			return NewTenantRepo().FindByCode(ctx, code)
+		})
 		require.NoError(t, err, code)
 		assert.Equal(t, id, got.ID, code)
 	}
@@ -401,17 +422,19 @@ func TestRegisterSimilarCodes(t *testing.T) {
 // TestRegisterPickDatabase 检查只从收新租户、而且在配置里的业务库里挑，挑中哪个就写进 db_name。
 func TestRegisterPickDatabase(t *testing.T) {
 	rt := newRegisterTest(t)
-	databases := NewDatabaseRepo(NewData(rt.db))
+	databases := NewDatabaseRepo()
 	// 在配置里、不收的，收、不在配置里的，都不能分
 	for name, accept := range map[string]bool{"shop_biz_02": false, "shop_biz_99": true} {
-		_, err := databases.Save(t.Context(), newDatabase(t, name, accept))
+		_, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Database, error) {
+			return databases.Save(ctx, newDatabase(t, name, accept))
+		})
 		require.NoError(t, err)
 	}
 	next := 0
 	register := func() string {
 		t.Helper()
 		next++
-		tenant, err := rt.repo.Register(t.Context(), rt.registration(t, fmt.Sprintf("138000000%02d", next), ""))
+		tenant, err := rt.register(t, rt.registration(t, fmt.Sprintf("138000000%02d", next), ""))
 		require.NoError(t, err)
 		var name string
 		require.NoError(t, rt.db.Raw("SELECT db_name FROM tenant WHERE tenant_id = ?", tenant.ID).Scan(&name).Error)
@@ -421,7 +444,9 @@ func TestRegisterPickDatabase(t *testing.T) {
 		assert.Equal(t, "shop_biz_01", register())
 	}
 
-	_, err := databases.Update(t.Context(), &biz.Database{Name: "shop_biz_02", AcceptNewTenant: true, UpdatedAt: at})
+	_, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Database, error) {
+		return databases.Update(ctx, &biz.Database{Name: "shop_biz_02", AcceptNewTenant: true, UpdatedAt: at})
+	})
 	require.NoError(t, err)
 	for i, want := range []string{"shop_biz_01", "shop_biz_02"} {
 		rt.repo.pick = func(n int) int {
@@ -433,12 +458,12 @@ func TestRegisterPickDatabase(t *testing.T) {
 
 	// 收新租户的只剩不在配置里的那个
 	require.NoError(t, rt.db.Exec("UPDATE business_database SET accept_new_tenant = 0 WHERE name <> ?", "shop_biz_99").Error)
-	_, err = rt.repo.Register(t.Context(), rt.registration(t, "13800000099", ""))
+	_, err = rt.register(t, rt.registration(t, "13800000099", ""))
 	require.Equal(t, biz.ErrNoDatabase, err)
 
 	// 读不出配置里有哪些业务库时，返回那个错误，不当成没有业务库
 	rt.repo.configured = func() ([]string, error) { return nil, errStorage }
-	_, err = rt.repo.Register(t.Context(), rt.registration(t, "13800000099", ""))
+	_, err = rt.register(t, rt.registration(t, "13800000099", ""))
 	require.Equal(t, errStorage, err)
 }
 
@@ -448,7 +473,7 @@ func (rt *registerTest) registerAll(t *testing.T, regs []*biz.Registration) ([]*
 	tenants, errs := make([]*biz.Tenant, len(regs)), make([]error, len(regs))
 	var wg sync.WaitGroup
 	for i, reg := range regs {
-		wg.Go(func() { tenants[i], errs[i] = rt.repo.Register(t.Context(), reg) })
+		wg.Go(func() { tenants[i], errs[i] = rt.register(t, reg) })
 	}
 	wg.Wait()
 	return tenants, errs

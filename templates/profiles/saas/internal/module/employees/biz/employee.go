@@ -481,7 +481,7 @@ func (uc *EmployeeUsecase) one(ctx context.Context, e *Employee) (*Employee, err
 	return filled[0], nil
 }
 
-// fill 给 employees 填上账号和角色上的几项。读员工和读账号不在一个事务里：账号找不到的是刚被删掉，从返回里去掉。
+// fill 给 employees 填上账号和角色上的几项。列表查询期间可能有人删了账号，找不到的从返回里去掉。
 func (uc *EmployeeUsecase) fill(ctx context.Context, employees []*Employee) ([]*Employee, error) {
 	if len(employees) == 0 {
 		return employees, nil

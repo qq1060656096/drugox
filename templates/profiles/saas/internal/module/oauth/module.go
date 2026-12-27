@@ -24,7 +24,8 @@
 //			requireLogin, err = oauth.RequireLogin(a)
 //			return err
 //		},
-//		Routes: func(r chi.Router, _ *app.App) {
+//		Routes: func(r chi.Router, a *app.App) {
+//			r.Use(iscope.Middleware(a.DB))
 //			r.Use(requireLogin)
 //			h.Routes(r)
 //		},
@@ -64,6 +65,7 @@ import (
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
@@ -135,12 +137,16 @@ func Module() app.Module {
 			if err != nil {
 				return err
 			}
-			repo := data.NewRefreshTokenRepo(data.NewData(a.DB.MustDefault()))
+
+			repo := service.WithRotationTransaction(data.NewRefreshTokenRepo())
 			uc := biz.NewTokenUsecase(repo, d.accounts, d.tenants, d.signer, d.cfg.RefreshTTL, a.Log.Channel(moduleName))
 			svc = service.NewTokenService(uc)
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
+		Routes: func(r chi.Router, a *app.App) {
+			r.Use(iscope.Middleware(a.DB))
+			entry.NewHTTP(svc).Routes(r)
+		},
 	}
 }
 

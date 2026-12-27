@@ -2,6 +2,7 @@ package tenants
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/qq1060656096/drugox/mlog"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 	verificationbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
@@ -33,14 +35,17 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs})
 	require.NoError(t, err)
 
-	tenant, err := uc.GetTenantByCode(t.Context(), " shop3 ")
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, tenant.ID)
-	tenant, err = uc.GetTenant(t.Context(), 1)
-	require.NoError(t, err)
-	assert.Equal(t, "SHOP1", tenant.Code)
-	_, err = uc.GetTenant(t.Context(), 4)
-	require.ErrorIs(t, err, biz.ErrNotFound)
+	require.NoError(t, iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+		tenant, err := uc.GetTenantByCode(ctx, " shop3 ")
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, tenant.ID)
+		tenant, err = uc.GetTenant(ctx, 1)
+		require.NoError(t, err)
+		assert.Equal(t, "SHOP1", tenant.Code)
+		_, err = uc.GetTenant(ctx, 4)
+		require.ErrorIs(t, err, biz.ErrNotFound)
+		return nil
+	}))
 
 	_, err = NewUsecase(&app.App{})
 	require.ErrorIs(t, err, errNoDatabase)
@@ -81,7 +86,7 @@ func TestModule(t *testing.T) {
 
 	codes, err := verification.NewUsecase(a)
 	require.NoError(t, err)
-	require.NoError(t, codes.SendCode(t.Context(), verificationbiz.SendCodeParams{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
+	require.NoError(t, codes.SendCode(iscope.WithManager(t.Context(), a.DB), verificationbiz.SendCodeParams{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
 	logged, err := os.ReadFile(logFile)
 	require.NoError(t, err)
 	code := regexp.MustCompile(`"code":"([0-9]{6})"`).FindSubmatch(logged)
@@ -98,9 +103,12 @@ func TestModule(t *testing.T) {
 
 	uc, err := NewUsecase(a)
 	require.NoError(t, err)
-	tenant, err := uc.GetTenantByCode(t.Context(), "GS000001")
-	require.NoError(t, err)
-	assert.Equal(t, "Asia/Tokyo", tenant.TimeZone)
+	require.NoError(t, iscope.Public.Use(iscope.WithManager(t.Context(), a.DB), func(ctx context.Context) error {
+		tenant, err := uc.GetTenantByCode(ctx, "GS000001")
+		require.NoError(t, err)
+		assert.Equal(t, "Asia/Tokyo", tenant.TimeZone)
+		return nil
+	}))
 }
 
 // TestBootErrors 检查没配数据库、配置段里有不认识的项、时区读不出来时 Boot 返回错误，应用启动不了。

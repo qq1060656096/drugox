@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"time"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 )
 
@@ -63,12 +65,14 @@ func NewTokenService(uc *biz.TokenUsecase) *TokenService {
 
 // IssueToken 用密码登录，或者用 refresh token 续期，返回一对新的 token。是哪一种看 in.GrantType。
 func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*TokenOutput, error) {
-	pair, err := s.uc.IssueToken(ctx, biz.IssueTokenParams{
-		GrantType:    in.GrantType,
-		TenantCode:   in.TenantCode,
-		Username:     in.Username,
-		Password:     in.Password,
-		RefreshToken: in.RefreshToken,
+	pair, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.TokenPair, error) {
+		return s.uc.IssueToken(ctx, biz.IssueTokenParams{
+			GrantType:    in.GrantType,
+			TenantCode:   in.TenantCode,
+			Username:     in.Username,
+			Password:     in.Password,
+			RefreshToken: in.RefreshToken,
+		})
 	})
 	if err != nil {
 		return nil, err
@@ -78,5 +82,23 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 
 // Revoke 退出 in.Token 所在的那次登录。token 不认识、过期了、已经作废了也算成功。
 func (s *TokenService) Revoke(ctx context.Context, in *RevokeInput) error {
-	return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
+	return iscope.Public.Use(ctx, func(ctx context.Context) error {
+		return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
+	})
+}
+
+// WithRotationTransaction 给 RefreshTokenRepo 的 Rotate 加上公共库事务。
+// 只把旧令牌的使用和新令牌的插入放进事务，重放时作废令牌链要单独提交。
+func WithRotationTransaction(repo biz.RefreshTokenRepo) biz.RefreshTokenRepo {
+	return &rotationTx{RefreshTokenRepo: repo}
+}
+
+type rotationTx struct {
+	biz.RefreshTokenRepo
+}
+
+func (r *rotationTx) Rotate(ctx context.Context, oldID uint64, now time.Time, grace time.Duration, next *biz.RefreshToken) (*biz.RefreshToken, error) {
+	return iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.RefreshToken, error) {
+		return r.RefreshTokenRepo.Rotate(ctx, oldID, now, grace, next)
+	})
 }

@@ -20,6 +20,8 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/service"
@@ -53,8 +55,7 @@ func newFixture() *fixture {
 	f.repo.Depend("marketing", "shop")
 	clock := biz.WithClock(func() time.Time { return at })
 	f.apps = service.NewAppService(biz.NewAppUsecase(f.repo, clock))
-	f.svc = service.NewSubscriptionService(
-		biz.NewSubscriptionUsecase(f.repo, f.subscriptions, biztest.Tenants{"SHOP1": 1}, clock))
+	f.svc = service.NewSubscriptionService(biz.NewSubscriptionUsecase(f.repo, f.subscriptions, biztest.Tenants{"SHOP1": 1}, clock))
 	return f
 }
 
@@ -77,13 +78,15 @@ func allow(next http.Handler) http.Handler { return next }
 func (f *fixture) router(t *testing.T) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
-	r.Use(translator(t).Middleware)
+	r.Use(translator(t).Middleware, iscopetest.MemoryMiddleware)
 	NewHTTP(f.svc, allow).Routes(r)
 	return r
 }
 
 // tenant 返回带着 1 号租户的 ctx，和鉴权中间件放进去的一样。
-func tenant(t *testing.T) context.Context { return mtenant.WithID(t.Context(), "1") }
+func tenant(t *testing.T) context.Context {
+	return mtenant.WithID(iscope.WithMemoryRepositories(t.Context()), "1")
+}
 
 // serve 发送请求，body 不为空时作为 JSON 请求体。
 func serve(ctx context.Context, h http.Handler, method, target, body string) *httptest.ResponseRecorder {

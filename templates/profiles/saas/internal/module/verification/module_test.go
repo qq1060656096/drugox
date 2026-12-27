@@ -15,6 +15,7 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 )
 
@@ -38,10 +39,11 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs, Log: logger, Config: loadConfig(t, "verification:\n  overseas_codes: [\"44\"]\n")})
 	require.NoError(t, err)
 
-	require.NoError(t, uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1}))
-	require.ErrorIs(t, uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1}), biz.ErrTooFrequent)
+	ctx := iscope.WithManager(t.Context(), dbs)
+	require.NoError(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1}))
+	require.ErrorIs(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: "+44 7911 123456", Purpose: 1}), biz.ErrTooFrequent)
 	var ve *mvalid.Error
-	require.ErrorAs(t, uc.SendCode(t.Context(), biz.SendCodeParams{Mobile: "+852 1234 5678", Purpose: 1}), &ve)
+	require.ErrorAs(t, uc.SendCode(ctx, biz.SendCodeParams{Mobile: "+852 1234 5678", Purpose: 1}), &ve)
 
 	logged, err := os.ReadFile(logFile)
 	require.NoError(t, err)

@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -58,60 +60,65 @@ func assertTenant(t *testing.T, rec record, got *biz.Tenant) {
 // TestTenantRepo 在临时库上执行项目的实际迁移，检查按编号、按 ID 查到的每一项都和插进去的一样，没有时返回 biz.ErrNotFound；
 // 停用的、到期的、还没分业务库的租户照样查得到。
 func TestTenantRepo(t *testing.T) {
-	_, db := idbtest.Open(t)
-	repo := NewTenantRepo(NewData(db))
-	ctx := t.Context()
+	dbs, db := idbtest.Open(t)
+	iscopetest.Public(t, dbs, func(ctx context.Context) {
+		repo := NewTenantRepo()
 
-	first := tenantRow("GS000001")
-	first.TimeZone = "America/New_York"
-	first.ID = insertTenant(t, db, first, "shop_biz_01")
-	stopped, expiresAt := tenantRow("GS000002"), at.Add(-time.Hour)
-	stopped.Status, stopped.ExpiresAt = biz.StatusDisabled, &expiresAt
-	stopped.ID = insertTenant(t, db, stopped, nil)
+		first := tenantRow("GS000001")
+		first.TimeZone = "America/New_York"
+		first.ID = insertTenant(t, db, first, "shop_biz_01")
+		stopped, expiresAt := tenantRow("GS000002"), at.Add(-time.Hour)
+		stopped.Status, stopped.ExpiresAt = biz.StatusDisabled, &expiresAt
+		stopped.ID = insertTenant(t, db, stopped, nil)
 
-	for _, rec := range []record{first, stopped} {
-		got, err := repo.FindByCode(ctx, rec.Code)
-		require.NoError(t, err, rec.Code)
-		assertTenant(t, rec, got)
-		got, err = repo.FindByID(ctx, rec.ID)
-		require.NoError(t, err, rec.Code)
-		assertTenant(t, rec, got)
-	}
+		for _, rec := range []record{first, stopped} {
+			got, err := repo.FindByCode(ctx, rec.Code)
+			require.NoError(t, err, rec.Code)
+			assertTenant(t, rec, got)
+			got, err = repo.FindByID(ctx, rec.ID)
+			require.NoError(t, err, rec.Code)
+			assertTenant(t, rec, got)
+		}
 
-	_, err := repo.FindByCode(ctx, "GS000003")
-	assert.Equal(t, biz.ErrNotFound, err)
-	_, err = repo.FindByID(ctx, stopped.ID+1)
-	assert.Equal(t, biz.ErrNotFound, err)
+		_, err := repo.FindByCode(ctx, "GS000003")
+		assert.Equal(t, biz.ErrNotFound, err)
+		_, err = repo.FindByID(ctx, stopped.ID+1)
+		assert.Equal(t, biz.ErrNotFound, err)
+	})
 }
 
 // TestTenantUsecaseCode 检查经过 usecase 按编号查：大小写不同、首尾有空白都查得到同一家。
 // 库里比较字符串分不分大小写各不相同，所以要连着库测。
 func TestTenantUsecaseCode(t *testing.T) {
-	_, db := idbtest.Open(t)
-	uc := biz.NewTenantUsecase(NewTenantRepo(NewData(db)))
-	id := insertTenant(t, db, tenantRow("GS000001"), nil)
+	dbs, db := idbtest.Open(t)
+	iscopetest.Public(t, dbs, func(ctx context.Context) {
+		uc := biz.NewTenantUsecase(NewTenantRepo())
+		id := insertTenant(t, db, tenantRow("GS000001"), nil)
 
-	for _, code := range []string{"GS000001", "gs000001", "Gs000001", "  gs000001\t"} {
-		got, err := uc.GetTenantByCode(t.Context(), code)
-		require.NoError(t, err, "%q", code)
-		assert.Equal(t, id, got.ID, "%q", code)
-	}
-	for _, code := range []string{"", "GS 000001", "GS00000"} {
-		_, err := uc.GetTenantByCode(t.Context(), code)
-		assert.Equal(t, biz.ErrNotFound, err, "%q", code)
-	}
+		for _, code := range []string{"GS000001", "gs000001", "Gs000001", "  gs000001\t"} {
+			got, err := uc.GetTenantByCode(ctx, code)
+			require.NoError(t, err, "%q", code)
+			assert.Equal(t, id, got.ID, "%q", code)
+		}
+		for _, code := range []string{"", "GS 000001", "GS00000"} {
+			_, err := uc.GetTenantByCode(ctx, code)
+			assert.Equal(t, biz.ErrNotFound, err, "%q", code)
+		}
+	})
 }
 
 // TestTenantRepoStorageErrors 检查库出错时（这里是表没了）返回库的错误，不当成没有这家租户。
 func TestTenantRepoStorageErrors(t *testing.T) {
-	_, db := idbtest.Open(t)
-	repo := NewTenantRepo(NewData(db))
-	require.NoError(t, db.WithContext(t.Context()).Exec("DROP TABLE tenant").Error)
+	dbs, db := idbtest.Open(t)
+	iscopetest.Public(t, dbs, func(ctx context.Context) {
+		repo := NewTenantRepo()
+		require.NoError(t, db.WithContext(ctx).Exec("DROP TABLE tenant").Error)
 
-	_, err := repo.FindByCode(t.Context(), "GS000001")
-	require.ErrorContains(t, err, `tenants: find by code "GS000001"`)
-	assert.NotErrorIs(t, err, biz.ErrNotFound)
-	_, err = repo.FindByID(t.Context(), 1)
-	require.ErrorContains(t, err, "tenants: find by id 1")
-	assert.NotErrorIs(t, err, biz.ErrNotFound)
+		_, err := repo.FindByCode(ctx, "GS000001")
+		require.ErrorContains(t, err, `tenants: find by code "GS000001"`)
+		assert.NotErrorIs(t, err, biz.ErrNotFound)
+		_, err = repo.FindByID(ctx, 1)
+		require.ErrorContains(t, err, "tenants: find by id 1")
+		assert.NotErrorIs(t, err, biz.ErrNotFound)
+	})
 }

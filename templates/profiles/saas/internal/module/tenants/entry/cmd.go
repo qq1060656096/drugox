@@ -25,18 +25,18 @@ import (
 // 都打印 JSON：list 是 {"items": [...]}，其他是改完后的那个库。登记之前要先建库、写进配置、执行迁移，
 // 步骤写在 config/config.yaml 的 database.business 上面。
 //
-// svc 在执行命令时调用，那时应用已经 Boot。
+// provide 在应用 Boot 后调用，返回带数据库管理器的 ctx 和服务。
 // 帮助文字用 lctx 翻译，和应用自带命令的帮助同一种语言；执行时的提示语用 cmd.Context() 翻译，按 lang.default_language。
-func Command(lctx context.Context, svc func() *service.DatabaseService) *cobra.Command {
+func Command(lctx context.Context, provide func(context.Context) (context.Context, *service.DatabaseService)) *cobra.Command {
 	database := &cobra.Command{
 		Use:   "database",
 		Short: mlang.T(lctx, "Register business databases and choose which ones accept new tenants"),
 	}
 	database.AddCommand(
-		addCommand(lctx, svc),
-		listCommand(lctx, svc),
-		acceptCommand("open <name>", mlang.T(lctx, "Start assigning new tenants to a business database"), true, svc),
-		acceptCommand("close <name>", mlang.T(lctx, "Stop assigning new tenants to a business database; existing tenants are not affected"), false, svc),
+		addCommand(lctx, provide),
+		listCommand(lctx, provide),
+		acceptCommand("open <name>", mlang.T(lctx, "Start assigning new tenants to a business database"), true, provide),
+		acceptCommand("close <name>", mlang.T(lctx, "Stop assigning new tenants to a business database; existing tenants are not affected"), false, provide),
 	)
 
 	cmd := &cobra.Command{Use: "tenants", Short: mlang.T(lctx, "Manage the business databases of tenants")}
@@ -45,16 +45,16 @@ func Command(lctx context.Context, svc func() *service.DatabaseService) *cobra.C
 }
 
 // addCommand 返回 database add 子命令：登记配置里的一个业务库，打印登记后的。
-func addCommand(lctx context.Context, svc func() *service.DatabaseService) *cobra.Command {
+func addCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.DatabaseService)) *cobra.Command {
 	var in service.AddDatabaseInput
 	cmd := &cobra.Command{
 		Use:   "add <name>",
 		Short: mlang.T(lctx, "Register a business database listed in the configuration"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
+			ctx, svc := provide(cmd.Context())
 			in.Name = args[0]
-			out, err := svc().AddDatabase(ctx, &in)
+			out, err := svc.AddDatabase(ctx, &in)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
@@ -66,14 +66,14 @@ func addCommand(lctx context.Context, svc func() *service.DatabaseService) *cobr
 }
 
 // listCommand 返回 database list 子命令：打印登记过的全部业务库。
-func listCommand(lctx context.Context, svc func() *service.DatabaseService) *cobra.Command {
+func listCommand(lctx context.Context, provide func(context.Context) (context.Context, *service.DatabaseService)) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: mlang.T(lctx, "Print the registered business databases as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			out, err := svc().ListDatabase(ctx)
+			ctx, svc := provide(cmd.Context())
+			out, err := svc.ListDatabase(ctx)
 			if err != nil {
 				return cmdError(ctx, err)
 			}
@@ -84,14 +84,14 @@ func listCommand(lctx context.Context, svc func() *service.DatabaseService) *cob
 
 // acceptCommand 返回 database open、close 子命令：把一个登记过的业务库改成收（accept 为 true）或不收新租户，
 // 打印修改后的。use 是命令的用法，short 是翻译好的说明。
-func acceptCommand(use, short string, accept bool, svc func() *service.DatabaseService) *cobra.Command {
+func acceptCommand(use, short string, accept bool, provide func(context.Context) (context.Context, *service.DatabaseService)) *cobra.Command {
 	return &cobra.Command{
 		Use:   use,
 		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			out, err := svc().SetAcceptNewTenant(ctx, &service.SetAcceptNewTenantInput{Name: args[0], AcceptNewTenant: accept})
+			ctx, svc := provide(cmd.Context())
+			out, err := svc.SetAcceptNewTenant(ctx, &service.SetAcceptNewTenantInput{Name: args[0], AcceptNewTenant: accept})
 			if err != nil {
 				return cmdError(ctx, err)
 			}

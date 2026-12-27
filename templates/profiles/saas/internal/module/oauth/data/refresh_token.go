@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 )
 
@@ -62,24 +63,30 @@ func toRecord(t *biz.RefreshToken) record {
 
 // refreshTokenRepo 是 biz.RefreshTokenRepo 的实现：用 gorm 读写表 tenant_refresh_token，不用缓存。
 // 本包加的错误文字里不带 refresh token 的哈希。
-type refreshTokenRepo struct {
-	data *Data
-}
+type refreshTokenRepo struct{}
 
-// NewRefreshTokenRepo 返回在 data 的公共库上存取的 biz.RefreshTokenRepo。
-func NewRefreshTokenRepo(data *Data) biz.RefreshTokenRepo {
-	return &refreshTokenRepo{data: data}
+// NewRefreshTokenRepo 返回在公共库上存取的 biz.RefreshTokenRepo。
+func NewRefreshTokenRepo() biz.RefreshTokenRepo {
+	return &refreshTokenRepo{}
 }
 
 // Save 插入 refresh token t，返回填上 ID 的整条记录，不修改 t。
 func (r *refreshTokenRepo) Save(ctx context.Context, t *biz.RefreshToken) (*biz.RefreshToken, error) {
-	return create(r.data.db.WithContext(ctx), t)
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
+	return create(db, t)
 }
 
 // FindByHash 按哈希找一张 refresh token；找不到返回 biz.ErrNotFound。哈希有唯一键，最多一行。
 func (r *refreshTokenRepo) FindByHash(ctx context.Context, hash string) (*biz.RefreshToken, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return nil, err
+	}
 	var rec record
-	err := r.data.db.WithContext(ctx).Where("token_hash = ?", hash).Take(&rec).Error
+	err = db.Where("token_hash = ?", hash).Take(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrNotFound
 	}
@@ -97,33 +104,28 @@ func (r *refreshTokenRepo) FindByHash(ctx context.Context, hash string) (*biz.Re
 // 用过的那次也要改这一行，不能查一下就插入：改了才占得住它，同时在作废这条链的 RevokeChain 要等这个事务结束，
 // 不会漏掉刚插入的那一张。
 func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, now time.Time, grace time.Duration, next *biz.RefreshToken) (*biz.RefreshToken, error) {
-	var saved *biz.RefreshToken
-	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Exec(
-			"UPDATE tenant_refresh_token SET used_at = ? WHERE refresh_token_id = ? AND used_at IS NULL AND revoked_at IS NULL",
-			now, oldID)
-		if res.Error != nil {
-			return fmt.Errorf("oauth: mark refresh token %d used: %w", oldID, res.Error)
-		}
-		if res.RowsAffected == 0 {
-			res = tx.Exec(
-				"UPDATE tenant_refresh_token SET reuse_count = reuse_count + 1 WHERE refresh_token_id = ? AND used_at > ? AND revoked_at IS NULL",
-				oldID, now.Add(-grace))
-			if res.Error != nil {
-				return fmt.Errorf("oauth: reuse refresh token %d: %w", oldID, res.Error)
-			}
-		}
-		if res.RowsAffected == 0 {
-			return biz.ErrStale
-		}
-		var err error
-		saved, err = create(tx, next)
-		return err
-	})
+	db, err := iscope.DB(ctx, iscope.Public)
 	if err != nil {
 		return nil, err
 	}
-	return saved, nil
+	res := db.Exec(
+		"UPDATE tenant_refresh_token SET used_at = ? WHERE refresh_token_id = ? AND used_at IS NULL AND revoked_at IS NULL",
+		now, oldID)
+	if res.Error != nil {
+		return nil, fmt.Errorf("oauth: mark refresh token %d used: %w", oldID, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		res = db.Exec(
+			"UPDATE tenant_refresh_token SET reuse_count = reuse_count + 1 WHERE refresh_token_id = ? AND used_at > ? AND revoked_at IS NULL",
+			oldID, now.Add(-grace))
+		if res.Error != nil {
+			return nil, fmt.Errorf("oauth: reuse refresh token %d: %w", oldID, res.Error)
+		}
+	}
+	if res.RowsAffected == 0 {
+		return nil, biz.ErrStale
+	}
+	return create(db, next)
 }
 
 // RevokeChain 把链 chainID 上还没作废的都标成在 now 作废，用过的、没用过的一起；
@@ -132,8 +134,12 @@ func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, now time.Ti
 // 改到没有行可改为止：正好有别的请求在这条链上续期时，第一条 UPDATE 会等它的事务结束，
 // 但是在 PostgreSQL 这样的数据库上看不到它刚插入的那一张，要再执行一次才改得到。
 func (r *refreshTokenRepo) RevokeChain(ctx context.Context, chainID string, now time.Time) error {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return err
+	}
 	for {
-		res := r.data.db.WithContext(ctx).Exec(
+		res := db.Exec(
 			"UPDATE tenant_refresh_token SET revoked_at = ? WHERE chain_id = ? AND revoked_at IS NULL", now, chainID)
 		if res.Error != nil {
 			return fmt.Errorf("oauth: revoke chain %s: %w", chainID, res.Error)
