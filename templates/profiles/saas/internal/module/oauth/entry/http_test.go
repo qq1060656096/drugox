@@ -22,9 +22,9 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/app"
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mtenant"
@@ -141,22 +141,21 @@ func newRouter(t *testing.T, middleware func(http.Handler) http.Handler, uc *biz
 
 // fixture 是一个测试的临时公共库，和建在它上面的整个登录模块：账号、租户两个模块用真的，钟是能拨的假钟。
 type fixture struct {
-	middleware func(http.Handler) http.Handler
-	router     http.Handler
-	db         *gorm.DB           // 临时公共库，测试直接往表里插行、改行、读行用
-	clock      *clock             // 业务规则用的钟
-	signer     *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token、签 access token
-	auth       *biz.AuthUsecase   // 鉴权的业务规则，用的是真的时间，不是 clock
-	log        *bytes.Buffer      // 业务规则写的日志，一行一条 JSON
+	dbs    *mdb.Manager
+	router http.Handler
+	clock  *clock             // 业务规则用的钟
+	signer *iauth.TokenSigner // 和业务规则用的是同一个，测试拿它验 access token、签 access token
+	auth   *biz.AuthUsecase   // 鉴权的业务规则，用的是真的时间，不是 clock
+	log    *bytes.Buffer      // 业务规则写的日志，一行一条 JSON
 }
 
 // newFixture 建一个执行过迁移的临时库，在上面组装账号、租户两个模块的查询和登录模块的各层。
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	dbs, db := idbtest.Open(t)
+	dbs, _ := idbtest.Open(t)
 	signer, err := iauth.NewTokenSigner(testSecret, accessTTL)
 	require.NoError(t, err)
-	f := &fixture{middleware: iscope.Middleware(dbs), db: db, clock: &clock{now: start}, signer: signer, log: new(bytes.Buffer)}
+	f := &fixture{dbs: dbs, clock: &clock{now: start}, signer: signer, log: new(bytes.Buffer)}
 
 	a := &app.App{DB: dbs}
 	accounts, err := account.NewUsecase(a)
@@ -165,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	uc := biz.NewTokenUsecase(service.WithRotationTransaction(data.NewRefreshTokenRepo()), accounts, tenantUC, signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
-	f.router = newRouter(t, f.middleware, uc)
+	f.router = newRouter(t, iscope.Middleware(f.dbs), uc)
 	f.auth = biz.NewAuthUsecase(accounts, tenantUC, signer)
 	return f
 }
@@ -173,7 +172,7 @@ func newFixture(t *testing.T) *fixture {
 // exec 直接在库上执行一条插入、修改或删除的语句，要正好改到一行。
 func (f *fixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	res := f.db.Exec(query, args...)
+	res := f.dbs.MustDefault().WithContext(t.Context()).Exec(query, args...)
 	require.NoError(t, res.Error)
 	require.EqualValues(t, 1, res.RowsAffected, "one row is changed")
 }
@@ -182,7 +181,7 @@ func (f *fixture) exec(t *testing.T, query string, args ...any) {
 func (f *fixture) queryID(t *testing.T, query string, args ...any) uint64 {
 	t.Helper()
 	var id uint64
-	require.NoError(t, f.db.Raw(query, args...).Scan(&id).Error)
+	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Raw(query, args...).Scan(&id).Error)
 	require.NotZero(t, id)
 	return id
 }
@@ -202,9 +201,9 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, loginName, plain str
 	t.Helper()
 	hash := hashOf(t, plain)
 	var created *accounttxn.Created
-	require.NoError(t, f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		var err error
-		created, err = accounttxn.CreateInternal(tx, accounttxn.NewAccount{
+		created, err = accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 			TenantID:      tenantID,
 			LoginName:     loginName,
 			LoginNameType: accountbiz.LoginNameMobile,
@@ -255,7 +254,7 @@ type tokenRow struct {
 func (f *fixture) rows(t *testing.T) []tokenRow {
 	t.Helper()
 	var rows []tokenRow
-	require.NoError(t, f.db.Table("tenant_refresh_token").Order("refresh_token_id").Find(&rows).Error)
+	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Table("tenant_refresh_token").Order("refresh_token_id").Find(&rows).Error)
 	return rows
 }
 

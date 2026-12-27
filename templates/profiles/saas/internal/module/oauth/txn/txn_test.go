@@ -48,18 +48,20 @@ func newToken(n int, tenantID, accountID uint64) *biz.RefreshToken {
 // save 保存 token，返回填上 ID 的那条。
 func save(t *testing.T, ctx context.Context, token *biz.RefreshToken) *biz.RefreshToken {
 	t.Helper()
-	saved, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.RefreshToken, error) {
-		return data.NewRefreshTokenRepo().Save(ctx, token)
+	var saved *biz.RefreshToken
+	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+		var err error
+		saved, err = data.NewRefreshTokenRepo().Save(ctx, token)
+		return err
 	})
 	require.NoError(t, err)
 	return saved
 }
 
 // revoke 开一个事务作废账号的 refresh token，成功了就提交。
-func revoke(t *testing.T, db *gorm.DB, tenantID, accountID uint64, now time.Time) error {
-	t.Helper()
-	return db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		return txn.RevokeAccount(tx, tenantID, accountID, now)
+func revoke(ctx context.Context, tenantID, accountID uint64, now time.Time) error {
+	return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		return txn.RevokeAccount(ctx, tenantID, accountID, now)
 	})
 }
 
@@ -95,7 +97,7 @@ func TestRevokeAccount(t *testing.T) {
 
 	now := issuedAt.Add(3 * time.Hour)
 	// 传进去的时间带时区和纳秒：存成 UTC、截到微秒
-	require.NoError(t, revoke(t, db, 1, 1001, now.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond)))
+	require.NoError(t, revoke(ctx, 1, 1001, now.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond)))
 
 	sameTime(t, now, revokedAt(t, db, unused.ID), "unused")
 	sameTime(t, now, revokedAt(t, db, used.ID), "used")
@@ -108,9 +110,9 @@ func TestRevokeAccount(t *testing.T) {
 func TestRevokeAccountNothing(t *testing.T) {
 	db, ctx := open(t)
 	bystander := save(t, ctx, newToken(1, 1, 1002))
-	require.NoError(t, revoke(t, db, 1, 1001, issuedAt))
-	require.NoError(t, revoke(t, db, 1, 1002, issuedAt))
-	require.NoError(t, revoke(t, db, 1, 1002, issuedAt.Add(time.Hour)), "again")
+	require.NoError(t, revoke(ctx, 1, 1001, issuedAt))
+	require.NoError(t, revoke(ctx, 1, 1002, issuedAt))
+	require.NoError(t, revoke(ctx, 1, 1002, issuedAt.Add(time.Hour)), "again")
 	sameTime(t, issuedAt, revokedAt(t, db, bystander.ID), "the first revocation")
 }
 
@@ -120,8 +122,8 @@ func TestRevokeAccountRollback(t *testing.T) {
 	token := save(t, ctx, newToken(1, 1, 1001))
 	errAbort := errors.New("abort")
 
-	err := db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := txn.RevokeAccount(tx, 1, 1001, issuedAt); err != nil {
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		if err := txn.RevokeAccount(ctx, 1, 1001, issuedAt); err != nil {
 			return err
 		}
 		return errAbort
@@ -141,11 +143,12 @@ func TestRevokeAccountWhileRotating(t *testing.T) {
 		var rotateErr, revokeErr error
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			_, rotateErr = iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.RefreshToken, error) {
-				return data.NewRefreshTokenRepo().Rotate(ctx, old.ID, now, 10*time.Second, newToken(2*i+1, 1, account))
+			rotateErr = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+				_, err := data.NewRefreshTokenRepo().Rotate(ctx, old.ID, now, 10*time.Second, newToken(2*i+1, 1, account))
+				return err
 			})
 		})
-		wg.Go(func() { revokeErr = revoke(t, db, 1, account, now) })
+		wg.Go(func() { revokeErr = revoke(ctx, 1, account, now) })
 		wg.Wait()
 		require.NoError(t, revokeErr)
 		if rotateErr != nil {
@@ -160,7 +163,13 @@ func TestRevokeAccountWhileRotating(t *testing.T) {
 
 // TestRevokeAccountStorageError 检查库出错时（这里是表没了）返回库的错误。
 func TestRevokeAccountStorageError(t *testing.T) {
-	db, _ := open(t)
+	db, ctx := open(t)
 	require.NoError(t, db.Exec("DROP TABLE tenant_refresh_token").Error)
-	require.Error(t, revoke(t, db, 1, 1001, issuedAt))
+	require.Error(t, revoke(ctx, 1, 1001, issuedAt))
+}
+
+// TestMissingScope 检查漏传公共库作用域时直接返回错误。
+func TestMissingScope(t *testing.T) {
+	ctx := t.Context()
+	require.ErrorIs(t, txn.RevokeAccount(ctx, 1, 1, issuedAt), iscope.ErrScopeNotFound)
 }

@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mtenant"
@@ -46,8 +45,8 @@ func save(t *testing.T, repo biz.RoleRepo, ctx context.Context, code, name strin
 // admin 给租户 tenantID 建系统角色，返回它的 ID。
 func admin(t *testing.T, dbs *mdb.Manager, tenantID uint64) (id uint64) {
 	t.Helper()
-	require.NoError(t, dbs.MustDefault().WithContext(t.Context()).Transaction(func(tx *gorm.DB) (err error) {
-		id, err = txn.CreateAdmin(tx, tenantID, start)
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) (err error) {
+		id, err = txn.CreateAdmin(ctx, tenantID, start)
 		return err
 	}))
 	return id
@@ -56,11 +55,11 @@ func admin(t *testing.T, dbs *mdb.Manager, tenantID uint64) (id uint64) {
 // assign 把角色 roleIDs 分给租户 tenantID 的账号 accountID。
 func assign(t *testing.T, dbs *mdb.Manager, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
-	require.NoError(t, dbs.MustDefault().WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := txn.Lock(tx, tenantID); err != nil {
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+		if err := txn.Lock(ctx, tenantID); err != nil {
 			return err
 		}
-		return txn.SetAccountRoles(tx, tenantID, accountID, roleIDs, start)
+		return txn.SetAccountRoles(ctx, tenantID, accountID, roleIDs, start)
 	}))
 }
 

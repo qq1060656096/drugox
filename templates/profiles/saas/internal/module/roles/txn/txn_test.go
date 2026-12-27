@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 
@@ -44,16 +43,16 @@ func open(t *testing.T) *mdb.Manager {
 }
 
 // inTx 开一个事务执行 fn，成功了就提交。
-func inTx(t *testing.T, db *mdb.Manager, fn func(tx *gorm.DB) error) error {
+func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return db.MustDefault().WithContext(t.Context()).Transaction(fn)
+	return iscope.Public.Transaction(iscope.WithManager(t.Context(), db), fn)
 }
 
 // createAdmin 给租户 tenantID 建系统角色，返回它的 ID。
 func createAdmin(t *testing.T, db *mdb.Manager, tenantID uint64) (id uint64) {
 	t.Helper()
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
-		id, err = txn.CreateAdmin(tx, tenantID, createdAt)
+	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
+		id, err = txn.CreateAdmin(ctx, tenantID, createdAt)
 		return err
 	}))
 	return id
@@ -65,8 +64,11 @@ func createRole(t *testing.T, db *mdb.Manager, tenantID uint64, code string) uin
 	ctx := idbtest.Context(t, tenantID)
 	r, err := biz.NewRole(ctx, biz.CreateRoleParams{Code: code, Name: code}, createdAt)
 	require.NoError(t, err)
-	saved, err := iscope.Value(iscope.WithManager(ctx, db), iscope.Public.Transaction, func(ctx context.Context) (*biz.Role, error) {
-		return data.NewRoleRepo().Save(ctx, r)
+	var saved *biz.Role
+	err = iscope.Public.Transaction(iscope.WithManager(ctx, db), func(ctx context.Context) error {
+		var err error
+		saved, err = data.NewRoleRepo().Save(ctx, r)
+		return err
 	})
 	require.NoError(t, err)
 	return saved.ID
@@ -75,11 +77,11 @@ func createRole(t *testing.T, db *mdb.Manager, tenantID uint64, code string) uin
 // set 照调用方的写法，开一个事务、先加锁，再把账号的角色换成 roleIDs。
 func set(t *testing.T, db *mdb.Manager, tenantID, accountID uint64, roleIDs ...uint64) error {
 	t.Helper()
-	return inTx(t, db, func(tx *gorm.DB) error {
-		if err := txn.Lock(tx, tenantID); err != nil {
+	return inTx(t, db, func(ctx context.Context) error {
+		if err := txn.Lock(ctx, tenantID); err != nil {
 			return err
 		}
-		return txn.SetAccountRoles(tx, tenantID, accountID, roleIDs, createdAt)
+		return txn.SetAccountRoles(ctx, tenantID, accountID, roleIDs, createdAt)
 	})
 }
 
@@ -95,8 +97,8 @@ func assigned(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) []uint6
 // isAdmin 在事务里调 IsAdmin。
 func isAdmin(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) (ok bool) {
 	t.Helper()
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
-		ok, err = txn.IsAdmin(tx, tenantID, accountID)
+	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
+		ok, err = txn.IsAdmin(ctx, tenantID, accountID)
 		return err
 	}))
 	return ok
@@ -114,9 +116,9 @@ func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 func TestCreateAdmin(t *testing.T) {
 	db := open(t)
 	var id uint64
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
+	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
 		// 存成 UTC、截到微秒
-		id, err = txn.CreateAdmin(tx, 1, createdAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
+		id, err = txn.CreateAdmin(ctx, 1, createdAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
 		return err
 	}))
 	require.NotZero(t, id)
@@ -129,8 +131,8 @@ func TestCreateAdmin(t *testing.T) {
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, // 上面比过了，各种数据库读回来的时区不一样
 	}, row)
 
-	require.Error(t, inTx(t, db, func(tx *gorm.DB) error {
-		_, err := txn.CreateAdmin(tx, 1, createdAt)
+	require.Error(t, inTx(t, db, func(ctx context.Context) error {
+		_, err := txn.CreateAdmin(ctx, 1, createdAt)
 		return err
 	}), "one tenant has one admin role")
 	assert.NotEqual(t, id, createAdmin(t, db, 2))
@@ -160,7 +162,11 @@ func TestSetAccountRolesNotFound(t *testing.T) {
 	createAdmin(t, db, 1)
 	clerk, sales := createRole(t, db, 1, "clerk"), createRole(t, db, 1, "sales")
 	other := createRole(t, db, 2, "clerk")
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+		tx, err := iscope.DB(ctx, iscope.Public)
+		if err != nil {
+			return err
+		}
 		return tx.Exec("INSERT INTO tenant_role (tenant_id, type, audience, code, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			1, biz.TypeCustom, biz.AudienceExternal, "buyer", "Buyer", createdAt, createdAt).Error
 	}))
@@ -170,8 +176,8 @@ func TestSetAccountRolesNotFound(t *testing.T) {
 
 	for name, id := range map[string]uint64{"another tenant": other, "external": external, "no such id": external + 1000} {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
-				err := txn.SetAccountRoles(tx, 1, 11, []uint64{sales, id}, createdAt)
+			require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+				err := txn.SetAccountRoles(ctx, 1, 11, []uint64{sales, id}, createdAt)
 				assert.ErrorIs(t, err, biz.ErrNotFound)
 				return nil // 提交：什么都没改
 			}))
@@ -205,11 +211,11 @@ func TestRemoveAccount(t *testing.T) {
 
 	remove := func(tenantID, accountID uint64) {
 		t.Helper()
-		require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
-			if err := txn.Lock(tx, tenantID); err != nil {
+		require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+			if err := txn.Lock(ctx, tenantID); err != nil {
 				return err
 			}
-			return txn.RemoveAccount(tx, tenantID, accountID)
+			return txn.RemoveAccount(ctx, tenantID, accountID)
 		}))
 	}
 	remove(2, 11)
@@ -225,8 +231,8 @@ func TestLock(t *testing.T) {
 	db := open(t)
 	admin := createAdmin(t, db, 1)
 	before := load(t, db, admin)
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.Lock(tx, 1) }))
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.Lock(tx, 2) }))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.Lock(ctx, 1) }))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.Lock(ctx, 2) }))
 	assert.Equal(t, before, load(t, db, admin))
 }
 
@@ -235,14 +241,14 @@ func TestRollback(t *testing.T) {
 	db := open(t)
 	errAbort := errors.New("abort")
 	var admin uint64
-	err := inTx(t, db, func(tx *gorm.DB) (err error) {
-		if admin, err = txn.CreateAdmin(tx, 1, createdAt); err != nil {
+	err := inTx(t, db, func(ctx context.Context) (err error) {
+		if admin, err = txn.CreateAdmin(ctx, 1, createdAt); err != nil {
 			return err
 		}
-		if err := txn.SetAccountRoles(tx, 1, 11, []uint64{admin}, createdAt); err != nil {
+		if err := txn.SetAccountRoles(ctx, 1, 11, []uint64{admin}, createdAt); err != nil {
 			return err
 		}
-		ok, err := txn.IsAdmin(tx, 1, 11)
+		ok, err := txn.IsAdmin(ctx, 1, 11)
 		if err != nil {
 			return err
 		}
@@ -262,21 +268,33 @@ func TestStorageErrors(t *testing.T) {
 	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account_role").Error)
 	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_role").Error)
 
-	for name, fn := range map[string]func(tx *gorm.DB) error{
-		"Lock": func(tx *gorm.DB) error { return txn.Lock(tx, 1) },
-		"CreateAdmin": func(tx *gorm.DB) error {
-			_, err := txn.CreateAdmin(tx, 1, createdAt)
+	for name, fn := range map[string]func(ctx context.Context) error{
+		"Lock": func(ctx context.Context) error { return txn.Lock(ctx, 1) },
+		"CreateAdmin": func(ctx context.Context) error {
+			_, err := txn.CreateAdmin(ctx, 1, createdAt)
 			return err
 		},
-		"IsAdmin": func(tx *gorm.DB) error {
-			_, err := txn.IsAdmin(tx, 1, 11)
+		"IsAdmin": func(ctx context.Context) error {
+			_, err := txn.IsAdmin(ctx, 1, 11)
 			return err
 		},
-		"SetAccountRoles": func(tx *gorm.DB) error { return txn.SetAccountRoles(tx, 1, 11, []uint64{1}, createdAt) },
-		"RemoveAccount":   func(tx *gorm.DB) error { return txn.RemoveAccount(tx, 1, 11) },
+		"SetAccountRoles": func(ctx context.Context) error { return txn.SetAccountRoles(ctx, 1, 11, []uint64{1}, createdAt) },
+		"RemoveAccount":   func(ctx context.Context) error { return txn.RemoveAccount(ctx, 1, 11) },
 	} {
 		err := inTx(t, db, fn)
 		require.Error(t, err, name)
 		assert.NotErrorIs(t, err, biz.ErrNotFound, name)
 	}
+}
+
+// TestMissingScope 检查漏传公共库作用域时直接返回错误。
+func TestMissingScope(t *testing.T) {
+	ctx := t.Context()
+	require.ErrorIs(t, txn.Lock(ctx, 1), iscope.ErrScopeNotFound)
+	_, err := txn.CreateAdmin(ctx, 1, createdAt)
+	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	_, err = txn.IsAdmin(ctx, 1, 1)
+	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, txn.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, txn.RemoveAccount(ctx, 1, 1), iscope.ErrScopeNotFound)
 }

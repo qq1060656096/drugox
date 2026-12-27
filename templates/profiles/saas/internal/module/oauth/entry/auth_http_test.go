@@ -20,6 +20,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -90,7 +91,7 @@ func TestRequireLogin(t *testing.T) {
 	tenantID := f.addTenant(t, gsCode)
 	zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
 	other := f.addTenant(t, "GS000002")
-	router, _ := newProtectedRouter(t, f.middleware, f.auth)
+	router, _ := newProtectedRouter(t, iscope.Middleware(f.dbs), f.auth)
 	token := f.accessToken(tenantID, zhang, time.Now())
 
 	want := who{
@@ -127,7 +128,7 @@ func TestRequireLoginLogsTenant(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, logger.Close()) })
 
 	r := newMux(t)
-	r.With(f.middleware, mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
+	r.With(iscope.Middleware(f.dbs), mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(service.NewAuthService(f.auth))).
 		Get(whoPath, mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("boom") }))
 	req := httptest.NewRequest(http.MethodGet, whoPath, nil)
 	req.Header.Set("Authorization", "Bearer "+f.accessToken(tenantID, zhang, time.Now()))
@@ -233,7 +234,7 @@ func TestRequireLoginRejected(t *testing.T) {
 			f := newFixture(t)
 			tenantID := f.addTenant(t, gsCode)
 			zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
-			router, called := newProtectedRouter(t, f.middleware, f.auth)
+			router, called := newProtectedRouter(t, iscope.Middleware(f.dbs), f.auth)
 			authorization := tt.authorization(t, f, tenantID, zhang)
 			if tt.change != nil {
 				tt.change(t, f, tenantID, zhang)

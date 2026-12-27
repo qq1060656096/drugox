@@ -61,7 +61,7 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 		CreatedAt:         reg.Now,
 		UpdatedAt:         reg.Now,
 	}
-	if err := verificationtxn.Consume(db, reg.CodeID, reg.Now); err != nil {
+	if err := verificationtxn.Consume(ctx, reg.CodeID, reg.Now); err != nil {
 		return nil, err
 	}
 	database, err := r.pickDatabase(db, names)
@@ -73,7 +73,7 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 		return nil, err
 	}
 	if rec.Code == "" {
-		if rec.Code, err = isequence.Next(db, 0, isequence.TenantCode, reg.Now); err != nil {
+		if rec.Code, err = isequence.Next(ctx, 0, isequence.TenantCode, reg.Now); err != nil {
 			return nil, err
 		}
 	}
@@ -89,7 +89,7 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 			return taken(db, reg)
 		})
 	}
-	account, err := accounttxn.CreateInternal(db, accounttxn.NewAccount{
+	account, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 		TenantID:            rec.ID,
 		LoginName:           reg.Mobile,
 		LoginNameType:       accountbiz.LoginNameMobile,
@@ -101,15 +101,15 @@ func (r *registerRepo) Register(ctx context.Context, reg *biz.Registration) (*bi
 	if err != nil {
 		return nil, err
 	}
-	roleID, err := rolestxn.CreateAdmin(db, rec.ID, reg.Now)
+	roleID, err := rolestxn.CreateAdmin(ctx, rec.ID, reg.Now)
 	if err != nil {
 		return nil, err
 	}
 	// 改角色分配本来要先调 rolestxn.Lock。这家租户是本事务刚建的，别的事务还看不到，不用锁
-	if err := rolestxn.SetAccountRoles(db, rec.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
+	if err := rolestxn.SetAccountRoles(ctx, rec.ID, account.ID, []uint64{roleID}, reg.Now); err != nil {
 		return nil, err
 	}
-	_, err = employeestxn.Create(db, employeestxn.NewEmployee{
+	_, err = employeestxn.Create(ctx, employeestxn.NewEmployee{
 		TenantID:  rec.ID,
 		AccountID: account.ID,
 		Name:      reg.Name,

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
@@ -59,17 +58,11 @@ func NewEmployeeRepo() biz.EmployeeRepo { return &employeeRepo{} }
 // Save 在一个事务里给当前租户建 e 的内部账号和员工，返回保存后的员工（填上 ID、AccountID）。
 // 新账号没有角色，不影响管理员的人数，所以不用先锁住角色分配。登录名撞上别的账号时返回数据库报的唯一键冲突。
 func (r *employeeRepo) Save(ctx context.Context, e *biz.Employee, passwordHash string) (*biz.Employee, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
-	if err != nil {
-		return nil, err
-	}
 	tenantID, err := idb.TenantID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// 建账号不写 SQL 日志：撞上唯一键不算故障，日志里的 SQL 和数据库报的错却都可能带着手机号。
-	// 别的错误会返回，由调用方记
-	account, err := accounttxn.CreateInternal(db.Session(&gorm.Session{Logger: logger.Discard}), accounttxn.NewAccount{
+	account, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 		TenantID:      tenantID,
 		LoginName:     e.LoginName,
 		LoginNameType: e.LoginNameType,
@@ -81,7 +74,7 @@ func (r *employeeRepo) Save(ctx context.Context, e *biz.Employee, passwordHash s
 	}
 	saved := *e
 	saved.AccountID = account.ID
-	saved.ID, err = txn.Create(db, txn.NewEmployee{
+	saved.ID, err = txn.Create(ctx, txn.NewEmployee{
 		TenantID:  tenantID,
 		AccountID: account.ID,
 		Name:      e.Name,
@@ -159,37 +152,41 @@ func (r *employeeRepo) List(ctx context.Context, page, size int) ([]*biz.Employe
 
 // Disable 把员工 id 的账号改成停用，作废它的登录。
 func (r *employeeRepo) Disable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
-	return r.change(ctx, operatorID, id, false, func(db *gorm.DB, tenantID uint64, rec record) error {
-		if err := accounttxn.SetStatus(db, tenantID, rec.AccountID, accountbiz.StatusDisabled, now); err != nil {
+	return r.change(ctx, operatorID, id, false, func(rec record) error {
+		if err := accounttxn.SetStatus(ctx, rec.TenantID, rec.AccountID, accountbiz.StatusDisabled, now); err != nil {
 			return err
 		}
 		// 不作废的话，账号重新启用后旧的登录会复活
-		return oauthtxn.RevokeAccount(db, tenantID, rec.AccountID, now)
+		return oauthtxn.RevokeAccount(ctx, rec.TenantID, rec.AccountID, now)
 	})
 }
 
 // Enable 把员工 id 的账号改成启用。原来是停用的话，再作废一次它的登录。
 func (r *employeeRepo) Enable(ctx context.Context, operatorID, id uint64, now time.Time) (*biz.Employee, error) {
-	return r.change(ctx, operatorID, id, true, func(db *gorm.DB, tenantID uint64, rec record) error {
-		enabled, err := accounttxn.Enabled(db, tenantID, rec.AccountID)
+	return r.change(ctx, operatorID, id, true, func(rec record) error {
+		enabled, err := accounttxn.Enabled(ctx, rec.TenantID, rec.AccountID)
 		if err != nil {
 			return err
 		}
-		if err := accounttxn.SetStatus(db, tenantID, rec.AccountID, accountbiz.StatusEnabled, now); err != nil {
+		if err := accounttxn.SetStatus(ctx, rec.TenantID, rec.AccountID, accountbiz.StatusEnabled, now); err != nil {
 			return err
 		}
 		if enabled { // 本来就启用着，现在的登录不动
 			return nil
 		}
 		// 停用那一刻正在用密码登录的请求，可能在停用时作废之后才存下它的 refresh token
-		return oauthtxn.RevokeAccount(db, tenantID, rec.AccountID, now)
+		return oauthtxn.RevokeAccount(ctx, rec.TenantID, rec.AccountID, now)
 	})
 }
 
 // Delete 软删员工 id 和他的账号，作废它的登录，摘掉它的角色。
 func (r *employeeRepo) Delete(ctx context.Context, operatorID, id uint64, now time.Time) error {
-	_, err := r.change(ctx, operatorID, id, false, func(db *gorm.DB, tenantID uint64, rec record) error {
-		err := rows(db).Where("employee_id = ?", rec.ID).Updates(map[string]any{
+	_, err := r.change(ctx, operatorID, id, false, func(rec record) error {
+		db, err := iscope.DB(ctx, iscope.Public)
+		if err != nil {
+			return err
+		}
+		err = rows(db).Where("employee_id = ?", rec.ID).Updates(map[string]any{
 			"is_del":     rec.ID,
 			"deleted_at": now,
 			"updated_at": now,
@@ -197,21 +194,21 @@ func (r *employeeRepo) Delete(ctx context.Context, operatorID, id uint64, now ti
 		if err != nil {
 			return fmt.Errorf("employees: delete %d: %w", rec.ID, err)
 		}
-		if err := accounttxn.Delete(db, tenantID, rec.AccountID, now); err != nil {
+		if err := accounttxn.Delete(ctx, rec.TenantID, rec.AccountID, now); err != nil {
 			return err
 		}
-		if err := oauthtxn.RevokeAccount(db, tenantID, rec.AccountID, now); err != nil {
+		if err := oauthtxn.RevokeAccount(ctx, rec.TenantID, rec.AccountID, now); err != nil {
 			return err
 		}
-		return rolestxn.RemoveAccount(db, tenantID, rec.AccountID)
+		return rolestxn.RemoveAccount(ctx, rec.TenantID, rec.AccountID)
 	})
 	return err
 }
 
 // SetRoles 把员工 id 的账号的角色整体换成 roleIDs；有不是当前租户的角色时返回 biz.ErrRoleNotFound。
 func (r *employeeRepo) SetRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*biz.Employee, error) {
-	return r.change(ctx, operatorID, id, false, func(db *gorm.DB, tenantID uint64, rec record) error {
-		err := rolestxn.SetAccountRoles(db, tenantID, rec.AccountID, roleIDs, now)
+	return r.change(ctx, operatorID, id, false, func(rec record) error {
+		err := rolestxn.SetAccountRoles(ctx, rec.TenantID, rec.AccountID, roleIDs, now)
 		if errors.Is(err, rolesbiz.ErrNotFound) {
 			return biz.ErrRoleNotFound
 		}
@@ -229,7 +226,7 @@ func (r *employeeRepo) SetRoles(ctx context.Context, operatorID, id uint64, role
 //
 // 返回改之前读到的员工；出错时什么都不改。
 func (r *employeeRepo) change(ctx context.Context, operatorID, id uint64, allowSelf bool,
-	do func(db *gorm.DB, tenantID uint64, rec record) error,
+	do func(rec record) error,
 ) (*biz.Employee, error) {
 	db, err := iscope.DB(ctx, iscope.Public)
 	if err != nil {
@@ -239,14 +236,14 @@ func (r *employeeRepo) change(ctx context.Context, operatorID, id uint64, allowS
 	if err != nil {
 		return nil, err
 	}
-	if err := rolestxn.Lock(db, tenantID); err != nil {
+	if err := rolestxn.Lock(ctx, tenantID); err != nil {
 		return nil, err
 	}
-	admin, err := rolestxn.IsAdmin(db, tenantID, operatorID)
+	admin, err := rolestxn.IsAdmin(ctx, tenantID, operatorID)
 	if err != nil {
 		return nil, err
 	}
-	enabled, err := accounttxn.Enabled(db, tenantID, operatorID)
+	enabled, err := accounttxn.Enabled(ctx, tenantID, operatorID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,8 +257,7 @@ func (r *employeeRepo) change(ctx context.Context, operatorID, id uint64, allowS
 	if !allowSelf && rec.AccountID == operatorID {
 		return nil, biz.ErrCannotChangeSelf
 	}
-	err = do(db, tenantID, rec)
-	if err != nil {
+	if err := do(rec); err != nil {
 		return nil, err
 	}
 	return rec.toBiz(), nil

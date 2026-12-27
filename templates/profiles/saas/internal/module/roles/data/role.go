@@ -192,7 +192,7 @@ func (r *roleRepo) Delete(ctx context.Context, id uint64) error {
 		return err
 	}
 	// 必须是事务里的第一条语句，见 txn.Lock
-	if err := txn.Lock(db, tenantID); err != nil {
+	if err := txn.Lock(ctx, tenantID); err != nil {
 		return err
 	}
 	var n int64
@@ -214,15 +214,11 @@ func (r *roleRepo) Delete(ctx context.Context, id uint64) error {
 
 // IsAdmin 报告当前租户的账号 accountID 分没分系统角色。
 func (r *roleRepo) IsAdmin(ctx context.Context, accountID uint64) (bool, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
-	if err != nil {
-		return false, err
-	}
 	tenantID, err := idb.TenantID(ctx)
 	if err != nil {
 		return false, err
 	}
-	return txn.IsAdmin(db, tenantID, accountID)
+	return txn.IsAdmin(ctx, tenantID, accountID)
 }
 
 // ListByAccounts 返回当前租户 accountIDs 里各账号分到的角色，顺序和 List 一样；没分角色的账号不在返回里。

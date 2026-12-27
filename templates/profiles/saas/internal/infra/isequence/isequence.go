@@ -1,11 +1,15 @@
 package isequence
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 )
 
 // 号段的名字，领号时传给 Next。
@@ -50,11 +54,33 @@ func (rec record) code() string {
 	return fmt.Sprintf("%s%s%0*d", rec.Prefix, rec.Separator, rec.PadWidth, rec.CurrentValue)
 }
 
-// Define 在事务 tx 里建号段 r，从 0 开始，领到的第一个序号是 1。
+// database 只用当前事务所在的库。公共库注册新租户时还没有登录身份，业务库只给当前租户发号。
+func database(ctx context.Context, tenantID uint64) (*gorm.DB, error) {
+	d, err := iscope.TransactionDatabase(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if d == iscope.Business {
+		id, err := idb.TenantID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if id != tenantID {
+			return nil, fmt.Errorf("isequence: %w: tenant mismatch", iscope.ErrInvalidScope)
+		}
+	}
+	return iscope.DB(ctx, d)
+}
+
+// Define 在调用方的事务里建号段 r，从 0 开始，领到的第一个序号是 1。
 // 这家租户已经有这个名字的号段时返回数据库报的主键冲突，这时要让整个事务回滚：PostgreSQL 上出过错的事务不能再用。
-func Define(tx *gorm.DB, r Rule, now time.Time) error {
+func Define(ctx context.Context, r Rule, now time.Time) error {
+	db, err := database(ctx, r.TenantID)
+	if err != nil {
+		return err
+	}
 	now = now.UTC()
-	err := tx.Exec("INSERT INTO sequence (tenant_id, name, prefix, separator_char, current_value, pad_width, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+	err = db.Exec("INSERT INTO sequence (tenant_id, name, prefix, separator_char, current_value, pad_width, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
 		r.TenantID, r.Name, r.Prefix, r.Separator, r.PadWidth, now, now).Error
 	if err != nil {
 		return fmt.Errorf("isequence: define %q of tenant %d: %w", r.Name, r.TenantID, err)
@@ -64,23 +90,31 @@ func Define(tx *gorm.DB, r Rule, now time.Time) error {
 
 // Defined 返回租户 tenantID 有没有号段 name，不加锁。领号前不知道建没建过时先用它判断，没有就 Define：
 // 不要先调 Next、看到 ErrNotDefined 再建，见 Next。
-func Defined(tx *gorm.DB, tenantID uint64, name string) (bool, error) {
+func Defined(ctx context.Context, tenantID uint64, name string) (bool, error) {
+	db, err := database(ctx, tenantID)
+	if err != nil {
+		return false, err
+	}
 	var n int64
-	if err := tx.Model(&record{}).Where("tenant_id = ? AND name = ?", tenantID, name).Count(&n).Error; err != nil {
+	if err := db.Model(&record{}).Where("tenant_id = ? AND name = ?", tenantID, name).Count(&n).Error; err != nil {
 		return false, fmt.Errorf("isequence: find %q of tenant %d: %w", name, tenantID, err)
 	}
 	return n > 0, nil
 }
 
-// Next 在事务 tx 里领租户 tenantID 的号段 name 的下一个编号，全平台共用的号段 tenantID 传 0。
+// Next 在调用方的事务里领租户 tenantID 的号段 name 的下一个编号，全平台共用的号段 tenantID 传 0。
 // 没有这个号段时返回包着 ErrNotDefined 的错误，事务还能接着用。但是不要靠它来决定建不建，要用 Defined：
 // 改一行不存在的，MySQL 会锁住那一行该在的空隙直到事务结束，几个事务都锁着它、再各自插入就是死锁。
 //
 // 必须在事务里调：事务提交，号才算发出去；事务回滚，号退回去，下一个来领的拿到的还是它。
 // 从领号到事务结束，别人都领不了同一个号段，所以事务里不要做慢的事。
-func Next(tx *gorm.DB, tenantID uint64, name string, now time.Time) (string, error) {
+func Next(ctx context.Context, tenantID uint64, name string, now time.Time) (string, error) {
+	db, err := database(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
 	// 这条 UPDATE 占住这一行直到事务结束，同时来领的在这里排队，所以下面读的时候不用再加锁
-	res := tx.Exec("UPDATE sequence SET current_value = current_value + 1, updated_at = ? WHERE tenant_id = ? AND name = ?",
+	res := db.Exec("UPDATE sequence SET current_value = current_value + 1, updated_at = ? WHERE tenant_id = ? AND name = ?",
 		now.UTC(), tenantID, name)
 	if res.Error != nil {
 		return "", fmt.Errorf("isequence: next %q of tenant %d: %w", name, tenantID, res.Error)
@@ -90,7 +124,7 @@ func Next(tx *gorm.DB, tenantID uint64, name string, now time.Time) (string, err
 	}
 	// 在同一个事务里读，看到的就是自己刚改的值
 	var rec record
-	if err := tx.Where("tenant_id = ? AND name = ?", tenantID, name).Take(&rec).Error; err != nil {
+	if err := db.Where("tenant_id = ? AND name = ?", tenantID, name).Take(&rec).Error; err != nil {
 		return "", fmt.Errorf("isequence: next %q of tenant %d: read back: %w", name, tenantID, err)
 	}
 	return rec.code(), nil

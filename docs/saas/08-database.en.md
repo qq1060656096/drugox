@@ -29,7 +29,7 @@ Under `database.business` in `config/config.yaml`, add a connection modelled on 
       max_open_conns: 1
 ```
 
-Create the tables in terminal 2. The new database gets the tables of both goods and customers, and the existing ones are not affected:
+Run the migrations in terminal 2. The new business database gets tables for goods and customers, plus a `sequence` table. Allocate a business number in the same transaction that saves the record so a failed write rolls back the counter too. Tenant and account numbers still come from the shared database.
 
 ```bash
 make init

@@ -128,6 +128,22 @@ func (d Database) Use(ctx context.Context, fn func(context.Context) error) error
 	})
 }
 
+// TransactionDatabase 返回当前事务所在的库。即使同时借了两个库，也只有一个库参与事务。
+func TransactionDatabase(ctx context.Context) (Database, error) {
+	d, ok := ctx.Value(transactionKey{}).(Database)
+	if !ok {
+		return "", fmt.Errorf("%w: transaction required", ErrScopeNotFound)
+	}
+	b, err := d.lookup(ctx)
+	if err != nil {
+		return "", err
+	}
+	if b == nil {
+		return "", ErrScopeNotFound
+	}
+	return d, nil
+}
+
 // Transaction 在指定的库上开启事务。返回错误或发生 panic 时回滚，不允许嵌套事务。
 func (d Database) Transaction(ctx context.Context, fn func(context.Context) error) error {
 	if ctx.Value(transactionKey{}) != nil {

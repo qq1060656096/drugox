@@ -20,6 +20,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest" // 和上面的同名，起个别名
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
@@ -374,6 +375,12 @@ func TestSwitchDatabases(t *testing.T) {
 				tx, err := iscope.DB(ctx, iscope.Business)
 				require.NoError(t, err)
 				require.ErrorIs(t, dbs.Use(ctx, idb.BusinessGroup, one, func(*gorm.DB) error { return assert.AnError }), mdb.ErrNestedUse)
+				rule := isequence.Rule{TenantID: id, Name: "order_code", PadWidth: 3}
+				now := time.Now().UTC()
+				require.NoError(t, isequence.Define(ctx, rule, now))
+				code, err := isequence.Next(ctx, id, rule.Name, now)
+				require.NoError(t, err)
+				assert.Equal(t, "001", code)
 				require.NoError(t, insertGoods(ctx, tx, "rollback"))
 				return iscope.Business.Use(ctx, func(ctx context.Context) error {
 					db, err := iscope.DB(ctx, iscope.Business)
@@ -391,6 +398,10 @@ func TestSwitchDatabases(t *testing.T) {
 			after, getErr := iscope.DB(outer, iscope.Business)
 			require.NoError(t, getErr)
 			assert.Same(t, before.Statement.ConnPool, after.Statement.ConnPool)
+			// 号段和商品必须随同一个事务回滚。
+			var count int64
+			require.NoError(t, after.Table("sequence").Where("tenant_id = ?", id).Count(&count).Error)
+			assert.Zero(t, count)
 			return err
 		})
 		cancel()

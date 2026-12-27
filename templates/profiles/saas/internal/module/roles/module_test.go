@@ -15,7 +15,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/app"
 	"github.com/qq1060656096/drugox/mconfig"
@@ -57,7 +56,6 @@ func source(t *testing.T, content string) *mconfig.Source {
 // fixture 是装好本模块和它依赖的模块的应用，里面有 1、2、3 号三家租户（见 idbtest.Seed）。
 type fixture struct {
 	app    *app.App
-	db     *gorm.DB // 公共库
 	router *chi.Mux
 }
 
@@ -73,7 +71,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, logger.Close()) })
 
-	f := &fixture{app: &app.App{DB: dbs, Log: logger, Config: source(t, config)}, db: dbs.MustDefault(), router: chi.NewRouter()}
+	f := &fixture{app: &app.App{DB: dbs, Log: logger, Config: source(t, config)}, router: chi.NewRouter()}
 	modules := []app.Module{verification.Module(), account.Module(), tenants.Module(), oauth.Module(), Module()}
 	for _, m := range modules {
 		if m.Boot != nil {
@@ -94,8 +92,8 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 	t.Helper()
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
-	require.NoError(t, f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		created, err := accounttxn.CreateInternal(tx, accounttxn.NewAccount{
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+		created, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 			TenantID:      tenantID,
 			LoginName:     name,
 			LoginNameType: accountbiz.LoginNameCustom,
@@ -109,11 +107,11 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 		if !admin {
 			return nil
 		}
-		roleID, err := txn.CreateAdmin(tx, tenantID, time.Now())
+		roleID, err := txn.CreateAdmin(ctx, tenantID, time.Now())
 		if err != nil {
 			return err
 		}
-		return txn.SetAccountRoles(tx, tenantID, id, []uint64{roleID}, time.Now())
+		return txn.SetAccountRoles(ctx, tenantID, id, []uint64{roleID}, time.Now())
 	}))
 	return id
 }
@@ -233,8 +231,8 @@ func TestAdminOnly(t *testing.T) {
 	assert.Equal(t, []string{"Administrator"}, f.names(t, admin))
 
 	// 摘掉管理员的角色，下一次请求就进不来
-	require.NoError(t, f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		return txn.RemoveAccount(tx, 1, boss)
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+		return txn.RemoveAccount(ctx, 1, boss)
 	}))
 	rec = f.call(http.MethodGet, "/tenant/roles", admin, "")
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())

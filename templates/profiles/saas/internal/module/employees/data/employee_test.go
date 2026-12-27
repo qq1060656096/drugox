@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mtenant"
@@ -102,11 +101,11 @@ func (f *fixture) save(t *testing.T, ctx context.Context, loginName string) *biz
 // assign 把角色 roleIDs 分给租户 tenantID 的账号 accountID。
 func (f *fixture) assign(t *testing.T, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		if err := rolestxn.Lock(tx, tenantID); err != nil {
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+		if err := rolestxn.Lock(ctx, tenantID); err != nil {
 			return err
 		}
-		return rolestxn.SetAccountRoles(tx, tenantID, accountID, roleIDs, start)
+		return rolestxn.SetAccountRoles(ctx, tenantID, accountID, roleIDs, start)
 	}))
 }
 
@@ -115,8 +114,8 @@ func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Em
 	t.Helper()
 	roleID, ok := f.adminRoles[tenantID]
 	if !ok {
-		require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Transaction(func(tx *gorm.DB) (err error) {
-			roleID, err = rolestxn.CreateAdmin(tx, tenantID, start)
+		require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
+			roleID, err = rolestxn.CreateAdmin(ctx, tenantID, start)
 			return err
 		}))
 		f.adminRoles[tenantID] = roleID

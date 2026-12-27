@@ -1,19 +1,20 @@
 package txn_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
 )
 
@@ -43,11 +44,11 @@ type stored struct {
 }
 
 // open 建好公共库、放三个租户，返回账号模块用的库。
-func open(t *testing.T) *idb.DB {
+func open(t *testing.T) *mdb.Manager {
 	t.Helper()
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	return idb.New(dbs, data.Tenancy)
+	return dbs
 }
 
 // byMobile 返回给租户 tenantID 建账号要的内容：用手机号 mobile 注册的人，登录名和验证过的号都是它。
@@ -69,17 +70,17 @@ func byName(tenantID uint64, name string) txn.NewAccount {
 }
 
 // create 开一个事务建一个内部账号，成功了就提交。给哪家建看 in.TenantID，ctx 里没有租户。
-func create(t *testing.T, db *idb.DB, in txn.NewAccount) (created *txn.Created, err error) {
+func create(t *testing.T, db *mdb.Manager, in txn.NewAccount) (created *txn.Created, err error) {
 	t.Helper()
-	err = db.Transaction(t.Context(), func(tx *gorm.DB) (err error) {
-		created, err = txn.CreateInternal(tx, in)
+	err = inTx(t, db, func(ctx context.Context) (err error) {
+		created, err = txn.CreateInternal(ctx, in)
 		return err
 	})
 	return created, err
 }
 
 // mustCreate 同 create，建不出来时测试失败。
-func mustCreate(t *testing.T, db *idb.DB, in txn.NewAccount) *txn.Created {
+func mustCreate(t *testing.T, db *mdb.Manager, in txn.NewAccount) *txn.Created {
 	t.Helper()
 	created, err := create(t, db, in)
 	require.NoError(t, err)
@@ -87,22 +88,18 @@ func mustCreate(t *testing.T, db *idb.DB, in txn.NewAccount) *txn.Created {
 }
 
 // load 从表里读账号 id 的那一行。
-func load(t *testing.T, db *idb.DB, id uint64) stored {
+func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 	t.Helper()
 	var row stored
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-		return tx.Table("tenant_account").Where("account_id = ?", id).Take(&row).Error
-	}))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_account").Where("account_id = ?", id).Take(&row).Error)
 	return row
 }
 
 // count 返回租户 tenantID 的账号有几个，删了的也算。
-func count(t *testing.T, db *idb.DB, tenantID uint64) int64 {
+func count(t *testing.T, db *mdb.Manager, tenantID uint64) int64 {
 	t.Helper()
 	var n int64
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-		return tx.Raw("SELECT COUNT(*) FROM tenant_account WHERE tenant_id = ?", tenantID).Scan(&n).Error
-	}))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Raw("SELECT COUNT(*) FROM tenant_account WHERE tenant_id = ?", tenantID).Scan(&n).Error)
 	return n
 }
 
@@ -147,9 +144,7 @@ func TestCreateInternalWithoutOptional(t *testing.T) {
 	// 让数据库判断是不是 NULL，不看读回来的指针：Oracle 的驱动把 NULL 的文字列读成空字符串
 	for _, column := range []string{"password_hash", "verified_contact_type", "verified_contact"} {
 		var n int64
-		require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error {
-			return tx.Table("tenant_account").Where("account_id = ? AND "+column+" IS NULL", row.AccountID).Count(&n).Error
-		}))
+		require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_account").Where("account_id = ? AND "+column+" IS NULL", row.AccountID).Count(&n).Error)
 		assert.EqualValues(t, 1, n, "%s is NULL", column)
 	}
 
@@ -172,9 +167,9 @@ func TestCreateInternalCode(t *testing.T) {
 // TestCreateInternalTwiceInTransaction 检查一个事务里连建两个账号：号段是这个事务自己刚建的，也能接着领。
 func TestCreateInternalTwiceInTransaction(t *testing.T) {
 	db := open(t)
-	require.NoError(t, db.Transaction(t.Context(), func(tx *gorm.DB) error {
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
 		for i, mobile := range []string{"13800000000", "13900000000"} {
-			created, err := txn.CreateInternal(tx, byMobile(1, mobile))
+			created, err := txn.CreateInternal(ctx, byMobile(1, mobile))
 			if err != nil {
 				return err
 			}
@@ -188,8 +183,8 @@ func TestCreateInternalTwiceInTransaction(t *testing.T) {
 // TestCreateInternalIgnoresContextTenant 检查给哪家建看参数，不看 ctx 里的租户。
 func TestCreateInternalIgnoresContextTenant(t *testing.T) {
 	db := open(t)
-	require.NoError(t, db.Transaction(idbtest.Context(t, 2), func(tx *gorm.DB) error {
-		_, err := txn.CreateInternal(tx, byMobile(1, "13800000000"))
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(idbtest.Context(t, 2), db), func(ctx context.Context) error {
+		_, err := txn.CreateInternal(ctx, byMobile(1, "13800000000"))
 		return err
 	}))
 	assert.EqualValues(t, 1, count(t, db, 1))
@@ -224,8 +219,8 @@ func TestCreateInternalDuplicate(t *testing.T) {
 func TestCreateInternalRollback(t *testing.T) {
 	db := open(t)
 	errAbort := errors.New("abort")
-	err := db.Transaction(t.Context(), func(tx *gorm.DB) error {
-		created, err := txn.CreateInternal(tx, byMobile(1, "13800000000"))
+	err := inTx(t, db, func(ctx context.Context) error {
+		created, err := txn.CreateInternal(ctx, byMobile(1, "13800000000"))
 		if err != nil {
 			return err
 		}
@@ -242,26 +237,30 @@ func TestCreateInternalRollback(t *testing.T) {
 var changedAt = createdAt.Add(time.Hour)
 
 // inTx 开一个事务执行 fn，成功了就提交。
-func inTx(t *testing.T, db *idb.DB, fn func(tx *gorm.DB) error) error {
+func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return db.Transaction(t.Context(), fn)
+	return iscope.Public.Transaction(iscope.WithManager(t.Context(), db), fn)
 }
 
 // enabled 在事务里调 Enabled。
-func enabled(t *testing.T, db *idb.DB, tenantID, accountID uint64) (ok bool) {
+func enabled(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) (ok bool) {
 	t.Helper()
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) (err error) {
-		ok, err = txn.Enabled(tx, tenantID, accountID)
+	require.NoError(t, inTx(t, db, func(ctx context.Context) (err error) {
+		ok, err = txn.Enabled(ctx, tenantID, accountID)
 		return err
 	}))
 	return ok
 }
 
 // createExternal 直接往表里插一个租户 tenantID 的外部账号，返回它的 id：现在还没有建外部账号的代码。
-func createExternal(t *testing.T, db *idb.DB, tenantID uint64) uint64 {
+func createExternal(t *testing.T, db *mdb.Manager, tenantID uint64) uint64 {
 	t.Helper()
 	var id uint64
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+		tx, err := iscope.DB(ctx, iscope.Public)
+		if err != nil {
+			return err
+		}
 		if err := tx.Exec("INSERT INTO tenant_account (tenant_id, account_type, login_name, login_name_type, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 			tenantID, biz.TypeExternal, "buyer", biz.LoginNameCustom, "EXT-1", createdAt, createdAt).Error; err != nil {
 			return err
@@ -280,7 +279,7 @@ func TestSetStatus(t *testing.T) {
 
 	version := uint32(1)
 	for _, status := range []int8{biz.StatusDisabled, biz.StatusDisabled, biz.StatusEnabled, biz.StatusEnabled} {
-		require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.SetStatus(tx, 1, id, status, now) }))
+		require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.SetStatus(ctx, 1, id, status, now) }))
 		row := load(t, db, id)
 		assert.Equal(t, status, row.Status)
 		if status == biz.StatusDisabled {
@@ -304,8 +303,8 @@ func TestDelete(t *testing.T) {
 	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
 	bystander := mustCreate(t, db, byMobile(1, "13900000000")).ID
 
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error {
-		return txn.Delete(tx, 1, id, changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
+		return txn.Delete(ctx, 1, id, changedAt.In(time.FixedZone("UTC+8", 8*60*60)).Add(789*time.Nanosecond))
 	}))
 	row := load(t, db, id)
 	assert.Equal(t, id, row.IsDel)
@@ -326,7 +325,7 @@ func TestWritesNotFound(t *testing.T) {
 	db := open(t)
 	other := mustCreate(t, db, byMobile(2, "13800000000")).ID
 	deleted := mustCreate(t, db, byMobile(1, "13900000000")).ID
-	require.NoError(t, inTx(t, db, func(tx *gorm.DB) error { return txn.Delete(tx, 1, deleted, changedAt) }))
+	require.NoError(t, inTx(t, db, func(ctx context.Context) error { return txn.Delete(ctx, 1, deleted, changedAt) }))
 	external := createExternal(t, db, 1)
 
 	for name, id := range map[string]uint64{
@@ -341,13 +340,13 @@ func TestWritesNotFound(t *testing.T) {
 				before = load(t, db, id)
 			}
 			later := changedAt.Add(time.Hour)
-			require.ErrorIs(t, inTx(t, db, func(tx *gorm.DB) error {
-				return txn.SetStatus(tx, 1, id, biz.StatusDisabled, later)
+			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error {
+				return txn.SetStatus(ctx, 1, id, biz.StatusDisabled, later)
 			}), biz.ErrNotFound)
-			require.ErrorIs(t, inTx(t, db, func(tx *gorm.DB) error {
-				return txn.SetStatus(tx, 1, id, biz.StatusEnabled, later)
+			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error {
+				return txn.SetStatus(ctx, 1, id, biz.StatusEnabled, later)
 			}), biz.ErrNotFound, "even when the status would not change")
-			require.ErrorIs(t, inTx(t, db, func(tx *gorm.DB) error { return txn.Delete(tx, 1, id, later) }), biz.ErrNotFound)
+			require.ErrorIs(t, inTx(t, db, func(ctx context.Context) error { return txn.Delete(ctx, 1, id, later) }), biz.ErrNotFound)
 			assert.False(t, enabled(t, db, 1, id))
 			if name != "no such id" {
 				after = load(t, db, id)
@@ -363,16 +362,16 @@ func TestWritesRollback(t *testing.T) {
 	id := mustCreate(t, db, byMobile(1, "13800000000")).ID
 	errAbort := errors.New("abort")
 
-	err := inTx(t, db, func(tx *gorm.DB) error {
-		if err := txn.SetStatus(tx, 1, id, biz.StatusDisabled, changedAt); err != nil {
+	err := inTx(t, db, func(ctx context.Context) error {
+		if err := txn.SetStatus(ctx, 1, id, biz.StatusDisabled, changedAt); err != nil {
 			return err
 		}
-		ok, err := txn.Enabled(tx, 1, id)
+		ok, err := txn.Enabled(ctx, 1, id)
 		if err != nil {
 			return err
 		}
 		assert.False(t, ok, "seen inside the transaction")
-		if err := txn.Delete(tx, 1, id, changedAt); err != nil {
+		if err := txn.Delete(ctx, 1, id, changedAt); err != nil {
 			return err
 		}
 		return errAbort
@@ -387,13 +386,13 @@ func TestWritesRollback(t *testing.T) {
 // TestWritesStorageErrors 检查库出错时（这里是表没了）返回库的错误：不当成找不到，Enabled 也不当成不能用。
 func TestWritesStorageErrors(t *testing.T) {
 	db := open(t)
-	require.NoError(t, db.Use(t.Context(), func(tx *gorm.DB) error { return tx.Exec("DROP TABLE tenant_account").Error }))
+	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account").Error)
 
-	for name, fn := range map[string]func(tx *gorm.DB) error{
-		"SetStatus": func(tx *gorm.DB) error { return txn.SetStatus(tx, 1, 1, biz.StatusDisabled, changedAt) },
-		"Delete":    func(tx *gorm.DB) error { return txn.Delete(tx, 1, 1, changedAt) },
-		"Enabled": func(tx *gorm.DB) error {
-			_, err := txn.Enabled(tx, 1, 1)
+	for name, fn := range map[string]func(ctx context.Context) error{
+		"SetStatus": func(ctx context.Context) error { return txn.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt) },
+		"Delete":    func(ctx context.Context) error { return txn.Delete(ctx, 1, 1, changedAt) },
+		"Enabled": func(ctx context.Context) error {
+			_, err := txn.Enabled(ctx, 1, 1)
 			return err
 		},
 	} {
@@ -401,4 +400,15 @@ func TestWritesStorageErrors(t *testing.T) {
 		require.Error(t, err, name)
 		assert.NotErrorIs(t, err, biz.ErrNotFound, name)
 	}
+}
+
+// TestMissingScope 检查漏传公共库作用域时直接返回错误。
+func TestMissingScope(t *testing.T) {
+	ctx := t.Context()
+	_, err := txn.CreateInternal(ctx, byName(1, "wang"))
+	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	_, err = txn.Enabled(ctx, 1, 1)
+	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, txn.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, txn.Delete(ctx, 1, 1, changedAt), iscope.ErrScopeNotFound)
 }

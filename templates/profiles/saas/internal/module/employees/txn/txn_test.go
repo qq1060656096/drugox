@@ -1,14 +1,15 @@
 package txn_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/txn"
 )
 
@@ -37,9 +38,9 @@ func TestCreate(t *testing.T) {
 
 	in := txn.NewEmployee{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理", Now: createdAt}
 	var id uint64
-	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		var err error
-		id, err = txn.Create(tx, in)
+		id, err = txn.Create(ctx, in)
 		return err
 	}))
 	require.NotZero(t, id)
@@ -52,9 +53,16 @@ func TestCreate(t *testing.T) {
 	got.CreatedAt, got.UpdatedAt = time.Time{}, time.Time{}
 	assert.Equal(t, stored{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理"}, got)
 
-	err := db.Transaction(func(tx *gorm.DB) error {
-		_, err := txn.Create(tx, in)
+	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+		_, err := txn.Create(ctx, in)
 		return err
 	})
 	require.ErrorContains(t, err, "employees: create employee of account 7 of tenant 1")
+}
+
+// TestMissingScope 检查漏传公共库作用域时直接返回错误。
+func TestMissingScope(t *testing.T) {
+	ctx := t.Context()
+	_, err := txn.Create(ctx, txn.NewEmployee{TenantID: 1, AccountID: 1, Name: "Wang", Now: createdAt})
+	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
 }

@@ -7,13 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -43,8 +43,8 @@ func newFixture(t *testing.T) fixture {
 func (f fixture) create(t *testing.T, tenantID uint64, loginName string) *txn.Created {
 	t.Helper()
 	var created *txn.Created
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Transaction(func(tx *gorm.DB) (err error) {
-		created, err = txn.CreateInternal(tx, txn.NewAccount{
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
+		created, err = txn.CreateInternal(ctx, txn.NewAccount{
 			TenantID:      tenantID,
 			LoginName:     loginName,
 			LoginNameType: biz.LoginNameMobile,

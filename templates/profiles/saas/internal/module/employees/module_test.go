@@ -1,6 +1,7 @@
 package employees
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -57,7 +59,7 @@ func source(t *testing.T, content string) *mconfig.Source {
 
 // fixture 是装好本模块和它依赖的模块的应用，里面有 1、2、3 号三家租户（见 idbtest.Seed）。
 type fixture struct {
-	db     *gorm.DB // 公共库
+	dbs    *mdb.Manager
 	router *chi.Mux
 }
 
@@ -74,7 +76,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { require.NoError(t, logger.Close()) })
 
 	a := &app.App{DB: dbs, Log: logger, Config: source(t, config)}
-	f := &fixture{db: dbs.MustDefault(), router: chi.NewRouter()}
+	f := &fixture{dbs: dbs, router: chi.NewRouter()}
 	modules := []app.Module{verification.Module(), account.Module(), tenants.Module(), oauth.Module(), roles.Module(), Module()}
 	for _, m := range modules {
 		if m.Boot != nil {
@@ -95,8 +97,8 @@ func (f *fixture) addAdmin(t *testing.T, tenantID uint64, name string) {
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	now := time.Now()
-	require.NoError(t, f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		created, err := accounttxn.CreateInternal(tx, accounttxn.NewAccount{
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+		created, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 			TenantID:      tenantID,
 			LoginName:     name,
 			LoginNameType: accountbiz.LoginNameCustom,
@@ -106,16 +108,16 @@ func (f *fixture) addAdmin(t *testing.T, tenantID uint64, name string) {
 		if err != nil {
 			return err
 		}
-		if _, err := employeestxn.Create(tx, employeestxn.NewEmployee{
+		if _, err := employeestxn.Create(ctx, employeestxn.NewEmployee{
 			TenantID: tenantID, AccountID: created.ID, Name: name, Now: now,
 		}); err != nil {
 			return err
 		}
-		roleID, err := rolestxn.CreateAdmin(tx, tenantID, now)
+		roleID, err := rolestxn.CreateAdmin(ctx, tenantID, now)
 		if err != nil {
 			return err
 		}
-		return rolestxn.SetAccountRoles(tx, tenantID, created.ID, []uint64{roleID}, now)
+		return rolestxn.SetAccountRoles(ctx, tenantID, created.ID, []uint64{roleID}, now)
 	}))
 }
 
@@ -195,12 +197,12 @@ func TestUpdateEmployeeRollback(t *testing.T) {
 	token := f.login(t, "SHOP1", "boss").AccessToken
 
 	var updated, failed bool
-	require.NoError(t, f.db.Callback().Update().After("gorm:update").Register("test:employee_updated", func(tx *gorm.DB) {
+	require.NoError(t, f.dbs.MustDefault().Callback().Update().After("gorm:update").Register("test:employee_updated", func(tx *gorm.DB) {
 		if tx.Statement.Table == "tenant_employee" && tx.RowsAffected == 1 {
 			updated = true
 		}
 	}))
-	require.NoError(t, f.db.Callback().Query().Before("gorm:query").Register("test:fail_account_lookup", func(tx *gorm.DB) {
+	require.NoError(t, f.dbs.MustDefault().Callback().Query().Before("gorm:query").Register("test:fail_account_lookup", func(tx *gorm.DB) {
 		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); updated && inTx && tx.Statement.Table == "tenant_account" {
 			failed = true
 			_ = tx.AddError(assert.AnError)
@@ -211,7 +213,7 @@ func TestUpdateEmployeeRollback(t *testing.T) {
 	require.True(t, failed, "the account lookup should run after the employee update in the transaction: %s", rec.Body.String())
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	var name string
-	require.NoError(t, f.db.Raw("SELECT name FROM tenant_employee WHERE employee_id = 1").Scan(&name).Error)
+	require.NoError(t, f.dbs.MustDefault().Raw("SELECT name FROM tenant_employee WHERE employee_id = 1").Scan(&name).Error)
 	assert.Equal(t, "boss", name)
 }
 

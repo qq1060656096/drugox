@@ -1,6 +1,7 @@
 package goods
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,7 +17,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/app"
 	"github.com/qq1060656096/drugox/mconfig"
@@ -27,6 +27,7 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
@@ -71,7 +72,7 @@ func source(t *testing.T, content string) *mconfig.Source {
 
 // fixture 是装好项目全部模块的应用：一个公共库、两个业务库，里面有 1、2、3 号三家租户（见 idbtest.Seed）。
 type fixture struct {
-	db      *gorm.DB // 公共库，测试直接改租户、账号用
+	dbs     *mdb.Manager
 	router  *chi.Mux
 	logFile string // 应用的日志，验证码从这里取
 }
@@ -82,7 +83,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	f := &fixture{db: dbs.MustDefault(), router: chi.NewRouter(), logFile: filepath.Join(t.TempDir(), "app.log")}
+	f := &fixture{dbs: dbs, router: chi.NewRouter(), logFile: filepath.Join(t.TempDir(), "app.log")}
 	logger, err := mlog.New(mlog.Config{Outputs: []mlog.OutputConfig{{Driver: "file", Format: "json", Options: map[string]any{"path": f.logFile}}}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, logger.Close()) })
@@ -108,8 +109,8 @@ func (f *fixture) addAccounts(t *testing.T) {
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	for _, tenantID := range []uint64{1, 2, 3} {
-		require.NoError(t, f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-			_, err := accounttxn.CreateInternal(tx, accounttxn.NewAccount{
+		require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+			_, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 				TenantID:      tenantID,
 				LoginName:     mobile,
 				LoginNameType: accountbiz.LoginNameMobile,
@@ -124,7 +125,7 @@ func (f *fixture) addAccounts(t *testing.T) {
 // exec 在公共库上执行一条语句，要正好改到一行。
 func (f *fixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	res := f.db.WithContext(t.Context()).Exec(query, args...)
+	res := f.dbs.MustDefault().WithContext(t.Context()).Exec(query, args...)
 	require.NoError(t, res.Error)
 	require.EqualValues(t, 1, res.RowsAffected, "one row is changed")
 }

@@ -36,7 +36,8 @@ lang:
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 Accept-Language
 
 # 数据库：分组 → 连接，每个连接一个连接池。
-# default 分组的 default 连接是公共库，只有一个：租户、账号、验证码、发号都在这里，go tool drugox module new 生成的模块的表也在这里。
+# default 分组的 default 连接是公共库，只有一个：租户、账号、验证码和它们用的号段都在这里，go tool drugox module new 生成的模块的表也在这里。
+# 业务库各自有发号表，领号和用号的记录在同一个库的同一个事务中写入。
 # 自带模块从调用作用域取公共库，新生成的非租户模块用 a.DB.MustDefault()。迁移在 migrations/default/。
 database:
   default:

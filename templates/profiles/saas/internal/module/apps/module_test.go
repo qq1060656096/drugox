@@ -2,6 +2,7 @@ package apps
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/app"
 	"github.com/qq1060656096/drugox/mconfig"
@@ -107,7 +107,6 @@ const password = "correct horse 1"
 // fixture 是装好本模块和它依赖的模块的应用，里面有 1、2、3 号三家租户（见 idbtest.Seed）。
 type fixture struct {
 	app    *app.App
-	db     *gorm.DB // 公共库
 	apps   app.Module
 	router *chi.Mux
 }
@@ -126,7 +125,6 @@ func newFixture(t *testing.T) *fixture {
 
 	f := &fixture{
 		app:    &app.App{DB: dbs, Log: logger, Config: source(t, config)},
-		db:     dbs.MustDefault(),
 		apps:   Module(),
 		router: chi.NewRouter(),
 	}
@@ -160,8 +158,8 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 	t.Helper()
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
-	require.NoError(t, f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
-		created, err := accounttxn.CreateInternal(tx, accounttxn.NewAccount{
+	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+		created, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
 			TenantID:      tenantID,
 			LoginName:     name,
 			LoginNameType: accountbiz.LoginNameCustom,
@@ -171,11 +169,11 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 		if err != nil || !admin {
 			return err
 		}
-		roleID, err := rolestxn.CreateAdmin(tx, tenantID, time.Now())
+		roleID, err := rolestxn.CreateAdmin(ctx, tenantID, time.Now())
 		if err != nil {
 			return err
 		}
-		return rolestxn.SetAccountRoles(tx, tenantID, created.ID, []uint64{roleID}, time.Now())
+		return rolestxn.SetAccountRoles(ctx, tenantID, created.ID, []uint64{roleID}, time.Now())
 	}))
 }
 

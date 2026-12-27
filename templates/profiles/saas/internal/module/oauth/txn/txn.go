@@ -1,13 +1,14 @@
 package txn
 
 import (
+	"context"
 	"fmt"
 	"time"
 
-	"gorm.io/gorm"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 )
 
-// RevokeAccount 在调用方的事务 tx 里把租户 tenantID 的账号 accountID 还没作废的 refresh token 都标成在 now 作废
+// RevokeAccount 在调用方的公共库事务里把租户 tenantID 的账号 accountID 还没作废的 refresh token 都标成在 now 作废
 // （存成 UTC、截到微秒），用过的、没用过的一起；已经作废的不动，原来的作废时间留着。一张都没有不算错。
 // 不看 ctx 里的租户。
 //
@@ -16,10 +17,14 @@ import (
 //
 // 它管不到之后才插入的：正好在这时用密码登录、已经查过账号状态的请求，可能在这之后才存下它的 refresh token。
 // 已经发出的 access token 也不受影响，不过停用、删除的账号下一次请求就进不来（鉴权每次都查账号）。
-func RevokeAccount(tx *gorm.DB, tenantID, accountID uint64, now time.Time) error {
+func RevokeAccount(ctx context.Context, tenantID, accountID uint64, now time.Time) error {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return err
+	}
 	now = now.UTC().Truncate(time.Microsecond)
 	for {
-		res := tx.Exec(
+		res := db.Exec(
 			"UPDATE tenant_refresh_token SET revoked_at = ? WHERE tenant_id = ? AND account_id = ? AND revoked_at IS NULL",
 			now, tenantID, accountID)
 		if res.Error != nil {

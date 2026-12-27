@@ -1,10 +1,11 @@
 package txn
 
 import (
+	"context"
 	"fmt"
 	"time"
 
-	"gorm.io/gorm"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 )
 
 // NewEmployee 是建员工要的内容，由调用方整理、校验好。
@@ -42,9 +43,13 @@ type record struct {
 // TableName 返回表名 tenant_employee。
 func (record) TableName() string { return "tenant_employee" }
 
-// Create 在调用方的事务 tx 里建一个员工，返回员工的 ID。不看 ctx 里的租户，不检查账号在不在、是不是这家的。
+// Create 在调用方的公共库事务里建一个员工，返回员工的 ID。不看 ctx 里的租户，不检查账号在不在、是不是这家的。
 // 这个账号已经有没删的员工时返回数据库报的唯一键冲突。
-func Create(tx *gorm.DB, in NewEmployee) (uint64, error) {
+func Create(ctx context.Context, in NewEmployee) (uint64, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return 0, err
+	}
 	now := in.Now.UTC().Truncate(time.Microsecond)
 	rec := record{
 		TenantID:  in.TenantID,
@@ -56,7 +61,7 @@ func Create(tx *gorm.DB, in NewEmployee) (uint64, error) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	if err := tx.Create(&rec).Error; err != nil {
+	if err := db.Create(&rec).Error; err != nil {
 		return 0, fmt.Errorf("employees: create employee of account %d of tenant %d: %w", in.AccountID, in.TenantID, err)
 	}
 	return rec.ID, nil
