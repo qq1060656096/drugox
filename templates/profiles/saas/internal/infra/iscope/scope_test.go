@@ -48,19 +48,6 @@ func TestMiddleware(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 }
 
-// TestValue 检查回调已经返回结果、提交却失败时不会把结果交给调用方。
-func TestValue(t *testing.T) {
-	failCommit := func(ctx context.Context, fn func(context.Context) error) error {
-		require.NoError(t, fn(ctx))
-		return assert.AnError
-	}
-	id, err := iscope.Value(t.Context(), failCommit, func(context.Context) (uint64, error) {
-		return 1, nil
-	})
-	require.ErrorIs(t, err, assert.AnError)
-	assert.Zero(t, id)
-}
-
 // TestScopeLifetime 检查作用域只在回调内可用，不会把漏传的库当成默认库。
 func TestScopeLifetime(t *testing.T) {
 	dbs := idbtest.Open(t)

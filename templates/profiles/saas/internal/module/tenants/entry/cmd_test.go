@@ -100,8 +100,9 @@ func TestDatabaseCommandNotConfigured(t *testing.T) {
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_99", AcceptNewTenant: true},
 		time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	_, err = iscope.Value(iscope.WithManager(t.Context(), dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Database, error) {
-		return data.NewDatabaseRepo().Save(ctx, d)
+	err = iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+		_, err := data.NewDatabaseRepo().Save(ctx, d)
+		return err
 	})
 	require.NoError(t, err)
 

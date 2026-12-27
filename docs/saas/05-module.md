@@ -251,7 +251,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 
 ## 服务层：指定业务库和事务边界
 
-在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/iscope"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。有返回值的方法用 `iscope.Value` 取结果。每个方法都把回调里的 `ctx` 传给 usecase。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
+在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/iscope"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。有返回值时，在回调外声明结果变量，在回调里赋值并返回错误。把回调的 `ctx` 传给 usecase，等 `Use` 或 `Transaction` 成功后再使用结果。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
 
 ```go
 type CustomerService struct {
@@ -265,8 +265,11 @@ func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
 
 // CreateCustomer 新建客户。
 func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
-	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Customer, error) {
-		return s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
+	var p *biz.Customer
+	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+		var err error
+		p, err = s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -277,8 +280,11 @@ func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomer
 
 // UpdateCustomer 更新客户并在同一个事务里读回。
 func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
-	p, err := iscope.Value(ctx, iscope.Business.Transaction, func(ctx context.Context) (*biz.Customer, error) {
-		return s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+	var p *biz.Customer
+	err := iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		p, err = s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -296,8 +302,11 @@ func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
 
 // GetCustomer 返回指定的客户。
 func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
-	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Customer, error) {
-		return s.uc.GetCustomer(ctx, id)
+	var p *biz.Customer
+	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+		var err error
+		p, err = s.uc.GetCustomer(ctx, id)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -308,8 +317,11 @@ func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*Customer
 
 // ListCustomer 返回一页客户。
 func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
-	page, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.CustomerPage, error) {
-		return s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
+	var page *biz.CustomerPage
+	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+		var err error
+		page, err = s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
+		return err
 	})
 	if err != nil {
 		return nil, err

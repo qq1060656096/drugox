@@ -254,7 +254,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 
 ## The service sets the transaction boundary
 
-In `internal/module/customer/service/customer.go`, add `"shop/internal/infra/iscope"` to the imports. Replace everything from `type CustomerService struct` to the end of the file with the following code. Methods that return a result use `iscope.Value`. The service passes the callback context to the use case. Only `UpdateCustomer` needs a transaction. The business layer stays unchanged.
+In `internal/module/customer/service/customer.go`, add `"shop/internal/infra/iscope"` to the imports. Replace everything from `type CustomerService struct` to the end of the file with the following code. Declare the result outside the callback. Inside it, pass the callback context to the use case, assign the result, and return the error. Use the result only after `Use` or `Transaction` succeeds. Only `UpdateCustomer` needs a transaction. The business layer stays unchanged.
 
 ```go
 type CustomerService struct {
@@ -268,8 +268,11 @@ func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
 
 // CreateCustomer creates a customer.
 func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
-	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Customer, error) {
-		return s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
+	var p *biz.Customer
+	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+		var err error
+		p, err = s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -280,8 +283,11 @@ func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomer
 
 // UpdateCustomer updates and reads back the customer in one transaction.
 func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
-	p, err := iscope.Value(ctx, iscope.Business.Transaction, func(ctx context.Context) (*biz.Customer, error) {
-		return s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+	var p *biz.Customer
+	err := iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		p, err = s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -299,8 +305,11 @@ func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
 
 // GetCustomer returns the requested customer.
 func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
-	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Customer, error) {
-		return s.uc.GetCustomer(ctx, id)
+	var p *biz.Customer
+	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+		var err error
+		p, err = s.uc.GetCustomer(ctx, id)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -311,8 +320,11 @@ func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*Customer
 
 // ListCustomer returns a page of customers.
 func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
-	page, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.CustomerPage, error) {
-		return s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
+	var page *biz.CustomerPage
+	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+		var err error
+		page, err = s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
+		return err
 	})
 	if err != nil {
 		return nil, err

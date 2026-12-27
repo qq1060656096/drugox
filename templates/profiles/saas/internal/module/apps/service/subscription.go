@@ -134,8 +134,11 @@ func NewSubscriptionService(uc *biz.SubscriptionUsecase) *SubscriptionService {
 
 // ListStoreApps 列出商店里的应用，标明当前租户开通了哪些。
 func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreAppsOutput, error) {
-	items, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) ([]*biz.Listing, error) {
-		return s.uc.ListStoreApps(ctx)
+	var items []*biz.Listing
+	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+		var err error
+		items, err = s.uc.ListStoreApps(ctx)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -149,8 +152,11 @@ func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreApps
 
 // GetStoreApp 返回商店里一个应用的详情。
 func (s *SubscriptionService) GetStoreApp(ctx context.Context, code string) (*StoreAppOutput, error) {
-	l, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) (*biz.Listing, error) {
-		return s.uc.GetStoreApp(ctx, code)
+	var l *biz.Listing
+	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+		var err error
+		l, err = s.uc.GetStoreApp(ctx, code)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -166,15 +172,22 @@ func (s *SubscriptionService) GetStoreApp(ctx context.Context, code string) (*St
 
 // InstallApp 给当前租户安装一个免费应用。
 func (s *SubscriptionService) InstallApp(ctx context.Context, code string) (*InstalledAppOutput, error) {
-	return installedAppOutput(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Listing, error) {
-		return s.uc.InstallApp(ctx, code)
-	}))
+	var listing *biz.Listing
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		listing, err = s.uc.InstallApp(ctx, code)
+		return err
+	})
+	return installedAppOutput(listing, err)
 }
 
 // ListInstalledApps 列出当前租户开通了的应用。
 func (s *SubscriptionService) ListInstalledApps(ctx context.Context) (*ListInstalledAppsOutput, error) {
-	items, err := iscope.Value(ctx, iscope.Public.Use, func(ctx context.Context) ([]*biz.Listing, error) {
-		return s.uc.ListInstalledApps(ctx)
+	var items []*biz.Listing
+	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+		var err error
+		items, err = s.uc.ListInstalledApps(ctx)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -188,24 +201,36 @@ func (s *SubscriptionService) ListInstalledApps(ctx context.Context) (*ListInsta
 
 // EnableApp 启用当前租户开通了的应用。
 func (s *SubscriptionService) EnableApp(ctx context.Context, code string) (*InstalledAppOutput, error) {
-	return installedAppOutput(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Listing, error) {
-		return s.uc.EnableApp(ctx, code)
-	}))
+	var listing *biz.Listing
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		listing, err = s.uc.EnableApp(ctx, code)
+		return err
+	})
+	return installedAppOutput(listing, err)
 }
 
 // DisableApp 禁用当前租户开通了的应用。有启用着的应用依赖它而没确认时返回 *biz.DependentsError。
 func (s *SubscriptionService) DisableApp(ctx context.Context, in *DisableAppInput) (*InstalledAppOutput, error) {
-	return installedAppOutput(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Listing, error) {
-		return s.uc.DisableApp(ctx, biz.DisableAppParams{Code: in.Code, Confirmed: in.Confirmed})
-	}))
+	var listing *biz.Listing
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		listing, err = s.uc.DisableApp(ctx, biz.DisableAppParams{Code: in.Code, Confirmed: in.Confirmed})
+		return err
+	})
+	return installedAppOutput(listing, err)
 }
 
 // GrantApp 是平台给一家租户开通应用，或者改它的到期时间。
 func (s *SubscriptionService) GrantApp(ctx context.Context, in *GrantAppInput) (*InstalledAppOutput, error) {
-	return installedAppOutput(iscope.Value(ctx, iscope.Public.Transaction, func(ctx context.Context) (*biz.Listing, error) {
-		return s.uc.GrantApp(ctx,
+	var listing *biz.Listing
+	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		var err error
+		listing, err = s.uc.GrantApp(ctx,
 			biz.GrantAppParams{TenantCode: in.TenantCode, Code: in.Code, ExpiresAt: in.ExpiresAt})
-	}))
+		return err
+	})
+	return installedAppOutput(listing, err)
 }
 
 // CheckApp 检查当前租户现在能不能用应用 code，能用返回 nil。

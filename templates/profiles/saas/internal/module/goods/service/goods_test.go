@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz/biztest"
@@ -88,6 +90,31 @@ func TestUpdateGetDeleteGoods(t *testing.T) {
 	_, err = svc.GetGoods(ctx, 1)
 	require.ErrorIs(t, err, biz.ErrNotFound)
 	require.ErrorIs(t, svc.DeleteGoods(ctx, 1), biz.ErrNotFound)
+}
+
+// cancelUpdateRepo 模拟更新已拿到结果，但请求在事务提交前被取消。
+type cancelUpdateRepo struct {
+	biz.GoodsRepo
+	cancel context.CancelFunc
+}
+
+func (r cancelUpdateRepo) Update(_ context.Context, g *biz.Goods) (*biz.Goods, error) {
+	r.cancel()
+	return g, nil
+}
+
+// TestUpdateGoodsCommitFailure 检查提交失败时不会把回调里的商品返回给调用方。
+func TestUpdateGoodsCommitFailure(t *testing.T) {
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	ctx, cancel := context.WithCancel(iscope.WithManager(idbtest.Context(t, 1), dbs))
+	defer cancel()
+	svc := NewGoodsService(biz.NewGoodsUsecase(cancelUpdateRepo{cancel: cancel}))
+
+	out, err := svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "Ink", Price: new(int64(80))})
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.Error(t, err)
+	assert.Nil(t, out)
 }
 
 // TestStorageErrors 检查数据库故障原样返回。

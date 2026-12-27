@@ -133,11 +133,17 @@
 //   - Delete 用 rows(db).Delete(&record{}, id)。
 //
 // 第 4 步，service/product.go 和 module.go：都要 import "<项目>/internal/infra/iscope"。
-// 服务构造函数保持不变。有返回值的方法用 iscope.Value 取结果，向下传回调收到的 ctx。以 GetProduct 为例：
+// 服务构造函数保持不变。有返回值时，在回调外声明结果变量，向下传回调收到的 ctx。以 GetProduct 为例：
 //
-//	p, err := iscope.Value(ctx, iscope.Business.Use, func(ctx context.Context) (*biz.Product, error) {
-//	    return s.uc.GetProduct(ctx, id)
+//	var p *biz.Product
+//	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
+//		var err error
+//		p, err = s.uc.GetProduct(ctx, id)
+//		return err
 //	})
+//	if err != nil {
+//		return nil, err
+//	}
 //
 // CreateProduct 和 ListProduct 同样处理。UpdateProduct 要更新再读回，在同一事务里做，把 iscope.Business.Use 换成 iscope.Business.Transaction。
 // DeleteProduct 只返回错误，直接用 iscope.Business.Use：

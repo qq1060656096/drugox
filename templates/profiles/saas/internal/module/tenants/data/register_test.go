@@ -43,8 +43,9 @@ type registerTest struct {
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	_, err := iscope.Value(iscope.WithManager(t.Context(), dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Database, error) {
-		return NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
+	err := iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+		_, err := NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
+		return err
 	})
 	require.NoError(t, err)
 	configured := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
@@ -54,9 +55,16 @@ func newRegisterTest(t *testing.T) *registerTest {
 // register 和注册服务一样，每次注册都在公共库上开一个独立事务。
 func (rt *registerTest) register(t *testing.T, reg *biz.Registration) (*biz.Tenant, error) {
 	t.Helper()
-	return iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Tenant, error) {
-		return rt.repo.Register(ctx, reg)
+	var tenant *biz.Tenant
+	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		var err error
+		tenant, err = rt.repo.Register(ctx, reg)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return tenant, nil
 }
 
 // registration 给手机号 mobile 存一条注册用的验证码，返回用它注册的内容；tenantCode 是自己填的编号，空串由系统领。
@@ -66,8 +74,10 @@ func (rt *registerTest) registration(t *testing.T, mobile, tenantCode string) *b
 	require.NoError(t, err)
 	// 忘掉这个号上次是什么时候发的：同一个号可以连着存，不用隔够时间
 	require.NoError(t, rt.db.Exec("DELETE FROM verification_contact WHERE contact = ?", mobile).Error)
-	c, err = iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*verificationbiz.Code, error) {
-		return verificationdata.NewCodeRepo().Save(ctx, c, verificationbiz.SendInterval)
+	err = iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		var err error
+		c, err = verificationdata.NewCodeRepo().Save(ctx, c, verificationbiz.SendInterval)
+		return err
 	})
 	require.NoError(t, err)
 	return &biz.Registration{
@@ -135,8 +145,11 @@ func TestRegister(t *testing.T) {
 
 	want := record{ID: tenant.ID, Code: "GS000001", Name: "Shop 13800000001", Status: biz.StatusEnabled, TimeZone: "Asia/Shanghai", CreatedAt: reg.Now, UpdatedAt: reg.Now}
 	assertTenant(t, want, tenant)
-	stored, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Tenant, error) {
-		return NewTenantRepo().FindByCode(ctx, "GS000001")
+	var stored *biz.Tenant
+	err = iscope.Public.Use(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		var err error
+		stored, err = NewTenantRepo().FindByCode(ctx, "GS000001")
+		return err
 	})
 	require.NoError(t, err)
 	assertTenant(t, want, stored)
@@ -411,8 +424,11 @@ func TestRegisterSimilarCodes(t *testing.T) {
 	require.Contains(t, want, "GS000001", "the system still assigns its own code")
 	require.Len(t, want, 8)
 	for code, id := range want {
-		got, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Use, func(ctx context.Context) (*biz.Tenant, error) {
-			return NewTenantRepo().FindByCode(ctx, code)
+		var got *biz.Tenant
+		err := iscope.Public.Use(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+			var err error
+			got, err = NewTenantRepo().FindByCode(ctx, code)
+			return err
 		})
 		require.NoError(t, err, code)
 		assert.Equal(t, id, got.ID, code)
@@ -425,8 +441,9 @@ func TestRegisterPickDatabase(t *testing.T) {
 	databases := NewDatabaseRepo()
 	// 在配置里、不收的，收、不在配置里的，都不能分
 	for name, accept := range map[string]bool{"shop_biz_02": false, "shop_biz_99": true} {
-		_, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Database, error) {
-			return databases.Save(ctx, newDatabase(t, name, accept))
+		err := iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+			_, err := databases.Save(ctx, newDatabase(t, name, accept))
+			return err
 		})
 		require.NoError(t, err)
 	}
@@ -444,8 +461,9 @@ func TestRegisterPickDatabase(t *testing.T) {
 		assert.Equal(t, "shop_biz_01", register())
 	}
 
-	_, err := iscope.Value(iscope.WithManager(t.Context(), rt.dbs), iscope.Public.Transaction, func(ctx context.Context) (*biz.Database, error) {
-		return databases.Update(ctx, &biz.Database{Name: "shop_biz_02", AcceptNewTenant: true, UpdatedAt: at})
+	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		_, err := databases.Update(ctx, &biz.Database{Name: "shop_biz_02", AcceptNewTenant: true, UpdatedAt: at})
+		return err
 	})
 	require.NoError(t, err)
 	for i, want := range []string{"shop_biz_01", "shop_biz_02"} {
