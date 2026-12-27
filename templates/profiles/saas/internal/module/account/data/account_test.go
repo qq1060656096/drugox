@@ -16,7 +16,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
 )
 
 // createdAt 是测试里建账号用的时刻：写死成一个过去的时刻，带微秒，读回来能直接比。
@@ -40,11 +39,11 @@ func newFixture(t *testing.T) fixture {
 }
 
 // create 在一个事务里给租户 tenantID 建一个内部账号，登录名是 loginName，密码的哈希是 hash-of-<登录名>。
-func (f fixture) create(t *testing.T, tenantID uint64, loginName string) *txn.Created {
+func (f fixture) create(t *testing.T, tenantID uint64, loginName string) *biz.Account {
 	t.Helper()
-	var created *txn.Created
+	var created *biz.Account
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
-		created, err = txn.CreateInternal(ctx, txn.NewAccount{
+		created, err = biz.NewAccountUsecase(NewAccountRepo()).CreateInternal(ctx, biz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     loginName,
 			LoginNameType: biz.LoginNameMobile,

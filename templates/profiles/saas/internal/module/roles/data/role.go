@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -11,7 +12,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
 )
 
 // record 是表 tenant_role 的一行。TenantID、Audience、AppID 只在本包里用，不交给上层。
@@ -58,14 +58,16 @@ func toRecord(tenantID uint64, r *biz.Role) record {
 
 // accountRoleRecord 是表 tenant_account_role 的一行。
 type accountRoleRecord struct {
+	TenantID  uint64
 	AccountID uint64
 	RoleID    uint64
+	CreatedAt time.Time `gorm:"autoCreateTime:false"`
 }
 
 // TableName 返回表名 tenant_account_role。
 func (accountRoleRecord) TableName() string { return "tenant_account_role" }
 
-// roleRepo 是 biz.RoleRepo 的实现：读写表 tenant_role，读表 tenant_account_role。
+// roleRepo 是 biz.RoleRepo 的实现：读写表 tenant_role 和 tenant_account_role。
 type roleRepo struct{}
 
 // NewRoleRepo 返回在公共库上存取角色的 biz.RoleRepo。
@@ -191,8 +193,8 @@ func (r *roleRepo) Delete(ctx context.Context, id uint64) error {
 	if err != nil {
 		return err
 	}
-	// 必须是事务里的第一条语句，见 txn.Lock
-	if err := txn.Lock(ctx, tenantID); err != nil {
+	// 必须是事务里的第一条语句，见 r.Lock
+	if err := r.Lock(ctx, tenantID); err != nil {
 		return err
 	}
 	var n int64
@@ -218,7 +220,18 @@ func (r *roleRepo) IsAdmin(ctx context.Context, accountID uint64) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	return txn.IsAdmin(ctx, tenantID, accountID)
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return false, err
+	}
+	var n int64
+	err = db.Raw("SELECT COUNT(*) FROM tenant_account_role ar JOIN tenant_role r ON r.role_id = ar.role_id"+
+		" WHERE ar.tenant_id = ? AND ar.account_id = ? AND r.tenant_id = ? AND r.type = ?",
+		tenantID, accountID, tenantID, biz.TypeSystem).Scan(&n).Error
+	if err != nil {
+		return false, fmt.Errorf("roles: check account %d of tenant %d: %w", accountID, tenantID, err)
+	}
+	return n > 0, nil
 }
 
 // ListByAccounts 返回当前租户 accountIDs 里各账号分到的角色，顺序和 List 一样；没分角色的账号不在返回里。
@@ -268,4 +281,97 @@ func find(db *gorm.DB, id uint64) (record, error) {
 		return record{}, fmt.Errorf("roles: get %d: %w", id, err)
 	}
 	return rec, nil
+}
+
+// Lock 在调用方的公共库事务里锁住租户 tenantID 的角色分配，到事务结束才放开：同一家的别的事务走到这里要等着。
+// 做法是原样更新它的系统角色那一行，各种数据库上都会拿到行锁（SQLite 是整个库的写锁）。
+// 这家还没有系统角色时什么都锁不到，也不返回错误。
+//
+// 必须是事务里的第一条语句：MySQL 的事务默认按第一次查询时的样子读数据（可重复读），
+// 先查了别的再来拿锁，就看不到前一个事务提交的结果。
+func (r *roleRepo) Lock(ctx context.Context, tenantID uint64) error {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return err
+	}
+	err = db.Exec("UPDATE tenant_role SET updated_at = updated_at WHERE tenant_id = ? AND type = ?",
+		tenantID, biz.TypeSystem).Error
+	if err != nil {
+		return fmt.Errorf("roles: lock tenant %d: %w", tenantID, err)
+	}
+	return nil
+}
+
+// CreateAdmin 将新租户的管理员角色写入公共库。
+func (r *roleRepo) CreateAdmin(ctx context.Context, tenantID uint64, role *biz.Role) (uint64, error) {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return 0, err
+	}
+	rec := toRecord(tenantID, role)
+	if err := db.Create(&rec).Error; err != nil {
+		return 0, fmt.Errorf("roles: create the admin role of tenant %d: %w", tenantID, err)
+	}
+	return rec.ID, nil
+}
+
+// SetAccountRoles 在调用方的公共库事务里把租户 tenantID 的账号 accountID 的角色整体换成 roleIDs，分配时间是 now
+// （存成 UTC、截到微秒）。roleIDs 里重复的只算一次，空的表示一个都不分。
+// roleIDs 里有一个不是这家的内部角色时返回 biz.ErrNotFound，什么都不改。
+//
+// 不检查账号在不在、是不是这家的，由调用方查好；修改已有租户时，事务的第一条语句要调 Lock。
+func (r *roleRepo) SetAccountRoles(ctx context.Context, tenantID, accountID uint64, roleIDs []uint64, now time.Time) error {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return err
+	}
+	now = now.UTC().Truncate(time.Microsecond)
+	ids := slices.Compact(slices.Sorted(slices.Values(roleIDs)))
+	if len(ids) > 0 {
+		var n int64
+		err := db.Raw("SELECT COUNT(*) FROM tenant_role WHERE tenant_id = ? AND audience = ? AND role_id IN ?",
+			tenantID, biz.AudienceInternal, ids).Scan(&n).Error
+		if err != nil {
+			return fmt.Errorf("roles: find roles of tenant %d: %w", tenantID, err)
+		}
+		if n != int64(len(ids)) {
+			return biz.ErrNotFound
+		}
+	}
+	if err := r.RemoveAccount(ctx, tenantID, accountID); err != nil {
+		return err
+	}
+	// 一行一行插：一个账号的角色很少，各种数据库批量插入的写法不一样
+	for _, roleID := range ids {
+		rec := accountRoleRecord{TenantID: tenantID, AccountID: accountID, RoleID: roleID, CreatedAt: now}
+		if err := db.Create(&rec).Error; err != nil {
+			return fmt.Errorf("roles: assign role %d to account %d of tenant %d: %w", roleID, accountID, tenantID, err)
+		}
+	}
+	return nil
+}
+
+// RemoveAccount 在调用方的公共库事务里删掉租户 tenantID 的账号 accountID 的全部角色分配，本来没有时什么都不做。
+// 修改已有租户时，事务的第一条语句要调 Lock。
+func (r *roleRepo) RemoveAccount(ctx context.Context, tenantID, accountID uint64) error {
+	db, err := iscope.DB(ctx, iscope.Public)
+	if err != nil {
+		return err
+	}
+	// 先查出分了哪些，再按主键一行一行删。不能直接按账号删：一行都没有时 MySQL 会锁住索引上的一段空隙，
+	// 别的事务往那里插要等着，几个事务互相等就是死锁（几家同时注册时会遇到）
+	var roleIDs []uint64
+	err = db.Raw("SELECT role_id FROM tenant_account_role WHERE tenant_id = ? AND account_id = ?", tenantID, accountID).
+		Scan(&roleIDs).Error
+	if err != nil {
+		return fmt.Errorf("roles: find the roles of account %d of tenant %d: %w", accountID, tenantID, err)
+	}
+	for _, roleID := range roleIDs {
+		err := db.Exec("DELETE FROM tenant_account_role WHERE account_id = ? AND role_id = ? AND tenant_id = ?",
+			accountID, roleID, tenantID).Error
+		if err != nil {
+			return fmt.Errorf("roles: remove role %d of account %d of tenant %d: %w", roleID, accountID, tenantID, err)
+		}
+	}
+	return nil
 }

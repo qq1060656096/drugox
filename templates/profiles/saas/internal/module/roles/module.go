@@ -6,8 +6,7 @@
 //
 //   - 租户管理员用的接口：GET、POST /tenant/roles，GET、PUT、DELETE /tenant/roles/{id}。都要登录，而且只有管理员能调。
 //   - 拦接口：别的模块用 RequireAdmin 要求只有管理员能调。
-//   - 事务里建系统角色、分角色：txn 包，注册租户、管员工时用。
-//   - 查账号的角色：NewUsecase 返回的 biz.RoleUsecase。
+//   - 注册租户和管理员工时，服务调用 biz.RoleUsecase 创建管理员角色、查询和修改角色分配。
 //
 // # 要求管理员
 //

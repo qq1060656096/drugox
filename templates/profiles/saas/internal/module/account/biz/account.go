@@ -52,6 +52,9 @@ type Account struct {
 	Code string
 	// PasswordHash 是密码的哈希，没有密码的账号是空串。
 	PasswordHash string
+	// VerifiedContactType 和 VerifiedContact 用于保存已经验证的手机号或邮箱。
+	VerifiedContactType int8
+	VerifiedContact     string
 	// Status 是状态：StatusEnabled 或 StatusDisabled。
 	Status int8
 	// CredentialVersion 是凭证版本：建账号时是 1，每改一次密码、每停用一次加一；和 token 里的不一样，token 就不认。
@@ -66,9 +69,35 @@ type Account struct {
 // 在每种数据库上都是同一个，不靠数据库的排序规则。它不去空白，手机号和邮箱由调用方先用 internal/infra/icontact 整理。
 func NormalizeLoginName(loginName string) string { return strings.ToLower(loginName) }
 
+// CreateInternalParams 是建账号要的内容，由调用方整理、校验好。
+type CreateInternalParams struct {
+	// TenantID 是给哪家租户建，大于 0。
+	TenantID uint64
+	// LoginName 是登录名，存成小写（见 biz.NormalizeLoginName）。
+	LoginName string
+	// LoginNameType 是登录名是哪一种：biz.LoginNameCustom、biz.LoginNameMobile 或 biz.LoginNameEmail。
+	LoginNameType int8
+	// PasswordHash 是密码的哈希，算它很慢，要在事务外面算好；空串表示没有密码，存成 NULL。
+	PasswordHash string
+	// VerifiedContactType 是本人收过验证码的号的类型：icontact.Mobile 或 icontact.Email；0 表示没有，这时不看 VerifiedContact。
+	VerifiedContactType int8
+	// VerifiedContact 是本人收过验证码的手机号或邮箱，用 icontact.Normalize 整理过的。
+	VerifiedContact string
+	// Now 是现在的时间，写进创建时间和最后修改时间，存成 UTC、截到微秒。
+	Now time.Time
+}
+
 // AccountRepo 是 AccountUsecase 需要的存取接口（接口定义在使用方），data 包实现它。
-// 租户从 ctx 里取，认不出租户时返回包着 idb.ErrUnknownTenant 的错误；别家租户的、删了的账号都当成找不到。
+// 查询从 ctx 取租户，注册和管理员工时显式传入租户 ID。别家租户的、删了的账号都当成找不到。
 type AccountRepo interface {
+	// Save 创建内部账号，在当前事务中领取账号编号。
+	Save(ctx context.Context, account *Account) (*Account, error)
+	// SetStatus 修改内部账号的状态。
+	SetStatus(ctx context.Context, tenantID, accountID uint64, status int8, now time.Time) error
+	// Delete 软删除内部账号。
+	Delete(ctx context.Context, tenantID, accountID uint64, now time.Time) error
+	// Enabled 查询内部账号是否可用。
+	Enabled(ctx context.Context, tenantID, accountID uint64) (bool, error)
 	// FindByLoginName 在类型是 accountType 的账号里按登录名找，loginName 是整理过的；找不到返回 ErrNotFound。
 	FindByLoginName(ctx context.Context, accountType int8, loginName string) (*Account, error)
 	// FindByID 按 id 找；找不到返回 ErrNotFound。
@@ -77,7 +106,7 @@ type AccountRepo interface {
 	ListByIDs(ctx context.Context, ids []uint64) ([]*Account, error)
 }
 
-// AccountUsecase 是找账号的规则。租户从 ctx 里取，调用前要先用 mtenant.WithID 放进去。
+// AccountUsecase 管理内部账号。登录查询从 ctx 取租户，注册时由调用方给出新建租户的 ID。
 // 账号停没停用它不管，原样返回，由调用方看 Account.Status。
 type AccountUsecase struct {
 	repo AccountRepo
@@ -106,4 +135,36 @@ func (uc *AccountUsecase) ListAccounts(ctx context.Context, ids []uint64) ([]*Ac
 		return []*Account{}, nil
 	}
 	return uc.repo.ListByIDs(ctx, ids)
+}
+
+// NewInternalAccount 根据已校验的资料创建内部账号。
+func NewInternalAccount(p CreateInternalParams) *Account {
+	now := p.Now.UTC().Truncate(time.Microsecond)
+	return &Account{
+		TenantID: p.TenantID, Type: TypeInternal,
+		LoginName: NormalizeLoginName(p.LoginName), LoginNameType: p.LoginNameType,
+		PasswordHash: p.PasswordHash, Status: StatusEnabled, CredentialVersion: 1,
+		VerifiedContactType: p.VerifiedContactType, VerifiedContact: p.VerifiedContact,
+		CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+// CreateInternal 在调用方的事务内创建内部账号。
+func (uc *AccountUsecase) CreateInternal(ctx context.Context, p CreateInternalParams) (*Account, error) {
+	return uc.repo.Save(ctx, NewInternalAccount(p))
+}
+
+// SetStatus 设置内部账号状态。停用时凭证版本同时递增。
+func (uc *AccountUsecase) SetStatus(ctx context.Context, tenantID, accountID uint64, status int8, now time.Time) error {
+	return uc.repo.SetStatus(ctx, tenantID, accountID, status, now)
+}
+
+// DeleteAccount 删除内部账号。
+func (uc *AccountUsecase) DeleteAccount(ctx context.Context, tenantID, accountID uint64, now time.Time) error {
+	return uc.repo.Delete(ctx, tenantID, accountID, now)
+}
+
+// Enabled 报告内部账号是否存在且已启用。
+func (uc *AccountUsecase) Enabled(ctx context.Context, tenantID, accountID uint64) (bool, error) {
+	return uc.repo.Enabled(ctx, tenantID, accountID)
 }

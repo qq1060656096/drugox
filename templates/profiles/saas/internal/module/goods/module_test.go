@@ -30,7 +30,8 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
-	accounttxn "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/txn"
+	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees"
 	employeesservice "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
@@ -110,7 +111,7 @@ func (f *fixture) addAccounts(t *testing.T) {
 	require.NoError(t, err)
 	for _, tenantID := range []uint64{1, 2, 3} {
 		require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
-			_, err := accounttxn.CreateInternal(ctx, accounttxn.NewAccount{
+			_, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 				TenantID:      tenantID,
 				LoginName:     mobile,
 				LoginNameType: accountbiz.LoginNameMobile,

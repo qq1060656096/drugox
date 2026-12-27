@@ -1,10 +1,8 @@
 // Package account 是账号模块：管公共库的表 tenant_account，也就是各个租户里的账号，按 tenant_id 分租户。
 // 它没有自己的接口和命令，给别的模块用：
 //
-//   - 找账号：NewUsecase 返回的 biz.AccountUsecase，登录（oauth 模块）时按登录名找，鉴权时按 id 找，
-//     也能按一批 id 找（ListAccounts）；
-//   - 建账号：txn 包的 CreateInternal，注册租户（tenants 模块）时在它的事务里建第一个账号；
-//   - 停用、启用、删除账号：txn 包的 SetStatus、Delete，在调用方的事务里做；事务里查账号能不能用是 Enabled。
+// NewUsecase 返回的 biz.AccountUsecase 负责查询账号、创建内部账号、启停和删除账号。
+// 注册租户和管理员工时，调用方的服务把同一事务的 ctx 传给参与写入的各个用例。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。
 package account
@@ -35,7 +33,7 @@ func Module() app.Module {
 	}
 }
 
-// NewUsecase 用应用的公共库创建找账号的 AccountUsecase，登录、鉴权的模块在自己的 Boot 里调用。
+// NewUsecase 创建管理账号的 AccountUsecase，供其他模块在 Boot 里组装服务。
 // 应用没配数据库时返回错误。
 // 调用时由服务在 ctx 中传入公共库作用域。
 func NewUsecase(a *app.App) (*biz.AccountUsecase, error) {

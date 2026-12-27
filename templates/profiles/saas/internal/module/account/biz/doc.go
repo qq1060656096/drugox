@@ -1,5 +1,3 @@
-// Package biz 是账号模块的业务层：业务对象 Account，存取接口 AccountRepo，按登录名、按 id、按一批 id 找账号的规则
-// AccountUsecase，以及登录名怎么整理（NormalizeLoginName）。不依赖 HTTP 和数据库，AccountRepo 由 data 包实现。
-//
-// 建账号、停用和删除账号不在 AccountUsecase 里：它们要和别的模块的记录在同一个事务里做，见 txn 包。
+// Package biz 定义账号、登录名的整理规则和账号存取接口 AccountRepo。
+// AccountUsecase 提供登录查询、批量查询、创建内部账号、启停和删除账号的操作。
 package biz

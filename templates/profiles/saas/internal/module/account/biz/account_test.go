@@ -11,6 +11,7 @@ import (
 
 // recordRepo 是只记录调用的 AccountRepo：记下收到的参数，原样返回 account 和 err。真的查库由 data 包的测试检查。
 type recordRepo struct {
+	AccountRepo
 	account *Account // 每个方法返回的账号
 	err     error    // 每个方法返回的错误
 

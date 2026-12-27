@@ -131,9 +131,17 @@ func check(ctx context.Context, p any, code string) error {
 }
 
 // RoleRepo 是 RoleUsecase 需要的存取接口（接口定义在使用方），data 包实现它。
-// 每个方法都只管 ctx 里那家租户的内部角色（AudienceInternal）和它们的分配；按 ID 操作时角色不存在、
+// 角色管理按 ctx 中的租户过滤，创建系统角色和修改分配时显式传入租户 ID。按 ID 操作时角色不存在、
 // 或者是别家的，都返回 ErrNotFound。返回的系统角色 Name 是空串。
 type RoleRepo interface {
+	// Lock 锁住指定租户的角色分配，是修改已有分配时事务里的第一条语句。
+	Lock(ctx context.Context, tenantID uint64) error
+	// CreateAdmin 为新租户保存系统管理员角色。
+	CreateAdmin(ctx context.Context, tenantID uint64, role *Role) (uint64, error)
+	// SetAccountRoles 整体替换指定账号的角色。
+	SetAccountRoles(ctx context.Context, tenantID, accountID uint64, roleIDs []uint64, now time.Time) error
+	// RemoveAccount 清除指定账号的角色分配。
+	RemoveAccount(ctx context.Context, tenantID, accountID uint64) error
 	// Save 保存新角色 r，返回保存后的整个角色（填上 ID），不修改 r；编码被占时返回 ErrCodeTaken。
 	Save(ctx context.Context, r *Role) (*Role, error)
 	// Update 按 r.ID 替换编码、名字和 UpdatedAt，返回修改后的整个角色，不修改 r；编码被占时返回 ErrCodeTaken。
@@ -264,4 +272,26 @@ func nameSystemRoles(ctx context.Context, roles []*Role) {
 			r.Name = mlang.T(ctx, "Administrator")
 		}
 	}
+}
+
+// LockAssignments 锁住租户的角色分配。修改已有分配时必须在事务的第一条查询之前调用。
+func (uc *RoleUsecase) LockAssignments(ctx context.Context, tenantID uint64) error {
+	return uc.repo.Lock(ctx, tenantID)
+}
+
+// CreateAdmin 为刚创建的租户建立系统管理员角色，返回角色 ID。
+func (uc *RoleUsecase) CreateAdmin(ctx context.Context, tenantID uint64, now time.Time) (uint64, error) {
+	now = now.UTC().Truncate(time.Microsecond)
+	role := &Role{Type: TypeSystem, Code: CodeAdmin, CreatedAt: now, UpdatedAt: now}
+	return uc.repo.CreateAdmin(ctx, tenantID, role)
+}
+
+// SetAccountRoles 给账号重新分配角色。新建租户首次分配时不用加锁。
+func (uc *RoleUsecase) SetAccountRoles(ctx context.Context, tenantID, accountID uint64, roleIDs []uint64, now time.Time) error {
+	return uc.repo.SetAccountRoles(ctx, tenantID, accountID, roleIDs, now)
+}
+
+// RemoveAccount 删除账号的全部角色分配。
+func (uc *RoleUsecase) RemoveAccount(ctx context.Context, tenantID, accountID uint64) error {
+	return uc.repo.RemoveAccount(ctx, tenantID, accountID)
 }

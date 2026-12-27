@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 )
@@ -181,4 +182,35 @@ func (r *Repo) ListByAccounts(_ context.Context, accountIDs []uint64) (map[uint6
 		}
 	}
 	return out, nil
+}
+
+// Lock 在内存仓储中无需加数据库锁。
+func (r *Repo) Lock(context.Context, uint64) error { return nil }
+
+// CreateAdmin 保存系统管理员角色。
+func (r *Repo) CreateAdmin(ctx context.Context, _ uint64, role *biz.Role) (uint64, error) {
+	saved, err := r.Save(ctx, role)
+	if err != nil {
+		return 0, err
+	}
+	return saved.ID, nil
+}
+
+// SetAccountRoles 检查并替换账号的角色。
+func (r *Repo) SetAccountRoles(_ context.Context, _, accountID uint64, ids []uint64, _ time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range ids {
+		if _, ok := r.items[id]; !ok {
+			return biz.ErrNotFound
+		}
+	}
+	r.assigned[accountID] = slices.Compact(slices.Sorted(slices.Values(ids)))
+	return nil
+}
+
+// RemoveAccount 清除账号分配的角色。
+func (r *Repo) RemoveAccount(_ context.Context, _, accountID uint64) error {
+	r.Assign(accountID)
+	return nil
 }

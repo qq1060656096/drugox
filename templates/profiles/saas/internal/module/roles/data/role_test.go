@@ -18,7 +18,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/txn"
 )
 
 // start 是测试里新建角色的时间，精确到微秒。
@@ -46,7 +45,7 @@ func save(t *testing.T, repo biz.RoleRepo, ctx context.Context, code, name strin
 func admin(t *testing.T, dbs *mdb.Manager, tenantID uint64) (id uint64) {
 	t.Helper()
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) (err error) {
-		id, err = txn.CreateAdmin(ctx, tenantID, start)
+		id, err = biz.NewRoleUsecase(NewRoleRepo()).CreateAdmin(ctx, tenantID, start)
 		return err
 	}))
 	return id
@@ -55,11 +54,12 @@ func admin(t *testing.T, dbs *mdb.Manager, tenantID uint64) (id uint64) {
 // assign 把角色 roleIDs 分给租户 tenantID 的账号 accountID。
 func assign(t *testing.T, dbs *mdb.Manager, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
+	roles := biz.NewRoleUsecase(NewRoleRepo())
 	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
-		if err := txn.Lock(ctx, tenantID); err != nil {
+		if err := roles.LockAssignments(ctx, tenantID); err != nil {
 			return err
 		}
-		return txn.SetAccountRoles(ctx, tenantID, accountID, roleIDs, start)
+		return roles.SetAccountRoles(ctx, tenantID, accountID, roleIDs, start)
 	}))
 }
 
