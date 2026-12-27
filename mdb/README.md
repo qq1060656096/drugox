@@ -363,6 +363,16 @@ m, err := mdb.New(cfg,
 | `WithLogger(l)` | gorm 的日志写到 `l`（`*slog.Logger`，如 `mlog.Logger.Channel` 的返回值）：只记录 warn 及以上和超过 200ms 的慢查询，忽略 `ErrRecordNotFound`。不设置或为 nil 时用 `slog.Default()` |
 | `WithGormConfig(fn)` | 打开每个连接前修改它的 `*gorm.Config`。每个连接都有自己的配置，`fn` 对每个连接各调用一次；调用时 `Logger` 已经设置好，`fn` 可以覆盖它。多次使用时按顺序调用，nil 忽略 |
 
+SQL 日志带着语句所在的位置，几个库结构一样时靠它分清是哪个库出错、变慢：
+
+| 字段 | 值 |
+| --- | --- |
+| `group` | 分组名 |
+| `connection` | 连接名 |
+| `database` | 库名。只有 `Use` 里的语句（含切库语句）有；直接用连接池时不知道停在哪个库，不带 |
+
+用 `WithGormConfig` 换掉了 `Logger`（包括 `c.Logger = c.Logger.LogMode(...)` 这样只改级别）的连接，`Use` 里不再加 `database`。
+
 ## 驱动
 
 空导入要用的驱动包，配置里的 `driver` 写驱动名。每个驱动包都导出 `Name`（注册的名字）和实现了 `mdb.Driver` 的 `Driver`。

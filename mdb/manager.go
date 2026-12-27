@@ -25,6 +25,8 @@ type options struct {
 // WithLogger 设置 gorm 日志输出到的 logger（用 gorm 的 logger.NewSlogLogger 适配），
 // 只记录 warn 及以上和超过 200ms 的慢查询，忽略 ErrRecordNotFound。
 // 不设置或 l 为 nil 时用 slog.Default()。
+//
+// 每条日志带上 group（分组名）和 connection（连接名），Use 里的语句另带 database（库名）。
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) {
 		o.logger = l
@@ -67,6 +69,8 @@ type conn struct {
 	driverName string
 	driver     Driver
 	db         *gorm.DB
+	log        *slog.Logger     // 带着分组名、连接名的日志器
+	sqlLog     logger.Interface // 打开连接时给的 gorm 日志器，Use 靠它判断有没有被 WithGormConfig 换掉
 }
 
 // path 返回连接的路径 <分组名>.<连接名>，用于错误信息。
@@ -113,14 +117,10 @@ func New(cfg Config, opts ...Option) (*Manager, error) {
 func openConn(g, name string, cc ConnConfig, o *options) (*conn, error) {
 	d, _ := lookupDriver(cc.Driver)
 	c := &conn{group: g, name: name, dsn: cc.DSN, driverName: cc.Driver, driver: d}
+	c.log = o.logger.With(slog.String("group", g), slog.String("connection", name))
+	c.sqlLog = newSQLLogger(c.log)
 
-	gcfg := &gorm.Config{
-		Logger: logger.NewSlogLogger(o.logger, logger.Config{
-			SlowThreshold:             200 * time.Millisecond,
-			LogLevel:                  logger.Warn,
-			IgnoreRecordNotFoundError: true,
-		}),
-	}
+	gcfg := &gorm.Config{Logger: c.sqlLog}
 	for _, fn := range o.gormConfigs {
 		fn(gcfg)
 	}
@@ -148,6 +148,15 @@ func openConn(g, name string, cc ConnConfig, o *options) (*conn, error) {
 	}
 	c.db = db
 	return c, nil
+}
+
+// newSQLLogger 返回把 SQL 日志写到 l 的 gorm 日志器，记录哪些见 WithLogger。
+func newSQLLogger(l *slog.Logger) logger.Interface {
+	return logger.NewSlogLogger(l, logger.Config{
+		SlowThreshold:             200 * time.Millisecond,
+		LogLevel:                  logger.Warn,
+		IgnoreRecordNotFoundError: true,
+	})
 }
 
 // Conn 返回分组 group 里名为 name 的连接池。

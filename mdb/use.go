@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
 
 	"gorm.io/gorm"
@@ -58,8 +59,15 @@ func (m *Manager) Use(ctx context.Context, group, database string, fn func(tx *g
 	defer mark.active.Store(false)
 	ctx = context.WithValue(ctx, useKey{}, mark)
 
+	// 切库语句和回调里的 SQL 日志另带库名。换的是借出的这个会话的日志器，不能把库名放进 ctx：
+	// 回调里的 ctx 可能被带去查别的连接。WithGormConfig 换掉了日志器时不动它
+	db := c.db.WithContext(ctx)
+	if db.Logger == c.sqlLog {
+		db = db.Session(&gorm.Session{Logger: newSQLLogger(c.log.With(slog.String("database", database)))})
+	}
+
 	// DB.Connection 用 defer 归还连接，fn panic 或 ctx 取消时连接也会归还
-	return c.db.WithContext(ctx).Connection(func(tx *gorm.DB) error {
+	return db.Connection(func(tx *gorm.DB) error {
 		// 每次借出都先切库，不能因为连接"已经在这个库"而跳过：连接的当前库由上一个使用者决定
 		if err := tx.Exec(stmt).Error; err != nil {
 			return fmt.Errorf("mdb: use %s.%s: %w", group, database, err)
