@@ -80,7 +80,9 @@ for buyer in Alice Bob Carol Dave Erin Frank; do
 done
 ```
 
-两个消费者的终端里都有 `shipment message handled`：消息由它们分着处理。在其中一个终端按 Ctrl+C，再下一单，另一个会接着处理：
+两个消费者在同一个消费组里。少量订单可能集中到一个消费者。观察 `shipment message handled` 日志，再执行 `go run ./cmd/app queue status`，等 `shipment.create` 的积压和死信数都变成 0。
+
+在一个消费者终端按 Ctrl+C，再下一单。等剩下的消费者处理完成，用订单接口返回的 ID 查询发货单。新库按前面的顺序操作时，这个 ID 应该是 7。
 
 ```bash
 curl -s -H 'Content-Type: application/json' -d '{"name":"Grace","description":"1 x Keyboard"}' localhost:8080/orders
@@ -94,8 +96,8 @@ curl -s localhost:8081/shipments/7
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目已经有仓库和数据，要多做几件事：
 
-- **代码**：在原来的仓库里开一个分支，把新项目里 `internal/module` 以外的文件覆盖过来，删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，再用 `git diff` 检查，把自己改过的配置补回去。
-- **迁移**：自己加过的迁移，按 MySQL 的语法再写一份。
-- **数据**：SQLite 里已有的数据要自己导进 MySQL。
+- **代码**。在分支上对比两个项目，逐项合并驱动注册、依赖和配置，保留现有的入口、自定义配置和迁移历史。
+- **表结构**。准备 MySQL 迁移，在空库里执行，再用这个库跑模块测试。
+- **数据**。先演练导入，保留原主键。切换时暂停写入，等旧队列消费完，再做最后一次同步。核对行数和抽样记录后切换流量，保留原库用于恢复。
 
 小店已经长成了大项目：三个模块，四个进程，进程可以分到几台机器上，不够时再加。再往后会遇到什么，见[继续长大](README.md#继续长大)。

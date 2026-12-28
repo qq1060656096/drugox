@@ -23,15 +23,13 @@ drugox module consumer add shipment --connection main --topic order.created --gr
 
 ## 收到消息后建发货单
 
-在 `internal/module/shipment/biz/shipment.go` 的最后加一个方法：
+这里一张订单对应一张发货单，发货单 ID 就用订单 ID。练习中只让消费者建发货单。手工调用生成的 HTTP 或命令行创建接口也会分配 ID，容易占用订单的编号。需要同时支持人工建单时，单独给 `order_id` 建唯一索引。
+
+在 `internal/module/shipment/biz/shipment.go` 末尾加上这个方法。两个消费者可能同时查到发货单还不存在，所以直接插入，让数据库用主键判重。
 
 ```go
-// CreateShipmentForOrder 给订单 orderID 建一张发货单，收货人是 name。发货单的 ID 就用订单的 ID：
-// 已经建过时什么都不做，所以同一条消息处理几次，也只有一张发货单。
+// CreateShipmentForOrder 用订单号生成发货单。
 func (uc *ShipmentUsecase) CreateShipmentForOrder(ctx context.Context, orderID uint64, name string) error {
-	if _, err := uc.repo.FindByID(ctx, orderID); !errors.Is(err, ErrNotFound) {
-		return err // nil 是已经建过，其他是查的时候出了错
-	}
 	item, err := NewShipment(ctx, CreateShipmentParams{Name: name})
 	if err != nil {
 		return err
@@ -42,7 +40,31 @@ func (uc *ShipmentUsecase) CreateShipmentForOrder(ctx context.Context, orderID u
 }
 ```
 
-`internal/module/shipment/service/event.go` 里，把 `OrderCreatedEvent` 和 `HandleOrderCreated` 换成：
+在 `data/shipment.go` 导入 `"gorm.io/gorm/clause"`。在 `Save` 的 `if err := db.Create(&rec).Error; err != nil {` 前面加上下面这段。明确指定 ID 时，遇到重复主键保留第一条记录，再读回实际保存的内容。ID 为 0 时仍走生成的普通新建逻辑。
+
+```go
+if rec.ID != 0 {
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rec).Error; err != nil {
+		return nil, fmt.Errorf("shipment: create for order %d: %w", p.ID, err)
+	}
+	return r.FindByID(ctx, p.ID)
+}
+```
+
+内存仓储也要遵守同样的规则。在 `biz/biztest/repo.go` 的 `Save` 中，把 `r.nextID++` 和 `c.ID = r.nextID` 两行换成下面的代码。这段在已有的锁内执行。
+
+```go
+if c.ID == 0 {
+	r.nextID++
+	c.ID = r.nextID
+} else if saved, ok := r.items[c.ID]; ok {
+	return &saved, nil
+} else {
+	r.nextID = max(r.nextID, c.ID)
+}
+```
+
+在 `service/event.go` 里替换 `OrderCreatedEvent` 和 `HandleOrderCreated`。
 
 ```go
 // OrderCreatedEvent 是 topic order.created 里一条消息的内容，只声明用得到的字段。
@@ -82,13 +104,21 @@ func TestHandleOrderCreated(t *testing.T) {
 	_, db := idbtest.Open(t)
 	ctx := mdb.Default.WithDB(t.Context(), db)
 	svc := NewShipmentService(biz.NewShipmentUsecase(data.NewShipmentRepo()))
+	results := make(chan error, 2)
 	for range 2 {
-		require.NoError(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Alice"}))
+		go func() {
+			results <- svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Alice"})
+		}()
 	}
+	for range 2 {
+		require.NoError(t, <-results)
+	}
+	require.NoError(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Bob"}))
 	page, err := svc.ListShipment(ctx, &ListShipmentInput{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, uint64(7), page.Items[0].ID)
+	assert.Equal(t, "Alice", page.Items[0].Name)
 	assert.Error(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 8}))
 }
 ```
@@ -96,6 +126,7 @@ func TestHandleOrderCreated(t *testing.T) {
 跑一遍测试，再建好两张表、topic 和消费组：
 
 ```bash
+gofmt -w internal/module/shipment
 go test ./internal/module/...
 make init
 ```
@@ -108,7 +139,7 @@ make init
 make consumer
 ```
 
-下一单，过一会儿查发货单：
+先下单。等消费者终端出现 `shipment message handled` 后，再执行第二条命令查发货单。
 
 ```bash
 curl -s -H 'Content-Type: application/json' -d '{"name":"Alice","description":"1 x Keyboard"}' localhost:8080/orders
@@ -137,7 +168,7 @@ curl -s localhost:8080/shipments/2
 # {"id":2,"name":"Bob",...}
 ```
 
-处理出错时会自动重试，一直不成功的进死信，不挡住后面的消息，也不会丢，见[教程第 3 章](../tutorial/03-queue.md)。
+重试和死信只处理已经进队列的消息。生成的订单模块先保存订单，再发送事件。如果保存成功、发送失败，消费者没有消息可以重试。需要补发时，参照[发件箱示例](../tutorial/05-outbox.md)。
 
 现在的项目有三个模块、两个进程：HTTP 服务只管收请求和发消息，消费者只管处理消息。
 

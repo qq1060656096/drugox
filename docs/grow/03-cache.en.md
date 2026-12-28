@@ -14,16 +14,16 @@ Caching is a matter of the `data` package alone; the API and the business rules 
 
 ## Read the cache first
 
-Import `github.com/qq1060656096/drugox/mcache` in `internal/module/product/data/product.go`. Replace the repository type and constructor with the following code.
+Import `log/slog` and `github.com/qq1060656096/drugox/mcache` in `internal/module/product/data/product.go`. Replace the repository type and constructor with the following code.
 
 ```go
 type productRepo struct {
-    cache mcache.Cache
+	cache mcache.Cache
 }
 
 // NewProductRepo creates a product repository with a cache.
 func NewProductRepo(cache mcache.Cache) biz.ProductRepo {
-    return &productRepo{cache: cache}
+	return &productRepo{cache: cache}
 }
 ```
 
@@ -56,23 +56,40 @@ func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, er
 func cacheKey(id uint64) string { return fmt.Sprintf("product:%d", id) }
 ```
 
-## Delete the entry after a change
+This example caches single-product reads outside transactions. `Remember` can combine concurrent misses, so the loader has its own three-second timeout. If a later feature reads a product inside a transaction, use `mdb.Default.DB(txCtx)` and `find` directly to see uncommitted changes without exposing them through the cache.
 
-In the same file, replace the last line of `Update`, `return rec.toBiz(), nil`, with:
+## Invalidate after a successful write
 
-```go
-	return rec.toBiz(), r.cache.Delete(ctx, cacheKey(p.ID))
-```
+The generated `Update` and `Delete` methods run without an outer transaction here. Once the database has committed, a cache failure cannot undo the write. Log a failed invalidation so you can retry it. The generated cache TTL is ten minutes, so stale data can remain visible in the meantime.
 
-Replace the last line of `Delete`, `return nil`, with:
+Add this helper to `data/product.go`.
 
 ```go
-	return r.cache.Delete(ctx, cacheKey(id))
+func (r *productRepo) invalidate(ctx context.Context, id uint64) {
+	if err := r.cache.Delete(ctx, cacheKey(id)); err != nil {
+		slog.WarnContext(ctx, "product: cache invalidation failed", "id", id, "error", err)
+	}
+}
 ```
+
+Call it before `return rec.toBiz(), nil` at the end of `Update`.
+
+```go
+r.invalidate(ctx, p.ID)
+```
+
+Call it before the final `return nil` in `Delete`.
+
+```go
+r.invalidate(ctx, id)
+```
+
+If a caller later groups writes into a transaction, invalidate after `Transaction` returns `nil`. A rollback needs no invalidation.
 
 In `internal/module/product/data/product_test.go`, change `NewProductRepo()` to `NewProductRepo(idbtest.Cache(t))`, then run the tests:
 
 ```bash
+gofmt -w internal/module/product
 go test ./internal/module/...
 ```
 

@@ -23,16 +23,13 @@ The messages are stored in SQLite. The tables of both modules with their create,
 
 ## Create the shipment when a message arrives
 
-Add a method at the end of `internal/module/shipment/biz/shipment.go`:
+Each order has one shipment. In this exercise the consumer is the only writer, and the shipment ID is the order ID. Avoid creating shipments manually through the generated HTTP or CLI commands, which allocate IDs from the same sequence. If you need both creation paths, add a separate unique `order_id` column.
+
+Add this method to `internal/module/shipment/biz/shipment.go`. Two consumers can both see an empty result before either inserts a row. Let the database enforce uniqueness on insert.
 
 ```go
-// CreateShipmentForOrder creates the shipment of the order orderID for the recipient name. The shipment takes the
-// ID of the order: when it exists already nothing happens, so handling a message several times still gives one
-// shipment.
+// CreateShipmentForOrder 用订单号生成发货单。
 func (uc *ShipmentUsecase) CreateShipmentForOrder(ctx context.Context, orderID uint64, name string) error {
-	if _, err := uc.repo.FindByID(ctx, orderID); !errors.Is(err, ErrNotFound) {
-		return err // nil: it exists already; anything else: the lookup failed
-	}
 	item, err := NewShipment(ctx, CreateShipmentParams{Name: name})
 	if err != nil {
 		return err
@@ -43,7 +40,31 @@ func (uc *ShipmentUsecase) CreateShipmentForOrder(ctx context.Context, orderID u
 }
 ```
 
-In `internal/module/shipment/service/event.go`, replace `OrderCreatedEvent` and `HandleOrderCreated` with:
+In `data/shipment.go`, import `"gorm.io/gorm/clause"`. In `Save`, insert this block just before `if err := db.Create(&rec).Error; err != nil {`. For an explicit ID, keep the first row even if the message arrives again. Read it back so `Save` returns the stored data. Leave the generated path for ID 0 unchanged.
+
+```go
+if rec.ID != 0 {
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rec).Error; err != nil {
+		return nil, fmt.Errorf("shipment: create for order %d: %w", p.ID, err)
+	}
+	return r.FindByID(ctx, p.ID)
+}
+```
+
+Keep the in-memory repository consistent. In `biz/biztest/repo.go`, replace the two lines `r.nextID++` and `c.ID = r.nextID` in `Save` with the following code. The method already holds the lock.
+
+```go
+if c.ID == 0 {
+	r.nextID++
+	c.ID = r.nextID
+} else if saved, ok := r.items[c.ID]; ok {
+	return &saved, nil
+} else {
+	r.nextID = max(r.nextID, c.ID)
+}
+```
+
+In `service/event.go`, replace `OrderCreatedEvent` and `HandleOrderCreated`.
 
 ```go
 // OrderCreatedEvent is a message of the topic order.created, with only the fields used here.
@@ -84,13 +105,21 @@ func TestHandleOrderCreated(t *testing.T) {
 	_, db := idbtest.Open(t)
 	ctx := mdb.Default.WithDB(t.Context(), db)
 	svc := NewShipmentService(biz.NewShipmentUsecase(data.NewShipmentRepo()))
+	results := make(chan error, 2)
 	for range 2 {
-		require.NoError(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Alice"}))
+		go func() {
+			results <- svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Alice"})
+		}()
 	}
+	for range 2 {
+		require.NoError(t, <-results)
+	}
+	require.NoError(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Bob"}))
 	page, err := svc.ListShipment(ctx, &ListShipmentInput{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, uint64(7), page.Items[0].ID)
+	assert.Equal(t, "Alice", page.Items[0].Name)
 	assert.Error(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 8}))
 }
 ```
@@ -98,6 +127,7 @@ func TestHandleOrderCreated(t *testing.T) {
 Run the tests, then create the two tables, the topics and the consumer groups:
 
 ```bash
+gofmt -w internal/module/shipment
 go test ./internal/module/...
 make init
 ```
@@ -110,7 +140,7 @@ Restart the HTTP service, and start the consumers in another terminal:
 make consumer
 ```
 
-Place an order, wait a moment, and look at the shipment:
+Place an order. Wait for `shipment message handled` in the consumer terminal before running the second command.
 
 ```bash
 curl -s -H 'Content-Type: application/json' -d '{"name":"Alice","description":"1 x Keyboard"}' localhost:8080/orders
@@ -139,7 +169,7 @@ curl -s localhost:8080/shipments/2
 # {"id":2,"name":"Bob",...}
 ```
 
-When handling fails, the message is retried automatically, and one that keeps failing goes to the dead letter queue: it does not hold up the messages after it, and it is not lost. See [chapter 3 of the tutorial](../tutorial/03-queue.en.md).
+Retries and dead letters cover messages that reached the queue. The generated order module saves the order and then publishes the event. If publication fails after the commit, the consumer has nothing to retry. See [the outbox example](../tutorial/05-outbox.en.md) to make that failure recoverable.
 
 The project now has three modules and two processes: the HTTP service takes requests and sends messages, and the consumer handles the messages.
 

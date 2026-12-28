@@ -14,16 +14,16 @@ drugox cache add memory
 
 ## 读的时候先读缓存
 
-在 `internal/module/product/data/product.go` 中导入 `github.com/qq1060656096/drugox/mcache`，替换仓储类型和构造函数。
+在 `internal/module/product/data/product.go` 中导入 `log/slog` 和 `github.com/qq1060656096/drugox/mcache`，替换仓储类型和构造函数。
 
 ```go
 type productRepo struct {
-    cache mcache.Cache
+	cache mcache.Cache
 }
 
 // NewProductRepo 创建使用缓存的商品仓储。
 func NewProductRepo(cache mcache.Cache) biz.ProductRepo {
-    return &productRepo{cache: cache}
+	return &productRepo{cache: cache}
 }
 ```
 
@@ -56,23 +56,40 @@ func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, er
 func cacheKey(id uint64) string { return fmt.Sprintf("product:%d", id) }
 ```
 
-## 改完以后删掉缓存
+本例只缓存事务外的商品详情。`Remember` 会合并并发的缓存未命中，所以查询函数单独设置了 3 秒超时。以后如果要在事务里读刚改过的商品，用 `mdb.Default.DB(txCtx)` 和 `find` 直接读库，避免读到旧缓存或把未提交的内容写进缓存。
 
-还是这个文件，`Update` 的最后一行 `return rec.toBiz(), nil` 换成：
+## 写库成功后清除缓存
 
-```go
-	return rec.toBiz(), r.cache.Delete(ctx, cacheKey(p.ID))
-```
+本例的 `Update` 和 `Delete` 没有外层事务。数据库已经提交后，删缓存失败也不能撤销这次写入。记录失败的商品 ID，便于排查和补删。生成配置的缓存有效期是 10 分钟，这段时间内仍可能读到旧值。
 
-`Delete` 的最后一行 `return nil` 换成：
+在 `data/product.go` 里加上这个方法。
 
 ```go
-	return r.cache.Delete(ctx, cacheKey(id))
+func (r *productRepo) invalidate(ctx context.Context, id uint64) {
+	if err := r.cache.Delete(ctx, cacheKey(id)); err != nil {
+		slog.WarnContext(ctx, "product: cache invalidation failed", "id", id, "error", err)
+	}
+}
 ```
+
+在 `Update` 最后的 `return rec.toBiz(), nil` 前加一行。
+
+```go
+r.invalidate(ctx, p.ID)
+```
+
+在 `Delete` 最后的 `return nil` 前加一行。
+
+```go
+r.invalidate(ctx, id)
+```
+
+以后把多次写入合并到同一个事务时，把清除缓存移到 `Transaction` 成功返回之后。回滚时无需清除。
 
 `internal/module/product/data/product_test.go` 里的 `NewProductRepo()` 改成 `NewProductRepo(idbtest.Cache(t))`，跑一遍测试：
 
 ```bash
+gofmt -w internal/module/product
 go test ./internal/module/...
 ```
 

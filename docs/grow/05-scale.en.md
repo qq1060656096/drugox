@@ -80,7 +80,9 @@ for buyer in Alice Bob Carol Dave Erin Frank; do
 done
 ```
 
-Both consumer terminals show `shipment message handled`: they share the messages. Press Ctrl+C in one of them and place another order; the other consumer takes over:
+Both consumers belong to the same group. A small batch can land on one consumer. Check for `shipment message handled` and run `go run ./cmd/app queue status` until `shipment.create` has zero lag and no dead letters.
+
+Stop one consumer with Ctrl+C. Place another order, then wait for the remaining consumer to handle it before looking up the shipment. Use the ID printed by the order API. On a fresh database it should be 7.
 
 ```bash
 curl -s -H 'Content-Type: application/json' -d '{"name":"Grace","description":"1 x Keyboard"}' localhost:8080/orders
@@ -94,8 +96,8 @@ This topic has 3 partitions, so at most 3 consumers work at the same time; any m
 
 This page uses a new directory so that you can see what changes and what does not. A real project already has a repository and data, which takes a few more steps:
 
-- **Code**: on a branch in the existing repository, overwrite the files outside `internal/module` with those of the new project, delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and every `*.sqlite.sql` in `migrations/`, then check with `git diff` and put back the configuration you had changed.
-- **Migrations**: write the migrations you added yourself again in the syntax of MySQL.
-- **Data**: import the data in SQLite into MySQL yourself.
+- **Code**. Compare the generated projects on a branch. Bring over the driver registrations, dependencies and configuration you need. Preserve existing entry points, settings and migration history.
+- **Schema**. Prepare the MySQL migrations, apply them to an empty database and run the module tests against it.
+- **Data**. Rehearse copying the data, including primary keys. Plan a final write pause, drain the old queue and compare row counts and sample records before switching traffic. Keep the original database for recovery.
 
 The small shop has grown into a big project: three modules and four processes, which can run on several machines, with more added when needed. For what may come up next, see [Keep growing](README.en.md#keep-growing).
