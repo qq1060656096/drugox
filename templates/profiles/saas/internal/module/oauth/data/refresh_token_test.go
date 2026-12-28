@@ -254,7 +254,7 @@ func rotateConcurrently(t *testing.T, grace time.Duration) (won int, saved int64
 		old = save(t, ctx, repo, newToken(0, chain))
 	})
 	errs := make([]error, 8)
-	request := idb.WithManager(t.Context(), dbs) // 每个请求各自借库
+	request := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB()) // 并发请求共享根句柄
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {
@@ -347,7 +347,7 @@ func revokeWhileRotating(t *testing.T, used bool) {
 	t.Helper()
 	dbs, db := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
-	request := idb.WithManager(t.Context(), dbs) // 续期的请求自己借库，不和作废的共用
+	request := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB()) // 续期事务和作废操作分别取会话
 	now := issuedAt.Add(time.Hour)
 	for i := range 10 {
 		chain := ulid.Make().String()
@@ -363,12 +363,7 @@ func revokeWhileRotating(t *testing.T, used bool) {
 		var wg sync.WaitGroup
 		wg.Go(func() { _, rotateErr = rotate(request, repo, old.ID, now, grace, newToken(3*i+1, chain)) })
 		wg.Go(func() {
-			ctx, release, err := idb.Public.WithDB(request)
-			if err != nil {
-				revokeErr = err
-				return
-			}
-			defer release()
+			ctx := request
 			revokeErr = repo.RevokeChain(ctx, chain, now)
 		})
 		wg.Wait()

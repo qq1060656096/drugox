@@ -55,12 +55,12 @@ type registerTest struct {
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	cfg := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
+	cfg := func(name, source string) bool {
+		return (name == "shop_biz_01" || name == "shop_biz_02") && source == ""
+	}
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_01", AcceptNewTenant: true}, at)
 	require.NoError(t, err)
-	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), dbs))
-	require.NoError(t, err)
-	defer release()
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	_, err = data.NewDatabaseRepo().Save(ctx, d)
 	require.NoError(t, err)
 	svc := NewRegisterService(
@@ -82,7 +82,7 @@ func insertExisting(t *testing.T, db *gorm.DB, code string) {
 // register 从核验完成的步骤开始，验证多模块写入的事务边界。
 func (rt *registerTest) register(t *testing.T, reg *verifiedRegistration) (*biz.Tenant, error) {
 	t.Helper()
-	return rt.svc.register(idb.WithManager(t.Context(), rt.dbs), reg.Registration, reg.CodeID)
+	return rt.svc.register(idb.Public.WithDB(t.Context(), rt.dbs.MustDefault().DB()), reg.Registration, reg.CodeID)
 }
 
 // registration 给手机号 mobile 存一条注册用的验证码，返回用它注册的内容；tenantCode 是自己填的编号，空串由系统领。
@@ -92,7 +92,7 @@ func (rt *registerTest) registration(t *testing.T, mobile, tenantCode string) *v
 	require.NoError(t, err)
 	// 忘掉这个号上次是什么时候发的：同一个号可以连着存，不用隔够时间
 	require.NoError(t, rt.db.Exec("DELETE FROM verification_contact WHERE contact = ?", mobile).Error)
-	err = idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err = idb.Public.Transaction(idb.Public.WithDB(t.Context(), rt.dbs.MustDefault().DB()), func(ctx context.Context) error {
 		var err error
 		c, err = verificationdata.NewCodeRepo().Save(ctx, c, verificationbiz.SendInterval)
 		return err
@@ -443,9 +443,7 @@ func TestRegisterSimilarCodes(t *testing.T) {
 
 func (rt *registerTest) findByCode(t *testing.T, code string) *biz.Tenant {
 	t.Helper()
-	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), rt.dbs))
-	require.NoError(t, err)
-	defer release()
+	ctx := idb.Public.WithDB(t.Context(), rt.dbs.MustDefault().DB())
 	got, err := data.NewTenantRepo().FindByCode(ctx, code)
 	require.NoError(t, err, code)
 	return got

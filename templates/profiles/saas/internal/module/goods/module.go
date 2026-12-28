@@ -2,8 +2,8 @@
 // 表 goods 在业务库里，每个业务库各有一张，按 tenant_id 分租户，互相看不到。
 // 不叫 product：项目的说明用 go tool drugox module new product 演示怎么生成模块，会重名。
 //
-// 入口只有 HTTP（见 entry 包），没有命令行。接口都要登录后才能用：Routes 里先挂 oauth 模块的鉴权中间件，
-// 当前租户由它从 token 里得到，所以依赖 oauth 模块。
+// 入口只有 HTTP（见 entry 包），没有命令行。Routes 先绑定公共库，再用 oauth 模块的中间件
+// 验证 token，最后由 idb.BusinessMiddleware 按登录租户绑定业务库。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。
 // 表结构见项目迁移目录里模块是 goods 的迁移（migrations/business/）。
@@ -60,8 +60,8 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
+			r.Use(idb.BusinessMiddleware(a.DB))
 			h.Routes(r)
 		},
 	}

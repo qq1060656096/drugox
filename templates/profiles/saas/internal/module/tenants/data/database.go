@@ -8,14 +8,33 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
+
+// Configured 检查直连或来源连接是否存在，列出登记信息时不会创建新池。
+func Configured(dbs *mdb.Manager) func(name, source string) bool {
+	return func(name, source string) bool {
+		if source == "" {
+			_, err := dbs.Conn(idb.BusinessGroup, name)
+			return err == nil
+		}
+		base, err := dbs.Conn("cluster", source)
+		if err != nil {
+			return false
+		}
+		_, err = base.WithDatabase(name)
+		return err == nil
+	}
+}
 
 // databaseRecord 是表 business_database 的一行。
 type databaseRecord struct {
 	ID              uint64    `gorm:"column:business_database_id;primaryKey"`
 	Name            string    `gorm:"column:name"`
+	ConnectionName  string    `gorm:"column:connection_name"`
 	AcceptNewTenant int8      `gorm:"column:accept_new_tenant"` // 1 收，0 不收；列是整数，PostgreSQL 不能直接存布尔值
 	CreatedAt       time.Time `gorm:"column:created_at"`
 	UpdatedAt       time.Time `gorm:"column:updated_at"`
@@ -28,10 +47,11 @@ func (databaseRecord) TableName() string { return "business_database" }
 func (rec databaseRecord) toBiz(tenants int64) *biz.Database {
 	return &biz.Database{
 		Name:            rec.Name,
+		ConnectionName:  rec.ConnectionName,
 		AcceptNewTenant: rec.AcceptNewTenant == 1,
 		TenantCount:     tenants,
-		CreatedAt:       rec.CreatedAt,
-		UpdatedAt:       rec.UpdatedAt,
+		CreatedAt:       rec.CreatedAt.UTC(),
+		UpdatedAt:       rec.UpdatedAt.UTC(),
 	}
 }
 
@@ -59,7 +79,7 @@ func (r *databaseRepo) Save(ctx context.Context, d *biz.Database) (*biz.Database
 	if registered(db, d.Name) {
 		return nil, biz.ErrDatabaseExists
 	}
-	rec := databaseRecord{Name: d.Name, AcceptNewTenant: flag(d.AcceptNewTenant), CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+	rec := databaseRecord{Name: d.Name, ConnectionName: d.ConnectionName, AcceptNewTenant: flag(d.AcceptNewTenant), CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if err := db.Create(&rec).Error; err != nil {
 		if registered(db, d.Name) {
 			return nil, biz.ErrDatabaseExists

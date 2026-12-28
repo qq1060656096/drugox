@@ -55,7 +55,7 @@ func translator(t *testing.T) *mlang.Translator {
 func newTestRouter(t *testing.T, svc *service.RoleService) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
-	r.Use(translator(t).Middleware, idbtest.MemoryMiddleware)
+	r.Use(translator(t).Middleware, idbtest.MemoryMiddleware(t))
 	NewHTTP(svc).Routes(r)
 	return r
 }

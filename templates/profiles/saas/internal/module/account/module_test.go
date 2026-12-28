@@ -19,9 +19,7 @@ func TestNewUsecase(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := idbtest.Context(t, 1)
-	ctx, release, err := idb.Public.WithDB(idb.WithManager(ctx, dbs))
-	require.NoError(t, err)
-	defer release()
+	ctx = idb.Public.WithDB(ctx, dbs.MustDefault().DB())
 	_, err = uc.FindForLogin(ctx, "13800000000")
 	require.ErrorIs(t, err, biz.ErrNotFound)
 	_, err = uc.GetAccount(ctx, 1)

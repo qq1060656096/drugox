@@ -6,7 +6,7 @@
 
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
-| 数据库 | {{.DBName}}，一个公共库和两个结构一样的业务库 | 公共库是{{if eq .DB "sqlite"}} `runtime/app.db`，业务库是 `runtime/shop_biz_01.db`、`runtime/shop_biz_02.db`{{else}} `.env` 里的 `DB_DSN`；业务库是{{if .TenantSchemas}} schema{{end}} `shop_biz_01`、`shop_biz_02`，用 `.env` 里的 `DB_CLUSTER1_DSN` 连接{{end}} |
+| 数据库 | {{.DBName}}，一个公共库和两个结构一样的业务库 | 公共库是{{if eq .DB "sqlite"}} `runtime/app.db`，业务库是 `runtime/shop_biz_01.db`、`runtime/shop_biz_02.db`{{else}} `.env` 里的 `DB_DSN`；业务库是{{if .TenantSchemas}} schema{{end}} `shop_biz_01`、`shop_biz_02`，用 `.env` 里的 `DB_BUSINESS1_DSN` 和 `DB_BUSINESS2_DSN` 连接{{end}} |
 | 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default`{{if eq .Cache "none"}}：先执行 `go tool drugox cache add memory`（多个实例共享时写 `redis`）{{end}} |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时执行 `go tool drugox queue add database`（或 `kafka`）{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
@@ -365,7 +365,7 @@ curl -s localhost:8080/tenant/installed-apps -H "Authorization: Bearer $B"
 requireLogin, err = oauth.RequireLogin(a)
 requireShop, err = apps.RequireApp(a, "shop") // shop 是应用的编码
 // Routes 里
-r.Use(idb.Middleware(a.DB), requireLogin, requireShop)
+r.Use(requireLogin, requireShop, idb.BusinessMiddleware(a.DB))
 ```
 
 没开通、租户停用了它、到期、平台停用、它依赖的应用不能用时，接口返回 403，业务错误码分别是 `APP_NOT_INSTALLED`、
@@ -419,6 +419,11 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/goods -H "Authorization:
 
 ```bash
 make module name=product      # 即 go tool drugox module new product
+```
+
+新模块通过 `mdb.Default.DB(ctx)` 使用公共库。直接执行下面的命令。
+
+```bash
 make init                     # 建 products 表
 go run ./cmd/app product create --name Pen
 # {
@@ -453,8 +458,8 @@ curl -s localhost:8080/products/1   # make run 运行时
 
 `module new` 只生成新模块。给已有的模块再加一个资源（一张表的增删改查）用 `go tool drugox module resource add <模块> <资源>`，如 `go tool drugox module resource add order order_item`，加 `--dry-run` 先看会新建和修改哪些文件。给已有的模块加 HTTP 接口、命令行、后台任务、消息时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
 
-模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewData`、`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
-服务的方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`；校验和默认值在 `biz`，规则写在 `CreateOrderParams` 这样的参数上。数据层用模块的 `Boot` 传给 `data.NewData` 的公共库（`a.DB.MustDefault()`）。
+模块按 `entry → service → biz ← data` 分层，各层的命名照 Kratos：`data.NewOrderRepo` → `biz.NewOrderUsecase` → `service.NewOrderService`，
+服务的方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`；校验和默认值在 `biz`，规则写在 `CreateOrderParams` 这样的参数上。仓储通过 `mdb.Default.DB(ctx)` 取得入口绑定的默认库或当前事务。
 改表结构时用 `go tool drugox migrate new <模块> <迁移名>` 新增迁移，已经执行过的迁移不要改。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 
@@ -495,10 +500,10 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 - 公共库是 `config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`；业务库是 `database.business`，有好几个，结构都一样，迁移在 `migrations/business/`，对每个业务库各执行一遍。一个业务库里放好几家租户。
 - 租户在哪个业务库，注册时定下来，记在公共库的表 `tenant` 的 `db_name` 列。每个请求由鉴权中间件从 token 里取出租户，`internal/infra/idb` 再按它找到业务库。
-- HTTP 入口在鉴权前挂 `idb.Middleware(a.DB)`，命令执行时用 `idb.WithManager(ctx, a.DB)`。服务用 `idb.Public.WithDB` 或 `idb.Business.WithDB` 按需借库，同库嵌套时复用句柄。需要事务时直接用 `Transaction`，它会按需借库并在事务结束后归还自己借的连接。`biz` 传递借库返回的 `ctx` 或事务回调里的 `ctx`，仓储直接调用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库。一次调用可以同时用公共库和业务库，只有指定的一个库参与事务。
-- 显式借库用 `ctx, release, err := idb.Business.WithDB(ctx)`，平台任务按可信库名选库用 `WithDBName(ctx, name)`。成功后立即 `defer release()`。单库用 `release`。同时借公共库和业务库时，分别用 `releasePublic` 和 `releaseBusiness`。中间件只传管理器，并发请求各自借库。
-- 在绑定的句柄上调用 GORM 的 `Transaction` 或 `Begin`，仓储用 `DB(ctx)` 再取库时会自动加入事务。`WithTx(ctx, tx)` 可派生随事务结束而失效的上下文。手动事务要在释放连接前提交或回滚。
-- 公共库和每个业务库各有一张 `sequence` 表。服务在用号记录所在的库开启事务，仓储把回调里的 `ctx` 传给 `isequence.Next`。写入失败时返回错误，记录和号段计数一起回滚。
+- `app` 在 HTTP、命令、任务和消费者入口自动绑定公共库。登录后，访问业务库的路由再挂 `idb.BusinessMiddleware(a.DB)`。其他入口先核实租户身份，再调用 `idb.WithBusiness(ctx, a.DB)` 并检查错误。
+- 普通操作从服务到用例直接传 `ctx`。仓储用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库。各请求共享根句柄，绑定时不占用物理连接，应用退出时统一关闭连接池。
+- 多步写入用 `idb.Public.Transaction` 或 `idb.Business.Transaction`，向下传回调的子上下文。用 GORM 原生事务时，在回调中用 `txCtx := idb.Business.WithDB(ctx, tx)` 显式绑定事务。父上下文和另一个库不受影响。事务只在回调中使用。
+- 发号时传入事务回调的上下文和保存记录的库，例如 `isequence.Next(ctx, idb.Public, 0, name, now)`。写入失败时返回错误，记录和号段计数一起回滚。
 - 两种库里分租户的表都有 `tenant_id` 列。`idb` 只选库，不替查询加条件：`data` 包的每条读写都从 `rows()` 开始，它带着 `tenant_id` 的条件。以后加的查询、Join 和原生 SQL 也要从它开始，漏了就会读到别家的数据。
 - 停用一家租户、给它设到期时间，现在没有命令，直接改公共库的表 `tenant`：`status` 改成 2 是停用，`expires_at` 是到期时间（UTC）。下一次请求就进不来，返回 403。
 
@@ -509,15 +514,15 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 | `idb.TenantRows` | 公共库 | 登录前后都要用、要跨业务库查的数据 | `account`、`roles`、`employees`、`apps` |
 | `idb.TenantShards` | 每个业务库各一张 | 会随租户变多、变大的业务数据，一个业务库放不下时再加一个 | `goods` |
 
-`go tool drugox module new` 生成的模块不分租户，表在公共库里，接口不用登录就能调。要把它放进业务库，照 `internal/infra/idb` 包文档的“把模块改成放在业务库里”一节逐个文件改（`go doc ./internal/infra/idb`）。
+`go tool drugox module new` 生成的模块不分租户，表在公共库里，接口不用登录就能调。要把它放进业务库，参照 `internal/module/goods` 和 `AGENTS.md` 的逐文件清单修改。
 
 ### 加一个业务库
 
 现有的业务库快满了，就加一个，新注册的租户分到新库里。以 `shop_biz_03` 为例，**顺序不能换**：
 
-1. 建库：{{if eq .DB "sqlite"}}SQLite 不用单独建，执行迁移时自动建出文件。{{else if eq .DB "postgres"}}在 `DB_CLUSTER1_DSN` 连的库里执行 `CREATE SCHEMA shop_biz_03`。{{else if eq .DB "oracle"}}在 `DB_CLUSTER1_DSN` 连的库里执行 `CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`。{{else if eq .DB "mysql"}}在 `DB_CLUSTER1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`。{{else}}在 `DB_CLUSTER1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03`。{{end}}
-2. 写配置：{{if eq .DB "sqlite"}}在 `config/config.yaml` 的 `database.business` 下照 `shop_biz_02` 加一个连接，连接名和 `dsn` 里的文件名都换成 `shop_biz_03`。{{else}}把 `shop_biz_03` 加进 `config/config.yaml` 的 `database.business.cluster_1.db_names`。{{end}}
-3. 建表：执行 `make init`。生产环境只迁新库：`migrate up --group business {{if eq .DB "sqlite"}}--conn{{else}}--database{{end}} shop_biz_03`。
+1. 建库：{{if eq .DB "sqlite"}}SQLite 不用单独建，执行迁移时自动建出文件。{{else if eq .DB "postgres"}}在 `DB_BUSINESS1_DSN` 连的库里执行 `CREATE SCHEMA shop_biz_03`。{{else if eq .DB "oracle"}}在 `DB_BUSINESS1_DSN` 连的库里执行 `CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`。{{else if eq .DB "mysql"}}在 `DB_BUSINESS1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`。{{else}}在 `DB_BUSINESS1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03`。{{end}}
+2. 在 `config/config.yaml` 的 `database.business` 下照 `shop_biz_02` 新增 `shop_biz_03`，{{if eq .DB "sqlite"}}把 `dsn` 中的文件名改为 `shop_biz_03.db`{{else}}将连接串变量改为 `DB_BUSINESS3_DSN`。在 `.env` 中填入直连目标实例上新{{if .TenantSchemas}} schema{{else}}库{{end}}的连接串{{end}}。
+3. 执行 `make init` 建表。只迁新库时执行 `go run ./cmd/app migrate up --group business --conn shop_biz_03`。
 4. 重启全部进程，让它们都认识新库。`make run` 看到配置改了会自己重启。
 5. 登记：`go run ./cmd/app tenants database add shop_biz_03 --accept-new-tenant`。从这时起，新注册的租户才会分到它。
 
@@ -526,27 +531,13 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 老库不想再放新租户时执行 `go run ./cmd/app tenants database close shop_biz_01`。已有的租户留在原来的库里，项目不带把租户搬到另一个库的工具。
 {{- if ne .DB "sqlite"}}
 
-#### 加一个{{if eq .DB "postgres"}} PostgreSQL {{else if eq .DB "oracle"}} Oracle {{else if eq .DB "mysql"}} MySQL {{else}} SQL Server {{end}}实例
+#### 从已有连接派生业务库
 
-上面是在 `cluster_1` 的实例上加库，它的所有业务库共用一个连接池。实例的 CPU、磁盘或连接数不够时，把新库建在另一个实例上，和上面只有前两步不同：
+`business` 分组内库名唯一，每个库有独立的连接池，可以容纳多家租户。已配置的同名直连优先，同一个库名只选一种来源。
 
-1. 建库：第 1 步的语句改在新实例上执行。{{if eq .DB "postgres"}}先要有 `DB_CLUSTER2_DSN` 里写的那个库。{{end}}
-2. 写配置：在 `database.business` 下照 `cluster_1` 加一个连接，`db_names` 只写新实例上的业务库：
+已建好表的库还可以从已有连接派生。把来源配置为 `database.cluster.cluster_1`，登记时执行 `go run ./cmd/app tenants database add shop_biz_03 --connection cluster_1 --accept-new-tenant`。公共库的 `business_database.connection_name` 只保存来源名。每个进程第一次访问时通过 `WithDatabase` 派生连接串，用 `AddConn` 注册连接池。
 
-   ```yaml
-       cluster_2:
-         driver: {{.DB}}
-         dsn: "${DB_CLUSTER2_DSN}"
-         max_idle_conns: 50
-         max_open_conns: 50
-         conn_max_lifetime: 3600
-         conn_max_idle_time: 600
-         db_names: [shop_biz_03]
-   ```
-
-   `DB_CLUSTER2_DSN` 写进 `.env`，写法和 `DB_CLUSTER1_DSN` 一样，换成新实例的地址和密码。
-
-业务库的名字在所有连接里不能重复：租户只记库名，程序靠它找到是哪个实例。重复时应用不肯启动。`cluster_1` 和里面的库名不要动，老租户还在那里。
+先建库并执行迁移，再登记。迁移进程看不到 HTTP 进程按需创建的连接池，迁移配置中仍要列出每个目标库的直连。
 {{- end}}
 {{- if ne .Queue "none"}}
 

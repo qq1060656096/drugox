@@ -23,8 +23,8 @@
 //		return err
 //	},
 //	Routes: func(r chi.Router, a *app.App) {
-//		r.Use(idb.Middleware(a.DB))
 //		r.Use(requireLogin, requireShop)
+//		// 如需访问业务库，在这里挂 r.Use(idb.BusinessMiddleware(a.DB))。
 //		h.Routes(r)
 //	},
 //
@@ -45,7 +45,6 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/entry"
@@ -89,17 +88,16 @@ func Module() app.Module {
 			return err
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
 			entry.NewHTTP(subscriptions, requireAdmin).Routes(r)
 		},
 		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
 			return []*cobra.Command{entry.Command(lctx,
-				func(ctx context.Context) (context.Context, *service.AppService) {
-					return idb.WithManager(ctx, a.DB), appService
+				func() *service.AppService {
+					return appService
 				},
-				func(ctx context.Context) (context.Context, *service.SubscriptionService) {
-					return idb.WithManager(ctx, a.DB), subscriptions
+				func() *service.SubscriptionService {
+					return subscriptions
 				})}
 		},
 	}

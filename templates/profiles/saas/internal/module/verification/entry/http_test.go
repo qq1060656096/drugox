@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.uc = biz.NewCodeUsecase(f.repo, sms.NewLog(slog.New(slog.NewJSONHandler(f.log, nil)), nil), biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
-	r.Use(tr.Middleware, idbtest.MemoryMiddleware)
+	r.Use(tr.Middleware, idbtest.MemoryMiddleware(t))
 	NewHTTP(service.NewCodeService(f.uc)).Routes(r)
 	f.router = r
 	return f

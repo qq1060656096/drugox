@@ -65,10 +65,10 @@ func newFixture(t *testing.T) *fixture {
 		log:    new(bytes.Buffer),
 	}
 	f.codes = verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(), f.sender, verificationbiz.WithClock(f.clock.Now))
-	repo := data.NewRegisterRepo(func() ([]string, error) { return idb.Databases(f.dbs) })
+	repo := data.NewRegisterRepo(data.Configured(f.dbs))
 	uc := biz.NewRegisterUsecase(repo, "Asia/Shanghai", biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
-	r.Use(idb.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
+	r.Use(idbtest.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
 	NewHTTP(service.NewRegisterService(uc, f.codes,
 		accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()),
 		rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo()),
@@ -91,7 +91,7 @@ func (f *fixture) post(body string) *httptest.ResponseRecorder {
 func (f *fixture) sendCode(t *testing.T, mobile string) string {
 	t.Helper()
 	svc := verificationservice.NewCodeService(f.codes)
-	require.NoError(t, svc.SendCode(idb.WithManager(t.Context(), f.dbs), &verificationservice.SendCodeInput{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}))
+	require.NoError(t, svc.SendCode(idb.Public.WithDB(t.Context(), f.dbs.MustDefault().DB()), &verificationservice.SendCodeInput{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}))
 	return f.sender.LastCode()
 }
 
@@ -128,7 +128,7 @@ type tenantRow struct {
 func (f *fixture) tenant(t *testing.T, code string) tenantRow {
 	t.Helper()
 	var row tenantRow
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).
 		Raw("SELECT tenant_id, name, registrant_contact, db_name, time_zone FROM tenant WHERE tenant_code = ?", code).Scan(&row).Error)
 	require.NotZero(t, row.TenantID, "tenant %s", code)
 	return row
@@ -137,14 +137,14 @@ func (f *fixture) tenant(t *testing.T, code string) tenantRow {
 // tenantCount 返回有几家租户。
 func (f *fixture) tenantCount(t *testing.T) (n int64) {
 	t.Helper()
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error)
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error)
 	return n
 }
 
 // employeeName 返回租户 tenantID 的员工的姓名，这家要只有一个员工。
 func (f *fixture) employeeName(t *testing.T, tenantID uint64) (name string) {
 	t.Helper()
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).
 		Raw("SELECT name FROM tenant_employee WHERE tenant_id = ?", tenantID).Scan(&name).Error)
 	return name
 }
@@ -162,7 +162,7 @@ func TestRegisterTenant(t *testing.T) {
 		TenantID: row.TenantID, Name: "一号店", RegistrantContact: "13800000001", DBName: "shop_biz_01", TimeZone: "Asia/Shanghai",
 	}, row)
 	var account struct{ LoginName, Code, PasswordHash string }
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).
 		Raw("SELECT login_name, code, password_hash FROM tenant_account WHERE tenant_id = ?", row.TenantID).Scan(&account).Error)
 	assert.Equal(t, "13800000001", account.LoginName)
 	assert.Equal(t, "00000001", account.Code)
@@ -230,7 +230,7 @@ func TestRegisterTenantInvalid(t *testing.T) {
 	}
 	// 错误次数独立保存，注册失败不能把这次尝试回滚。
 	var failures int
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Raw("SELECT fail_count FROM verification_code").Scan(&failures).Error)
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).Raw("SELECT fail_count FROM verification_code").Scan(&failures).Error)
 	assert.Equal(t, 1, failures)
 
 	rec := f.post(requestBody(t, "13800000001", code, nil))
@@ -303,7 +303,7 @@ func TestRegisterTenantBadBody(t *testing.T) {
 func TestRegisterTenantStorageError(t *testing.T) {
 	f := newFixture(t)
 	body := requestBody(t, "13800000001", f.sendCode(t, "13800000001"), nil)
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Exec("DROP TABLE business_database").Error)
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).Exec("DROP TABLE business_database").Error)
 	rec := f.post(body)
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	assert.NotContains(t, rec.Body.String(), "business_database")

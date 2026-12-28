@@ -3,7 +3,7 @@
 //
 // 公共库和每个业务库各有一张 sequence。租户和账号在公共库创建，使用 idb.Public.Transaction。
 // 业务库里的记录在 idb.Business.Transaction 内领号并写入，号段按当前租户隔离。
-// Define、Defined、Next 都要传入事务回调收到的 ctx。只借库而没有开事务时，返回包装 idb.ErrScopeNotFound 的错误。
+// Define、Defined、Next 都要传入事务回调的 ctx 和对应的数据库角色。传入普通会话会返回 ErrTransactionRequired。
 //
 // 表里一行是一个号段，按租户和名字区分，记着已经发到几、编号怎么拼：前缀 + 分隔符 + 前面补 0 的序号。
 //
@@ -13,7 +13,7 @@
 // Next 领下一个编号，号段还没建时返回 ErrNotDefined，不会自己建：编号长什么样由调用方定，用 Define 建好再领：
 //
 //	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
-//		code, err := isequence.Next(ctx, 0, isequence.TenantCode, now)
+//		code, err := isequence.Next(ctx, idb.Public, 0, isequence.TenantCode, now)
 //		if err != nil {
 //			return err
 //		}

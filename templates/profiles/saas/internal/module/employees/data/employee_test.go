@@ -125,10 +125,7 @@ func (f *fixture) admin(t *testing.T, ctx context.Context, tenantID uint64, logi
 func (f *fixture) login(t *testing.T, ctx context.Context, tenantID, accountID uint64) string {
 	t.Helper()
 	hash := fmt.Sprintf("%064d", accountID)
-	ctx, release, err := idb.Public.WithDB(ctx)
-	require.NoError(t, err)
-	defer release()
-	_, err = f.tokens.Save(ctx, &oauthbiz.RefreshToken{
+	_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
 		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
 		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 	})
@@ -140,10 +137,7 @@ func (f *fixture) login(t *testing.T, ctx context.Context, tenantID, accountID u
 func (f *fixture) lateLogin(t *testing.T, ctx context.Context, tenantID, accountID uint64, mark string) string {
 	t.Helper()
 	hash := strings.Repeat(mark, 64)
-	ctx, release, err := idb.Public.WithDB(ctx)
-	require.NoError(t, err)
-	defer release()
-	_, err = f.tokens.Save(ctx, &oauthbiz.RefreshToken{
+	_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
 		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: strings.Repeat(mark, 26),
 		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 	})
@@ -154,9 +148,6 @@ func (f *fixture) lateLogin(t *testing.T, ctx context.Context, tenantID, account
 // revoked 报告哈希是 hash 的 refresh token 作废了没有。
 func (f *fixture) revoked(t *testing.T, ctx context.Context, hash string) bool {
 	t.Helper()
-	ctx, release, err := idb.Public.WithDB(ctx)
-	require.NoError(t, err)
-	defer release()
 	token, err := f.tokens.FindByHash(ctx, hash)
 	require.NoError(t, err)
 	return token.RevokedAt != nil
@@ -165,9 +156,7 @@ func (f *fixture) revoked(t *testing.T, ctx context.Context, hash string) bool {
 // account 读租户 tenantID 的账号。
 func (f *fixture) account(t *testing.T, ctx context.Context, tenantID, id uint64) *accountbiz.Account {
 	t.Helper()
-	ctx, release, err := idb.Public.WithDB(mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10)))
-	require.NoError(t, err)
-	defer release()
+	ctx = mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10))
 	a, err := f.accounts.GetAccount(ctx, id)
 	require.NoError(t, err)
 	return a
@@ -176,9 +165,7 @@ func (f *fixture) account(t *testing.T, ctx context.Context, tenantID, id uint64
 // assigned 返回租户 tenantID 的账号分到的角色 ID。
 func (f *fixture) assigned(t *testing.T, ctx context.Context, tenantID, accountID uint64) []uint64 {
 	t.Helper()
-	ctx, release, err := idb.Public.WithDB(mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10)))
-	require.NoError(t, err)
-	defer release()
+	ctx = mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10))
 	byAccount, err := f.roles.ListByAccounts(ctx, []uint64{accountID})
 	require.NoError(t, err)
 	ids := []uint64{}
@@ -361,7 +348,7 @@ func TestOperator(t *testing.T) {
 // TestConcurrentDisable 检查两个管理员同时互相停用：只有一个成功，这家还剩一个管理员。
 func TestConcurrentDisable(t *testing.T) {
 	f := newFixture(t)
-	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs) // 每个请求各自借库
+	ctx := idb.Public.WithDB(idbtest.Context(t, 1), f.dbs.MustDefault().DB()) // 并发请求共享根句柄
 	a, b := f.admin(t, ctx, 1, "a"), f.admin(t, ctx, 1, "b")
 
 	var wg sync.WaitGroup
@@ -425,7 +412,7 @@ func (r failingRoles) RemoveAccount(ctx context.Context, tenantID, accountID uin
 // TestDeleteRollback 检查员工、账号、会话和角色分配共享同一个事务。
 func TestDeleteRollback(t *testing.T) {
 	f := newFixture(t)
-	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs)
+	ctx := idb.Public.WithDB(idbtest.Context(t, 1), f.dbs.MustDefault().DB())
 	boss, deputy := f.admin(t, ctx, 1, "boss"), f.admin(t, ctx, 1, "deputy")
 	token := f.login(t, ctx, 1, deputy.AccountID)
 	before := f.assigned(t, ctx, 1, deputy.AccountID)

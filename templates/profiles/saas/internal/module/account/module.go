@@ -35,7 +35,7 @@ func Module() app.Module {
 
 // NewUsecase 创建管理账号的 AccountUsecase，供其他模块在 Boot 里组装服务。
 // 应用没配数据库时返回错误。
-// 调用时由服务在 ctx 中传入公共库作用域。
+// 调用时传入已绑定公共库或公共库事务的 ctx。
 func NewUsecase(a *app.App) (*biz.AccountUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("account: database must be configured (see config/config.yaml)")

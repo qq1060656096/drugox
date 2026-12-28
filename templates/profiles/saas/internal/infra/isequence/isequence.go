@@ -53,11 +53,19 @@ func (rec record) code() string {
 	return fmt.Sprintf("%s%s%0*d", rec.Prefix, rec.Separator, rec.PadWidth, rec.CurrentValue)
 }
 
-// database 只用当前事务所在的库。公共库注册新租户时还没有登录身份，业务库只给当前租户发号。
-func database(ctx context.Context, tenantID uint64) (*gorm.DB, error) {
-	d, err := idb.TransactionDatabase(ctx)
+// Database 提供调用方绑定的事务句柄。
+type Database interface {
+	DB(context.Context) (*gorm.DB, error)
+}
+
+// database 要求调用方明确指定领号的库，号段必须和业务写入位于同一事务。
+func database(ctx context.Context, d Database, tenantID uint64) (*gorm.DB, error) {
+	db, err := d.DB(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := db.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return nil, ErrTransactionRequired
 	}
 	if d == idb.Business {
 		id, err := idb.TenantID(ctx)
@@ -65,16 +73,19 @@ func database(ctx context.Context, tenantID uint64) (*gorm.DB, error) {
 			return nil, err
 		}
 		if id != tenantID {
-			return nil, fmt.Errorf("isequence: %w: tenant mismatch", idb.ErrInvalidScope)
+			return nil, idb.ErrTenantChanged
 		}
 	}
-	return d.DB(ctx)
+	return db, nil
 }
+
+// ErrTransactionRequired 表示传入的数据库句柄没有开启事务。
+var ErrTransactionRequired = errors.New("isequence: transaction required")
 
 // Define 在调用方的事务里建号段 r，从 0 开始，领到的第一个序号是 1。
 // 这家租户已经有这个名字的号段时返回数据库报的主键冲突，这时要让整个事务回滚：PostgreSQL 上出过错的事务不能再用。
-func Define(ctx context.Context, r Rule, now time.Time) error {
-	db, err := database(ctx, r.TenantID)
+func Define(ctx context.Context, d Database, r Rule, now time.Time) error {
+	db, err := database(ctx, d, r.TenantID)
 	if err != nil {
 		return err
 	}
@@ -89,8 +100,8 @@ func Define(ctx context.Context, r Rule, now time.Time) error {
 
 // Defined 返回租户 tenantID 有没有号段 name，不加锁。领号前不知道建没建过时先用它判断，没有就 Define：
 // 不要先调 Next、看到 ErrNotDefined 再建，见 Next。
-func Defined(ctx context.Context, tenantID uint64, name string) (bool, error) {
-	db, err := database(ctx, tenantID)
+func Defined(ctx context.Context, d Database, tenantID uint64, name string) (bool, error) {
+	db, err := database(ctx, d, tenantID)
 	if err != nil {
 		return false, err
 	}
@@ -107,8 +118,8 @@ func Defined(ctx context.Context, tenantID uint64, name string) (bool, error) {
 //
 // 必须在事务里调：事务提交，号才算发出去；事务回滚，号退回去，下一个来领的拿到的还是它。
 // 从领号到事务结束，别人都领不了同一个号段，所以事务里不要做慢的事。
-func Next(ctx context.Context, tenantID uint64, name string, now time.Time) (string, error) {
-	db, err := database(ctx, tenantID)
+func Next(ctx context.Context, d Database, tenantID uint64, name string, now time.Time) (string, error) {
+	db, err := database(ctx, d, tenantID)
 	if err != nil {
 		return "", err
 	}

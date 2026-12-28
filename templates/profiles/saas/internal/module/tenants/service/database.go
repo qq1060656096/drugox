@@ -9,8 +9,10 @@ import (
 
 // AddDatabaseInput 是 AddDatabase 的输入，由 biz.NewDatabase 整理和校验。
 type AddDatabaseInput struct {
-	// Name 是库名，要在配置 database.business 里，最长 64 个字符。
+	// Name 是库名，在 business 分组内唯一，最长 64 个字符。
 	Name string `json:"name"`
+	// ConnectionName 是可选的来源连接名。
+	ConnectionName string `json:"connection_name"`
 	// AcceptNewTenant 表示登记后收不收新租户。
 	AcceptNewTenant bool `json:"accept_new_tenant"`
 }
@@ -27,7 +29,9 @@ type SetAcceptNewTenantInput struct {
 type DatabaseOutput struct {
 	// Name 是库名。
 	Name string `json:"name"`
-	// Configured 表示在不在本进程的配置里，不在的连不上。
+	// ConnectionName 是来源连接名，直连时省略。
+	ConnectionName string `json:"connection_name,omitempty"`
+	// Configured 表示当前进程是否有直连配置或可用于派生的来源连接。
 	Configured bool `json:"configured"`
 	// AcceptNewTenant 表示收不收新租户。
 	AcceptNewTenant bool `json:"accept_new_tenant"`
@@ -44,6 +48,7 @@ type ListDatabaseOutput struct {
 func toDatabaseOutput(d *biz.Database) DatabaseOutput {
 	return DatabaseOutput{
 		Name:            d.Name,
+		ConnectionName:  d.ConnectionName,
 		Configured:      d.Configured,
 		AcceptNewTenant: d.AcceptNewTenant,
 		TenantCount:     d.TenantCount,
@@ -63,13 +68,7 @@ func NewDatabaseService(uc *biz.DatabaseUsecase) *DatabaseService {
 // AddDatabase 登记一个业务库，返回登记后的。不在配置里时返回 *biz.DatabaseNotConfiguredError，
 // 登记过时返回 biz.ErrDatabaseExists，不改原来的。
 func (s *DatabaseService) AddDatabase(ctx context.Context, in *AddDatabaseInput) (*DatabaseOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	d, err := s.uc.AddDatabase(ctx, biz.AddDatabaseParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
+	d, err := s.uc.AddDatabase(ctx, biz.AddDatabaseParams{Name: in.Name, ConnectionName: in.ConnectionName, AcceptNewTenant: in.AcceptNewTenant})
 	if err != nil {
 		return nil, err
 	}
@@ -94,12 +93,6 @@ func (s *DatabaseService) SetAcceptNewTenant(ctx context.Context, in *SetAcceptN
 
 // ListDatabase 列出登记过的全部业务库。
 func (s *DatabaseService) ListDatabase(ctx context.Context) (*ListDatabaseOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	items, err := s.uc.ListDatabase(ctx)
 	if err != nil {
 		return nil, err

@@ -28,11 +28,9 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
-
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
-
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 )
@@ -84,7 +82,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	for _, m := range modules {
 		if m.Routes != nil {
-			f.router.Group(func(r chi.Router) { m.Routes(r, f.app) })
+			f.router.With(idbtest.Middleware(f.app.DB)).Group(func(r chi.Router) { m.Routes(r, f.app) })
 		}
 	}
 	return f
@@ -97,7 +95,7 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 	roleUC := biz.NewRoleUsecase(data.NewRoleRepo())
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), f.app.DB.MustDefault().DB()), func(ctx context.Context) error {
 		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,
@@ -236,7 +234,7 @@ func TestAdminOnly(t *testing.T) {
 	assert.Equal(t, []string{"Administrator"}, f.names(t, admin))
 
 	// 摘掉管理员的角色，下一次请求就进不来
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), f.app.DB.MustDefault().DB()), func(ctx context.Context) error {
 		return biz.NewRoleUsecase(data.NewRoleRepo()).RemoveAccount(ctx, 1, boss)
 	}))
 	rec = f.call(http.MethodGet, "/tenant/roles", admin, "")

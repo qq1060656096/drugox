@@ -31,7 +31,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
-
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees"
 	employeesservice "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
@@ -98,7 +97,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	for _, m := range modules {
 		if m.Routes != nil {
-			f.router.Group(func(r chi.Router) { m.Routes(r, a) })
+			f.router.With(idbtest.Middleware(a.DB)).Group(func(r chi.Router) { m.Routes(r, a) })
 		}
 	}
 	return f
@@ -110,7 +109,7 @@ func (f *fixture) addAccounts(t *testing.T) {
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	for _, tenantID := range []uint64{1, 2, 3} {
-		require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+		require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), f.dbs.MustDefault().DB()), func(ctx context.Context) error {
 			_, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 				TenantID:      tenantID,
 				LoginName:     mobile,
@@ -126,7 +125,7 @@ func (f *fixture) addAccounts(t *testing.T) {
 // exec 在公共库上执行一条语句，要正好改到一行。
 func (f *fixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	res := f.dbs.MustDefault().WithContext(t.Context()).Exec(query, args...)
+	res := f.dbs.MustDefault().DB().WithContext(t.Context()).Exec(query, args...)
 	require.NoError(t, res.Error)
 	require.EqualValues(t, 1, res.RowsAffected, "one row is changed")
 }

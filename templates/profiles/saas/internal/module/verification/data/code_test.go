@@ -145,7 +145,7 @@ func TestCodeRepoSaveRollsBack(t *testing.T) {
 // TestSendCodeGatewayFailure 检查发送失败不会回滚验证码和发送间隔。
 func TestSendCodeGatewayFailure(t *testing.T) {
 	dbs, db := plain.Open(t)
-	ctx := idb.WithManager(t.Context(), dbs)
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	gatewayErr := errors.New("sms gateway unavailable")
 	sender := &biztest.Sender{Err: gatewayErr}
 	uc := biz.NewCodeUsecase(data.NewCodeRepo(), sender, biz.WithClock(func() time.Time { return sentAt }))
@@ -163,7 +163,7 @@ func TestSendCodeGatewayFailure(t *testing.T) {
 func TestSendCodeConcurrently(t *testing.T) {
 	dbs, db := plain.Open(t)
 	repo, sender := data.NewCodeRepo(), &biztest.Sender{}
-	ctx := idb.WithManager(t.Context(), dbs) // 每个请求各自借库
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB()) // 并发请求共享根句柄
 	// send 在发出第一条之后的 after 时刻，同时给 mobiles 里的号各发一条，返回每个的错误
 	send := func(after time.Duration, mobiles ...string) []error {
 		uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt.Add(after) }))
@@ -261,7 +261,7 @@ func TestCodeRepoAttempts(t *testing.T) {
 func TestCheckCodeConcurrently(t *testing.T) {
 	dbs, _ := plain.Open(t)
 	repo, sender := data.NewCodeRepo(), &biztest.Sender{}
-	ctx := idb.WithManager(t.Context(), dbs)
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt }))
 	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
 	code, wrong := sender.LastCode(), "000000"
@@ -273,12 +273,6 @@ func TestCheckCodeConcurrently(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {
-			ctx, release, err := idb.Public.WithDB(ctx)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			defer release()
 			_, errs[i] = uc.CheckCode(ctx, mobile, biz.PurposeRegister, wrong)
 		})
 	}

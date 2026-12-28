@@ -40,7 +40,7 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs, Log: logger, Config: loadConfig(t, "verification:\n  overseas_codes: [\"44\"]\n")})
 	require.NoError(t, err)
 
-	ctx := idb.WithManager(t.Context(), dbs)
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	svc := service.NewCodeService(uc)
 	require.NoError(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+44 7911 123456", Purpose: 1}))
 	require.ErrorIs(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+44 7911 123456", Purpose: 1}), biz.ErrTooFrequent)

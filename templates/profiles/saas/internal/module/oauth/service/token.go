@@ -94,13 +94,8 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 	if err := p.Validate(ctx); err != nil {
 		return nil, err
 	}
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	var pair *biz.TokenPair
+	var err error
 	if p.GrantType == biz.GrantPassword {
 		pair, err = s.passwordLogin(ctx, p)
 	} else {
@@ -170,12 +165,6 @@ func (s *TokenService) refresh(ctx context.Context, plain string) (*biz.TokenPai
 
 // Revoke 退出 in.Token 所在的那次登录。token 不认识、过期了、已经作废了也算成功。
 func (s *TokenService) Revoke(ctx context.Context, in *RevokeInput) error {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
 }
 

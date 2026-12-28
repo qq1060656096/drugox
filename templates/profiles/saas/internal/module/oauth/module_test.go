@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	tenanttest "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -163,6 +165,7 @@ func TestModule(t *testing.T) {
 	m := Module()
 	require.NoError(t, m.Boot(t.Context(), a))
 	r := chi.NewRouter()
+	r.Use(tenanttest.Middleware(a.DB))
 	m.Routes(r, a)
 
 	post := func(path, form string) *httptest.ResponseRecorder {

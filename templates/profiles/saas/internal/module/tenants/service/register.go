@@ -63,12 +63,6 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 		return nil, err
 	}
 
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, biz.RegistrationError(ctx, err)
-	}
-	defer release()
-
 	// 验证码输错次数独立提交，不能随注册失败回滚。
 	codeID, err := s.verification.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, in.Code)
 	if err != nil {
@@ -118,7 +112,7 @@ func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, c
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, s.tenants.CreateError(ctx, reg, err)
 	}
 	return tenant, nil
 }

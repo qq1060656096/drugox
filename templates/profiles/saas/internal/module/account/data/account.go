@@ -248,15 +248,15 @@ func statusOf(db *gorm.DB, tenantID, accountID uint64) (int8, error) {
 // 先查有没有，不靠 isequence.ErrNotDefined 判断：同时注册的几家会在 MySQL 上死锁，见 isequence.Next。
 // 两个事务同时给一家建第一个账号时，后一个返回号段的主键冲突；注册时租户也在这个事务里刚建，不会撞上。
 func nextCode(ctx context.Context, tenantID uint64, now time.Time) (string, error) {
-	defined, err := isequence.Defined(ctx, tenantID, isequence.AccountCode)
+	defined, err := isequence.Defined(ctx, idb.Public, tenantID, isequence.AccountCode)
 	if err != nil {
 		return "", err
 	}
 	if !defined {
 		rule := isequence.Rule{TenantID: tenantID, Name: isequence.AccountCode, PadWidth: codeWidth}
-		if err := isequence.Define(ctx, rule, now); err != nil {
+		if err := isequence.Define(ctx, idb.Public, rule, now); err != nil {
 			return "", err
 		}
 	}
-	return isequence.Next(ctx, tenantID, isequence.AccountCode, now)
+	return isequence.Next(ctx, idb.Public, tenantID, isequence.AccountCode, now)
 }

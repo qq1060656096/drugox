@@ -31,6 +31,8 @@ type fakeRegisterRepo struct {
 	got *Registration
 }
 
+func (*fakeRegisterRepo) CheckConflict(context.Context, *Registration) error { return nil }
+
 func (r *fakeRegisterRepo) Create(_ context.Context, reg *Registration) (*Tenant, error) {
 	r.got = reg
 	if r.err != nil {

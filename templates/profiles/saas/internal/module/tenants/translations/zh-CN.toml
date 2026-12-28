@@ -1,5 +1,8 @@
-["Business database {{.Name}} is not in the configuration, database.business has: {{.Configured}}"]
-other = "业务库 {{.Name}} 不在配置里，database.business 里有：{{.Configured}}"
+["Business database {{.Name}} is not configured"]
+other = "未配置业务库 {{.Name}}"
+
+["derive the pool from this database.cluster connection"]
+other = "从 database.cluster 中指定的连接派生连接池"
 
 ["Invalid mobile number"]
 other = "手机号格式不对"

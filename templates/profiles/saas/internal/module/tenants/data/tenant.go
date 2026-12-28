@@ -32,16 +32,20 @@ func (record) TableName() string { return "tenant" }
 
 // toBiz 把 record 转成 biz.Tenant。
 func (rec record) toBiz() *biz.Tenant {
-	return &biz.Tenant{
+	t := &biz.Tenant{
 		ID:        rec.ID,
 		Code:      rec.Code,
 		Name:      rec.Name,
 		Status:    rec.Status,
-		ExpiresAt: rec.ExpiresAt,
 		TimeZone:  rec.TimeZone,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: rec.UpdatedAt,
+		CreatedAt: rec.CreatedAt.UTC(),
+		UpdatedAt: rec.UpdatedAt.UTC(),
 	}
+	if rec.ExpiresAt != nil {
+		at := rec.ExpiresAt.UTC()
+		t.ExpiresAt = &at
+	}
+	return t
 }
 
 // tenantRepo 是 biz.TenantRepo 的实现：读表 tenant。

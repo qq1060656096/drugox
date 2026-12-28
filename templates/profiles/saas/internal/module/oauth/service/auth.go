@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
@@ -42,12 +41,6 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (*Id
 	if err != nil {
 		return nil, err
 	}
-
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
 
 	tenant, err := s.tenants.GetTenant(ctx, claims.TenantID)
 	if errors.Is(err, tenantsbiz.ErrNotFound) {

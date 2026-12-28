@@ -91,7 +91,7 @@ func mustCreate(t *testing.T, db *mdb.Manager, in biz.CreateInternalParams) *biz
 func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 	t.Helper()
 	var row stored
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_account").Where("account_id = ?", id).Take(&row).Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Table("tenant_account").Where("account_id = ?", id).Take(&row).Error)
 	return row
 }
 
@@ -99,7 +99,7 @@ func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 func count(t *testing.T, db *mdb.Manager, tenantID uint64) int64 {
 	t.Helper()
 	var n int64
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Raw("SELECT COUNT(*) FROM tenant_account WHERE tenant_id = ?", tenantID).Scan(&n).Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Raw("SELECT COUNT(*) FROM tenant_account WHERE tenant_id = ?", tenantID).Scan(&n).Error)
 	return n
 }
 
@@ -144,7 +144,7 @@ func TestCreateInternalWithoutOptional(t *testing.T) {
 	// 让数据库判断是不是 NULL，不看读回来的指针：Oracle 的驱动把 NULL 的文字列读成空字符串
 	for _, column := range []string{"password_hash", "verified_contact_type", "verified_contact"} {
 		var n int64
-		require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_account").Where("account_id = ? AND "+column+" IS NULL", row.AccountID).Count(&n).Error)
+		require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Table("tenant_account").Where("account_id = ? AND "+column+" IS NULL", row.AccountID).Count(&n).Error)
 		assert.EqualValues(t, 1, n, "%s is NULL", column)
 	}
 
@@ -183,7 +183,7 @@ func TestCreateInternalTwiceInTransaction(t *testing.T) {
 // TestCreateInternalIgnoresContextTenant 检查给哪家建看参数，不看 ctx 里的租户。
 func TestCreateInternalIgnoresContextTenant(t *testing.T) {
 	db := open(t)
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(idbtest.Context(t, 2), db), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(idbtest.Context(t, 2), db.MustDefault().DB()), func(ctx context.Context) error {
 		_, err := biz.NewAccountUsecase(data.NewAccountRepo()).CreateInternal(ctx, byMobile(1, "13800000000"))
 		return err
 	}))
@@ -239,7 +239,7 @@ var changedAt = createdAt.Add(time.Hour)
 // inTx 开一个事务执行 fn，成功了就提交。
 func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return idb.Public.Transaction(idb.WithManager(t.Context(), db), fn)
+	return idb.Public.Transaction(idb.Public.WithDB(t.Context(), db.MustDefault().DB()), fn)
 }
 
 // enabled 在事务里调 Enabled。
@@ -395,7 +395,7 @@ func TestWritesRollback(t *testing.T) {
 func TestWritesStorageErrors(t *testing.T) {
 	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	db := open(t)
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account").Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Exec("DROP TABLE tenant_account").Error)
 
 	for name, fn := range map[string]func(ctx context.Context) error{
 		"SetStatus": func(ctx context.Context) error {
@@ -415,14 +415,14 @@ func TestWritesStorageErrors(t *testing.T) {
 	}
 }
 
-// TestMissingScope 检查漏传公共库作用域时直接返回错误。
-func TestMissingScope(t *testing.T) {
+// TestMissingDatabase 检查漏传公共库上下文时直接返回错误。
+func TestMissingDatabase(t *testing.T) {
 	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	ctx := t.Context()
 	_, err := accounts.CreateInternal(ctx, byName(1, "wang"))
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
 	_, err = accounts.Enabled(ctx, 1, 1)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
-	require.ErrorIs(t, accounts.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), idb.ErrScopeNotFound)
-	require.ErrorIs(t, accounts.DeleteAccount(ctx, 1, 1, changedAt), idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
+	require.ErrorIs(t, accounts.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), mdb.ErrDatabaseNotFound)
+	require.ErrorIs(t, accounts.DeleteAccount(ctx, 1, 1, changedAt), mdb.ErrDatabaseNotFound)
 }

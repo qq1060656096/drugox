@@ -218,12 +218,6 @@ func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployee
 		return nil, err
 	}
 
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	if err := s.checkLoginName(ctx, e.LoginName); err != nil {
 		return nil, err
 	}
@@ -274,12 +268,6 @@ func (s *EmployeeService) UpdateEmployee(ctx context.Context, in *UpdateEmployee
 
 // GetEmployee 返回 ID 为 id 的员工。
 func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*EmployeeOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	employee, err := s.uc.GetEmployee(ctx, id)
 	if err != nil {
 		return nil, err
@@ -289,12 +277,6 @@ func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*Employee
 
 // ListEmployees 按 ID 倒序（新的在前）分页列出员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesInput) (*ListEmployeeOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	page, err := s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
 	if err != nil {
 		return nil, err

@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
@@ -36,11 +38,11 @@ func TestCreate(t *testing.T) {
 	employees := biz.NewEmployeeUsecase(data.NewEmployeeRepo())
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	db := dbs.MustDefault().WithContext(t.Context())
+	db := dbs.MustDefault().DB().WithContext(t.Context())
 
 	in := biz.CreateForAccountParams{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理", Now: createdAt}
 	var employee *biz.Employee
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), dbs.MustDefault().DB()), func(ctx context.Context) error {
 		var err error
 		employee, err = employees.CreateForAccount(ctx, in)
 		return err
@@ -57,16 +59,16 @@ func TestCreate(t *testing.T) {
 	got.CreatedAt, got.UpdatedAt = time.Time{}, time.Time{}
 	assert.Equal(t, stored{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理"}, got)
 
-	err := idb.Public.Transaction(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.Public.WithDB(t.Context(), dbs.MustDefault().DB()), func(ctx context.Context) error {
 		_, err := employees.CreateForAccount(ctx, in)
 		return err
 	})
 	require.ErrorContains(t, err, "employees: create employee of account 7 of tenant 1")
 }
 
-// TestMissingScope 检查漏传公共库作用域时直接返回错误。
-func TestMissingScope(t *testing.T) {
+// TestMissingDatabase 检查漏传公共库上下文时直接返回错误。
+func TestMissingDatabase(t *testing.T) {
 	ctx := t.Context()
 	_, err := biz.NewEmployeeUsecase(data.NewEmployeeRepo()).CreateForAccount(ctx, biz.CreateForAccountParams{TenantID: 1, AccountID: 1, Name: "Wang", Now: createdAt})
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
 }

@@ -207,7 +207,7 @@ func TestExternalRoles(t *testing.T) {
 	})
 }
 
-// TestWriteError 检查写失败后到事务外查编码：被占了返回 ErrCodeTaken（别人抢先用了它），没被占返回原来的错误。
+// TestWriteError 检查写失败后复查编码：被占了返回 ErrCodeTaken（别人抢先用了它），没被占返回原来的错误。
 func TestWriteError(t *testing.T) {
 	repo, dbs := newRepo(t)
 	idbtest.Public(t, dbs, func(base context.Context) {
@@ -216,10 +216,14 @@ func TestWriteError(t *testing.T) {
 		failed := errors.New("duplicate key")
 		check := func(code string, exceptID uint64) error {
 			return idb.Public.Transaction(ctx, func(ctx context.Context) error {
-				return writeError(ctx, failed, code, exceptID)
+				db, err := idb.Public.DB(ctx)
+				require.NoError(t, err)
+				return writeError(db, failed, code, exceptID)
 			})
 		}
-		assert.ErrorIs(t, writeError(ctx, failed, "clerk", 0), biz.ErrCodeTaken, "outside a transaction")
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
+		assert.ErrorIs(t, writeError(db, failed, "clerk", 0), biz.ErrCodeTaken, "outside a transaction")
 		assert.ErrorIs(t, check("clerk", 0), biz.ErrCodeTaken)
 		assert.ErrorIs(t, check("clerk", clerk.ID), failed, "the code is its own")
 		assert.ErrorIs(t, check("sales", 0), failed)

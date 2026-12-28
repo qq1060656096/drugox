@@ -42,7 +42,9 @@ var (
 
 // newDatabaseUsecase 返回配置里有 shop_biz_01、shop_biz_02 的 DatabaseUsecase，时钟停在 clockTime。
 func newDatabaseUsecase(repo DatabaseRepo) *DatabaseUsecase {
-	uc := NewDatabaseUsecase(repo, func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil })
+	uc := NewDatabaseUsecase(repo, func(name, source string) bool {
+		return (name == "shop_biz_01" || name == "shop_biz_02") && source == ""
+	})
 	uc.clock = func() time.Time { return clockTime }
 	return uc
 }
@@ -62,14 +64,14 @@ func TestAddDatabase(t *testing.T) {
 	assert.Len(t, repo.saved, 2)
 }
 
-// TestAddDatabaseNotConfigured 检查不在配置里的库不登记，错误里列出配置里有哪些。
+// TestAddDatabaseNotConfigured 检查不在配置里的库不登记。
 func TestAddDatabaseNotConfigured(t *testing.T) {
 	repo := &fakeDatabaseRepo{}
 	_, err := newDatabaseUsecase(repo).AddDatabase(t.Context(), AddDatabaseParams{Name: "shop_biz_99"})
 	var nc *DatabaseNotConfiguredError
 	require.ErrorAs(t, err, &nc)
-	assert.Equal(t, DatabaseNotConfiguredError{Name: "shop_biz_99", Configured: []string{"shop_biz_01", "shop_biz_02"}}, *nc)
-	assert.EqualError(t, err, `tenants: business database "shop_biz_99" is not in the configuration, database.business has: shop_biz_01, shop_biz_02`)
+	assert.Equal(t, DatabaseNotConfiguredError{Name: "shop_biz_99"}, *nc)
+	assert.EqualError(t, err, `tenants: business database "shop_biz_99" is not configured`)
 	assert.Empty(t, repo.saved)
 }
 
@@ -131,7 +133,7 @@ func TestListDatabase(t *testing.T) {
 	assert.Equal(t, Database{Name: "shop_biz_99", TenantCount: 1}, *items[1])
 }
 
-// TestDatabaseUsecaseErrors 检查仓储的错误、读配置的错误都原样返回；配置读不出来时不读写库。
+// TestDatabaseUsecaseErrors 检查仓储的错误原样返回。
 func TestDatabaseUsecaseErrors(t *testing.T) {
 	// run 依次调用三个方法，返回它们的错误
 	run := func(uc *DatabaseUsecase) []error {
@@ -143,10 +145,4 @@ func TestDatabaseUsecaseErrors(t *testing.T) {
 	for _, want := range []error{ErrDatabaseExists, ErrDatabaseNotFound, assert.AnError} {
 		assert.Equal(t, []error{want, want, want}, run(newDatabaseUsecase(&fakeDatabaseRepo{err: want})))
 	}
-
-	repo := &fakeDatabaseRepo{}
-	uc := NewDatabaseUsecase(repo, func() ([]string, error) { return nil, assert.AnError })
-	assert.Equal(t, []error{assert.AnError, assert.AnError, assert.AnError}, run(uc))
-	assert.Empty(t, repo.saved)
-	assert.Empty(t, repo.updated)
 }

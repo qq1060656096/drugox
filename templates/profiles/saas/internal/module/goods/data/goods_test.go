@@ -124,7 +124,7 @@ func TestTenantIsolation(t *testing.T) {
 	// 直接看两个业务库，确认行存在租户自己的库里，tenant_id 填对了
 	for name, want := range map[string][]uint64{"shop_biz_01": {1, 1, 2}, "shop_biz_02": {3}} {
 		var ids []uint64
-		db := dbs.MustConn(idb.BusinessGroup, name).WithContext(t.Context())
+		db := dbs.MustConn(idb.BusinessGroup, name).DB().WithContext(t.Context())
 		require.NoError(t, db.Raw("SELECT tenant_id FROM goods ORDER BY tenant_id").Scan(&ids).Error)
 		assert.Equal(t, want, ids, name)
 	}
@@ -138,30 +138,30 @@ func TestUnknownTenant(t *testing.T) {
 		"not in the table": idbtest.Context(t, 99),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := idb.Business.WithDB(idb.WithManager(ctx, dbs))
+			_, err := idb.WithBusiness(idb.Public.WithDB(ctx, dbs.MustDefault().DB()), dbs)
 			require.ErrorIs(t, err, idb.ErrUnknownTenant)
 		})
 	}
 }
 
-// TestMissingScope 检查漏传作用域时各方法都返回错误，不会回退到默认库。
-func TestMissingScope(t *testing.T) {
+// TestMissingDatabase 检查漏传数据库句柄时各方法都返回错误，不会回退到默认库。
+func TestMissingDatabase(t *testing.T) {
 	repo := NewGoodsRepo()
 	ctx := idbtest.Context(t, 1)
 	g := &biz.Goods{ID: 1, Name: "Pen", Status: biz.StatusOnSale, CreatedAt: start, UpdatedAt: start}
 	_, err := repo.Save(ctx, g)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
 	_, err = repo.Update(ctx, g)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
 	_, err = repo.FindByID(ctx, g.ID)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
 	_, _, err = repo.List(ctx, 1, 10)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
-	require.ErrorIs(t, repo.Delete(ctx, g.ID), idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
+	require.ErrorIs(t, repo.Delete(ctx, g.ID), mdb.ErrDatabaseNotFound)
 }
 
-// TestScopedUpdate 检查同一个仓储在普通作用域写入，在事务里修改后回滚，再读到原值。
-func TestScopedUpdate(t *testing.T) {
+// TestUpdateRollback 检查同一个仓储在普通上下文写入，在事务里修改后回滚，再读到原值。
+func TestUpdateRollback(t *testing.T) {
 	repo, dbs := newRepo(t)
 	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		saved := save(t, repo, ctx, biz.CreateGoodsParams{Name: "Pen", Price: new(int64(0))})
@@ -187,7 +187,7 @@ func TestRowsWithoutTenant(t *testing.T) {
 	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		kept = save(t, repo, ctx, biz.CreateGoodsParams{Name: "Pen", Price: new(int64(0))})
 	})
-	tx := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").WithContext(t.Context())
+	tx := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").DB().WithContext(t.Context())
 
 	var recs []record
 	require.ErrorIs(t, rows(tx).Find(&recs).Error, idb.ErrUnknownTenant)

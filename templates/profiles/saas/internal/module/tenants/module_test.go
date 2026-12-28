@@ -35,9 +35,7 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs})
 	require.NoError(t, err)
 
-	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), dbs))
-	require.NoError(t, err)
-	defer release()
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	tenant, err := uc.GetTenantByCode(ctx, " shop3 ")
 	require.NoError(t, err)
 	assert.EqualValues(t, 3, tenant.ID)
@@ -81,18 +79,19 @@ func TestModule(t *testing.T) {
 	var out bytes.Buffer
 	cmds[0].SetOut(&out)
 	cmds[0].SetArgs([]string{"database", "add", "shop_biz_01", "--accept-new-tenant"})
-	require.NoError(t, cmds[0].ExecuteContext(t.Context()))
+	require.NoError(t, cmds[0].ExecuteContext(idb.Public.WithDB(t.Context(), a.DB.MustDefault().DB())))
 	assert.Contains(t, out.String(), `"name": "shop_biz_01"`)
 
 	codes, err := verification.NewUsecase(a)
 	require.NoError(t, err)
-	require.NoError(t, verificationservice.NewCodeService(codes).SendCode(idb.WithManager(t.Context(), a.DB), &verificationservice.SendCodeInput{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
+	require.NoError(t, verificationservice.NewCodeService(codes).SendCode(idb.Public.WithDB(t.Context(), a.DB.MustDefault().DB()), &verificationservice.SendCodeInput{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
 	logged, err := os.ReadFile(logFile)
 	require.NoError(t, err)
 	code := regexp.MustCompile(`"code":"([0-9]{6})"`).FindSubmatch(logged)
 	require.NotNil(t, code, string(logged))
 
 	r := chi.NewRouter()
+	r.Use(idbtest.Middleware(a.DB))
 	m.Routes(r, a)
 	body := fmt.Sprintf(`{"mobile": "13800000001", "code": "%s", "tenant_name": "Acme", "password": "passw0rd"}`, code[1])
 	req := httptest.NewRequest(http.MethodPost, "/public/tenant/register", strings.NewReader(body))
@@ -103,9 +102,7 @@ func TestModule(t *testing.T) {
 
 	uc, err := NewUsecase(a)
 	require.NoError(t, err)
-	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), a.DB))
-	require.NoError(t, err)
-	defer release()
+	ctx := idb.Public.WithDB(t.Context(), a.DB.MustDefault().DB())
 	tenant, err := uc.GetTenantByCode(ctx, "GS000001")
 	require.NoError(t, err)
 	assert.Equal(t, "Asia/Tokyo", tenant.TimeZone)

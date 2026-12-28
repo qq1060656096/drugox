@@ -67,12 +67,6 @@ func NewRoleService(uc *biz.RoleUsecase) *RoleService {
 
 // ListRoles 列出当前租户的全部角色。
 func (s *RoleService) ListRoles(ctx context.Context) (*ListRoleOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	roles, err := s.uc.ListRoles(ctx)
 	if err != nil {
 		return nil, err
@@ -86,12 +80,6 @@ func (s *RoleService) ListRoles(ctx context.Context) (*ListRoleOutput, error) {
 
 // GetRole 返回 ID 为 id 的角色。
 func (s *RoleService) GetRole(ctx context.Context, id uint64) (*RoleOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	r, err := s.uc.GetRole(ctx, id)
 	if err != nil {
 		return nil, err
@@ -132,12 +120,6 @@ func (s *RoleService) UpdateRole(ctx context.Context, in *UpdateRoleInput) (*Rol
 
 // DeleteRole 删除 ID 为 id 的自定义角色。
 func (s *RoleService) DeleteRole(ctx context.Context, id uint64) error {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	role, err := s.uc.GetRole(ctx, id)
 	if err != nil {
 		return err
@@ -150,11 +132,5 @@ func (s *RoleService) DeleteRole(ctx context.Context, id uint64) error {
 
 // IsAdmin 报告当前租户的账号 accountID 是不是管理员。
 func (s *RoleService) IsAdmin(ctx context.Context, accountID uint64) (bool, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer release()
-
 	return s.uc.IsAdmin(ctx, accountID)
 }

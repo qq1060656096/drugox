@@ -170,6 +170,9 @@ func CheckTimeZone(name string) error {
 
 // RegisterRepo 负责分配业务库、领取编号和保存租户。
 type RegisterRepo interface {
+	// CheckConflict 在注册回滚后区分手机号和租户编号冲突。
+	CheckConflict(context.Context, *Registration) error
+	// Create 分配业务库、领取编号并保存租户。
 	Create(ctx context.Context, reg *Registration) (*Tenant, error)
 }
 
@@ -203,7 +206,7 @@ func (uc *RegisterUsecase) now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
-// PrepareRegistration 在借库前校验输入并计算密码哈希。
+// PrepareRegistration 在开启事务前校验输入并计算密码哈希。
 func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTenantParams) (*Registration, error) {
 	reg, err := NewRegistration(ctx, p, uc.defaultTimeZone, uc.now())
 	if err != nil {
@@ -218,6 +221,19 @@ func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTe
 // CreateTenant 保存租户，分配业务库和租户编号。
 func (uc *RegisterUsecase) CreateTenant(ctx context.Context, reg *Registration) (*Tenant, error) {
 	return uc.repo.Create(ctx, reg)
+}
+
+// ErrTenantInsert 表示插入租户失败，需在事务结束后复查唯一键。
+var ErrTenantInsert = errors.New("tenants: create tenant")
+
+// CreateError 在回滚后区分并发注册冲突和其他错误。
+func (uc *RegisterUsecase) CreateError(ctx context.Context, reg *Registration, err error) error {
+	if errors.Is(err, ErrTenantInsert) {
+		if conflict := uc.repo.CheckConflict(ctx, reg); conflict != nil {
+			return conflict
+		}
+	}
+	return err
 }
 
 // RegistrationError 把 verification 模块的 biz.ErrInvalidCode 转成字段是 code 的 *mvalid.Error，其他错误原样返回。

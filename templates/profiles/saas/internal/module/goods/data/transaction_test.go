@@ -14,38 +14,36 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 )
 
-// TestBusinessConnection 检查服务选一次库后，仓储的普通写入、GORM 事务、idb 事务都使用同一条连接。
+// TestBusinessConnection 检查入口选一次库后，仓储的普通写入、GORM 事务、idb 事务都访问同一个业务库。
 // 在事务里用仓储写、用原生句柄读，回滚后再通过仓储检查结果。
 func TestBusinessConnection(t *testing.T) {
 	repo, dbs := newRepo(t)
 	ctx, cancel := context.WithTimeout(idbtest.Context(t, 1), 10*time.Second)
 	defer cancel()
-	ctx = idb.WithManager(ctx, dbs)
+	ctx = idb.Public.WithDB(ctx, dbs.MustDefault().DB())
 
-	pool, err := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").DB()
+	pool, err := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").DB().DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(2)
-
-	ctx, release, err := idb.Business.WithDB(ctx)
+	ctx, err = idb.WithBusiness(ctx, dbs)
 	require.NoError(t, err)
-	defer release()
+	require.Zero(t, pool.Stats().InUse)
 	db, err := idb.Business.DB(ctx)
 	require.NoError(t, err)
 	// 路由变动留到下次选库。这次事务必须和第一次普通写入在同一个库。
 	saved := save(t, repo, ctx, biz.CreateGoodsParams{Name: "Pen", Price: new(int64(100))})
-	require.NoError(t, dbs.MustDefault().WithContext(ctx).Exec("UPDATE tenant SET db_name = ? WHERE tenant_id = ?", "shop_biz_02", 1).Error)
+	require.NoError(t, dbs.MustDefault().DB().WithContext(ctx).Exec("UPDATE tenant SET db_name = ? WHERE tenant_id = ?", "shop_biz_02", 1).Error)
 	check := func(tx *gorm.DB, name string) {
 		t.Helper()
 		var got string
 		require.NoError(t, tx.Raw("SELECT name FROM goods WHERE tenant_id = ? AND goods_id = ?", 1, saved.ID).Scan(&got).Error)
 		assert.Equal(t, name, got)
-		assert.Equal(t, 1, pool.Stats().InUse)
 	}
 	change := *saved
 	change.Name = "Pencil"
 
 	require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
-		_, err := repo.Update(ctx, &change)
+		_, err := repo.Update(idb.Business.WithDB(ctx, tx), &change)
 		require.NoError(t, err)
 		check(tx, change.Name)
 		return assert.AnError
@@ -57,7 +55,8 @@ func TestBusinessConnection(t *testing.T) {
 		require.NoError(t, err)
 		again, err := idb.Business.DB(ctx)
 		require.NoError(t, err)
-		require.Same(t, bound, again)
+		require.NotSame(t, bound.Statement.ConnPool, again.Statement.ConnPool)
+		require.Same(t, db.Statement.ConnPool, again.Statement.ConnPool)
 		_, err = repo.Update(tx, &change)
 		return err
 	}))
@@ -66,7 +65,7 @@ func TestBusinessConnection(t *testing.T) {
 	tx := db.Begin()
 	require.NoError(t, tx.Error)
 	defer tx.Rollback()
-	_, err = repo.Update(ctx, saved)
+	_, err = repo.Update(idb.Business.WithDB(ctx, tx), saved)
 	require.NoError(t, err)
 	check(tx, saved.Name)
 	require.NoError(t, tx.Rollback().Error)
@@ -75,7 +74,7 @@ func TestBusinessConnection(t *testing.T) {
 	assert.Equal(t, change.Name, got.Name)
 	after, err := idb.Business.DB(ctx)
 	require.NoError(t, err)
-	assert.Same(t, db, after)
-	release()
+	assert.Same(t, db.Statement.ConnPool, after.Statement.ConnPool)
+
 	assert.Zero(t, pool.Stats().InUse)
 }

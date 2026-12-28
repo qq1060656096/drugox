@@ -21,7 +21,6 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/entry"
@@ -64,7 +63,6 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -72,7 +70,7 @@ func Module() app.Module {
 
 // NewUsecase 用应用的默认库（公共库）、日志和配置段 verification 创建验证码的业务规则 CodeUsecase。
 // 其他模块用它验验证码，如注册租户。
-// 调用时由服务在 ctx 中传入公共库作用域。
+// 调用时传入已绑定公共库或公共库事务的 ctx。
 func NewUsecase(a *app.App) (*biz.CodeUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("verification: database must be configured (see config/config.yaml)")

@@ -98,13 +98,7 @@ func TestDatabaseRepoSaveConcurrently(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {
-			ctx := idb.WithManager(t.Context(), dbs)
-			ctx, release, err := idb.Public.WithDB(ctx)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			defer release()
+			ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 			_, errs[i] = repo.Save(ctx, d)
 		})
 	}

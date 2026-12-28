@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
@@ -46,16 +45,16 @@ func TestAuthenticate(t *testing.T) {
 	svc := NewAuthService(biz.NewAuthUsecase(signer), authAccounts{account: account}, authTenants{tenant: tenant})
 	token, _ := signer.Sign(iauth.Claims{AccountID: 1001, TenantID: 7, CredentialVersion: 1}, time.Now())
 
-	out, err := svc.Authenticate(idb.WithMemoryRepositories(t.Context()), token)
+	out, err := svc.Authenticate(t.Context(), token)
 	require.NoError(t, err)
 	assert.Equal(t, &IdentityOutput{AccountID: 1001, TenantID: 7, LoginName: "13800000000", AccountCode: "00000001"}, out)
 
-	out, err = svc.Authenticate(idb.WithMemoryRepositories(t.Context()), "not-a-token")
+	out, err = svc.Authenticate(t.Context(), "not-a-token")
 	require.ErrorIs(t, err, biz.ErrAccessTokenInvalid)
 	assert.Nil(t, out)
 
 	account.Status = accountbiz.StatusDisabled
-	out, err = svc.Authenticate(idb.WithMemoryRepositories(t.Context()), token)
+	out, err = svc.Authenticate(t.Context(), token)
 	require.ErrorIs(t, err, biz.ErrAccountDisabled)
 	assert.Nil(t, out)
 }

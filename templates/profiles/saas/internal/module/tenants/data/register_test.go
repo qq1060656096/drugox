@@ -2,7 +2,6 @@ package data
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"testing"
 
@@ -17,9 +16,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
-// errStorage 是 failCreate 让插入返回的错误，模拟数据库故障。
-var errStorage = errors.New("storage unavailable")
-
 // registerTest 是注册的仓储和它的公共库。配置里有 shop_biz_01、shop_biz_02 两个业务库，只有 shop_biz_01 登记了、收新租户。
 type registerTest struct {
 	db   *gorm.DB
@@ -31,19 +27,19 @@ type registerTest struct {
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), dbs))
+	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
+	_, err := NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
 	require.NoError(t, err)
-	defer release()
-	_, err = NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
-	require.NoError(t, err)
-	configured := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
+	configured := func(name, source string) bool {
+		return (name == "shop_biz_01" || name == "shop_biz_02") && source == ""
+	}
 	return &registerTest{db: db, dbs: dbs, repo: NewRegisterRepo(configured).(*registerRepo)}
 }
 
 func (rt *registerTest) create(t *testing.T, mobile string) (*biz.Tenant, error) {
 	t.Helper()
 	var tenant *biz.Tenant
-	err := idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.Public.WithDB(t.Context(), rt.dbs.MustDefault().DB()), func(ctx context.Context) error {
 		var err error
 		tenant, err = rt.repo.Create(ctx, &biz.Registration{Mobile: mobile, TenantName: "Shop", TimeZone: "Asia/Shanghai", Now: at})
 		return err
@@ -57,7 +53,7 @@ func TestRegisterPickDatabase(t *testing.T) {
 	databases := NewDatabaseRepo()
 	// 在配置里、不收的，收、不在配置里的，都不能分
 	for name, accept := range map[string]bool{"shop_biz_02": false, "shop_biz_99": true} {
-		err := idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		err := idb.Public.Transaction(idb.Public.WithDB(t.Context(), rt.dbs.MustDefault().DB()), func(ctx context.Context) error {
 			_, err := databases.Save(ctx, newDatabase(t, name, accept))
 			return err
 		})
@@ -77,7 +73,7 @@ func TestRegisterPickDatabase(t *testing.T) {
 		assert.Equal(t, "shop_biz_01", register())
 	}
 
-	err := idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.Public.WithDB(t.Context(), rt.dbs.MustDefault().DB()), func(ctx context.Context) error {
 		_, err := databases.Update(ctx, &biz.Database{Name: "shop_biz_02", AcceptNewTenant: true, UpdatedAt: at})
 		return err
 	})
@@ -94,9 +90,4 @@ func TestRegisterPickDatabase(t *testing.T) {
 	require.NoError(t, rt.db.Exec("UPDATE business_database SET accept_new_tenant = 0 WHERE name <> ?", "shop_biz_99").Error)
 	_, err = rt.create(t, "13800000099")
 	require.Equal(t, biz.ErrNoDatabase, err)
-
-	// 读不出配置里有哪些业务库时，返回那个错误，不当成没有业务库
-	rt.repo.configured = func() ([]string, error) { return nil, errStorage }
-	_, err = rt.create(t, "13800000099")
-	require.Equal(t, errStorage, err)
 }

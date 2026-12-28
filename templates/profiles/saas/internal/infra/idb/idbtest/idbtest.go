@@ -63,7 +63,7 @@ func Open(tb testing.TB) *mdb.Manager {
 // 没有注册人。表 tenant 要是空的：租户 ID 由数据库自增，这样之后再建的租户从 4 开始，不会撞上这三个。
 func Seed(tb testing.TB, dbs *mdb.Manager) {
 	tb.Helper()
-	db := dbs.MustDefault().WithContext(tb.Context())
+	db := dbs.MustDefault().DB().WithContext(tb.Context())
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	for i, database := range []string{database1, database1, database2} {
 		id := uint64(i + 1)

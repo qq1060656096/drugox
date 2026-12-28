@@ -30,14 +30,11 @@ import (
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
-	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
-	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
-
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/service"
-
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles"
-
+	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
+	rolesdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 )
@@ -90,7 +87,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	for _, m := range modules {
 		if m.Routes != nil {
-			f.router.Group(func(r chi.Router) { m.Routes(r, a) })
+			f.router.With(idbtest.Middleware(a.DB)).Group(func(r chi.Router) { m.Routes(r, a) })
 		}
 	}
 	return f
@@ -103,7 +100,7 @@ func (f *fixture) addAdmin(t *testing.T, tenantID uint64, name string) {
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	now := time.Now()
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), f.dbs.MustDefault().DB()), func(ctx context.Context) error {
 		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,
@@ -203,12 +200,12 @@ func TestUpdateEmployeeRollback(t *testing.T) {
 	token := f.login(t, "SHOP1", "boss").AccessToken
 
 	var updated, failed bool
-	require.NoError(t, f.dbs.MustDefault().Callback().Update().After("gorm:update").Register("test:employee_updated", func(tx *gorm.DB) {
+	require.NoError(t, f.dbs.MustDefault().DB().Callback().Update().After("gorm:update").Register("test:employee_updated", func(tx *gorm.DB) {
 		if tx.Statement.Table == "tenant_employee" && tx.RowsAffected == 1 {
 			updated = true
 		}
 	}))
-	require.NoError(t, f.dbs.MustDefault().Callback().Query().Before("gorm:query").Register("test:fail_account_lookup", func(tx *gorm.DB) {
+	require.NoError(t, f.dbs.MustDefault().DB().Callback().Query().Before("gorm:query").Register("test:fail_account_lookup", func(tx *gorm.DB) {
 		if _, inTx := tx.Statement.ConnPool.(gorm.TxCommitter); updated && inTx && tx.Statement.Table == "tenant_account" {
 			failed = true
 			_ = tx.AddError(assert.AnError)
@@ -219,7 +216,7 @@ func TestUpdateEmployeeRollback(t *testing.T) {
 	require.True(t, failed, "the account lookup should run after the employee update in the transaction: %s", rec.Body.String())
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	var name string
-	require.NoError(t, f.dbs.MustDefault().Raw("SELECT name FROM tenant_employee WHERE employee_id = 1").Scan(&name).Error)
+	require.NoError(t, f.dbs.MustDefault().DB().Raw("SELECT name FROM tenant_employee WHERE employee_id = 1").Scan(&name).Error)
 	assert.Equal(t, "boss", name)
 }
 

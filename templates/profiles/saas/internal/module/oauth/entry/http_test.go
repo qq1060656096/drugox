@@ -37,7 +37,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
-
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
@@ -165,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(), signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
-	f.router = newRouter(t, idb.Middleware(f.dbs), service.NewTokenService(uc, accounts, tenantUC))
+	f.router = newRouter(t, idbtest.Middleware(f.dbs), service.NewTokenService(uc, accounts, tenantUC))
 	f.auth = service.NewAuthService(biz.NewAuthUsecase(signer), accounts, tenantUC)
 	return f
 }
@@ -173,7 +172,7 @@ func newFixture(t *testing.T) *fixture {
 // exec 直接在库上执行一条插入、修改或删除的语句，要正好改到一行。
 func (f *fixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	res := f.dbs.MustDefault().WithContext(t.Context()).Exec(query, args...)
+	res := f.dbs.MustDefault().DB().WithContext(t.Context()).Exec(query, args...)
 	require.NoError(t, res.Error)
 	require.EqualValues(t, 1, res.RowsAffected, "one row is changed")
 }
@@ -182,7 +181,7 @@ func (f *fixture) exec(t *testing.T, query string, args ...any) {
 func (f *fixture) queryID(t *testing.T, query string, args ...any) uint64 {
 	t.Helper()
 	var id uint64
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Raw(query, args...).Scan(&id).Error)
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).Raw(query, args...).Scan(&id).Error)
 	require.NotZero(t, id)
 	return id
 }
@@ -202,7 +201,7 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, loginName, plain str
 	t.Helper()
 	hash := hashOf(t, plain)
 	var created *accountbiz.Account
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), f.dbs.MustDefault().DB()), func(ctx context.Context) error {
 		var err error
 		created, err = accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
@@ -255,7 +254,7 @@ type tokenRow struct {
 func (f *fixture) rows(t *testing.T) []tokenRow {
 	t.Helper()
 	var rows []tokenRow
-	require.NoError(t, f.dbs.MustDefault().WithContext(t.Context()).Table("tenant_refresh_token").Order("refresh_token_id").Find(&rows).Error)
+	require.NoError(t, f.dbs.MustDefault().DB().WithContext(t.Context()).Table("tenant_refresh_token").Order("refresh_token_id").Find(&rows).Error)
 	return rows
 }
 
@@ -628,7 +627,7 @@ func TestLoginDeletedAccount(t *testing.T) {
 // TestTokenBadRequest 检查请求不对：少传字段、请求体发的是 JSON 不是表单、表单解析不了，都是 400、invalid_request；
 // grant_type 不认识是 400、unsupported_grant_type。值只从请求体的表单里取，写在地址的问号后面不算。不连库。
 func TestTokenBadRequest(t *testing.T) {
-	router := newRouter(t, idbtest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
+	router := newRouter(t, idbtest.MemoryMiddleware(t), service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
 
 	full := passwordForm(gsCode, zhangMobile, zhangPassword)
 	// without 返回去掉 key 这一项的登录表单
@@ -1069,7 +1068,7 @@ func TestRevokeUnknownOrDeadToken(t *testing.T) {
 
 // TestRevokeBadRequest 检查退出时没传 token、表单解析不了：400、invalid_request。写在地址的问号后面不算。不连库。
 func TestRevokeBadRequest(t *testing.T) {
-	router := newRouter(t, idbtest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
+	router := newRouter(t, idbtest.MemoryMiddleware(t), service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
 	malformed := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader("token=%zz"))
 	malformed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -1106,7 +1105,7 @@ func (brokenTenants) GetTenant(context.Context, uint64) (*tenantsbiz.Tenant, err
 // TestInternalError 检查程序自己出错（对照表以外的错）：500，这时是 problem+json 的形状，响应里不带内部的错，
 // 照样带着不让缓存的两个头。不连库。
 func TestInternalError(t *testing.T) {
-	router := newRouter(t, idbtest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, brokenTenants{}))
+	router := newRouter(t, idbtest.MemoryMiddleware(t), service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, brokenTenants{}))
 	rec := serve(router, formRequest(tokenPath, passwordForm(gsCode, zhangMobile, zhangPassword)))
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))

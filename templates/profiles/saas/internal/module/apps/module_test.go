@@ -81,11 +81,12 @@ func TestModule(t *testing.T) {
 		var out bytes.Buffer
 		cmds[0].SetOut(&out)
 		cmds[0].SetArgs(args)
-		require.NoError(t, cmds[0].ExecuteContext(t.Context()), args)
+		require.NoError(t, cmds[0].ExecuteContext(idb.Public.WithDB(t.Context(), a.DB.MustDefault().DB())), args)
 		assert.Contains(t, out.String(), `"code": "shop"`)
 	}
 
 	r := chi.NewRouter()
+	r.Use(idbtest.Middleware(a.DB))
 	m.Routes(r, a)
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tenant/app-store", nil))
@@ -96,7 +97,7 @@ func TestModule(t *testing.T) {
 	h := requireShop(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	for id, want := range map[uint64]int{3: http.StatusNoContent, 1: http.StatusForbidden} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(idb.WithManager(idbtest.Context(t, id), a.DB), http.MethodGet, "/", nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(idb.Public.WithDB(idbtest.Context(t, id), a.DB.MustDefault().DB()), http.MethodGet, "/", nil))
 		assert.Equal(t, want, rec.Code, "tenant %d", id)
 	}
 
@@ -139,7 +140,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	for _, m := range modules {
 		if m.Routes != nil {
-			f.router.Group(func(r chi.Router) { m.Routes(r, f.app) })
+			f.router.With(idbtest.Middleware(f.app.DB)).Group(func(r chi.Router) { m.Routes(r, f.app) })
 		}
 	}
 	return f
@@ -152,7 +153,7 @@ func (f *fixture) command(t *testing.T, args ...string) {
 	require.Len(t, cmds, 1)
 	cmds[0].SetOut(new(bytes.Buffer))
 	cmds[0].SetArgs(args)
-	require.NoError(t, cmds[0].ExecuteContext(t.Context()), args)
+	require.NoError(t, cmds[0].ExecuteContext(idb.Public.WithDB(t.Context(), f.app.DB.MustDefault().DB())), args)
 }
 
 // addAccount 给租户 tenantID 建一个登录名是 name 的账号，admin 为 true 时它是这家的管理员。
@@ -162,7 +163,7 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 	roleUC := rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo())
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.Public.WithDB(t.Context(), f.app.DB.MustDefault().DB()), func(ctx context.Context) error {
 		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,

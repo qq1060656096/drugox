@@ -38,7 +38,7 @@ lang:
 # 数据库：分组 → 连接，每个连接一个连接池。
 # default 分组的 default 连接是公共库，只有一个：租户、账号、验证码和它们用的号段都在这里，go tool drugox module new 生成的模块的表也在这里。
 # 业务库各自有发号表，领号和用号的记录在同一个库的同一个事务中写入。
-# 自带模块从调用作用域取公共库，新生成的非租户模块用 a.DB.MustDefault()。迁移在 migrations/default/。
+# 自带模块从上下文取公共库。迁移在 migrations/default/。
 database:
   default:
 {{- if eq .DB "sqlite"}}
@@ -64,23 +64,11 @@ database:
   # business 分组是业务库，结构都一样，每张表有 tenant_id；租户在哪个库记在公共库的 tenant.db_name。
   # 一个业务库里放好几家租户。迁移在 migrations/business/，对每个业务库各执行一遍。
   #
-  # 加一个业务库：
-{{- if eq .DB "sqlite"}}
-  #   1. 建库：SQLite 不用单独建，执行迁移时自动建出文件。
-  #   2. 写进配置：照下面的加一个连接，连接名就是库名。
-{{- else if eq .DB "postgres"}}
-  #   1. 建库：在 DB_CLUSTER1_DSN 连的库里 CREATE SCHEMA <库名>。
-  #   2. 写进配置：把库名加进 db_names。
-{{- else if eq .DB "oracle"}}
-  #   1. 建库：CREATE USER <库名> NO AUTHENTICATION QUOTA UNLIMITED ON USERS。
-  #   2. 写进配置：把库名加进 db_names。
-{{- else}}
-  #   1. 建库：在 DB_CLUSTER1_DSN 连的实例上 CREATE DATABASE <库名>{{if eq .DB "mysql"}}，字符集用 utf8mb4{{end}}。
-  #   2. 写进配置：把库名加进 db_names。
+  # 每个业务库一个池。新增直连库时，先按库名配置并执行迁移，再重启所有进程并登记。
+{{- if ne .DB "sqlite"}}
+  # 已经建好表的库也可用 tenants database add <库名> --connection <来源连接名> 登记。
+  # 来源连接放在 database.cluster 下，独立于需要执行迁移的 business 分组。
 {{- end}}
-  #   3. 执行 make init 建表。
-  #   4. 重启全部进程，让它们都认识这个库。
-  #   5. 最后登记，之后注册的租户才会分到它：go run ./cmd/app tenants database add <库名> --accept-new-tenant
   business:
 {{- if eq .DB "sqlite"}}
     shop_biz_01:
@@ -92,28 +80,20 @@ database:
       dsn: "runtime/shop_biz_02.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1
 {{- else}}
-{{- if eq .DB "postgres"}}
-    # 每个连接是一个 PostgreSQL 库：db_names 是这个库里的 schema，每个业务库一个。
-{{- else if eq .DB "oracle"}}
-    # 每个连接是一个 Oracle 库（PDB）：db_names 是 schema（用户），每个业务库一个，名字按 Oracle 的规则转成大写。
-    # dsn 的用户要能在这些 schema 里建表、读写（开发环境用 system）。
-{{- else}}
-    # 每个连接是一个{{if eq .DB "sqlserver"}} SQL Server{{else}} MySQL{{end}} 实例：dsn 不带库名，db_names 是这个实例上的业务库。
-{{- end}}
-    cluster_1:
+    shop_biz_01:
       driver: {{.DB}}
-{{- if eq .DB "postgres"}}
-      dsn: "${DB_CLUSTER1_DSN}" # 带库名，值在 .env 里
-{{- else if eq .DB "oracle"}}
-      dsn: "${DB_CLUSTER1_DSN}" # 值在 .env 里
-{{- else}}
-      dsn: "${DB_CLUSTER1_DSN}" # 不带库名，值在 .env 里
-{{- end}}
-      max_idle_conns: 50
-      max_open_conns: 50        # 这个连接上所有业务库共用的上限
+      dsn: "${DB_BUSINESS1_DSN}"
+      max_idle_conns: 5
+      max_open_conns: 25
       conn_max_lifetime: 3600
       conn_max_idle_time: 600
-      db_names: [shop_biz_01, shop_biz_02]
+    shop_biz_02:
+      driver: {{.DB}}
+      dsn: "${DB_BUSINESS2_DSN}"
+      max_idle_conns: 5
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
 {{- end}}
 {{- if eq .Queue "database"}}
   # 数据库队列的消息和消费进度，和公共库、业务库分开，业务模块不读写这里；迁移在 migrations/queue/。

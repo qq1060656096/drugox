@@ -17,6 +17,7 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/service"
@@ -37,15 +38,15 @@ func zhContext(t *testing.T) context.Context {
 func runCommand(t *testing.T, dbs *mdb.Manager, args ...string) (string, error) {
 	t.Helper()
 	repo := data.NewDatabaseRepo()
-	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, func() ([]string, error) { return idb.Databases(dbs) }))
-	cmd := Command(t.Context(), func(ctx context.Context) (context.Context, *service.DatabaseService) {
-		return idb.WithManager(ctx, dbs), svc
+	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, data.Configured(dbs)))
+	cmd := Command(t.Context(), func() *service.DatabaseService {
+		return svc
 	})
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetArgs(append([]string{"database"}, args...))
-	err := cmd.ExecuteContext(zhContext(t))
+	err := cmd.ExecuteContext(idb.Public.WithDB(zhContext(t), dbs.MustDefault().DB()))
 	return out.String(), err
 }
 
@@ -118,7 +119,8 @@ func TestDatabaseCommandErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"not configured", []string{"add", "shop_biz_99"}, "业务库 shop_biz_99 不在配置里，database.business 里有：shop_biz_01, shop_biz_02"},
+		{"missing source", []string{"add", "shop_biz_99", "--connection", "missing"}, "未配置业务库 shop_biz_99"},
+		{"not configured", []string{"add", "shop_biz_99"}, "未配置业务库 shop_biz_99"},
 		{"already registered", []string{"add", "shop_biz_01", "--accept-new-tenant"}, "这个业务库已经登记过，要改收不收新租户用 open 或 close"},
 		{"open not registered", []string{"open", "shop_biz_02"}, "这个业务库没有登记过，先用 add 登记"},
 		{"close not registered", []string{"close", "shop_biz_02"}, "这个业务库没有登记过，先用 add 登记"},
@@ -134,4 +136,24 @@ func TestDatabaseCommandErrors(t *testing.T) {
 		require.Error(t, err, args)
 	}
 	assert.Equal(t, []service.DatabaseOutput{{Name: "shop_biz_01", Configured: true}}, list(t, dbs))
+}
+
+// TestDatabaseSource 检查登记来源时只保存连接名，登记和列表都不会开池。
+func TestDatabaseSource(t *testing.T) {
+	dbs := idbtest.Open(t)
+	cfg := plain.Conn(t, "source")
+	_, err := dbs.AddConn("cluster", "cluster_1", cfg)
+	require.NoError(t, err)
+	args := []string{"add", "shop_biz_03", "--connection", " cluster_1 ", "--accept-new-tenant"}
+	if cfg.Driver == "sqlite" {
+		_, err = runCommand(t, dbs, args...)
+		require.Error(t, err)
+		assert.Empty(t, list(t, dbs))
+		return
+	}
+	want := service.DatabaseOutput{Name: "shop_biz_03", ConnectionName: "cluster_1", Configured: true, AcceptNewTenant: true}
+	assert.Equal(t, want, database(t, dbs, args...))
+	assert.Equal(t, []service.DatabaseOutput{want}, list(t, dbs))
+	_, err = dbs.Conn(idb.BusinessGroup, want.Name)
+	assert.ErrorIs(t, err, mdb.ErrConnNotFound)
 }

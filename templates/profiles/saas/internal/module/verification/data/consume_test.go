@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
@@ -23,21 +25,16 @@ import (
 // now 是测试的时钟停着的时刻，精确到微秒：各种数据库的时间列都存得下。
 var now = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
 
-// setup 建一个临时库，发一条验证码并验过它，返回带数据库管理器的 ctx、库、复查验证码的函数和 ID，和注册租户时用掉它之前一样。
+// setup 建一个临时库，发一条验证码并验过它，返回绑定公共库的 ctx、库、复查验证码的函数和 ID，和注册租户时用掉它之前一样。
 func setup(t *testing.T) (ctx context.Context, db *gorm.DB, check func() (uint64, error), id uint64) {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
 	sender := &biztest.Sender{}
-	ctx = idb.WithManager(t.Context(), dbs)
+	ctx = idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	uc := biz.NewCodeUsecase(data.NewCodeRepo(), sender, biz.WithClock(func() time.Time { return now }))
 	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
 	code := sender.LastCode()
 	check = func() (uint64, error) {
-		ctx, release, err := idb.Public.WithDB(ctx)
-		if err != nil {
-			return 0, err
-		}
-		defer release()
 		return uc.CheckCode(ctx, mobile, biz.PurposeRegister, code)
 	}
 	id, err := check()
@@ -117,8 +114,8 @@ func TestConsumeStorageError(t *testing.T) {
 	assert.NotErrorIs(t, err, biz.ErrInvalidCode)
 }
 
-// TestMissingScope 检查漏传公共库作用域时直接返回错误。
-func TestMissingScope(t *testing.T) {
+// TestMissingDatabase 检查漏传公共库上下文时直接返回错误。
+func TestMissingDatabase(t *testing.T) {
 	ctx := t.Context()
-	require.ErrorIs(t, data.NewCodeRepo().Consume(ctx, 1, now), idb.ErrScopeNotFound)
+	require.ErrorIs(t, data.NewCodeRepo().Consume(ctx, 1, now), mdb.ErrDatabaseNotFound)
 }

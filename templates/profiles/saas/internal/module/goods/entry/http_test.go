@@ -144,7 +144,7 @@ func TestHTTP(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := serve(t.Context(), newTestRouter(t, idbtest.MemoryMiddleware, biztest.NewRepo(seed...)), tt.method, tt.target, tt.body)
+			rec := serve(t.Context(), newTestRouter(t, idbtest.MemoryBusinessMiddleware(t), biztest.NewRepo(seed...)), tt.method, tt.target, tt.body)
 			require.Equal(t, tt.status, rec.Code, rec.Body.String())
 			if tt.detail != "" {
 				assert.Equal(t, tt.detail, decode[mhttpx.Problem](t, rec).Detail)
@@ -160,7 +160,7 @@ func TestHTTP(t *testing.T) {
 func TestHTTPStorageError(t *testing.T) {
 	repo := biztest.NewRepo(seed...)
 	repo.FailOn = "find"
-	rec := serve(t.Context(), newTestRouter(t, idbtest.MemoryMiddleware, repo), http.MethodGet, "/goods/1", "")
+	rec := serve(t.Context(), newTestRouter(t, idbtest.MemoryBusinessMiddleware(t), repo), http.MethodGet, "/goods/1", "")
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.NotContains(t, rec.Body.String(), biztest.ErrStorage.Error())
 }
@@ -170,7 +170,9 @@ func TestHTTPStorageError(t *testing.T) {
 func TestHTTPTenants(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	h := newTestRouter(t, idb.Middleware(dbs), data.NewGoodsRepo())
+	h := newTestRouter(t, func(next http.Handler) http.Handler {
+		return idbtest.Middleware(dbs)(idb.BusinessMiddleware(dbs)(next))
+	}, data.NewGoodsRepo())
 	owner := idbtest.Context(t, 1)
 
 	rec := serve(owner, h, http.MethodPost, "/goods", `{"name":"Pen","price":150}`)

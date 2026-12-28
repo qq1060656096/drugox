@@ -85,12 +85,6 @@ func NewGoodsService(uc *biz.GoodsUsecase) *GoodsService {
 
 // CreateGoods 新建商品，返回保存后的整个商品。in 不合法时返回 *mvalid.Error。
 func (s *GoodsService) CreateGoods(ctx context.Context, in *CreateGoodsInput) (*GoodsOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	g, err := s.uc.CreateGoods(ctx, biz.CreateGoodsParams{Name: in.Name, Price: in.Price, Status: in.Status})
 	if err != nil {
 		return nil, err
@@ -116,23 +110,11 @@ func (s *GoodsService) UpdateGoods(ctx context.Context, in *UpdateGoodsInput) (*
 
 // DeleteGoods 删除 ID 为 id 的商品。
 func (s *GoodsService) DeleteGoods(ctx context.Context, id uint64) error {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	return s.uc.DeleteGoods(ctx, id)
 }
 
 // GetGoods 返回 ID 为 id 的商品。
 func (s *GoodsService) GetGoods(ctx context.Context, id uint64) (*GoodsOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	g, err := s.uc.GetGoods(ctx, id)
 	if err != nil {
 		return nil, err
@@ -143,12 +125,6 @@ func (s *GoodsService) GetGoods(ctx context.Context, id uint64) (*GoodsOutput, e
 
 // ListGoods 按 ID 倒序（新的在前）分页列出商品。in 不合法时返回 *mvalid.Error。
 func (s *GoodsService) ListGoods(ctx context.Context, in *ListGoodsInput) (*ListGoodsOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	page, err := s.uc.ListGoods(ctx, biz.ListGoodsParams{Page: in.Page, Size: in.Size})
 	if err != nil {
 		return nil, err

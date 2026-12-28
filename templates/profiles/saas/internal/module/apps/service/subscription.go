@@ -145,12 +145,6 @@ func NewSubscriptionService(uc *biz.SubscriptionUsecase, tenants Tenants) *Subsc
 
 // ListStoreApps 列出商店里的应用，标明当前租户开通了哪些。
 func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreAppsOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	items, err := s.uc.ListStoreApps(ctx)
 	if err != nil {
 		return nil, err
@@ -164,12 +158,6 @@ func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreApps
 
 // GetStoreApp 返回商店里一个应用的详情。
 func (s *SubscriptionService) GetStoreApp(ctx context.Context, code string) (*StoreAppOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	l, err := s.uc.GetStoreApp(ctx, code)
 	if err != nil {
 		return nil, err
@@ -196,12 +184,6 @@ func (s *SubscriptionService) InstallApp(ctx context.Context, code string) (*Ins
 
 // ListInstalledApps 列出当前租户开通了的应用。
 func (s *SubscriptionService) ListInstalledApps(ctx context.Context) (*ListInstalledAppsOutput, error) {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	items, err := s.uc.ListInstalledApps(ctx)
 	if err != nil {
 		return nil, err
@@ -259,11 +241,5 @@ func (s *SubscriptionService) GrantApp(ctx context.Context, in *GrantAppInput) (
 
 // CheckApp 检查当前租户现在能不能用应用 code，能用返回 nil。
 func (s *SubscriptionService) CheckApp(ctx context.Context, code string) error {
-	ctx, release, err := idb.Public.WithDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	return s.uc.CheckApp(ctx, code)
 }

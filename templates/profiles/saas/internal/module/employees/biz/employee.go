@@ -304,7 +304,7 @@ func NewEmployeeUsecase(repo EmployeeRepo, opts ...Option) *EmployeeUsecase {
 // Now 返回当前时间（UTC），截到微秒，和表里时间列的精度一致。
 func (uc *EmployeeUsecase) Now() time.Time { return uc.clock().UTC().Truncate(time.Microsecond) }
 
-// PrepareEmployee 在借库前校验资料、计算密码哈希。哈希只交给账号用例，不写入员工资料。
+// PrepareEmployee 在开启事务前校验资料、计算密码哈希。哈希只交给账号用例，不写入员工资料。
 func (uc *EmployeeUsecase) PrepareEmployee(ctx context.Context, p CreateEmployeeParams) (*Employee, string, error) {
 	e, err := NewEmployee(ctx, p, uc.Now())
 	if err != nil {

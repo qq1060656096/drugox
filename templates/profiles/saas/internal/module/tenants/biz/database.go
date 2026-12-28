@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,28 +17,23 @@ var (
 	ErrDatabaseNotFound = errors.New("tenants: business database not registered")
 )
 
-// DatabaseNotConfiguredError 表示要登记的业务库不在本进程的配置 database.business 里：登记了也连不上，
-// 要先建库、写配置、跑迁移。
-type DatabaseNotConfiguredError struct {
-	// Name 是要登记的库名。
-	Name string
-	// Configured 是配置里有的库名。
-	Configured []string
-}
+// DatabaseNotConfiguredError 表示既没有直连配置，也无法从指定来源派生连接。
+type DatabaseNotConfiguredError struct{ Name string }
 
-// Error 返回错误说明，列出配置里有哪些库。
+// Error 返回未配置的业务库名。
 func (e *DatabaseNotConfiguredError) Error() string {
-	return fmt.Sprintf("tenants: business database %q is not in the configuration, database.business has: %s",
-		e.Name, strings.Join(e.Configured, ", "))
+	return fmt.Sprintf("tenants: business database %q is not configured", e.Name)
 }
 
 // Database 是登记过的一个业务库。新登记的用 NewDatabase 造。
 type Database struct {
-	// Name 是库名，和配置 database.business 里的一样，不能重复。
+	// Name 是业务库在 business 分组内唯一的名字，与 tenant.db_name 对应。
 	Name string
+	// ConnectionName 是派生连接时使用的来源，留空表示直连。
+	ConnectionName string
 	// AcceptNewTenant 表示收不收新租户：注册时只从收的库里挑。它不影响已经在这个库里的租户。
 	AcceptNewTenant bool
-	// Configured 表示在不在本进程的配置里，不在的连不上，也不会分给新租户。由 DatabaseUsecase 填，不存。
+	// Configured 表示直连或来源连接是否可用，缺少配置时不会分给新租户。由 DatabaseUsecase 填，不存。
 	Configured bool
 	// TenantCount 是已经分到这个库的租户有几家，停用的、到期的也算。由 DatabaseRepo 数出来，不存。
 	TenantCount int64
@@ -64,6 +58,8 @@ type DatabaseRepo interface {
 type AddDatabaseParams struct {
 	// Name 是库名，去掉首尾空白后必填，最长 64 个字符。
 	Name string `json:"name" validate:"required,max=64"`
+	// ConnectionName 是可选的来源连接名。
+	ConnectionName string `json:"connection_name" validate:"max=64"`
 	// AcceptNewTenant 表示登记后收不收新租户。
 	AcceptNewTenant bool `json:"accept_new_tenant"`
 }
@@ -80,22 +76,23 @@ type SetAcceptNewTenantParams struct {
 // 不合法时返回 *mvalid.Error，提示语用 ctx 里的语言翻译。不检查它在不在配置里。
 func NewDatabase(ctx context.Context, p AddDatabaseParams, now time.Time) (*Database, error) {
 	p.Name = strings.TrimSpace(p.Name)
+	p.ConnectionName = strings.TrimSpace(p.ConnectionName)
 	if err := mvalid.Validate(ctx, p); err != nil {
 		return nil, err
 	}
-	return &Database{Name: p.Name, AcceptNewTenant: p.AcceptNewTenant, CreatedAt: now, UpdatedAt: now}, nil
+	return &Database{Name: p.Name, ConnectionName: p.ConnectionName, AcceptNewTenant: p.AcceptNewTenant, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // DatabaseUsecase 是登记业务库的业务规则：配置里有的库才能登记，登记过的库可以开、关收新租户。
 // 它不建数据库：建库、写配置、跑迁移是部署的步骤，做完了再登记。
 type DatabaseUsecase struct {
 	repo       DatabaseRepo
-	configured func() ([]string, error)
+	configured func(name, source string) bool
 	clock      func() time.Time // 取现在时刻，测试会换掉它
 }
 
-// NewDatabaseUsecase 创建 DatabaseUsecase。configured 返回本进程的配置里有哪些业务库，模块里用 idb.Databases。
-func NewDatabaseUsecase(repo DatabaseRepo, configured func() ([]string, error)) *DatabaseUsecase {
+// NewDatabaseUsecase 创建 DatabaseUsecase。configured 检查直连或来源连接是否可用。
+func NewDatabaseUsecase(repo DatabaseRepo, configured func(name, source string) bool) *DatabaseUsecase {
 	return &DatabaseUsecase{repo: repo, configured: configured, clock: time.Now}
 }
 
@@ -111,12 +108,8 @@ func (uc *DatabaseUsecase) AddDatabase(ctx context.Context, p AddDatabaseParams)
 	if err != nil {
 		return nil, err
 	}
-	names, err := uc.configured()
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(names, d.Name) {
-		return nil, &DatabaseNotConfiguredError{Name: d.Name, Configured: names}
+	if !uc.configured(d.Name, d.ConnectionName) {
+		return nil, &DatabaseNotConfiguredError{Name: d.Name}
 	}
 	if d, err = uc.repo.Save(ctx, d); err != nil {
 		return nil, err
@@ -134,30 +127,22 @@ func (uc *DatabaseUsecase) SetAcceptNewTenant(ctx context.Context, p SetAcceptNe
 	if err := mvalid.Validate(ctx, p); err != nil {
 		return nil, err
 	}
-	names, err := uc.configured()
-	if err != nil {
-		return nil, err
-	}
 	d, err := uc.repo.Update(ctx, &Database{Name: p.Name, AcceptNewTenant: p.AcceptNewTenant, UpdatedAt: uc.now()})
 	if err != nil {
 		return nil, err
 	}
-	d.Configured = slices.Contains(names, d.Name)
+	d.Configured = uc.configured(d.Name, d.ConnectionName)
 	return d, nil
 }
 
 // ListDatabase 按名字的顺序返回登记过的全部业务库。配置里有、还没登记的不在里面。
 func (uc *DatabaseUsecase) ListDatabase(ctx context.Context) ([]*Database, error) {
-	names, err := uc.configured()
-	if err != nil {
-		return nil, err
-	}
 	items, err := uc.repo.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, d := range items {
-		d.Configured = slices.Contains(names, d.Name)
+		d.Configured = uc.configured(d.Name, d.ConnectionName)
 	}
 	return items, nil
 }

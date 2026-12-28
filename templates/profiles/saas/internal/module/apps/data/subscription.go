@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"gorm.io/gorm"
-
-	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
@@ -84,18 +81,14 @@ func (r *subscriptionRepo) Save(ctx context.Context, s *biz.Subscription) (*biz.
 		return nil, biz.ErrInstalled
 	}
 	if err := db.Create(&rec).Error; err != nil {
-		return nil, idb.Recheck(ctx, fmt.Errorf("apps: create subscription: %w", err), func(ctx context.Context) error {
-			// 平台开通时租户来自命令参数，复查要用同一家。
-			ctx = mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10))
-			db, err := idb.Public.DB(ctx)
-			if err != nil {
-				return err
-			}
-			if installed(db, s.AppID) {
-				return biz.ErrInstalled
-			}
-			return nil
-		})
+		// PostgreSQL 写失败后事务不能继续查询，先识别驱动的唯一键错误。
+		if tr, ok := db.Dialector.(gorm.ErrorTranslator); ok && errors.Is(tr.Translate(err), gorm.ErrDuplicatedKey) {
+			return nil, biz.ErrInstalled
+		}
+		if installed(db, s.AppID) {
+			return nil, biz.ErrInstalled
+		}
+		return nil, fmt.Errorf("apps: create subscription: %w", err)
 	}
 	return rec.toBiz(), nil
 }

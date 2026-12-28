@@ -1,37 +1,62 @@
 package idb
 
-import "fmt"
+import (
+	"context"
+	"errors"
 
-// Tenancy 是模块的数据按租户分开的方式，见包文档。经过本包读写的模块在 data 包里用常量 Tenancy 声明。
-type Tenancy int
+	"gorm.io/gorm"
 
-const (
-	// NoTenant 不分租户：数据在公共库里。go tool drugox module new 生成的模块也不分租户，
-	// 但它们不经过本包（直接用 a.DB.MustDefault()），不声明 Tenancy。
-	NoTenant Tenancy = iota
-	// TenantRows 的数据在公共库里，模块自己按表里的 tenant_id 列区分租户。
-	TenantRows
-	// TenantShards 的数据在当前租户所在的业务库里。一个业务库里有好几家租户，模块还要自己按 tenant_id 列区分。
-	TenantShards
+	"github.com/qq1060656096/drugox/mdb"
 )
 
-// String 返回 t 的名字，如 TenantRows。
-func (t Tenancy) String() string {
-	switch t {
-	case NoTenant:
-		return "NoTenant"
-	case TenantRows:
-		return "TenantRows"
-	case TenantShards:
-		return "TenantShards"
-	}
-	return fmt.Sprintf("Tenancy(%d)", int(t))
+// Public 是应用默认库。
+const Public = mdb.Default
+
+// Business 是当前租户所在的业务库。
+const Business business = "business"
+
+type business mdb.Database
+type tenantKey struct{}
+
+// ErrTenantChanged 表示绑定业务库后租户身份发生了变化。
+var ErrTenantChanged = errors.New("idb: tenant changed")
+
+// WithDB 在确定租户后绑定业务库，同时记录租户身份。
+func (d business) WithDB(ctx context.Context, db *gorm.DB) context.Context {
+	id, _ := TenantID(ctx)
+	return mdb.Database(d).WithDB(context.WithValue(ctx, tenantKey{}, id), db)
 }
 
-// Group 返回 t 的表所在的分组：TenantShards 是 BusinessGroup，其他是 Group。模块的迁移放在 migrations/<分组>/。
-func (t Tenancy) Group() string {
-	if t == TenantShards {
-		return BusinessGroup
+func checkTenant(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return Group
+	bound, ok := ctx.Value(tenantKey{}).(uint64)
+	if !ok {
+		return mdb.ErrDatabaseNotFound
+	}
+	id, err := TenantID(ctx)
+	if err != nil {
+		return err
+	}
+	if id != bound {
+		return ErrTenantChanged
+	}
+	return nil
+}
+
+// DB 校验租户后取当前句柄。
+func (d business) DB(ctx context.Context) (*gorm.DB, error) {
+	if err := checkTenant(ctx); err != nil {
+		return nil, err
+	}
+	return mdb.Database(d).DB(ctx)
+}
+
+// Transaction 校验租户后在业务库执行事务。
+func (d business) Transaction(ctx context.Context, fn func(context.Context) error) error {
+	if err := checkTenant(ctx); err != nil {
+		return err
+	}
+	return mdb.Database(d).Transaction(ctx, fn)
 }

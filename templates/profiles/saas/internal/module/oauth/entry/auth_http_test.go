@@ -20,7 +20,6 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 
@@ -91,7 +90,7 @@ func TestRequireLogin(t *testing.T) {
 	tenantID := f.addTenant(t, gsCode)
 	zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
 	other := f.addTenant(t, "GS000002")
-	router, _ := newProtectedRouter(t, idb.Middleware(f.dbs), f.auth)
+	router, _ := newProtectedRouter(t, idbtest.Middleware(f.dbs), f.auth)
 	token := f.accessToken(tenantID, zhang, time.Now())
 
 	want := who{
@@ -128,7 +127,7 @@ func TestRequireLoginLogsTenant(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, logger.Close()) })
 
 	r := newMux(t)
-	r.With(idb.Middleware(f.dbs), mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(f.auth)).
+	r.With(idbtest.Middleware(f.dbs), mhttpx.AccessLog(logger.Channel("http")), mhttpx.ErrorLog(logger.Channel("http")), RequireLogin(f.auth)).
 		Get(whoPath, mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("boom") }))
 	req := httptest.NewRequest(http.MethodGet, whoPath, nil)
 	req.Header.Set("Authorization", "Bearer "+f.accessToken(tenantID, zhang, time.Now()))
@@ -234,7 +233,7 @@ func TestRequireLoginRejected(t *testing.T) {
 			f := newFixture(t)
 			tenantID := f.addTenant(t, gsCode)
 			zhang := f.addAccount(t, tenantID, zhangMobile, zhangPassword)
-			router, called := newProtectedRouter(t, idb.Middleware(f.dbs), f.auth)
+			router, called := newProtectedRouter(t, idbtest.Middleware(f.dbs), f.auth)
 			authorization := tt.authorization(t, f, tenantID, zhang)
 			if tt.change != nil {
 				tt.change(t, f, tenantID, zhang)
@@ -261,7 +260,7 @@ func TestRequireLoginRejected(t *testing.T) {
 func TestRequireLoginInternalError(t *testing.T) {
 	signer, err := iauth.NewTokenSigner(testSecret, accessTTL)
 	require.NoError(t, err)
-	router, called := newProtectedRouter(t, idbtest.MemoryMiddleware, service.NewAuthService(biz.NewAuthUsecase(signer), nil, brokenTenants{}))
+	router, called := newProtectedRouter(t, idbtest.MemoryMiddleware(t), service.NewAuthService(biz.NewAuthUsecase(signer), nil, brokenTenants{}))
 	token := (&fixture{signer: signer}).accessToken(1, &accountbiz.Account{ID: 1, Code: "00000001"}, time.Now())
 
 	rec := get(router, whoPath, "Bearer "+token)

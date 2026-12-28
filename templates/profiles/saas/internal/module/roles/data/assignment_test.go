@@ -7,12 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/qq1060656096/drugox/mtenant"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
@@ -47,7 +46,7 @@ func open(t *testing.T) *mdb.Manager {
 // inTx 开一个事务执行 fn，成功了就提交。
 func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return idb.Public.Transaction(idb.WithManager(t.Context(), db), fn)
+	return idb.Public.Transaction(idb.Public.WithDB(t.Context(), db.MustDefault().DB()), fn)
 }
 
 // createAdmin 给租户 tenantID 建系统角色，返回它的 ID。
@@ -67,7 +66,7 @@ func createRole(t *testing.T, db *mdb.Manager, tenantID uint64, code string) uin
 	r, err := biz.NewRole(ctx, biz.CreateRoleParams{Code: code, Name: code}, createdAt)
 	require.NoError(t, err)
 	var saved *biz.Role
-	err = idb.Public.Transaction(idb.WithManager(ctx, db), func(ctx context.Context) error {
+	err = idb.Public.Transaction(idb.Public.WithDB(ctx, db.MustDefault().DB()), func(ctx context.Context) error {
 		var err error
 		saved, err = data.NewRoleRepo().Save(ctx, r)
 		return err
@@ -92,7 +91,7 @@ func set(t *testing.T, db *mdb.Manager, tenantID, accountID uint64, roleIDs ...u
 func assigned(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) []uint64 {
 	t.Helper()
 	ids := []uint64{}
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Raw("SELECT role_id FROM tenant_account_role WHERE tenant_id = ? AND account_id = ? ORDER BY role_id",
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Raw("SELECT role_id FROM tenant_account_role WHERE tenant_id = ? AND account_id = ? ORDER BY role_id",
 		tenantID, accountID).Scan(&ids).Error)
 	return ids
 }
@@ -111,7 +110,7 @@ func isAdmin(t *testing.T, db *mdb.Manager, tenantID, accountID uint64) (ok bool
 func load(t *testing.T, db *mdb.Manager, id uint64) stored {
 	t.Helper()
 	var row stored
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_role").Where("role_id = ?", id).Take(&row).Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Table("tenant_role").Where("role_id = ?", id).Take(&row).Error)
 	return row
 }
 
@@ -175,7 +174,7 @@ func TestSetAccountRolesNotFound(t *testing.T) {
 			1, biz.TypeCustom, biz.AudienceExternal, "buyer", "Buyer", createdAt, createdAt).Error
 	}))
 	var external uint64
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Raw("SELECT role_id FROM tenant_role WHERE tenant_id = ? AND code = ?", 1, "buyer").Scan(&external).Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Raw("SELECT role_id FROM tenant_role WHERE tenant_id = ? AND code = ?", 1, "buyer").Scan(&external).Error)
 	require.NoError(t, set(t, db, 1, 11, clerk))
 
 	for name, id := range map[string]uint64{"another tenant": other, "external": external, "no such id": external + 1000} {
@@ -265,7 +264,7 @@ func TestRollback(t *testing.T) {
 	require.ErrorIs(t, err, errAbort)
 	assert.Empty(t, assigned(t, db, 1, 11))
 	var n int64
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Table("tenant_role").Count(&n).Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Table("tenant_role").Count(&n).Error)
 	assert.Zero(t, n)
 }
 
@@ -273,8 +272,8 @@ func TestRollback(t *testing.T) {
 func TestStorageErrors(t *testing.T) {
 	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	db := open(t)
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_account_role").Error)
-	require.NoError(t, db.MustDefault().WithContext(t.Context()).Exec("DROP TABLE tenant_role").Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Exec("DROP TABLE tenant_account_role").Error)
+	require.NoError(t, db.MustDefault().DB().WithContext(t.Context()).Exec("DROP TABLE tenant_role").Error)
 
 	for name, fn := range map[string]func(ctx context.Context) error{
 		"Lock": func(ctx context.Context) error { return roles.LockAssignments(ctx, 1) },
@@ -299,15 +298,15 @@ func TestStorageErrors(t *testing.T) {
 	}
 }
 
-// TestMissingScope 检查漏传公共库作用域时直接返回错误。
-func TestMissingScope(t *testing.T) {
+// TestMissingDatabase 检查漏传公共库上下文时直接返回错误。
+func TestMissingDatabase(t *testing.T) {
 	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	ctx := t.Context()
-	require.ErrorIs(t, roles.LockAssignments(ctx, 1), idb.ErrScopeNotFound)
+	require.ErrorIs(t, roles.LockAssignments(ctx, 1), mdb.ErrDatabaseNotFound)
 	_, err := roles.CreateAdmin(ctx, 1, createdAt)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
 	_, err = roles.IsAdmin(mtenant.WithID(ctx, strconv.FormatUint(1, 10)), 1)
-	require.ErrorIs(t, err, idb.ErrScopeNotFound)
-	require.ErrorIs(t, roles.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), idb.ErrScopeNotFound)
-	require.ErrorIs(t, roles.RemoveAccount(ctx, 1, 1), idb.ErrScopeNotFound)
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
+	require.ErrorIs(t, roles.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), mdb.ErrDatabaseNotFound)
+	require.ErrorIs(t, roles.RemoveAccount(ctx, 1, 1), mdb.ErrDatabaseNotFound)
 }

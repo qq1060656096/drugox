@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
@@ -22,13 +24,13 @@ import (
 // sessionIssuedAt 是测试里发 refresh token 的时刻，精确到微秒。
 var sessionIssuedAt = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
 
-// open 建好公共库、放三个租户，返回公共库和带数据库管理器的 ctx。
+// open 建好公共库、放三个租户，返回公共库和绑定公共库的 ctx。
 func open(t *testing.T) (*gorm.DB, context.Context) {
 	t.Helper()
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	db := dbs.MustDefault()
-	return db, idb.WithManager(t.Context(), dbs)
+	db := dbs.MustDefault().DB()
+	return db, idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 }
 
 // sessionToken 返回一张还没保存的 refresh token：租户 tenantID 的账号 accountID 的，没用过、没作废。
@@ -47,9 +49,6 @@ func sessionToken(n int, tenantID, accountID uint64) *biz.RefreshToken {
 // saveSession 保存 token，返回填上 ID 的那条。
 func saveSession(t *testing.T, ctx context.Context, token *biz.RefreshToken) *biz.RefreshToken {
 	t.Helper()
-	ctx, release, err := idb.Public.WithDB(ctx)
-	require.NoError(t, err)
-	defer release()
 	saved, err := data.NewRefreshTokenRepo().Save(ctx, token)
 	require.NoError(t, err)
 	return saved
@@ -165,8 +164,8 @@ func TestRevokeAccountStorageError(t *testing.T) {
 	require.Error(t, revoke(ctx, 1, 1001, sessionIssuedAt))
 }
 
-// TestMissingScope 检查漏传公共库作用域时直接返回错误。
-func TestMissingScope(t *testing.T) {
+// TestMissingDatabase 检查漏传公共库上下文时直接返回错误。
+func TestMissingDatabase(t *testing.T) {
 	ctx := t.Context()
-	require.ErrorIs(t, biz.NewSessionUsecase(data.NewSessionRepo()).RevokeAccount(ctx, 1, 1, sessionIssuedAt), idb.ErrScopeNotFound)
+	require.ErrorIs(t, biz.NewSessionUsecase(data.NewSessionRepo()).RevokeAccount(ctx, 1, 1, sessionIssuedAt), mdb.ErrDatabaseNotFound)
 }

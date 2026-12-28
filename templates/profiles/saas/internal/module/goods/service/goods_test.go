@@ -25,19 +25,19 @@ func newService(t *testing.T) (*GoodsService, *biztest.Repo) {
 // TestListGoods 检查列表的输出：biz 填的默认页码和每页条数、倒序、没有商品时是空数组。校验的用例在 biz 的测试里。
 func TestListGoods(t *testing.T) {
 	svc, _ := newService(t)
-	out, err := svc.ListGoods(idb.WithMemoryRepositories(t.Context()), &ListGoodsInput{})
+	out, err := svc.ListGoods(idbtest.MemoryBusiness(t, t.Context()), &ListGoodsInput{})
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), out.Total)
 	assert.Equal(t, []int{1, 20}, []int{out.Page, out.Size})
 	require.Len(t, out.Items, 3)
 	assert.Equal(t, uint64(3), out.Items[0].ID, "newest first")
 
-	out, err = svc.ListGoods(idb.WithMemoryRepositories(t.Context()), &ListGoodsInput{Page: 9})
+	out, err = svc.ListGoods(idbtest.MemoryBusiness(t, t.Context()), &ListGoodsInput{Page: 9})
 	require.NoError(t, err)
 	require.NotNil(t, out.Items, "items is an empty array, not null, when there are none")
 	assert.Empty(t, out.Items)
 
-	_, err = svc.ListGoods(idb.WithMemoryRepositories(t.Context()), &ListGoodsInput{Size: 101})
+	_, err = svc.ListGoods(idbtest.MemoryBusiness(t, t.Context()), &ListGoodsInput{Size: 101})
 	var ve *mvalid.Error
 	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
 }
@@ -46,7 +46,7 @@ func TestListGoods(t *testing.T) {
 func TestCreateGoods(t *testing.T) {
 	svc, _ := newService(t)
 	in := &CreateGoodsInput{Name: "  Pen  ", Price: new(int64(150)), Status: biz.StatusOffSale}
-	out, err := svc.CreateGoods(idb.WithMemoryRepositories(t.Context()), in)
+	out, err := svc.CreateGoods(idbtest.MemoryBusiness(t, t.Context()), in)
 	require.NoError(t, err)
 	assert.Equal(t, uint64(4), out.ID)
 	assert.Equal(t, "Pen", out.Name)
@@ -56,7 +56,7 @@ func TestCreateGoods(t *testing.T) {
 	assert.Equal(t, out.CreatedAt, out.UpdatedAt)
 	assert.Equal(t, "  Pen  ", in.Name, "the caller's input is not changed")
 
-	_, err = svc.CreateGoods(idb.WithMemoryRepositories(t.Context()), &CreateGoodsInput{Name: "   ", Price: new(int64(150))})
+	_, err = svc.CreateGoods(idbtest.MemoryBusiness(t, t.Context()), &CreateGoodsInput{Name: "   ", Price: new(int64(150))})
 	var ve *mvalid.Error
 	require.ErrorAs(t, err, &ve, "the validation error from biz is returned as is")
 	require.Len(t, ve.Fields, 1)
@@ -66,7 +66,7 @@ func TestCreateGoods(t *testing.T) {
 // TestUpdateGetDeleteGoods 检查修改、读取和删除，以及商品不存在时的错误。
 func TestUpdateGetDeleteGoods(t *testing.T) {
 	svc, _ := newService(t)
-	ctx := idb.WithMemoryRepositories(t.Context())
+	ctx := idbtest.MemoryBusiness(t, t.Context())
 	updated, err := svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "Renamed", Price: new(int64(80)), Status: biz.StatusOffSale})
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed", updated.Name)
@@ -107,8 +107,10 @@ func (r cancelUpdateRepo) Update(_ context.Context, g *biz.Goods) (*biz.Goods, e
 func TestUpdateGoodsCommitFailure(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	ctx, cancel := context.WithCancel(idb.WithManager(idbtest.Context(t, 1), dbs))
+	ctx, cancel := context.WithCancel(idb.Public.WithDB(idbtest.Context(t, 1), dbs.MustDefault().DB()))
 	defer cancel()
+	ctx, err := idb.WithBusiness(ctx, dbs)
+	require.NoError(t, err)
 	svc := NewGoodsService(biz.NewGoodsUsecase(cancelUpdateRepo{cancel: cancel}))
 
 	out, err := svc.UpdateGoods(ctx, &UpdateGoodsInput{ID: 1, Name: "Ink", Price: new(int64(80))})
@@ -120,7 +122,7 @@ func TestUpdateGoodsCommitFailure(t *testing.T) {
 // TestStorageErrors 检查数据库故障原样返回。
 func TestStorageErrors(t *testing.T) {
 	svc, repo := newService(t)
-	ctx := idb.WithMemoryRepositories(t.Context())
+	ctx := idbtest.MemoryBusiness(t, t.Context())
 	for _, op := range []string{"save", "update", "delete", "find", "list"} {
 		repo.FailOn = op
 		var err error

@@ -667,10 +667,13 @@ func TestNewSaaS(t *testing.T) {
 	assert.Contains(t, readmeEn, "the profile `saas`")
 	assert.Contains(t, readmeEn, "## Example\n")
 	for _, text := range []string{readme, readmeEn} {
-		assert.Contains(t, text, "idb.Public.WithDB")
-		assert.Contains(t, text, "idb.Business.WithDB(ctx)")
-		assert.Contains(t, text, "defer release()")
-		assert.Contains(t, text, "Transaction")
+		assert.Contains(t, text, "mdb.Default.DB(ctx)")
+		assert.Contains(t, text, "idb.Public.DB(ctx)")
+		assert.Contains(t, text, "idb.BusinessMiddleware(a.DB)")
+		assert.Contains(t, text, "idb.Business.DB(ctx)")
+		assert.Contains(t, text, "idb.Business.WithDB(ctx, tx)")
+		assert.Contains(t, text, "idb.Business.Transaction")
+		assert.NotContains(t, text, "defer release()")
 		assert.Contains(t, text, "```bash\ncp .env.example .env ")
 	}
 
@@ -692,12 +695,15 @@ func TestNewSaaS(t *testing.T) {
 		assert.Contains(t, script, "CREATE DATABASE IF NOT EXISTS shop_biz_02 ")
 		assert.Contains(t, readText(t, dir, "docker-compose.yml"), "./docker/mysql:/docker-entrypoint-initdb.d:ro")
 		config := readText(t, dir, "config/config.yaml")
-		assert.Contains(t, config, "\n    cluster_1:\n      driver: mysql\n      dsn: \"${DB_CLUSTER1_DSN}\"")
-		assert.Contains(t, config, "\n      db_names: [shop_biz_01, shop_biz_02]\n")
+		assert.NotContains(t, config, "db_names:")
 		env := readText(t, dir, ".env.example")
-		assert.Contains(t, env, "\nDB_CLUSTER1_DSN=root:drugox@tcp(127.0.0.1:13306)/?")
+		for n, name := range []string{"shop_biz_01", "shop_biz_02"} {
+			key := fmt.Sprintf("DB_BUSINESS%d_DSN", n+1)
+			assert.Contains(t, config, "\n    "+name+":\n      driver: mysql\n      dsn: \"${"+key+"}\"")
+			assert.Contains(t, env, "\n"+key+"=root:drugox@tcp(127.0.0.1:13306)/"+name+"?")
+		}
 		assert.Contains(t, env, "\nOAUTH_SIGNING_SECRET=")
-		assert.Equal(t, 2, strings.Count(env, "&loc=UTC&"), "the tables keep times in UTC")
+		assert.Equal(t, 3, strings.Count(env, "&loc=UTC&"), "the tables keep times in UTC")
 		assert.NotContains(t, env, "loc=Local")
 	})
 }
