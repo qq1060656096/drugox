@@ -40,7 +40,7 @@
 4. 跟着分馆 `a` 的请求看一次选库。图书、借阅、提醒三个模块都在 `data` 包声明 `const Tenancy = idb.TenantDBs`。
 
    - 租户中间件把 `a` 放入请求上下文。这个本地示例直接读取请求头。实际部署时，选库前还要校验调用者是否有权访问这个租户。
-   - `data.Tenancy.Middleware(a.DB)` 为这次请求选定 `database.tenant.tenant_a` 连接。仓储调用 `Tenancy.DB(ctx)`。开启 `Tenancy.Transaction` 后，把回调收到的上下文传给每次读写和钩子。
+   - `data.Tenancy.Middleware(a.DB)` 为这次请求选定 `database.tenant.tenant_a` 连接。`module.go` 把 `data.Tenancy` 传给服务构造函数。`service` 用 `s.tenancy.Transaction` 开启事务，把回调的上下文传给用例和钩子。仓储始终调用 `Tenancy.DB(ctx)`。
    - 缺少租户、格式无效或没有配置对应的连接，HTTP 都返回 400，不会回退到共享库。`idb.TenantID` 只接受 1 到 56 个小写字母、数字或下划线。
 
 5. 读代码：任务也按租户分开。任务 `notice:relay` 用 `idb.Tenancy` 的 `Each` 逐个馆执行。项目里的模块都不用缓存；分租户的模块要缓存时用缓存 bin `tenant`（`data.Tenancy.CacheBin()`），key 里自动带上租户 ID，两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。
@@ -82,7 +82,7 @@
    对照 book 模块和 `idb` 的包文档完成下面六步。代码路径相对于 `internal/module/invoice/`。
 
    1. 在 `data/data.go` 导入 `"example.com/library/internal/infra/idb"`，声明 `const Tenancy = idb.TenantDBs`。
-   2. 在 `data/invoice.go` 把每处 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`，删掉用不到的 `mdb` 导入。事务用 `Tenancy.Transaction`。
+   2. 在 `data/invoice.go` 把每处 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`，删掉用不到的 `mdb` 导入。生成的 invoice 模块没有显式事务。以后需要事务时，参照 `book` 模块给服务构造函数传入 `data.Tenancy`，在 `service` 调用 `s.tenancy.Transaction`。
    3. 在 `module.go` 导入 `idb`。`Boot` 保留 `a.DB == nil` 检查，去掉对 `a.DB.Default()` 的检查。把 `Routes` 和 `Commands` 两个字段替换为下面的代码。`data.Tenancy.Command(a)` 把选库推迟到真正执行命令时。
 
       ```go

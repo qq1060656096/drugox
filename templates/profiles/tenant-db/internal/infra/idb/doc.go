@@ -1,6 +1,6 @@
 // Package idb 负责按项目的租户规则选择连接。HTTP 从租户中间件获得身份，
 // 命令从 --tenant-id 获得身份，消费者从消息上下文获得身份，任务用 Tenancy.Each 遍历租户。
-// 入口调用 Tenancy.Bind，仓储调用 Tenancy.DB，事务回调向下传递收到的上下文。
+// 入口调用 Tenancy.Bind，service 用 Tenancy.Transaction 开启事务，data 用 Tenancy.DB 取库。
 // TenantDBs 只使用 tenant.tenant_<id>，缺少连接或租户变化都不会回退到默认库。
 // 不分租户的普通模块直接使用 app 绑定的 mdb.Default。
 //
@@ -9,8 +9,9 @@
 // 将刚生成的 invoice 模块改成 TenantDBs 时，可以逐步对照 book 模块。
 //
 //  1. 在 data/data.go 导入本包，声明 const Tenancy = idb.TenantDBs。
-//  2. 仓储把 mdb.Default.DB(ctx) 改为 Tenancy.DB(ctx)，事务用 Tenancy.Transaction。
-//     向下传递回调收到的上下文。多个模块一起写入时必须使用同一个租户和角色。
+//  2. 仓储把 mdb.Default.DB(ctx) 改为 Tenancy.DB(ctx)。需要事务时，module.go 把 data.Tenancy
+//     传给服务构造函数，service 调用 s.tenancy.Transaction，biz 向下传递回调的上下文。
+//     多个模块一起写入时必须使用同一个租户和角色。
 //  3. module.go 的 Boot 保留数据库配置检查，按租户读写的模块无需检查默认连接。
 //     HTTP 用 r.With(data.Tenancy.Middleware(a.DB)) 注册路由，消费者用
 //     data.Tenancy.Consumer(a.DB, handler)，任务在 data.Tenancy.Each(ctx, a.DB, fn) 中执行。

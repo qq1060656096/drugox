@@ -40,7 +40,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 4. Follow a request for branch `a`. The book, lending and notice modules all declare `const Tenancy = idb.TenantDBs` in `data`.
 
    - The tenant middleware puts `a` in the request context. This example trusts the header for local testing. In production, check that the caller may access the selected tenant before selecting the database.
-   - `data.Tenancy.Middleware(a.DB)` selects the connection `database.tenant.tenant_a` once for this request. The repository calls `Tenancy.DB(ctx)`. In a `Tenancy.Transaction` callback, pass the callback context to every operation, including hooks.
+   - `data.Tenancy.Middleware(a.DB)` selects `database.tenant.tenant_a` for this request. In `module.go`, the service constructor receives `data.Tenancy`. The service calls `s.tenancy.Transaction` and passes the callback context to the use case and hooks. Repositories always call `Tenancy.DB(ctx)`.
    - A missing, invalid or unknown tenant produces HTTP 400. There is no fallback to the shared database. `idb.TenantID` accepts 1 to 56 lowercase letters, digits or underscores.
 
 5. Read the code: jobs are per tenant too. The job `notice:relay` runs branch by branch with `Each` of `idb.Tenancy`. No module of the project uses a cache; a tenant-aware module that needs one uses the cache bin `tenant` (`data.Tenancy.CacheBin()`), whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese).
@@ -82,7 +82,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
    Use the book module and the `idb` package documentation as references. All paths below start in `internal/module/invoice/`.
 
    1. In `data/data.go`, import `"example.com/library/internal/infra/idb"` and declare `const Tenancy = idb.TenantDBs`.
-   2. In `data/invoice.go`, replace every `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)` and remove the unused `mdb` import. Use `Tenancy.Transaction` for transactions.
+   2. In `data/invoice.go`, replace every `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)` and remove the unused `mdb` import. The generated invoice module has no explicit transaction. If you need one later, follow the book module. Pass `data.Tenancy` to the service constructor and call `s.tenancy.Transaction` in `service`.
    3. In `module.go`, import `idb`. Keep the `a.DB == nil` check in `Boot` and remove the call to `a.DB.Default()`. Replace the `Routes` and `Commands` fields with the following. `data.Tenancy.Command(a)` defers selecting the database until the command runs.
 
       ```go

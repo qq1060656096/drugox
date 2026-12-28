@@ -280,7 +280,7 @@ Routes: func(r chi.Router, a *app.App) {
 
 ### 默认库和事务
 
-配置 `database.default.default` 后，`app` 在模块 Boot、HTTP、命令、定时任务和队列消费者入口绑定 `mdb.Default`。仓储用 `db, err := mdb.Default.DB(ctx)` 取得会话，事务用 `mdb.Default.Transaction(ctx, fn)`，下层接收回调的子上下文。只有具名连接的应用可以自行绑定角色，缺少绑定时返回 `mdb.ErrDatabaseNotFound`。详见 [mdb](../mdb/README.md#默认库和上下文)。
+配置 `database.default.default` 后，`app` 在模块 Boot、HTTP、命令、定时任务和队列消费者入口绑定 `mdb.Default`。需要事务时，`service` 调用 `mdb.Default.Transaction(ctx, fn)`，`biz` 传递回调的子上下文。`data` 用 `db, err := mdb.Default.DB(ctx)` 取得当前会话或事务。只有具名连接的应用可以自行绑定角色，缺少绑定时返回 `mdb.ErrDatabaseNotFound`。详见 [mdb](../mdb/README.md#默认库和上下文)。
 
 ### 模块命令
 

@@ -132,27 +132,31 @@ func openManager(cfg mdb.Config) (*mdb.Manager, error) {
 `mdb.Default` is a role of type `mdb.Database`. The application binds the default database for module startup, HTTP requests, commands, jobs and consumers. When using the package on its own, bind a handle before calling application code.
 
 ```go
-func create(ctx context.Context, m *mdb.Manager, p *Product) error {
-    conn, err := m.Default()
-    if err != nil {
-        return err
-    }
-    ctx = mdb.Default.WithDB(ctx, conn.DB())
+// Bind manually only when using mdb on its own. app binds the default at entry.
+ctx = mdb.Default.WithDB(ctx, m.MustDefault().DB())
+```
+
+The service starts a transaction when several changes must commit together. The use case passes the callback context to each repository. Each repository obtains its handle in exactly the same way for ordinary calls and transactions.
+
+```go
+// service
+func (s *OrderService) PlaceOrder(ctx context.Context, id uint64) error {
     return mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
-        return save(txCtx, p)
+        return s.uc.PlaceOrder(txCtx, id)
     })
 }
 
-func save(ctx context.Context, p *Product) error {
+// data
+func (r *orderRepo) Save(ctx context.Context, order *Order) error {
     db, err := mdb.Default.DB(ctx)
     if err != nil {
         return err
     }
-    return db.Create(p).Error
+    return db.Create(order).Error
 }
 ```
 
-For a single write, call `save(ctx, p)` after binding. Inside a transaction pass `txCtx` to every participating call. `DB(ctx)` attaches the current context to the bound GORM session. It preserves the pool or transaction without promising pointer identity.
+For ordinary calls, pass the original `ctx`. `DB(ctx)` attaches the current context to the bound GORM session. It preserves the pool or transaction without promising pointer identity.
 
 Define another role with `const audit mdb.Database = "audit"`. A transaction only replaces its own role in the child context. A missing binding returns `ErrDatabaseNotFound`. With a native GORM transaction, bind `txCtx := mdb.Default.WithDB(ctx, tx)` inside the callback. Never use the child context after the transaction or pinned connection callback returns.
 
@@ -208,7 +212,7 @@ func buyOne(db *gorm.DB, productID uint) error {
 
 Call `buyOne(conn.DB().WithContext(ctx), id)`. GORM commits when the callback returns `nil` and rolls back when it returns an error. Check the error returned by `Transaction` because the commit itself can fail.
 
-**Calling `conn.DB()` inside a transaction takes you back to the pool.** Pass `tx` to every repository method that needs to participate in the transaction. Using the same `ctx` does not automatically enlist the root handle in that transaction.
+**Calling `conn.DB()` inside a transaction takes you back to the pool.** For a native GORM transaction, bind `tx` with `mdb.Default.WithDB(ctx, tx)` inside the callback and pass the resulting context to the repositories.
 
 ### Concurrent transactions
 

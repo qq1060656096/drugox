@@ -132,27 +132,31 @@ func openManager(cfg mdb.Config) (*mdb.Manager, error) {
 `mdb.Default` 是一个 `mdb.Database` 角色。`app` 在模块启动、HTTP、命令、任务和消费者入口绑定默认库。单独使用 `mdb` 时，先在入口绑定句柄。
 
 ```go
-func create(ctx context.Context, m *mdb.Manager, p *Product) error {
-    conn, err := m.Default()
-    if err != nil {
-        return err
-    }
-    ctx = mdb.Default.WithDB(ctx, conn.DB())
+// 仅在独立使用 mdb 时手动绑定。app 已在入口绑定默认库。
+ctx = mdb.Default.WithDB(ctx, m.MustDefault().DB())
+```
+
+多次操作要一起提交时，`service` 开启事务，`biz` 把回调的上下文传给各个仓储。普通操作和事务内的操作都由 `data` 按相同方式取库。
+
+```go
+// service
+func (s *OrderService) PlaceOrder(ctx context.Context, id uint64) error {
     return mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
-        return save(txCtx, p)
+        return s.uc.PlaceOrder(txCtx, id)
     })
 }
 
-func save(ctx context.Context, p *Product) error {
+// data
+func (r *orderRepo) Save(ctx context.Context, order *Order) error {
     db, err := mdb.Default.DB(ctx)
     if err != nil {
         return err
     }
-    return db.Create(p).Error
+    return db.Create(order).Error
 }
 ```
 
-单次写入可以直接调用 `save(ctx, p)`。多次操作需要一起提交时，将回调收到的 `txCtx` 传给每个参与事务的方法。`DB(ctx)` 会为 GORM 会话附上当前上下文，复用绑定的池或事务，不保证返回同一个 Go 指针。
+普通操作直接传原来的 `ctx`。`DB(ctx)` 会为 GORM 会话附上当前上下文，复用绑定的池或事务，不保证返回同一个 Go 指针。
 
 其他角色可用 `const audit mdb.Database = "audit"` 声明。事务只覆盖子上下文中的当前角色。未绑定时返回 `ErrDatabaseNotFound`。使用 GORM 原生事务时，在回调内用 `txCtx := mdb.Default.WithDB(ctx, tx)` 显式绑定。事务或固定连接回调结束后，不能再使用相应的子上下文。
 
@@ -208,7 +212,7 @@ func buyOne(db *gorm.DB, productID uint) error {
 
 调用 `buyOne(conn.DB().WithContext(ctx), id)` 即可。回调返回 `nil` 时 GORM 提交事务，返回错误时回滚。提交本身也可能失败，调用方要检查 `Transaction` 返回的错误。
 
-**事务中再次调用 `conn.DB()` 会回到连接池。** 如果仓储方法需要参与当前事务，就把 `tx` 传给它。即使用了同一个 `ctx`，重新取到的根句柄也不会自动加入事务。
+**事务中再次调用 `conn.DB()` 会回到连接池。** 原生 GORM 事务需要跨仓储时，在回调内用 `mdb.Default.WithDB(ctx, tx)` 绑定 `tx`，把得到的子上下文传给仓储。
 
 ### 并发事务
 

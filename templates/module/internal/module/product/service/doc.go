@@ -2,6 +2,7 @@
 // Package service 是本模块的应用层（对应 Kratos 的 service）：定义各入口共用的输入和输出类型（Input、Output），
 // 把 Input 转成 biz 的 Params 调用 biz.ProductUsecase，再把返回的业务对象转成 Output。不校验、不填默认值，
 // 也不写业务规则：都在 biz。
+// 多次操作要一起提交时，在这里用 mdb.Default.Transaction 开启事务，把回调的上下文传给 usecase。
 //
 // 方法是动词加实体名，如 CreateProduct，收 *CreateProductInput、返回 *ProductOutput；只需要一个 ID 的方法直接收 id，
 // 如 GetProduct；删除只返回 error。Input、Output 是普通的 Go 结构体，json 标签就是 HTTP 的字段名。
