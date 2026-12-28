@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
-	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
@@ -34,7 +33,7 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 	pf := cmd.PersistentFlags()
 	pf.StringVar(&f.Group, "group", "", mlang.T(lctx, "only the targets of this database group"))
 	pf.StringVar(&f.Conn, "conn", "", mlang.T(lctx, "only the targets of this connection"))
-	pf.StringVar(&f.Database, "database", "", mlang.T(lctx, "only this database, one of a connection's db_names"))
+	pf.StringVar(&f.Database, "database", "", mlang.T(lctx, "only this database on a shared connection"))
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
 		Short: mlang.T(lctx, "Show the migration status of each target database"),
@@ -108,7 +107,8 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, fn fu
 	if a.DB == nil {
 		return errors.New(mlang.T(lctx, "app: migrate: the database section is not configured"))
 	}
-	return fn(mmigrate.New(a.DB, opts.Migrations, mmigrate.WithLogger(a.Log.Channel("migrate"))))
+	options := append([]mmigrate.Option{mmigrate.WithLogger(a.Log.Channel("migrate"))}, opts.MigrationOptions...)
+	return fn(mmigrate.New(a.DB, opts.Migrations, options...))
 }
 
 // previewMigrations 实现 migrate up 的 --dry-run：用只读的 Status 算出 f 选中的每个目标库待执行的迁移，
@@ -159,7 +159,7 @@ func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 }
 
 // migrationTarget 把目标库写成 <分组>.<连接>[.<库>]。
-func migrationTarget(t mdb.Target) string {
+func migrationTarget(t mmigrate.Target) string {
 	s := t.Group + "." + t.Conn
 	if t.Database != "" {
 		s += "." + t.Database

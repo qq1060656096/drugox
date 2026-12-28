@@ -164,7 +164,7 @@ func readEnvFile(path string) (map[string]string, error) {
 // key 不存在时 out 保持不变，可以先在 out 里填好默认值。
 //
 // 错误以出错的配置路径开头，每个出错的地方一行，如
-// database.tenant.cluster_1.db_names[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'、
+// routing.regions.east.hosts[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'、
 // http: mconfig: has invalid keys: adr。
 func (s *Source) Decode(key string, out any) error {
 	strict := func(c *mapstructure.DecoderConfig) {
@@ -184,7 +184,7 @@ func (s *Source) Decode(key string, out any) error {
 }
 
 // decodeError 把 mapstructure 的解码错误改写成以配置路径开头的错误，多个错误用 errors.Join 连接。
-// 路径是 key 加上出错的字段，如 database.tenant.cluster_1.db_names[0]；整个文件顶层的错误没有路径，以 mconfig: decode: 开头。
+// 路径是 key 加上出错的字段，如 routing.regions.east.hosts[0]；整个文件顶层的错误没有路径，以 mconfig: decode: 开头。
 // 不是逐个字段的解码错误时（如创建解码器失败）包成 mconfig: decode <key>: ……。
 func decodeError(key string, err error) error {
 	des := decodeErrors(err)
@@ -223,7 +223,7 @@ func decodeErrors(err error) []*mapstructure.DecodeError {
 }
 
 // configPath 把 mapstructure 的字段名接在 key 后面，写成配置路径：映射的 key 用 . 连接，列表的下标留在方括号里。
-// 如 key 是 database、name 是 [tenant][cluster_1].db_names[0] 时返回 database.tenant.cluster_1.db_names[0]。
+// 如 key 是 routing、name 是 [regions][east].hosts[0] 时返回 routing.regions.east.hosts[0]。
 func configPath(key, name string) string {
 	var b strings.Builder
 	b.WriteString(key)

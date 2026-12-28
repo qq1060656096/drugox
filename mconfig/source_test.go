@@ -328,26 +328,26 @@ func TestDecodeError(t *testing.T) {
 // TestDecodeErrorPaths 检查每个出错的地方一行，以完整的配置路径开头：映射的 key 用 . 连接，列表下标留在方括号里。
 func TestDecodeErrorPaths(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	content := "database:\n  tenant:\n    cluster_1:\n      db_names: [{bad: true}]\n      max_open_conns: many\n"
+	content := "routing:\n  regions:\n    east:\n      hosts: [{bad: true}]\n      port: many\n"
 	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
 	src, err := Load(file, WithLookupEnv(noEnv))
 	require.NoError(t, err)
 
-	type conn struct {
-		DBNames      []string `mapstructure:"db_names"`
-		MaxOpenConns int      `mapstructure:"max_open_conns"`
+	type route struct {
+		Hosts []string `mapstructure:"hosts"`
+		Port  int      `mapstructure:"port"`
 	}
-	err = src.Decode("database", &map[string]map[string]conn{})
+	err = src.Decode("routing", &map[string]map[string]route{})
 	require.Error(t, err)
 	assert.Equal(t, []string{
-		"database.tenant.cluster_1.db_names[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'",
-		`database.tenant.cluster_1.max_open_conns: mconfig: cannot parse value as 'int': strconv.ParseInt: invalid syntax`,
+		"routing.regions.east.hosts[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'",
+		`routing.regions.east.port: mconfig: cannot parse value as 'int': strconv.ParseInt: invalid syntax`,
 	}, strings.Split(err.Error(), "\n"))
 }
 
 func TestConfigPath(t *testing.T) {
 	for _, tt := range []struct{ key, name, want string }{
-		{"database", "[tenant][cluster_1].db_names[0]", "database.tenant.cluster_1.db_names[0]"},
+		{"routing", "[regions][east].hosts[0]", "routing.regions.east.hosts[0]"},
 		{"http", "", "http"},
 		{"log", "outputs[1].driver", "log.outputs[1].driver"},
 		{"", "App.Name", "App.Name"},

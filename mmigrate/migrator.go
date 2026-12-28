@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"gorm.io/gorm"
-
 	"github.com/qq1060656096/drugox/mdb"
 )
 
@@ -51,8 +49,26 @@ func (f Filter) describe() string {
 // Option 是 New 的可选参数。
 type Option func(*options)
 
+// Target 是一个迁移目标。Database 为空时直接使用连接指定的库。
+type Target Filter
+
 type options struct {
-	logger *slog.Logger
+	databases map[[2]string][]string
+	logger    *slog.Logger
+}
+
+// WithDatabases 将共享连接的迁移目标限定为列出的库，忽略空名，按库名排序并去重。
+// 只传入项目已授权的库名。未设置时迁移连接自身的库。
+func WithDatabases(group, conn string, names ...string) Option {
+	names = slices.Clone(names)
+	slices.Sort(names)
+	names = slices.DeleteFunc(slices.Compact(names), func(name string) bool { return name == "" })
+	return func(o *options) {
+		if o.databases == nil {
+			o.databases = make(map[[2]string][]string)
+		}
+		o.databases[[2]string{group, conn}] = names
+	}
 }
 
 // WithLogger 设置日志输出到的 logger：每执行完一个迁移记一条 info，
@@ -63,20 +79,19 @@ func WithLogger(l *slog.Logger) Option {
 	}
 }
 
-// targetCatalog 提供规划和执行迁移所需的目标库操作。
+// targetCatalog 提供规划迁移所需的目标库操作。
 type targetCatalog interface {
 	Groups() []string
 	Conns(string) ([]string, error)
-	Conn(string, string) (*gorm.DB, error)
-	Targets(string) ([]mdb.Target, error)
-	Use(context.Context, string, string, func(*gorm.DB) error) error
+	Conn(string, string) (*mdb.Connection, error)
 }
 
 // Migrator 按分组在 database 配置的目标库上执行迁移。不加锁，同一个库不要同时 Up。
 type Migrator struct {
-	db     targetCatalog
-	fsys   fs.FS
-	logger *slog.Logger
+	databases map[[2]string][]string
+	catalog   targetCatalog
+	fsys      fs.FS
+	logger    *slog.Logger
 }
 
 // New 创建 Migrator。db 不能为 nil；fsys 是迁移目录，每个子目录是一个分组，放这个分组的迁移文件，
@@ -89,7 +104,7 @@ func New(db *mdb.Manager, fsys fs.FS, opts ...Option) *Migrator {
 	if o.logger == nil {
 		o.logger = slog.Default()
 	}
-	return &Migrator{db: db, fsys: fsys, logger: o.logger}
+	return &Migrator{databases: o.databases, catalog: db, fsys: fsys, logger: o.logger}
 }
 
 // step 是一个迁移在某种数据库上要执行的内容。
@@ -103,7 +118,7 @@ type step struct {
 
 // task 是一个目标库和要在它上面执行的迁移。
 type task struct {
-	target mdb.Target
+	target Target
 	driver string // 目标库的方言，即 gorm 的 Dialector.Name()
 	steps  []step // 第 i 个的序号是 i+1
 }
@@ -117,7 +132,26 @@ func (t task) String() string {
 	return s
 }
 
-// plan 计算要处理的目标库：按分组名排序，每个分组取 Targets，每个目标配上这个分组的迁移，再按 f 过滤。
+func (m *Migrator) targets(group string) ([]Target, error) {
+	conns, err := m.catalog.Conns(group)
+	if err != nil {
+		return nil, err
+	}
+	var targets []Target
+	for _, conn := range conns {
+		names, shared := m.databases[[2]string{group, conn}]
+		if !shared {
+			targets = append(targets, Target{Group: group, Conn: conn})
+			continue
+		}
+		for _, name := range names {
+			targets = append(targets, Target{Group: group, Conn: conn, Database: name})
+		}
+	}
+	return targets, nil
+}
+
+// plan 计算要处理的目标库：按分组名排序，每个分组列出连接，每个目标配上这个分组的迁移，再按 f 过滤。
 // 配置里没有的分组跳过并记一条 warn，不报错。f 有条件、配置里却一个目标库都没选中时返回 ErrNoTarget。
 //
 // 还没连数据库就检查完所有选中分组的迁移：文件名里的驱动名是否认识（ErrInvalidMigration），
@@ -140,7 +174,7 @@ func (m *Migrator) plan(ctx context.Context, f Filter) ([]task, error) {
 	cache := make(map[key][]step) // 同一个分组在同一种数据库上的文件只读一次
 	var tasks []task
 	for _, g := range groups {
-		targets, err := m.db.Targets(g.name)
+		targets, err := m.targets(g.name)
 		if errors.Is(err, mdb.ErrGroupNotFound) {
 			m.logger.WarnContext(ctx, "mmigrate skipped: group not configured", "group", g.name)
 			continue
@@ -152,11 +186,11 @@ func (m *Migrator) plan(ctx context.Context, f Filter) ([]task, error) {
 			if !match(f.Conn, t.Conn) || !match(f.Database, t.Database) {
 				continue
 			}
-			db, err := m.db.Conn(t.Group, t.Conn)
+			db, err := m.catalog.Conn(t.Group, t.Conn)
 			if err != nil {
 				return nil, fmt.Errorf("mmigrate: %w", err)
 			}
-			tk := task{target: t, driver: db.Dialector.Name()}
+			tk := task{target: t, driver: db.DB().Dialector.Name()}
 			k := key{g.name, tk.driver}
 			steps, ok := cache[k]
 			if !ok {
@@ -183,11 +217,11 @@ func (m *Migrator) plan(ctx context.Context, f Filter) ([]task, error) {
 
 // anyTarget 报告配置里有没有 f 选中的目标库，不管它的分组有没有迁移文件。
 func (m *Migrator) anyTarget(f Filter) (bool, error) {
-	for _, g := range m.db.Groups() {
+	for _, g := range m.catalog.Groups() {
 		if !match(f.Group, g) {
 			continue
 		}
-		targets, err := m.db.Targets(g)
+		targets, err := m.targets(g)
 		if err != nil {
 			return false, fmt.Errorf("mmigrate: targets of group %s: %w", g, err)
 		}
@@ -204,17 +238,17 @@ func (m *Migrator) anyTarget(f Filter) (bool, error) {
 // 用来发现 .postgresql.sql 这类写错的文件名，否则它们会被静默忽略。
 func (m *Migrator) checkDrivers(groups []group) error {
 	var dialects []string
-	for _, g := range m.db.Groups() {
-		conns, err := m.db.Conns(g)
+	for _, g := range m.catalog.Groups() {
+		conns, err := m.catalog.Conns(g)
 		if err != nil {
 			return fmt.Errorf("mmigrate: %w", err)
 		}
 		for _, c := range conns {
-			db, err := m.db.Conn(g, c)
+			db, err := m.catalog.Conn(g, c)
 			if err != nil {
 				return fmt.Errorf("mmigrate: %w", err)
 			}
-			dialects = append(dialects, db.Dialector.Name())
+			dialects = append(dialects, db.DB().Dialector.Name())
 		}
 	}
 	return checkDriverNames(groups, dialects)

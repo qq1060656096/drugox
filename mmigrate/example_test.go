@@ -65,9 +65,8 @@ func ExampleMigrator() {
 	db, err := mdb.New(mdb.Config{
 		"default": {"default": {Driver: "mysql", DSN: "root:secret@tcp(127.0.0.1:3306)/shop"}},
 		"business": {"cluster_1": {
-			Driver:  "mysql",
-			DSN:     "root:secret@tcp(127.0.0.1:3306)/",
-			DBNames: []string{"tenant_1", "tenant_2"},
+			Driver: "mysql",
+			DSN:    "root:secret@tcp(127.0.0.1:3306)/",
 		}},
 	})
 	if err != nil {
@@ -78,7 +77,7 @@ func ExampleMigrator() {
 
 	// 迁移目录下每个子目录是一个分组；每个库一张记录表 mmigrate_applied。
 	// 实际项目里迁移目录用 embed 嵌入程序，见包文档
-	m := mmigrate.New(db, os.DirFS("migrations"))
+	m := mmigrate.New(db, os.DirFS("migrations"), mmigrate.WithDatabases("business", "cluster_1", "tenant_1", "tenant_2"))
 
 	ctx := context.Background()
 	if err := m.Up(ctx, mmigrate.Filter{}); err != nil { // 全部

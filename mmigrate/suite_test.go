@@ -33,11 +33,11 @@ type backend struct {
 	driver string
 	// dsn 是多租户连接的 DSN，通常不带库名；为空表示驱动不能切库（如 SQLite），跳过多库用例。
 	dsn string
-	// newDatabase 新建一个空库（PostgreSQL、Oracle 是 schema），测试结束时删除，返回写进 db_names 的库名。
+	// newDatabase 新建一个空库（PostgreSQL、Oracle 是 schema），测试结束时删除，返回传给 WithDatabases 的库名。
 	// dsn 不为空时必填。
 	newDatabase func(t *testing.T) string
 	// newDSN 新建一个空库，返回直接连到它的 DSN，测试结束时删除，单库用例用它配置 default.default。
-	// 为 nil 时用 newDatabase 建库，再用 mdb.Manager.TargetDSN 生成 DSN。
+	// 为 nil 时用 newDatabase 建库，再用 mdb.Connection.WithDatabase 生成 DSN。
 	newDSN func(t *testing.T) string
 }
 
@@ -48,7 +48,7 @@ const (
 )
 
 // defaultTarget 是单库配置里唯一的目标。
-var defaultTarget = mdb.Target{Group: "default", Conn: "default"}
+var defaultTarget = Target{Group: "default", Conn: "default"}
 
 // blockNote 是 testdata/block 里的触发器、函数返回的值，带分号，验证整块原样执行。
 const blockNote = "set;by;block"
@@ -110,7 +110,7 @@ func singleDSN(t *testing.T, b backend) string {
 // 两个分组共用一个库的用例里，另一个分组的名字和它的目标。
 const sharedGroup = "queue"
 
-var sharedTarget = mdb.Target{Group: sharedGroup, Conn: "default"}
+var sharedTarget = Target{Group: sharedGroup, Conn: "default"}
 
 // sharedDatabase 建一个空库，返回 default.default 和 queue.default 都直接连到这个库的 Manager，
 // 像业务库和队列库配成同一个库的项目。
@@ -145,10 +145,10 @@ func (legacyRow) TableName() string { return legacyTable }
 // targetDSN 用 mdb 的驱动生成直接连到库 database 的 DSN。
 func targetDSN(t *testing.T, b backend, database string) string {
 	t.Helper()
-	m := openManager(t, mdb.Config{suiteGroup: {suiteConn: {Driver: b.driver, DSN: b.dsn, DBNames: []string{database}}}})
-	dsn, err := m.TargetDSN(mdb.Target{Group: suiteGroup, Conn: suiteConn, Database: database})
+	m := openManager(t, mdb.Config{suiteGroup: {suiteConn: {Driver: b.driver, DSN: b.dsn}}})
+	cfg, err := m.MustConn(suiteGroup, suiteConn).WithDatabase(database)
 	require.NoError(t, err)
-	return dsn
+	return cfg.DSN
 }
 
 // migrationsOf 返回迁移目录 testdata/<dir>。
@@ -195,7 +195,7 @@ func newMigrator(db *mdb.Manager, fsys fs.FS) (*Migrator, *bytes.Buffer) {
 }
 
 // in 在目标 tg 上借一个固定连接调用 fn。
-func in(t *testing.T, ctx context.Context, m *mdb.Manager, tg mdb.Target, fn func(tx *gorm.DB)) {
+func in(t *testing.T, ctx context.Context, m *mdb.Manager, tg Target, fn func(tx *gorm.DB)) {
 	t.Helper()
 	mg := New(m, nil)
 	require.NoError(t, mg.pin(ctx, tg, func(tx *gorm.DB) error {
@@ -238,7 +238,7 @@ func catalog(t *testing.T, tx *gorm.DB, driver, kind, table, name string) bool {
 }
 
 // assertTables 断言目标 tg 上 want 里的表都存在、absent 里的表都不存在。
-func assertTables(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, tg mdb.Target, want, absent []string) {
+func assertTables(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, tg Target, want, absent []string) {
 	t.Helper()
 	in(t, ctx, m, tg, func(tx *gorm.DB) {
 		for _, table := range want {
@@ -252,7 +252,7 @@ func assertTables(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, 
 
 // assertHistory 断言目标 tg 的记录表里它的分组已执行的迁移正好是 want（<模块> <日期>_<名字>，按序号）。
 // want 为空时表示没有记录，包括记录表还不存在。
-func assertHistory(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, tg mdb.Target, want ...string) {
+func assertHistory(t *testing.T, ctx context.Context, b backend, m *mdb.Manager, tg Target, want ...string) {
 	t.Helper()
 	in(t, ctx, m, tg, func(tx *gorm.DB) {
 		exists, err := hasTable(tx, b.driver, historyTable)
@@ -315,9 +315,9 @@ func testMultipleDatabases(t *testing.T, b backend) {
 	ctx := testContext(t)
 	dbs := []string{b.newDatabase(t), b.newDatabase(t)}
 	slices.Sort(dbs) // Targets 按库名排序
-	mgr := openManager(t, mdb.Config{suiteGroup: {suiteConn: {Driver: b.driver, DSN: b.dsn, DBNames: dbs}}})
-	m, _ := newMigrator(mgr, migrationsOf(t, "shop"))
-	targets := []mdb.Target{
+	mgr := openManager(t, mdb.Config{suiteGroup: {suiteConn: {Driver: b.driver, DSN: b.dsn}}})
+	m := New(mgr, migrationsOf(t, "shop"), WithDatabases(suiteGroup, suiteConn, dbs...))
+	targets := []Target{
 		{Group: suiteGroup, Conn: suiteConn, Database: dbs[0]},
 		{Group: suiteGroup, Conn: suiteConn, Database: dbs[1]},
 	}

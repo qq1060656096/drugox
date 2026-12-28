@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
 
@@ -189,7 +188,7 @@ func TestMigrateErrors(t *testing.T) {
 func TestWriteMigrations(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, writeMigrations(&out, []mmigrate.Status{
-		{Target: mdb.Target{Group: "business", Conn: "cluster_1", Database: "tenant_2"}, Driver: "mysql", Version: 1, Latest: 3, Pending: []int{2, 3}},
+		{Target: mmigrate.Target{Group: "business", Conn: "cluster_1", Database: "tenant_2"}, Driver: "mysql", Version: 1, Latest: 3, Pending: []int{2, 3}},
 	}))
 	assert.Equal(t, ""+
 		"TARGET                       DRIVER  VERSION  LATEST  PENDING\n"+

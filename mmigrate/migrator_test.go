@@ -177,14 +177,14 @@ func TestPlanFilter(t *testing.T) {
 	tests := []struct {
 		name   string
 		filter Filter
-		want   []mdb.Target
+		want   []Target
 		err    string // 没有选中目标库时的错误
 	}{
-		{name: "all", filter: Filter{}, want: []mdb.Target{defaultTarget}},
-		{name: "group", filter: Filter{Group: "default"}, want: []mdb.Target{defaultTarget}},
+		{name: "all", filter: Filter{}, want: []Target{defaultTarget}},
+		{name: "group", filter: Filter{Group: "default"}, want: []Target{defaultTarget}},
 		{name: "unconfigured group", filter: Filter{Group: "business"}, err: `mmigrate: no target database matches group "business"`},
 		{name: "unknown group", filter: Filter{Group: "nope"}, err: `mmigrate: no target database matches group "nope"`},
-		{name: "conn", filter: Filter{Conn: "default"}, want: []mdb.Target{defaultTarget}},
+		{name: "conn", filter: Filter{Conn: "default"}, want: []Target{defaultTarget}},
 		{name: "other conn", filter: Filter{Group: "default", Conn: "nope"}, err: `mmigrate: no target database matches group "default", conn "nope"`},
 		// 单库目标的 Database 为空
 		{name: "database", filter: Filter{Database: "tenant_1"}, err: `mmigrate: no target database matches database "tenant_1"`},
@@ -199,7 +199,7 @@ func TestPlanFilter(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			var got []mdb.Target
+			var got []Target
 			for _, s := range statuses {
 				got = append(got, s.Target)
 			}
@@ -293,4 +293,18 @@ func TestNewDefaults(t *testing.T) {
 	mgr := openManager(t, mdb.Config{"default": {"default": {Driver: "sqlite", DSN: ":memory:"}}})
 	assert.Same(t, slog.Default(), New(mgr, nil).logger)
 	assert.Same(t, slog.Default(), New(mgr, nil, WithLogger(nil)).logger)
+}
+
+func TestSharedTargets(t *testing.T) {
+	db := singleDatabase(t, sqliteBackend)
+	names := []string{"shop_b", "shop_a", "shop_a", ""}
+	option := WithDatabases("default", "default", names...)
+	names[0] = "ignored"
+	m := New(db, nil, option)
+	targets, err := m.targets("default")
+	require.NoError(t, err)
+	assert.Equal(t, []Target{{Group: "default", Conn: "default", Database: "shop_a"}, {Group: "default", Conn: "default", Database: "shop_b"}}, targets)
+	targets, err = New(db, nil, WithDatabases("default", "default")).targets("default")
+	require.NoError(t, err)
+	assert.Empty(t, targets, "an empty allowlist must not migrate the pool's own database")
 }

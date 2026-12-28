@@ -870,7 +870,7 @@ tenant.cluster_1.tenant_1  mysql   -        000001  000001
 
 | 列 | 内容 |
 | --- | --- |
-| `TARGET` | 目标库 `<分组>.<连接>[.<库>]`，登记了库（`db_names`）的连接每个库一行 |
+| `TARGET` | 目标库 `<分组>.<连接>[.<库>]`，用 `mmigrate.WithDatabases` 配置的共享连接每个库一行 |
 | `DRIVER` | 目标库的方言，决定用哪个 `.<驱动>.sql` |
 | `VERSION` | 已执行到的序号，还没执行过写 `-` |
 | `LATEST` | 迁移文件里最大的序号 |
@@ -886,7 +886,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 - 出错就停，错误里带目标库、序号、文件名和第几条语句，退出码非零；修好后重新执行，会从失败的那个迁移接着执行。
 - **不加锁**：几个进程同时执行同一个库会互相冲突。在部署流程里单独执行一次，不要写进每个副本的启动命令。
 - 收到 SIGINT、SIGTERM 时，在两个迁移之间停下。
-- 新租户的库写进配置的 `db_names` 后，可以只给它执行：`migrate up --group tenant --database tenant_6`。
+- 新增独立连接后，可以只迁移该连接，执行 `migrate up --group tenant --conn tenant_6`。共享连接用 `Options.MigrationOptions` 传入 `mmigrate.WithDatabases`，再用 `--database` 选择库名。
 - `Options.Migrations` 为 `nil` 时在标准错误打印 `no migrations registered`，不读配置；没配 `database` 段时返回错误。
 - `--dry-run` 什么都不执行，也不建记录表：和 `migrate status` 一样只读数据库，在标准输出按执行顺序列出每个目标库上要执行的文件。没有要执行的迁移时和真的执行一样什么都不打印；数据库比代码新的目标库真的执行时会跳过，在标准错误提示 `would skip <目标库>: the database is ahead of the files (...)`。检查和出错跟真的执行一样：
 

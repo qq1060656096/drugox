@@ -13,6 +13,7 @@ import (
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mlog"
+	"github.com/qq1060656096/drugox/mmigrate"
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mredis"
 )
@@ -90,6 +91,8 @@ type Options struct {
 	// <序号>_<日期>_<名字>.<模块>.<驱动>.sql，见 mmigrate 包；通常是项目的 migrations 包用 embed 嵌入的 FS。
 	// 迁移由 migrate up 命令执行，应用启动时不执行。为 nil 时没有迁移。
 	Migrations fs.FS
+	// MigrationOptions 为 migrate 命令配置共享连接上的目标库等选项，默认每个连接迁移一次。
+	MigrationOptions []mmigrate.Option
 	// BuiltinCommands 是要挂到根命令下的自带命令，见 Command 的命令列表，按顶层命令名写：serve、lang、config、module、
 	// route、job、migrate、queue、version、completion。为 nil 时全部挂上；不为 nil 时只挂列出的，空切片表示一个都不挂。
 	// 没挂的命令既不在帮助里显示也不能执行，名字也不能给模块的命令用。只有命令的应用用它只留需要的，如 []string{"version"}。

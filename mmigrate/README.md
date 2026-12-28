@@ -6,7 +6,7 @@
 import "github.com/qq1060656096/drugox/mmigrate"
 ```
 
-迁移的目标库来自 [mdb](../mdb/README.md)：一个分组的每个目标库（`mdb.Manager.Targets`）各执行一遍，登记了库的连接每个库一遍。迁移直接在 mdb 的连接上执行，不另开连接，也不依赖其他迁移工具。支持 mdb 的五种数据库：
+迁移的目标库来自 [mdb](../mdb/README.md)：按 `Manager.Conns` 列出连接，默认每个连接执行一次。用 `WithDatabases` 声明共享连接上的库后，每个指定库各执行一次。迁移直接在 mdb 的连接上执行，不另开连接，也不依赖其他迁移工具。支持 mdb 的五种数据库：
 
 | 数据库 | 文件名里的驱动名 | 一个文件执行到一半失败 |
 | --- | --- | --- |
@@ -216,7 +216,7 @@ func TestMigrations(t *testing.T) {
 
 在每个目标库上：
 
-1. **借一个固定连接**：目标有库名时用 mdb 的 `Use` 切到这个库，没有库名时从连接的连接池借一个连接。一个库上的迁移都在这个连接上执行。
+1. **借一个固定连接**：用 GORM `Connection` 固定会话，共享连接在回调里通过 `Connection.Use` 切库。一个库上的迁移都在这个连接上执行。
 2. **准备**：需要时建记录表。
 3. **执行**：读出这个库执行到的序号，逐个执行比它大的迁移，每个迁移执行完插入一条记录。
 
@@ -256,12 +256,11 @@ for _, s := range statuses {
 }
 ```
 
-新租户开通后，在同一个进程里先用 mdb 的 `AddDatabase` 登记它的库，再按库过滤执行：
+共享连接上的库由项目显式指定。应用命令通过 `app.Options.MigrationOptions` 传入相同的选项。
 
 ```go
-if err := db.AddDatabase("business", "cluster_1", "tenant_6"); err != nil {
-	return err
-}
+m := mmigrate.New(db, migrations.FS,
+    mmigrate.WithDatabases("business", "cluster_1", "tenant_5", "tenant_6"))
 err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 ```
 
@@ -292,6 +291,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 | `Create(dir, module, name, now, drivers...) ([]string, error)` | 在分组目录里生成下一个序号的空迁移文件，传了驱动名时每种数据库一个 |
 | `PlanCreate(dir, module, name, now, drivers...) ([]string, error)` | 返回 `Create` 会生成的文件路径，不建目录也不建文件，用来预先显示 |
 | `New(db, fsys, opts...) *Migrator` | 创建 `Migrator`，`fsys` 是迁移目录，每个子目录是一个分组 |
+| `WithDatabases(group, conn, names...)` | 指定共享连接的迁移库名，按名称排序并去重 |
 | `WithLogger(l)` | `New` 的选项，设置日志输出到的 logger，默认 `slog.Default()` |
 | `Filter` | 按分组、连接、库选择目标，字段为空表示不过滤 |
 | `(*Migrator).Up(ctx, f) error` | 执行所有还没执行的迁移 |

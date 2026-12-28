@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-
-	"github.com/qq1060656096/drugox/mdb"
 )
 
 // transactional 是 DDL 能放进事务的方言：每个迁移文件和它的记录在一个事务里执行，失败时整个回滚。
@@ -17,7 +15,7 @@ var transactional = map[string]bool{"postgres": true, "sqlite": true, "sqlserver
 // Status 是一个目标库的迁移状态。
 type Status struct {
 	// Target 是目标库。
-	Target mdb.Target
+	Target Target
 	// Driver 是目标库的方言，即选迁移文件用的驱动名，如 mysql。
 	Driver string
 	// Version 是 Target 的分组已经执行到的序号，即记录表里这个分组最大的序号，0 表示还没执行过。
@@ -143,17 +141,23 @@ func apply(tx *gorm.DB, inTx bool, group string, s step) error {
 	return run(tx)
 }
 
-// pin 在目标 t 上借一个固定连接调用 fn，一个文件里的语句在同一个会话上执行：
-// 有库名时用 Use 切到这个库，没有库名时直接从连接的连接池借，和 Use 一样交给 fn 一个新会话。
-func (m *Migrator) pin(ctx context.Context, t mdb.Target, fn func(tx *gorm.DB) error) error {
-	if t.Database != "" {
-		return m.db.Use(ctx, t.Group, t.Database, fn)
-	}
-	db, err := m.db.Conn(t.Group, t.Conn)
+// pin 为独立库和共享库借用固定连接，一个文件里的语句都在同一会话上执行。
+func (m *Migrator) pin(ctx context.Context, t Target, fn func(tx *gorm.DB) error) error {
+	c, err := m.catalog.Conn(t.Group, t.Conn)
 	if err != nil {
 		return fmt.Errorf("mmigrate: %w", err)
 	}
-	return db.WithContext(ctx).Connection(func(tx *gorm.DB) error {
-		return fn(tx.Session(&gorm.Session{NewDB: true}))
+	return c.DB().WithContext(ctx).Connection(func(pinned *gorm.DB) error {
+		if t.Database != "" {
+			db, err := c.Use(pinned, t.Database)
+			if err != nil {
+				return err
+			}
+			return fn(db)
+		}
+		// 默认写事务结束时 GORM 从 Config 恢复连接，不能退回原池。
+		db := pinned.Session(&gorm.Session{NewDB: true, Context: ctx})
+		db.Config.ConnPool = pinned.Statement.ConnPool
+		return fn(db)
 	})
 }

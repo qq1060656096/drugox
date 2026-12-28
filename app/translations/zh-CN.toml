@@ -411,8 +411,8 @@ other = "只处理这个数据库分组的目标库"
 ["only this connection of the queue section"]
 other = "只看 queue 段里的这个连接"
 
-["only this database, one of a connection's db_names"]
-other = "只处理这个库，它是某个连接的 db_names 之一"
+["only this database on a shared connection"]
+other = "只处理共享连接上的这个库"
 
 ["or generate the handler and register it with drugox module consumer add <module> --connection {{.Connection}} --topic {{.Topic}} --group {{.GroupID}}"]
 other = "或者用 drugox module consumer add <模块> --connection {{.Connection}} --topic {{.Topic}} --group {{.GroupID}} 生成处理函数并注册"

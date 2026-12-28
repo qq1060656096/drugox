@@ -11,9 +11,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/qq1060656096/drugox/mdb"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
 )
 
 type brokenCatalog struct {
@@ -24,23 +25,17 @@ type brokenCatalog struct {
 }
 
 func (c *brokenCatalog) Conns(g string) ([]string, error) {
-	if c.fault == "connections" {
+	if c.fault == "connections" || c.fault == "targets" && c.calls > 0 {
 		return nil, c.err
 	}
 	return c.targetCatalog.Conns(g)
 }
-func (c *brokenCatalog) Conn(g, n string) (*gorm.DB, error) {
+func (c *brokenCatalog) Conn(g, n string) (*mdb.Connection, error) {
 	c.calls++
 	if c.fault == "dialect" || (c.fault == "target connection" && c.calls == 2) {
 		return nil, c.err
 	}
 	return c.targetCatalog.Conn(g, n)
-}
-func (c *brokenCatalog) Targets(g string) ([]mdb.Target, error) {
-	if c.fault == "targets" {
-		return nil, c.err
-	}
-	return c.targetCatalog.Targets(g)
 }
 
 type brokenSub struct{ fstest.MapFS }
@@ -54,7 +49,7 @@ func TestPlanningResourceFailures(t *testing.T) {
 		t.Run(fault, func(t *testing.T) {
 			want := errors.New("catalog unavailable")
 			m := New(db, src)
-			m.db = &brokenCatalog{targetCatalog: db, fault: fault, err: want}
+			m.catalog = &brokenCatalog{targetCatalog: db, fault: fault, err: want}
 			_, err := m.Status(t.Context(), Filter{})
 			require.ErrorIs(t, err, want)
 		})
@@ -69,15 +64,15 @@ func TestPlanningResourceFailures(t *testing.T) {
 
 func TestMigrationHistoryErrors(t *testing.T) {
 	db := singleDatabase(t, sqliteBackend)
-	conn := db.MustDefault()
+	conn := db.MustDefault().DB()
 	m := New(db, mapMigrations(map[string]string{"000001_20260101_init.app._.sql": "SELECT 1;"}))
 	ctx := t.Context()
-	tk := task{target: mdb.Target{Group: "default", Conn: "default"}, driver: "oracle"}
+	tk := task{target: Target{Group: "default", Conn: "default"}, driver: "oracle"}
 	require.ErrorContains(t, m.up(ctx, tk), "prepare mmigrate_applied on oracle default.default")
 	tk.target.Database = "missing"
 	require.Equal(t, "oracle default.default.missing", tk.String())
-	require.ErrorIs(t, m.pin(ctx, tk.target, nil), mdb.ErrDatabaseNotFound)
-	require.ErrorIs(t, m.pin(ctx, mdb.Target{Group: "unknown"}, nil), mdb.ErrGroupNotFound)
+	require.ErrorIs(t, m.pin(ctx, tk.target, nil), mdb.ErrUseNotSupported)
+	require.ErrorIs(t, m.pin(ctx, Target{Group: "unknown", Conn: "default"}, nil), mdb.ErrConnNotFound)
 	require.NoError(t, conn.Exec("CREATE TABLE mmigrate_applied (other INTEGER)").Error)
 	_, err := m.Status(ctx, Filter{})
 	require.ErrorContains(t, err, "status sqlite default.default")
