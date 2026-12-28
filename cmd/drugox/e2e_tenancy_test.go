@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -148,6 +149,14 @@ func (m *moduleEditor) step2Repo() {
 	const file = "data/product.go"
 	m.edit(file, `"github.com/qq1060656096/drugox/mdb"`, "")
 	m.editAll(file, "mdb.Default.DB(ctx)", "Tenancy.DB(ctx)")
+
+	const svc = "service/product.go"
+	m.edit(svc, `"github.com/qq1060656096/drugox/mdb"`, strings.TrimSpace(idbImport))
+	m.edit(svc, "type ProductService struct {", "type ProductService struct {\n tenancy idb.Tenancy")
+	m.edit(svc, "NewProductService(uc *biz.ProductUsecase", "NewProductService(uc *biz.ProductUsecase, tenancy idb.Tenancy")
+	m.edit(svc, "{uc: uc}", "{uc: uc, tenancy: tenancy}")
+	m.edit(svc, "mdb.Default.Transaction", "s.tenancy.Transaction")
+	m.edit("module.go", "service.NewProductService(uc", "service.NewProductService(uc, data.Tenancy")
 }
 
 // step3Module 在入口选库。命令执行时应用才已启动。
@@ -254,6 +263,25 @@ func (m *moduleEditor) migration() string {
 
 // step6Test 从 idb/idbtest 取得同时包含租户和数据库的上下文。
 func (m *moduleEditor) step6Test() {
+	// 内存仓储没有租户，单元测试仍绑定默认库。真实回滚测试要选和仓储一致的库。
+	for _, name := range []string{"service/product_test.go", "service/event_test.go", "entry/http_test.go", "entry/cmd_test.go", "entry/consumer_test.go"} {
+		if !m.has(name) {
+			continue
+		}
+		if name != "entry/cmd_test.go" {
+			m.importIDB(name)
+		}
+		call := regexp.MustCompile(m.r.Replace(`NewProductService\(biz\.NewProductUsecase\((repo|biztest\.NewRepo\(\))\)`))
+		text := m.read(name)
+		require.Regexp(m.p.t, call, text)
+		m.p.write(m.path(name), call.ReplaceAllString(text, "$0, idb.NoTenant"))
+	}
+	const svc = "service/product_test.go"
+	m.edit(svc, `"github.com/qq1060656096/drugox/mdb"`, `tenanttest "`+demoModule+`/internal/infra/idb/idbtest"`)
+	m.edit(svc, "_, db := idbtest.Open(t)", "dbs := tenanttest.Open(t, data.Tenancy)")
+	m.edit(svc, "mdb.Default.WithDB(t.Context(), db)", "tenanttest.Context(t, dbs, data.Tenancy)")
+	m.edit(svc, "failedProductRepo{repo}))", "failedProductRepo{repo}), data.Tenancy)")
+
 	const file = "data/product_test.go"
 	m.edit(file, `"`+demoModule+`/internal/infra/idbtest"`, `"`+demoModule+`/internal/infra/idb/idbtest"`)
 	m.edit(file, `"github.com/qq1060656096/drugox/mdb"`, "")

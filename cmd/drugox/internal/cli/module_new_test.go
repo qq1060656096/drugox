@@ -58,6 +58,9 @@ func TestModuleNew(t *testing.T) {
 	// 模块直接用应用的默认库和缓存 bin default，测试用项目的 idbtest 连库
 	assert.Contains(t, readText(t, module, "module.go"), "a.DB.Default()")
 	assert.Contains(t, readText(t, module, "data/product.go"), "mdb.Default.DB(ctx)")
+	assert.Contains(t, readText(t, module, "service/product.go"), "mdb.Default.Transaction(ctx,")
+	assert.Contains(t, readText(t, module, "service/product.go"), "s.uc.UpdateProduct(txCtx,")
+	assert.Contains(t, readText(t, module, "service/product_test.go"), "TestUpdateProductRollback")
 	assert.Contains(t, readText(t, module, "data/product.go"), "\ntype productRepo struct {\n")
 	assert.Contains(t, readText(t, module, "data/product_test.go"), `"example.com/demo/internal/infra/idbtest"`)
 	for _, s := range []string{"mqueue", "mjob", "PurgeInactive", "tenant", "Tenan", "租户", `internal/infra/idb"`} {

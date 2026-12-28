@@ -82,7 +82,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
    Use the book module and the `idb` package documentation as references. All paths below start in `internal/module/invoice/`.
 
    1. In `data/data.go`, import `"example.com/library/internal/infra/idb"` and declare `const Tenancy = idb.TenantDBs`.
-   2. In `data/invoice.go`, replace every `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)` and remove the unused `mdb` import. The generated invoice module has no explicit transaction. If you need one later, follow the book module. Pass `data.Tenancy` to the service constructor and call `s.tenancy.Transaction` in `service`.
+   2. In `data/invoice.go`, replace `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)` and remove the unused `mdb` import. In `service/invoice.go`, replace the `mdb` import with `"example.com/library/internal/infra/idb"`. Add a `tenancy idb.Tenancy` field to `InvoiceService`. Accept `tenancy idb.Tenancy` as the second parameter of `NewInvoiceService` and set `tenancy: tenancy` in the struct literal. In `UpdateInvoice`, replace `mdb.Default.Transaction` with `s.tenancy.Transaction`. In `module.go`, use `service.NewInvoiceService(uc, data.Tenancy)`.
    3. In `module.go`, import `idb`. Keep the `a.DB == nil` check in `Boot` and remove the call to `a.DB.Default()`. Replace the `Routes` and `Commands` fields with the following. `data.Tenancy.Command(a)` defers selecting the database until the command runs.
 
       ```go
@@ -116,7 +116,9 @@ The library opens branches, and each branch is a tenant: books, readers and lend
       rmdir migrations/default
       ```
 
-   6. In `entry/cmd_test.go`, import `idb` and pass `idb.CommandContext` as the second argument to `Command`. In `data/invoice_test.go`, remove the `mdb` import and change the test helper import to `"example.com/library/internal/infra/idb/idbtest"`. Replace the first three lines of `TestRepo` with these lines.
+   6. In `entry/cmd_test.go`, `entry/http_test.go` and `service/invoice_test.go`, import `idb` and pass `idb.NoTenant` as the second argument of `NewInvoiceService` when using the in-memory repository. Keep the default test database bindings for these tests. In `TestUpdateInvoiceRollback`, pass `data.Tenancy` instead. Replace the `mdb` import with `tenanttest "example.com/library/internal/infra/idb/idbtest"` and use `dbs := tenanttest.Open(t, data.Tenancy)` and `ctx := tenanttest.Context(t, dbs, data.Tenancy)` to bind a real tenant database.
+
+      In `entry/cmd_test.go`, pass `idb.CommandContext` as the second argument to `Command`. In `data/invoice_test.go`, remove the `mdb` import and change the test helper import to `"example.com/library/internal/infra/idb/idbtest"`. Replace the first three lines of `TestRepo` with these lines.
 
       ```go
       dbs := idbtest.Open(t, Tenancy)

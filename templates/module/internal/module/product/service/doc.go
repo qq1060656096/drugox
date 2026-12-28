@@ -2,12 +2,12 @@
 // Package service 是本模块的应用层（对应 Kratos 的 service）：定义各入口共用的输入和输出类型（Input、Output），
 // 把 Input 转成 biz 的 Params 调用 biz.ProductUsecase，再把返回的业务对象转成 Output。不校验、不填默认值，
 // 也不写业务规则：都在 biz。
-// 多次操作要一起提交时，在这里用 mdb.Default.Transaction 开启事务，把回调的上下文传给 usecase。
+// UpdateProduct 用 mdb.Default.Transaction 包住更新和读回。把回调的上下文传给 usecase，提交成功后再返回结果。
 //
 // 方法是动词加实体名，如 CreateProduct，收 *CreateProductInput、返回 *ProductOutput；只需要一个 ID 的方法直接收 id，
 // 如 GetProduct；删除只返回 error。Input、Output 是普通的 Go 结构体，json 标签就是 HTTP 的字段名。
 //
-// 它不知道是谁在调用：HTTP、命令行、队列消费者、任务都经过 entry 包调用这里的方法，
+// 它不知道是谁在调用：HTTP、命令行和队列消费者通过 entry 调用，任务在 module.go 里直接调用，
 // 所以本包不引用 net/http、mhttpx、cobra。返回的错误：
 //
 //	*mvalid.Error     输入没通过 biz 的校验，Fields 是每个字段的错误，提示语已用 ctx 里的语言翻译

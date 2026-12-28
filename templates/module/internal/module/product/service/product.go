@@ -6,6 +6,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 )
 
@@ -115,7 +117,13 @@ func (s *ProductService) CreateProduct(ctx context.Context, in *CreateProductInp
 
 // UpdateProduct 用 in 整体替换记录，返回修改后的整条记录。in 不合法时返回 *mvalid.Error。
 func (s *ProductService) UpdateProduct(ctx context.Context, in *UpdateProductInput) (*ProductOutput, error) {
-	p, err := s.uc.UpdateProduct(ctx, biz.UpdateProductParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+	// 更新和读回必须在同一事务内完成，避免返回其他请求随后写入的值。
+	var p *biz.Product
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		p, err = s.uc.UpdateProduct(txCtx, biz.UpdateProductParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

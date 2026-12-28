@@ -27,10 +27,10 @@ go tool drugox module resource add order order_item
 | `biz/order_item.go` | 业务对象 `OrderItem`、工厂 `NewOrderItem`、各方法的 Params、存取接口 `OrderItemRepo`、`OrderItemUsecase`、错误 `ErrOrderItemNotFound` |
 | `biz/biztest/order_item.go` | 测试用的内存仓储 `biztest.OrderItemRepo`、`biztest.NewOrderItemRepo` |
 | `data/order_item.go` | 表的行 `orderItemRecord`、仓储 `orderItemRepo` 和 `NewOrderItemRepo`；用 `mdb.Default.DB(ctx)` 取库 |
-| `service/order_item.go` | 各方法的 Input、`OrderItemOutput`、`OrderItemService` |
+| `service/order_item.go` | 各方法的 Input、`OrderItemOutput`、`OrderItemService`。`UpdateOrderItem` 用 `mdb.Default.Transaction` 包住更新和读回 |
 {{if $serve}}| `entry/order_item_http.go` | `OrderItemHTTP`、`NewOrderItemHTTP`：路由 `/order_items` 的增删改查和分页 |
 {{end}}| `entry/order_item_cmd.go` | `OrderItemCommand`：命令 `order_item create`、`get`、`list` |
-| 以上每个文件的 `_test.go` | 各层的测试；模块的 `service` 包还没有 `TestNoTransportImports` 时另加 `service/imports_test.go` |
+| 以上每个文件的 `_test.go` | 各层的测试，包括使用真实仓储的更新回滚测试。模块的 `service` 包还没有 `TestNoTransportImports` 时另加 `service/imports_test.go` |
 | `translations/zh-CN.toml` | 补上这个文件还没有的译文；都有时不改 |
 | `module.go` | 接上新资源，见下面 |
 

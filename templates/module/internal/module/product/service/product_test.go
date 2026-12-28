@@ -3,6 +3,7 @@
 package service
 
 import (
+	"context"
 	"testing"
 	//drugox:if job
 	"time"
@@ -11,10 +12,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/module/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz/biztest"
+	"github.com/qq1060656096/drugox/templates/module/internal/module/product/data"
 )
 
 // newService 用 repo 组装 usecase 和 ProductService，repo 里先放三条记录：ID 1、2、3。
@@ -67,7 +71,7 @@ func TestCreateProduct(t *testing.T) {
 // TestUpdateGetDeleteProduct 检查修改、读取和删除，以及记录不存在时的错误。
 func TestUpdateGetDeleteProduct(t *testing.T) {
 	svc, _ := newService(t)
-	ctx := t.Context()
+	ctx := idbtest.Memory(t, t.Context())
 	updated, err := svc.UpdateProduct(ctx, &UpdateProductInput{ID: 1, Name: "Renamed", Status: biz.StatusInactive})
 	require.NoError(t, err)
 	assert.Equal(t, "Renamed", updated.Name)
@@ -90,7 +94,7 @@ func TestUpdateGetDeleteProduct(t *testing.T) {
 // TestStorageErrors 检查数据库故障原样返回。
 func TestStorageErrors(t *testing.T) {
 	svc, repo := newService(t)
-	ctx := t.Context()
+	ctx := idbtest.Memory(t, t.Context())
 	for _, op := range []string{"save", "update", "delete", "find", "list"} {
 		repo.FailOn = op
 		var err error
@@ -115,7 +119,7 @@ func TestStorageErrors(t *testing.T) {
 // TestPurgeInactiveProducts 检查清理停用超过 30 天的记录。
 func TestPurgeInactiveProducts(t *testing.T) {
 	svc, repo := newService(t)
-	ctx := t.Context()
+	ctx := idbtest.Memory(t, t.Context())
 	_, err := svc.UpdateProduct(ctx, &UpdateProductInput{ID: 1, Name: "First", Status: biz.StatusInactive})
 	require.NoError(t, err)
 	repo.SetUpdatedAt(1, time.Now().Add(-31*24*time.Hour))
@@ -130,3 +134,30 @@ func TestPurgeInactiveProducts(t *testing.T) {
 }
 
 //drugox:end
+
+// failedProductRepo 在真实写入和读回之后模拟失败。
+type failedProductRepo struct{ biz.ProductRepo }
+
+// Update 完成真实写入后返回错误，触发外层事务回滚。
+func (r failedProductRepo) Update(ctx context.Context, p *biz.Product) (*biz.Product, error) {
+	if _, err := r.ProductRepo.Update(ctx, p); err != nil {
+		return nil, err
+	}
+	return nil, biztest.ErrStorage
+}
+
+// TestUpdateProductRollback 验证仓储使用服务传入的事务，失败时没有输出也没有留下修改。
+func TestUpdateProductRollback(t *testing.T) {
+	_, db := idbtest.Open(t)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	repo := data.NewProductRepo()
+	svc := NewProductService(biz.NewProductUsecase(failedProductRepo{repo}))
+	created, err := svc.CreateProduct(ctx, &CreateProductInput{Name: "Before"})
+	require.NoError(t, err)
+	out, err := svc.UpdateProduct(ctx, &UpdateProductInput{ID: created.ID, Name: "After"})
+	require.ErrorIs(t, err, biztest.ErrStorage)
+	require.Nil(t, out)
+	got, err := svc.GetProduct(ctx, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Before", got.Name)
+}

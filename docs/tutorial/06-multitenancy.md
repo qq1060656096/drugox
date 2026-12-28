@@ -82,7 +82,7 @@
    对照 book 模块和 `idb` 的包文档完成下面六步。代码路径相对于 `internal/module/invoice/`。
 
    1. 在 `data/data.go` 导入 `"example.com/library/internal/infra/idb"`，声明 `const Tenancy = idb.TenantDBs`。
-   2. 在 `data/invoice.go` 把每处 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`，删掉用不到的 `mdb` 导入。生成的 invoice 模块没有显式事务。以后需要事务时，参照 `book` 模块给服务构造函数传入 `data.Tenancy`，在 `service` 调用 `s.tenancy.Transaction`。
+   2. 在 `data/invoice.go` 把每处 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`，删掉 `mdb` 导入。在 `service/invoice.go` 把 `mdb` 的导入换成 `"example.com/library/internal/infra/idb"`。给 `InvoiceService` 加字段 `tenancy idb.Tenancy`，给 `NewInvoiceService` 加第二个参数 `tenancy idb.Tenancy`，构造时填入 `tenancy: tenancy`。把 `UpdateInvoice` 里的 `mdb.Default.Transaction` 改成 `s.tenancy.Transaction`。在 `module.go` 改用 `service.NewInvoiceService(uc, data.Tenancy)`。
    3. 在 `module.go` 导入 `idb`。`Boot` 保留 `a.DB == nil` 检查，去掉对 `a.DB.Default()` 的检查。把 `Routes` 和 `Commands` 两个字段替换为下面的代码。`data.Tenancy.Command(a)` 把选库推迟到真正执行命令时。
 
       ```go
@@ -116,7 +116,9 @@
       rmdir migrations/default
       ```
 
-   6. 在 `entry/cmd_test.go` 导入 `idb`，给 `Command` 加上第二个参数 `idb.CommandContext`。在 `data/invoice_test.go` 删掉 `mdb` 的导入，把测试辅助包换成 `"example.com/library/internal/infra/idb/idbtest"`。将 `TestRepo` 开头的三行改成下面这样。
+   6. 在 `entry/cmd_test.go`、`entry/http_test.go`、`service/invoice_test.go` 导入 `idb`。使用内存仓储时，给 `NewInvoiceService` 加第二个参数 `idb.NoTenant`，保留已有的默认库测试辅助函数。`TestUpdateInvoiceRollback` 用真实仓储，第二个参数传 `data.Tenancy`。把 `mdb` 导入换成 `tenanttest "example.com/library/internal/infra/idb/idbtest"`，开头两行改为 `dbs := tenanttest.Open(t, data.Tenancy)` 和 `ctx := tenanttest.Context(t, dbs, data.Tenancy)`。
+
+      在 `entry/cmd_test.go` 给 `Command` 加上第二个参数 `idb.CommandContext`。在 `data/invoice_test.go` 删掉 `mdb` 的导入，把测试辅助包换成 `"example.com/library/internal/infra/idb/idbtest"`。将 `TestRepo` 开头的三行改成下面这样。
 
       ```go
       dbs := idbtest.Open(t, Tenancy)

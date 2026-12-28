@@ -35,6 +35,7 @@ func TestNoTransportImports(t *testing.T) {
 		for _, imp := range f.Imports {
 			path, err := strconv.Unquote(imp.Path.Value)
 			require.NoError(t, err)
+			assert.False(t, strings.HasPrefix(path, "gorm.io/") || strings.HasSuffix(path, "/data"), "%s imports %s; access storage through a use case", name, path)
 			assert.NotContains(t, forbidden, path, "%s imports %s; put transport code in the entry package", name, path)
 		}
 	}

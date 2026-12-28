@@ -18,6 +18,7 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/module/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/service"
@@ -33,7 +34,7 @@ func newTestRouter(t *testing.T, repo biz.ProductRepo) http.Handler {
 	require.NoError(t, tr.Load(mvalid.TranslationsFS()))
 	require.NoError(t, tr.Load(os.DirFS("../translations")))
 	r := chi.NewRouter()
-	r.Use(tr.Middleware)
+	r.Use(tr.Middleware, idbtest.MemoryMiddleware(t))
 	NewHTTP(service.NewProductService(biz.NewProductUsecase(repo))).Routes(r)
 	return r
 }

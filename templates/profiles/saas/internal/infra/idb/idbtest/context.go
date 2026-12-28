@@ -9,10 +9,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
-	_ "github.com/qq1060656096/drugox/mdb/sqlite" // 内存仓储的测试仍使用真实事务
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	base "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 )
 
 // Public 给 fn 传入绑定好公共库的上下文。
@@ -30,24 +30,16 @@ func Business(t testing.TB, dbs *mdb.Manager, tenantID uint64, fn func(context.C
 	fn(ctx)
 }
 
-func memoryDB(t testing.TB) *gorm.DB {
-	t.Helper()
-	m, err := mdb.New(mdb.Config{"test": {"memory": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}}})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	return m.MustConn("test", "memory").DB()
-}
-
 // Memory 给使用内存仓储的服务测试提供真实的公共库事务。
 func Memory(t testing.TB, ctx context.Context) context.Context {
 	t.Helper()
-	return idb.Public.WithDB(ctx, memoryDB(t))
+	return idb.Public.WithDB(ctx, base.MemoryDB(t))
 }
 
 // MemoryBusiness 为内存业务仓储的测试绑定租户和业务库。
 func MemoryBusiness(t testing.TB, ctx context.Context) context.Context {
 	t.Helper()
-	return idb.Business.WithDB(mtenant.WithID(ctx, "1"), memoryDB(t))
+	return idb.Business.WithDB(mtenant.WithID(ctx, "1"), base.MemoryDB(t))
 }
 
 // MemoryMiddleware 为使用内存仓储的 HTTP 测试绑定公共库。
@@ -64,7 +56,7 @@ func MemoryBusinessMiddleware(t testing.TB) func(http.Handler) http.Handler {
 func memoryMiddleware(t testing.TB, role interface {
 	WithDB(context.Context, *gorm.DB) context.Context
 }) func(http.Handler) http.Handler {
-	db := memoryDB(t)
+	db := base.MemoryDB(t)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
