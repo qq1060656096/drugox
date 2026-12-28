@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/data"
 )
@@ -40,7 +40,7 @@ func TestCreate(t *testing.T) {
 
 	in := biz.CreateForAccountParams{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理", Now: createdAt}
 	var employee *biz.Employee
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		var err error
 		employee, err = employees.CreateForAccount(ctx, in)
 		return err
@@ -57,7 +57,7 @@ func TestCreate(t *testing.T) {
 	got.CreatedAt, got.UpdatedAt = time.Time{}, time.Time{}
 	assert.Equal(t, stored{TenantID: 1, AccountID: 7, Name: "王伟", Position: "经理"}, got)
 
-	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		_, err := employees.CreateForAccount(ctx, in)
 		return err
 	})
@@ -68,5 +68,5 @@ func TestCreate(t *testing.T) {
 func TestMissingScope(t *testing.T) {
 	ctx := t.Context()
 	_, err := biz.NewEmployeeUsecase(data.NewEmployeeRepo()).CreateForAccount(ctx, biz.CreateForAccountParams{TenantID: 1, AccountID: 1, Name: "Wang", Now: createdAt})
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 }

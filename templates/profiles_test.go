@@ -108,8 +108,6 @@ var only = map[string][]string{
 	"migrations/schema_test.go": {"saas"},
 	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库
 	"internal/infra/idb/": {"tenant-db", "saas"},
-	// SaaS 每次服务调用的数据库作用域
-	"internal/infra/iscope/": {"saas"},
 	// 注册、登录用的基础库：密码和 token、整理手机号、发号
 	"internal/infra/iauth/":     {"saas"},
 	"internal/infra/icontact/":  {"saas"},

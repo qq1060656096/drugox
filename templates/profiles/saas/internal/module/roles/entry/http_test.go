@@ -18,7 +18,7 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/service"
@@ -55,7 +55,7 @@ func translator(t *testing.T) *mlang.Translator {
 func newTestRouter(t *testing.T, svc *service.RoleService) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
-	r.Use(translator(t).Middleware, iscopetest.MemoryMiddleware)
+	r.Use(translator(t).Middleware, idbtest.MemoryMiddleware)
 	NewHTTP(svc).Routes(r)
 	return r
 }

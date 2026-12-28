@@ -8,8 +8,8 @@ import (
 
 	"github.com/qq1060656096/drugox/app"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 )
 
@@ -20,7 +20,7 @@ func TestNewUsecase(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := idbtest.Context(t, 1)
-	require.NoError(t, iscope.Public.Use(iscope.WithManager(ctx, dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
 		_, err = uc.FindForLogin(ctx, "13800000000")
 		require.ErrorIs(t, err, biz.ErrNotFound)
 		_, err = uc.GetAccount(ctx, 1)

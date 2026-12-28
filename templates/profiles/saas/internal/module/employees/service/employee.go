@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
@@ -220,11 +219,11 @@ func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployee
 	}
 
 	var employee *biz.Employee
-	err = iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err = idb.Public.Use(ctx, func(ctx context.Context) error {
 		if err := s.checkLoginName(ctx, e.LoginName); err != nil {
 			return err
 		}
-		err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 			account, err := s.accounts.CreateInternal(ctx, accountbiz.CreateInternalParams{
 				TenantID: tenantID, LoginName: e.LoginName, LoginNameType: e.LoginNameType,
 				PasswordHash: hash, Now: e.CreatedAt,
@@ -253,7 +252,7 @@ func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployee
 // UpdateEmployee 用 in 整体替换员工资料，返回修改后的整个员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) UpdateEmployee(ctx context.Context, in *UpdateEmployeeInput) (*EmployeeOutput, error) {
 	var employee *biz.Employee
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		employee, err = s.uc.UpdateEmployee(ctx, biz.UpdateEmployeeParams{
 			ID:       in.ID,
@@ -273,7 +272,7 @@ func (s *EmployeeService) UpdateEmployee(ctx context.Context, in *UpdateEmployee
 // GetEmployee 返回 ID 为 id 的员工。
 func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*EmployeeOutput, error) {
 	var employee *biz.Employee
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		employee, err = s.uc.GetEmployee(ctx, id)
 		if err != nil {
@@ -287,7 +286,7 @@ func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*Employee
 // ListEmployees 按 ID 倒序（新的在前）分页列出员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesInput) (*ListEmployeeOutput, error) {
 	var page *biz.EmployeePage
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		page, err = s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
 		if err != nil {
@@ -309,7 +308,7 @@ func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesIn
 // DisableEmployee 停用账号并作废登录。
 func (s *EmployeeService) DisableEmployee(ctx context.Context, in *DisableEmployeeInput) (*EmployeeOutput, error) {
 	var e *biz.Employee
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		var tenantID uint64
 		e, tenantID, err = s.target(ctx, in.OperatorID, in.ID)
@@ -334,7 +333,7 @@ func (s *EmployeeService) DisableEmployee(ctx context.Context, in *DisableEmploy
 // EnableEmployee 重新启用账号。只有之前停用的账号才需要再次作废旧登录。
 func (s *EmployeeService) EnableEmployee(ctx context.Context, in *EnableEmployeeInput) (*EmployeeOutput, error) {
 	var e *biz.Employee
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		var tenantID uint64
 		e, tenantID, err = s.target(ctx, in.OperatorID, in.ID)
@@ -362,7 +361,7 @@ func (s *EmployeeService) EnableEmployee(ctx context.Context, in *EnableEmployee
 
 // DeleteEmployee 删除员工、账号和角色分配，并作废登录。
 func (s *EmployeeService) DeleteEmployee(ctx context.Context, in *DeleteEmployeeInput) error {
-	return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	return idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		e, tenantID, err := s.target(ctx, in.OperatorID, in.ID)
 		if err != nil {
 			return err
@@ -391,7 +390,7 @@ func (s *EmployeeService) SetEmployeeRoles(ctx context.Context, in *SetEmployeeR
 		return nil, err
 	}
 	var e *biz.Employee
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		var tenantID uint64
 		e, tenantID, err = s.target(ctx, in.OperatorID, in.ID)

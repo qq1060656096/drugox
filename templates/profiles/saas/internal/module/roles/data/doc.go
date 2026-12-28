@@ -1,4 +1,4 @@
-// Package data 是角色模块的数据层。仓储用 iscope.DB 从 ctx 取公共库。
+// Package data 是角色模块的数据层。仓储用 idb.Public.DB 从 ctx 取公共库。
 // role.go 的 roleRepo 实现 biz.RoleRepo，读写表 tenant_role 和 tenant_account_role。
 //
 // 两张表都在公共库里，按 tenant_id 分租户：internal/infra/idb 不替查询加条件，读写角色从 rows 开始，

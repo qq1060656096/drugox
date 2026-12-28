@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 )
 
@@ -75,7 +74,7 @@ func NewRoleRepo() biz.RoleRepo { return &roleRepo{} }
 
 // Save 给当前租户插入角色 role，返回保存后的整个角色（填上 ID）。编码被占时返回 biz.ErrCodeTaken。
 func (r *roleRepo) Save(ctx context.Context, role *biz.Role) (*biz.Role, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +95,7 @@ func (r *roleRepo) Save(ctx context.Context, role *biz.Role) (*biz.Role, error) 
 // Update 按 role.ID 更新编码、名字和修改时间，再读回整行返回。
 // 当前租户没有这个角色时返回 biz.ErrNotFound，编码被别的角色占了时返回 biz.ErrCodeTaken。
 func (r *roleRepo) Update(ctx context.Context, role *biz.Role) (*biz.Role, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -121,8 +120,8 @@ func (r *roleRepo) Update(ctx context.Context, role *biz.Role) (*biz.Role, error
 
 // writeError 复查角色编码，别人刚占用了同一个编码时返回 biz.ErrCodeTaken。
 func writeError(ctx context.Context, err error, code string, exceptID uint64) error {
-	return iscope.Recheck(ctx, err, func(ctx context.Context) error {
-		db, err := iscope.DB(ctx, iscope.Public)
+	return idb.Recheck(ctx, err, func(ctx context.Context) error {
+		db, err := idb.Public.DB(ctx)
 		if err != nil {
 			return err
 		}
@@ -147,7 +146,7 @@ func checkCode(db *gorm.DB, code string, exceptID uint64) error {
 
 // FindByID 返回当前租户的角色 id，没有时返回 biz.ErrNotFound。
 func (r *roleRepo) FindByID(ctx context.Context, id uint64) (*biz.Role, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +159,7 @@ func (r *roleRepo) FindByID(ctx context.Context, id uint64) (*biz.Role, error) {
 
 // List 返回当前租户的全部角色：系统角色在最前，其余按 ID 从小到大。
 func (r *roleRepo) List(ctx context.Context) ([]*biz.Role, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +184,7 @@ func ordered(q *gorm.DB) *gorm.DB {
 // Delete 删除当前租户的角色 id：先锁住这家的分配（和分角色的事务串行），没有账号分着它才删。
 // 没有这个角色返回 biz.ErrNotFound，还分给账号返回 biz.ErrInUse。
 func (r *roleRepo) Delete(ctx context.Context, id uint64) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -220,7 +219,7 @@ func (r *roleRepo) IsAdmin(ctx context.Context, accountID uint64) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -240,7 +239,7 @@ func (r *roleRepo) ListByAccounts(ctx context.Context, accountIDs []uint64) (map
 	if len(accountIDs) == 0 {
 		return out, nil
 	}
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +289,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 // 必须是事务里的第一条语句：MySQL 的事务默认按第一次查询时的样子读数据（可重复读），
 // 先查了别的再来拿锁，就看不到前一个事务提交的结果。
 func (r *roleRepo) Lock(ctx context.Context, tenantID uint64) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -304,7 +303,7 @@ func (r *roleRepo) Lock(ctx context.Context, tenantID uint64) error {
 
 // CreateAdmin 将新租户的管理员角色写入公共库。
 func (r *roleRepo) CreateAdmin(ctx context.Context, tenantID uint64, role *biz.Role) (uint64, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -321,7 +320,7 @@ func (r *roleRepo) CreateAdmin(ctx context.Context, tenantID uint64, role *biz.R
 //
 // 不检查账号在不在、是不是这家的，由调用方查好；修改已有租户时，事务的第一条语句要调 Lock。
 func (r *roleRepo) SetAccountRoles(ctx context.Context, tenantID, accountID uint64, roleIDs []uint64, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -354,7 +353,7 @@ func (r *roleRepo) SetAccountRoles(ctx context.Context, tenantID, accountID uint
 // RemoveAccount 在调用方的公共库事务里删掉租户 tenantID 的账号 accountID 的全部角色分配，本来没有时什么都不做。
 // 修改已有租户时，事务的第一条语句要调 Lock。
 func (r *roleRepo) RemoveAccount(ctx context.Context, tenantID, accountID uint64) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}

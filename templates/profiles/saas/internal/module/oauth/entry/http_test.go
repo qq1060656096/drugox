@@ -31,9 +31,9 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
@@ -153,7 +153,7 @@ type fixture struct {
 // newFixture 建一个执行过迁移的临时库，在上面组装账号、租户两个模块的查询和登录模块的各层。
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	dbs, _ := idbtest.Open(t)
+	dbs, _ := plain.Open(t)
 	signer, err := iauth.NewTokenSigner(testSecret, accessTTL)
 	require.NoError(t, err)
 	f := &fixture{dbs: dbs, clock: &clock{now: start}, signer: signer, log: new(bytes.Buffer)}
@@ -165,7 +165,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	uc := biz.NewTokenUsecase(data.NewRefreshTokenRepo(), signer, refreshTTL,
 		slog.New(slog.NewJSONHandler(f.log, nil)), biz.WithClock(f.clock.Now))
-	f.router = newRouter(t, iscope.Middleware(f.dbs), service.NewTokenService(uc, accounts, tenantUC))
+	f.router = newRouter(t, idb.Middleware(f.dbs), service.NewTokenService(uc, accounts, tenantUC))
 	f.auth = service.NewAuthService(biz.NewAuthUsecase(signer), accounts, tenantUC)
 	return f
 }
@@ -202,7 +202,7 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, loginName, plain str
 	t.Helper()
 	hash := hashOf(t, plain)
 	var created *accountbiz.Account
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		var err error
 		created, err = accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
@@ -628,7 +628,7 @@ func TestLoginDeletedAccount(t *testing.T) {
 // TestTokenBadRequest 检查请求不对：少传字段、请求体发的是 JSON 不是表单、表单解析不了，都是 400、invalid_request；
 // grant_type 不认识是 400、unsupported_grant_type。值只从请求体的表单里取，写在地址的问号后面不算。不连库。
 func TestTokenBadRequest(t *testing.T) {
-	router := newRouter(t, iscopetest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
+	router := newRouter(t, idbtest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
 
 	full := passwordForm(gsCode, zhangMobile, zhangPassword)
 	// without 返回去掉 key 这一项的登录表单
@@ -1069,7 +1069,7 @@ func TestRevokeUnknownOrDeadToken(t *testing.T) {
 
 // TestRevokeBadRequest 检查退出时没传 token、表单解析不了：400、invalid_request。写在地址的问号后面不算。不连库。
 func TestRevokeBadRequest(t *testing.T) {
-	router := newRouter(t, iscopetest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
+	router := newRouter(t, idbtest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, nil))
 	malformed := httptest.NewRequest(http.MethodPost, revokePath, strings.NewReader("token=%zz"))
 	malformed.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -1106,7 +1106,7 @@ func (brokenTenants) GetTenant(context.Context, uint64) (*tenantsbiz.Tenant, err
 // TestInternalError 检查程序自己出错（对照表以外的错）：500，这时是 problem+json 的形状，响应里不带内部的错，
 // 照样带着不让缓存的两个头。不连库。
 func TestInternalError(t *testing.T) {
-	router := newRouter(t, iscopetest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, brokenTenants{}))
+	router := newRouter(t, idbtest.MemoryMiddleware, service.NewTokenService(biz.NewTokenUsecase(nil, nil, refreshTTL, nil), nil, brokenTenants{}))
 	rec := serve(router, formRequest(tokenPath, passwordForm(gsCode, zhangMobile, zhangPassword)))
 	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	assert.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))

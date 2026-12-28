@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/service"
 )
@@ -46,7 +46,7 @@ func TestRequire(t *testing.T) {
 	platform := func(_ *service.AppOutput, err error) { require.NoError(t, err) }
 	setStatus := func(app string, status int8) {
 		t.Helper()
-		platform(f.apps.SetAppStatus(iscope.WithMemoryRepositories(t.Context()), &service.SetAppStatusInput{Code: app, Status: status}))
+		platform(f.apps.SetAppStatus(idb.WithMemoryRepositories(t.Context()), &service.SetAppStatusInput{Code: app, Status: status}))
 	}
 
 	forbidden("shop", "APP_NOT_INSTALLED", "请先开通应用 shop")
@@ -80,7 +80,7 @@ func TestRequireError(t *testing.T) {
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("must not be called") })
 	h := Require(f.svc, "shop")(next)
 
-	rec := serve(iscope.WithMemoryRepositories(t.Context()), h, http.MethodGet, "/", "")
+	rec := serve(idb.WithMemoryRepositories(t.Context()), h, http.MethodGet, "/", "")
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	f.repo.FailOn = "list"
 	rec = serve(tenant(t), h, http.MethodGet, "/", "")

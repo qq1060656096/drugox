@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 )
 
@@ -68,7 +68,7 @@ func NewRoleService(uc *biz.RoleUsecase) *RoleService {
 // ListRoles 列出当前租户的全部角色。
 func (s *RoleService) ListRoles(ctx context.Context) (*ListRoleOutput, error) {
 	var roles []*biz.Role
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		roles, err = s.uc.ListRoles(ctx)
 		return err
@@ -86,7 +86,7 @@ func (s *RoleService) ListRoles(ctx context.Context) (*ListRoleOutput, error) {
 // GetRole 返回 ID 为 id 的角色。
 func (s *RoleService) GetRole(ctx context.Context, id uint64) (*RoleOutput, error) {
 	var r *biz.Role
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		r, err = s.uc.GetRole(ctx, id)
 		return err
@@ -101,7 +101,7 @@ func (s *RoleService) GetRole(ctx context.Context, id uint64) (*RoleOutput, erro
 // CreateRole 新建自定义角色，返回保存后的整个角色。in 不合法时返回 *mvalid.Error。
 func (s *RoleService) CreateRole(ctx context.Context, in *CreateRoleInput) (*RoleOutput, error) {
 	var r *biz.Role
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		r, err = s.uc.CreateRole(ctx, biz.CreateRoleParams{Code: in.Code, Name: in.Name})
 		return err
@@ -116,7 +116,7 @@ func (s *RoleService) CreateRole(ctx context.Context, in *CreateRoleInput) (*Rol
 // UpdateRole 用 in 整体替换自定义角色，返回修改后的整个角色。in 不合法时返回 *mvalid.Error。
 func (s *RoleService) UpdateRole(ctx context.Context, in *UpdateRoleInput) (*RoleOutput, error) {
 	var r *biz.Role
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		r, err = s.uc.UpdateRole(ctx, biz.UpdateRoleParams{ID: in.ID, Code: in.Code, Name: in.Name})
 		return err
@@ -130,13 +130,13 @@ func (s *RoleService) UpdateRole(ctx context.Context, in *UpdateRoleInput) (*Rol
 
 // DeleteRole 删除 ID 为 id 的自定义角色。
 func (s *RoleService) DeleteRole(ctx context.Context, id uint64) error {
-	return iscope.Public.Use(ctx, func(ctx context.Context) error {
+	return idb.Public.Use(ctx, func(ctx context.Context) error {
 		role, err := s.uc.GetRole(ctx, id)
 		if err != nil {
 			return err
 		}
 		// 删除事务的第一条 SQL 必须锁住角色分配。
-		return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+		return idb.Public.Transaction(ctx, func(ctx context.Context) error {
 			return s.uc.DeleteRole(ctx, role)
 		})
 	})
@@ -145,7 +145,7 @@ func (s *RoleService) DeleteRole(ctx context.Context, id uint64) error {
 // IsAdmin 报告当前租户的账号 accountID 是不是管理员。
 func (s *RoleService) IsAdmin(ctx context.Context, accountID uint64) (bool, error) {
 	var admin bool
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		admin, err = s.uc.IsAdmin(ctx, accountID)
 		return err

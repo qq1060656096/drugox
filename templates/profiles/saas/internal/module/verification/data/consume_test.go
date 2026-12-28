@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/data"
@@ -28,13 +28,13 @@ func setup(t *testing.T) (ctx context.Context, db *gorm.DB, check func() (uint64
 	t.Helper()
 	dbs, db := idbtest.Open(t)
 	sender := &biztest.Sender{}
-	ctx = iscope.WithManager(t.Context(), dbs)
+	ctx = idb.WithManager(t.Context(), dbs)
 	uc := biz.NewCodeUsecase(data.NewCodeRepo(), sender, biz.WithClock(func() time.Time { return now }))
 	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
 	code := sender.LastCode()
 	check = func() (uint64, error) {
 		var id uint64
-		err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+		err := idb.Public.Use(ctx, func(ctx context.Context) error {
 			var err error
 			id, err = uc.CheckCode(ctx, mobile, biz.PurposeRegister, code)
 			return err
@@ -51,7 +51,7 @@ func setup(t *testing.T) (ctx context.Context, db *gorm.DB, check func() (uint64
 
 // consume 在自己的事务里用掉验证码 id。
 func consume(ctx context.Context, id uint64, at time.Time) error {
-	return iscope.Public.Transaction(ctx, func(ctx context.Context) error { return data.NewCodeRepo().Consume(ctx, id, at) })
+	return idb.Public.Transaction(ctx, func(ctx context.Context) error { return data.NewCodeRepo().Consume(ctx, id, at) })
 }
 
 // usedAt 读出验证码 id 用掉的时间，没用时 Valid 是 false。
@@ -81,7 +81,7 @@ func TestConsume(t *testing.T) {
 func TestConsumeRollback(t *testing.T) {
 	ctx, db, check, id := setup(t)
 	errAbort := errors.New("abort")
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		if err := data.NewCodeRepo().Consume(ctx, id, now); err != nil {
 			return err
 		}
@@ -124,5 +124,5 @@ func TestConsumeStorageError(t *testing.T) {
 // TestMissingScope 检查漏传公共库作用域时直接返回错误。
 func TestMissingScope(t *testing.T) {
 	ctx := t.Context()
-	require.ErrorIs(t, data.NewCodeRepo().Consume(ctx, 1, now), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, data.NewCodeRepo().Consume(ctx, 1, now), idb.ErrScopeNotFound)
 }

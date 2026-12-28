@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -52,7 +52,7 @@ func NewDatabaseRepo() biz.DatabaseRepo { return &databaseRepo{} }
 // Save 登记业务库 d：先按名字查，登记过时返回 biz.ErrDatabaseExists；插入失败时再查一次，
 // 别人刚登记了同一个库（唯一索引冲突）也返回 biz.ErrDatabaseExists。
 func (r *databaseRepo) Save(ctx context.Context, d *biz.Database) (*biz.Database, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func registered(db *gorm.DB, name string) bool {
 
 // Update 改业务库 d.Name 收不收新租户和修改时间，读回来返回；没登记过时返回 biz.ErrDatabaseNotFound。
 func (r *databaseRepo) Update(ctx context.Context, d *biz.Database) (*biz.Database, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ func findDatabase(db *gorm.DB, name string) (*biz.Database, error) {
 
 // List 按名字的顺序返回登记过的全部业务库。
 func (r *databaseRepo) List(ctx context.Context) ([]*biz.Database, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}

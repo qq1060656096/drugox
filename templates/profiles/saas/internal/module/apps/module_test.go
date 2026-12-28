@@ -22,8 +22,8 @@ import (
 	"github.com/qq1060656096/drugox/mlog"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
@@ -96,7 +96,7 @@ func TestModule(t *testing.T) {
 	h := requireShop(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	for id, want := range map[uint64]int{3: http.StatusNoContent, 1: http.StatusForbidden} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(iscope.WithManager(idbtest.Context(t, id), a.DB), http.MethodGet, "/", nil))
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(idb.WithManager(idbtest.Context(t, id), a.DB), http.MethodGet, "/", nil))
 		assert.Equal(t, want, rec.Code, "tenant %d", id)
 	}
 
@@ -162,7 +162,7 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 	roleUC := rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo())
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
 		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,

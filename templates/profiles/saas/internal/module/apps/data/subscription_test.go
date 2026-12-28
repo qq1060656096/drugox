@@ -12,7 +12,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 )
 
@@ -24,7 +24,7 @@ func subscription(appID uint64) *biz.Subscription {
 // TestSubscriptionRepo 验证开通记录的读写：到期时间能写能清，一家租户的一个应用只有一条。
 func TestSubscriptionRepo(t *testing.T) {
 	repo := NewSubscriptionRepo()
-	iscopetest.Public(t, open(t), func(base context.Context) {
+	idbtest.Public(t, open(t), func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 
 		items, err := repo.List(ctx)
@@ -71,7 +71,7 @@ func TestSubscriptionRepo(t *testing.T) {
 // TestTenantIsolation 检查 1 号租户的开通记录，2 号和 3 号都看不到、改不了，也不妨碍他们开通同一个应用。
 func TestTenantIsolation(t *testing.T) {
 	repo := NewSubscriptionRepo()
-	iscopetest.Public(t, open(t), func(base context.Context) {
+	idbtest.Public(t, open(t), func(base context.Context) {
 		owner := mtenant.WithID(base, "1")
 		mine, err := repo.Save(owner, subscription(5))
 		require.NoError(t, err)
@@ -97,7 +97,7 @@ func TestTenantIsolation(t *testing.T) {
 // TestUnknownTenant 检查 ctx 里没有租户时一律返回错误，不会读写到别家的数据。
 func TestUnknownTenant(t *testing.T) {
 	repo := NewSubscriptionRepo()
-	iscopetest.Public(t, open(t), func(base context.Context) {
+	idbtest.Public(t, open(t), func(base context.Context) {
 		mine, err := repo.Save(mtenant.WithID(base, "1"), subscription(5))
 		require.NoError(t, err)
 

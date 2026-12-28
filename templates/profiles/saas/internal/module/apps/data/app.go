@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 )
 
@@ -77,7 +77,7 @@ func NewAppRepo() biz.AppRepo { return &appRepo{} }
 // Save 插入应用 a：先按编码查，有了返回 biz.ErrCodeTaken；插入失败时再查一次，
 // 别人刚用了同一个编码（唯一索引冲突）也返回 biz.ErrCodeTaken。
 func (r *appRepo) Save(ctx context.Context, a *biz.App) (*biz.App, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func taken(db *gorm.DB, code string) bool {
 
 // Update 按 a.ID 改除编码和创建时间以外的列，读回整行返回。
 func (r *appRepo) Update(ctx context.Context, a *biz.App) (*biz.App, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +128,7 @@ func (r *appRepo) Update(ctx context.Context, a *biz.App) (*biz.App, error) {
 
 // FindByCode 返回编码正好是 code 的应用，没有时返回 biz.ErrNotFound。
 func (r *appRepo) FindByCode(ctx context.Context, code string) (*biz.App, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (r *appRepo) FindByCode(ctx context.Context, code string) (*biz.App, error)
 
 // List 返回全部应用，按 sort 从小到大，一样时按 ID。
 func (r *appRepo) List(ctx context.Context) ([]*biz.App, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func (r *appRepo) List(ctx context.Context) ([]*biz.App, error) {
 
 // Dependencies 返回全部依赖：应用 ID → 它直接依赖的应用 ID。
 func (r *appRepo) Dependencies(ctx context.Context) (map[uint64][]uint64, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func (r *appRepo) Dependencies(ctx context.Context) (map[uint64][]uint64, error)
 
 // AddDependency 记下应用 appID 依赖应用 dependsOnID，记过了时什么都不做。
 func (r *appRepo) AddDependency(ctx context.Context, appID, dependsOnID uint64, at time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func (r *appRepo) AddDependency(ctx context.Context, appID, dependsOnID uint64, 
 
 // RemoveDependency 删掉应用 appID 对应用 dependsOnID 的依赖，本来没有时什么都不做。
 func (r *appRepo) RemoveDependency(ctx context.Context, appID, dependsOnID uint64) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}

@@ -15,8 +15,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 )
 
@@ -44,7 +42,7 @@ func save(t *testing.T, repo biz.RoleRepo, ctx context.Context, code, name strin
 // admin 给租户 tenantID 建系统角色，返回它的 ID。
 func admin(t *testing.T, dbs *mdb.Manager, tenantID uint64) (id uint64) {
 	t.Helper()
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) (err error) {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), dbs), func(ctx context.Context) (err error) {
 		id, err = biz.NewRoleUsecase(NewRoleRepo()).CreateAdmin(ctx, tenantID, start)
 		return err
 	}))
@@ -55,7 +53,7 @@ func admin(t *testing.T, dbs *mdb.Manager, tenantID uint64) (id uint64) {
 func assign(t *testing.T, dbs *mdb.Manager, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
 	roles := biz.NewRoleUsecase(NewRoleRepo())
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		if err := roles.LockAssignments(ctx, tenantID); err != nil {
 			return err
 		}
@@ -66,7 +64,7 @@ func assign(t *testing.T, dbs *mdb.Manager, tenantID, accountID uint64, roleIDs 
 // TestRepo 在临时库上执行项目的实际迁移，验证表结构和仓储的增删改查。
 func TestRepo(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Public(t, dbs, func(base context.Context) {
+	idbtest.Public(t, dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 
 		clerk := save(t, repo, ctx, "clerk", "店员")
@@ -116,7 +114,7 @@ func TestRepo(t *testing.T) {
 // TestAccounts 检查查账号的角色、是不是管理员，以及分着的角色删不掉。
 func TestAccounts(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Public(t, dbs, func(base context.Context) {
+	idbtest.Public(t, dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		clerk := save(t, repo, ctx, "clerk", "店员")
 		sales := save(t, repo, ctx, "sales", "销售")
@@ -154,7 +152,7 @@ func TestAccounts(t *testing.T) {
 // TestTenantIsolation 检查 1 号租户的角色和分配，2 号、3 号看不到、改不了、删不掉。
 func TestTenantIsolation(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Public(t, dbs, func(base context.Context) {
+	idbtest.Public(t, dbs, func(base context.Context) {
 		ctx1 := mtenant.WithID(base, "1")
 		mine := save(t, repo, ctx1, "clerk", "店员")
 		adminID := admin(t, dbs, 1)
@@ -190,7 +188,7 @@ func TestTenantIsolation(t *testing.T) {
 // TestExternalRoles 检查外部角色不归本模块管：看不到、删不掉，编码也不和内部角色冲突。
 func TestExternalRoles(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Public(t, dbs, func(base context.Context) {
+	idbtest.Public(t, dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		db := dbs.MustDefault().WithContext(base)
 		require.NoError(t, db.Exec("INSERT INTO tenant_role (tenant_id, type, audience, code, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -211,12 +209,12 @@ func TestExternalRoles(t *testing.T) {
 // TestWriteError 检查写失败后到事务外查编码：被占了返回 ErrCodeTaken（别人抢先用了它），没被占返回原来的错误。
 func TestWriteError(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Public(t, dbs, func(base context.Context) {
+	idbtest.Public(t, dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		clerk := save(t, repo, ctx, "clerk", "店员")
 		failed := errors.New("duplicate key")
 		check := func(code string, exceptID uint64) error {
-			return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+			return idb.Public.Transaction(ctx, func(ctx context.Context) error {
 				return writeError(ctx, failed, code, exceptID)
 			})
 		}
@@ -230,7 +228,7 @@ func TestWriteError(t *testing.T) {
 // TestUnknownTenant 检查认不出租户时什么都不做，返回 idb.ErrUnknownTenant。
 func TestUnknownTenant(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Public(t, dbs, func(base context.Context) {
+	idbtest.Public(t, dbs, func(base context.Context) {
 		ctx := base
 		role := &biz.Role{Type: biz.TypeCustom, Code: "clerk", Name: "店员", CreatedAt: start, UpdatedAt: start}
 

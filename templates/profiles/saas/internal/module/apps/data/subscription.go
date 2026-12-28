@@ -12,7 +12,6 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 )
 
@@ -50,7 +49,7 @@ func NewSubscriptionRepo() biz.SubscriptionRepo { return &subscriptionRepo{} }
 
 // List 按开通的先后返回当前租户的全部开通记录。
 func (r *subscriptionRepo) List(ctx context.Context) ([]*biz.Subscription, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +68,7 @@ func (r *subscriptionRepo) List(ctx context.Context) ([]*biz.Subscription, error
 // Save 给当前租户插入开通记录 s：开通过时返回 biz.ErrInstalled；插入失败时再查一次，
 // 同时开通的另一个请求先插进去了（唯一索引冲突）也返回 biz.ErrInstalled。
 func (r *subscriptionRepo) Save(ctx context.Context, s *biz.Subscription) (*biz.Subscription, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,10 +84,10 @@ func (r *subscriptionRepo) Save(ctx context.Context, s *biz.Subscription) (*biz.
 		return nil, biz.ErrInstalled
 	}
 	if err := db.Create(&rec).Error; err != nil {
-		return nil, iscope.Recheck(ctx, fmt.Errorf("apps: create subscription: %w", err), func(ctx context.Context) error {
+		return nil, idb.Recheck(ctx, fmt.Errorf("apps: create subscription: %w", err), func(ctx context.Context) error {
 			// 平台开通时租户来自命令参数，复查要用同一家。
 			ctx = mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10))
-			db, err := iscope.DB(ctx, iscope.Public)
+			db, err := idb.Public.DB(ctx)
 			if err != nil {
 				return err
 			}
@@ -109,7 +108,7 @@ func installed(db *gorm.DB, appID uint64) bool {
 
 // Update 按 s.ID 改状态、到期时间和修改时间，读回整行返回；当前租户没有这条记录时返回 biz.ErrNotInstalled。
 func (r *subscriptionRepo) Update(ctx context.Context, s *biz.Subscription) (*biz.Subscription, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}

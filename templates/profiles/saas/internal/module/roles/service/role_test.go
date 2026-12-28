@@ -10,7 +10,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz/biztest"
 )
@@ -27,7 +27,7 @@ func newService() (*RoleService, *biztest.Repo) {
 // TestRoleService 走一遍增删改查，检查输出的字段。
 func TestRoleService(t *testing.T) {
 	svc, repo := newService()
-	ctx := iscope.WithMemoryRepositories(t.Context())
+	ctx := idb.WithMemoryRepositories(t.Context())
 
 	created, err := svc.CreateRole(ctx, &CreateRoleInput{Code: "Clerk", Name: " 店员 "})
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func TestRoleService(t *testing.T) {
 // TestEmptyList 检查一个角色都没有时 items 是空数组，不是 null。
 func TestEmptyList(t *testing.T) {
 	svc := NewRoleService(biz.NewRoleUsecase(biztest.NewRepo()))
-	list, err := svc.ListRoles(iscope.WithMemoryRepositories(t.Context()))
+	list, err := svc.ListRoles(idb.WithMemoryRepositories(t.Context()))
 	require.NoError(t, err)
 	body, err := json.Marshal(list)
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestEmptyList(t *testing.T) {
 // TestErrors 检查各个方法把错误原样返回。
 func TestErrors(t *testing.T) {
 	svc, repo := newService()
-	ctx := iscope.WithMemoryRepositories(t.Context())
+	ctx := idb.WithMemoryRepositories(t.Context())
 
 	var invalid *mvalid.Error
 	_, err := svc.CreateRole(ctx, &CreateRoleInput{})

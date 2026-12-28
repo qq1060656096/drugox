@@ -25,7 +25,7 @@
 //			return err
 //		},
 //		Routes: func(r chi.Router, a *app.App) {
-//			r.Use(iscope.Middleware(a.DB))
+//			r.Use(idb.Middleware(a.DB))
 //			r.Use(requireLogin)
 //			h.Routes(r)
 //		},
@@ -65,7 +65,7 @@ import (
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
@@ -144,7 +144,7 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(iscope.Middleware(a.DB))
+			r.Use(idb.Middleware(a.DB))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}

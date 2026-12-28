@@ -23,8 +23,8 @@ import (
 	"github.com/qq1060656096/drugox/mlog"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
@@ -103,7 +103,7 @@ func (f *fixture) addAdmin(t *testing.T, tenantID uint64, name string) {
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
 	now := time.Now()
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,

@@ -8,7 +8,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz/biztest"
 )
@@ -16,7 +16,7 @@ import (
 // TestAppService 检查平台管应用的各个方法：输入转成参数交给 biz，输出是改完后的整个应用。
 // 校验和状态的规则在 biz 的测试里。
 func TestAppService(t *testing.T) {
-	ctx := iscope.WithMemoryRepositories(t.Context())
+	ctx := idb.WithMemoryRepositories(t.Context())
 	svc := NewAppService(biz.NewAppUsecase(biztest.NewAppRepo()))
 
 	list, err := svc.ListApp(ctx)

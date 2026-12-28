@@ -11,7 +11,6 @@ import (
 	"github.com/qq1060656096/drugox/mdb"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 )
 
@@ -39,7 +38,7 @@ func saveApp(t *testing.T, ctx context.Context, repo biz.AppRepo, p biz.CreateAp
 // TestAppRepo 在临时库上执行项目的实际迁移，验证应用的读写和排序。
 func TestAppRepo(t *testing.T) {
 	repo := NewAppRepo()
-	iscopetest.Public(t, open(t), func(ctx context.Context) {
+	idbtest.Public(t, open(t), func(ctx context.Context) {
 
 		shop := saveApp(t, ctx, repo, biz.CreateAppParams{
 			Code: "shop", Name: "商城", Icon: "https://example.com/shop.png", Summary: "卖东西", Detail: "详细介绍\n第二行", Sort: 2,
@@ -91,7 +90,7 @@ func TestAppRepo(t *testing.T) {
 // TestDependencies 验证依赖的记和删，记两次、删没有的都不算错。
 func TestDependencies(t *testing.T) {
 	repo := NewAppRepo()
-	iscopetest.Public(t, open(t), func(ctx context.Context) {
+	idbtest.Public(t, open(t), func(ctx context.Context) {
 
 		deps, err := repo.Dependencies(ctx)
 		require.NoError(t, err)

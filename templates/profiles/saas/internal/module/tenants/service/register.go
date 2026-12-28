@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
@@ -64,7 +64,7 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 	}
 
 	var tenant *biz.Tenant
-	err = iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err = idb.Public.Use(ctx, func(ctx context.Context) error {
 		// 验证码输错次数独立提交，不能随注册失败回滚。
 		codeID, err := s.verification.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, in.Code)
 		if err != nil {
@@ -82,7 +82,7 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 // register 使用已核验的验证码注册租户，所有写入共享公共库事务。
 func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, codeID uint64) (*biz.Tenant, error) {
 	var tenant *biz.Tenant
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		if err := s.verification.ConsumeCode(ctx, codeID, reg.Now); err != nil {
 			return err
 		}

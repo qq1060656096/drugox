@@ -10,7 +10,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
@@ -60,7 +60,7 @@ func TestAuthenticate(t *testing.T) {
 
 	for _, issuedAt := range []time.Time{testNow, testNow.Add(time.Second - time.Hour)} {
 		token, _ := signer.Sign(testClaims(), issuedAt)
-		id, err := svc.Authenticate(iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "8")), token)
+		id, err := svc.Authenticate(idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "8")), token)
 		require.NoError(t, err)
 		assert.Equal(t, &service.IdentityOutput{AccountID: 1001, TenantID: 7, LoginName: "wang@example.com", AccountCode: "00000001"}, id)
 		assert.Equal(t, "7", accounts.tenantID, "the tenant is the one in the token")
@@ -133,7 +133,7 @@ func TestAuthenticateRejected(t *testing.T) {
 			svc, signer := newAuthService(t, &fakeAccounts{account: account, err: tt.accountErr}, fakeTenants{tenant: tenant, err: tt.tenantErr})
 			token, _ := signer.Sign(testClaims(), testNow)
 
-			id, err := svc.Authenticate(iscope.WithMemoryRepositories(t.Context()), token)
+			id, err := svc.Authenticate(idb.WithMemoryRepositories(t.Context()), token)
 			require.ErrorIs(t, err, tt.want)
 			assert.Nil(t, id)
 		})
@@ -153,7 +153,7 @@ func TestAuthenticateStorageErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, signer := newAuthService(t, tt.accounts, tt.tenants)
 			token, _ := signer.Sign(testClaims(), testNow)
-			id, err := svc.Authenticate(iscope.WithMemoryRepositories(t.Context()), token)
+			id, err := svc.Authenticate(idb.WithMemoryRepositories(t.Context()), token)
 			require.ErrorIs(t, err, errStorage)
 			require.NotErrorIs(t, err, biz.ErrAccessTokenInvalid)
 			assert.Nil(t, id)

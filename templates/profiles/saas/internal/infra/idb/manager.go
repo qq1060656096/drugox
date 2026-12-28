@@ -1,4 +1,4 @@
-package iscope
+package idb
 
 import (
 	"context"

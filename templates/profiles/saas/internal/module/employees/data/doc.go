@@ -1,4 +1,4 @@
-// Package data 是员工模块的数据层。仓储用 iscope.DB 从 ctx 取公共库。
+// Package data 是员工模块的数据层。仓储用 idb.Public.DB 从 ctx 取公共库。
 // employee.go 的 employeeRepo 实现 biz.EmployeeRepo，读写公共库的表 tenant_employee。
 //
 // 读、改、删、数总数都从 rows 开始，它加上 tenant_id 的条件、去掉删了的行；新建时填上 tenant_id。漏了哪一处，

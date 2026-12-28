@@ -9,7 +9,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 )
 
@@ -72,7 +71,7 @@ func NewGoodsRepo() biz.GoodsRepo { return &goodsRepo{} }
 
 // Save 给当前租户插入商品 g，返回保存后的整个商品（填上 ID）。
 func (r *goodsRepo) Save(ctx context.Context, g *biz.Goods) (*biz.Goods, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +90,7 @@ func (r *goodsRepo) Save(ctx context.Context, g *biz.Goods) (*biz.Goods, error) 
 // Update 按 g.ID 更新名字、单价、状态和修改时间，再读回整行返回。
 // 当前租户没有这个商品时返回 biz.ErrNotFound。
 func (r *goodsRepo) Update(ctx context.Context, g *biz.Goods) (*biz.Goods, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +115,7 @@ func (r *goodsRepo) Update(ctx context.Context, g *biz.Goods) (*biz.Goods, error
 
 // FindByID 返回当前租户的商品 id，没有时返回 biz.ErrNotFound。
 func (r *goodsRepo) FindByID(ctx context.Context, id uint64) (*biz.Goods, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +128,7 @@ func (r *goodsRepo) FindByID(ctx context.Context, id uint64) (*biz.Goods, error)
 
 // List 按 ID 倒序返回当前租户第 page 页的 size 个商品，以及这家租户的商品总数。
 func (r *goodsRepo) List(ctx context.Context, page, size int) ([]*biz.Goods, int64, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -151,7 +150,7 @@ func (r *goodsRepo) List(ctx context.Context, page, size int) ([]*biz.Goods, int
 
 // Delete 删除当前租户的商品 id，没有时返回 biz.ErrNotFound。
 func (r *goodsRepo) Delete(ctx context.Context, id uint64) error {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return err
 	}

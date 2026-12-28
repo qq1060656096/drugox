@@ -9,7 +9,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 )
 
 // 号段的名字，领号时传给 Next。
@@ -56,20 +55,20 @@ func (rec record) code() string {
 
 // database 只用当前事务所在的库。公共库注册新租户时还没有登录身份，业务库只给当前租户发号。
 func database(ctx context.Context, tenantID uint64) (*gorm.DB, error) {
-	d, err := iscope.TransactionDatabase(ctx)
+	d, err := idb.TransactionDatabase(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if d == iscope.Business {
+	if d == idb.Business {
 		id, err := idb.TenantID(ctx)
 		if err != nil {
 			return nil, err
 		}
 		if id != tenantID {
-			return nil, fmt.Errorf("isequence: %w: tenant mismatch", iscope.ErrInvalidScope)
+			return nil, fmt.Errorf("isequence: %w: tenant mismatch", idb.ErrInvalidScope)
 		}
 	}
-	return iscope.DB(ctx, d)
+	return d.DB(ctx)
 }
 
 // Define 在调用方的事务里建号段 r，从 0 开始，领到的第一个序号是 1。

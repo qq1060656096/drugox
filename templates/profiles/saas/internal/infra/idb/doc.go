@@ -12,10 +12,67 @@
 //	TenantShards  表在业务库里，每个业务库各有一张，也用 tenant_id 列区分租户。
 //	              会随租户变多、变大的业务数据用它，如商品：一个业务库放不下时再加一个。
 //
-// service 通过 iscope 声明本次调用用哪些库、哪个库需要事务。iscope 调用本包的 Use 选库，
-// 将句柄按角色放入回调的 ctx。同一角色的 Use 复用已借的句柄，事务内复用事务。
-// biz 透传 ctx，仓储直接调用 iscope.DB(ctx, iscope.Business) 或
-// iscope.DB(ctx, iscope.Public) 取库。事务由服务控制，仓储对两种句柄的用法一样。
+// # 选库与释放
+//
+// HTTP 入口在鉴权前挂 idb.Middleware(a.DB)，命令、任务和消费者用 idb.WithManager(ctx, a.DB)。
+// 入口只传管理器。服务选择 Public 或 Business，biz 透传返回的 ctx，仓储每次用
+// idb.Public.DB(ctx) 或 idb.Business.DB(ctx) 取库。没有绑定或已经归还时返回 ErrScopeNotFound。
+//
+//	ctx, release, err := idb.Business.WithDB(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer release()
+//	return s.uc.DeleteGoods(ctx, id)
+//
+// 单库用 release。同时借公共库和业务库时，按角色命名，每次借用成功后立即安排归还。
+//
+//	ctx, releasePublic, err := idb.Public.WithDB(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer releasePublic()
+//
+//	ctx, releaseBusiness, err := idb.Business.WithDB(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer releaseBusiness()
+//
+// WithDB 绑定固定连接，父上下文保持原样。平台任务可用 Business.WithDBName(ctx, "shop_biz_01")
+// 直接选配置里的库，不查租户表，也不切换租户身份。库名只从可信配置取，不接受客户端指定的库名。
+// 两种方法都由借用方归还连接，请求结束不会代为释放。重复绑定同一库时复用原绑定，
+// 内层 release 不归还外层的连接。换库或换租户时从未绑定业务库的父上下文重新派生。
+// 循环里逐个处理租户时用 Business.Use(ctx, fn)，每轮结束归还本轮借的连接。
+//
+// Use 和 Transaction 只在回调期间借库，向下传回调收到的 ctx。单独调用 Public.Use 时，
+// 事务开始前通过连接池执行查询，不独占连接。需要固定公共库连接时先用 Public.WithDB。
+// 归还前关闭查询结果并结束事务。不要把绑定后的 ctx 或句柄交给其他协程，并发任务各自借库。
+//
+// # 事务
+//
+//	return idb.Business.Transaction(ctx, func(tx context.Context) error {
+//		return s.uc.DeleteGoods(tx, id)
+//	})
+//
+// Transaction 按需选库，回调返回错误或 panic 时回滚。外层已经绑定时，DB(ctx) 和 DB(tx)
+// 在回调期间都取到这个事务，结束后外层恢复普通会话，事务上下文不能再用。不要嵌套 Transaction。
+// 一个事务只管一个库。公共库事务里还要访问业务库时，在开启事务前先选好业务库。
+//
+// 也可以从已绑定的库直接开启 GORM 事务，仓储用原 ctx 取库就能加入同一个底层事务：
+//
+//	db, err := idb.Business.DB(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	return db.Transaction(func(tx *gorm.DB) error {
+//		return s.uc.DeleteGoods(ctx, id)
+//	})
+//
+// db.Begin() 也一样，调用方检查 tx.Error，负责提交或回滚。需要在事务结束后让子上下文失效时，
+// 用 txCtx, err := idb.Business.WithTx(ctx, tx)，只接受本次绑定开启的事务。
+// GORM 可能复制会话，带超时的派生上下文也会得到新会话，底层事务相同。不要用事务开始前缓存的
+// 普通句柄执行事务内的读写。原生事务里的写入冲突见 Recheck。
 //
 // # 过滤 tenant_id 是模块自己的事
 //
@@ -84,7 +141,7 @@
 //	// Tenancy 表示本模块的数据放在业务库，库内按 tenant_id 区分租户。
 //	const Tenancy = idb.TenantShards
 //
-// 第 3 步，data/product.go 导入 idb 和 "<项目>/internal/infra/iscope"。record 加上租户字段。
+// 第 3 步，data/product.go 导入 idb。record 加上租户字段。
 //
 //	TenantID uint64
 //
@@ -113,7 +170,7 @@
 // r.data.db.WithContext(ctx) 的地方直接用 db。下面的错误返回值适用于 Save、Update、FindByID，
 // 在 List 里用 return nil, 0, err，在 Delete 里用 return err。
 //
-//	db, err := iscope.DB(ctx, iscope.Business)
+//	db, err := idb.Business.DB(ctx)
 //	if err != nil {
 //		return nil, err
 //	}
@@ -132,23 +189,24 @@
 //   - List 统计行数用 rows(db).Count(&total)，分页从 rows(db).Order("id DESC") 开始。
 //   - Delete 用 rows(db).Delete(&record{}, id)。
 //
-// 第 4 步，service/product.go 和 module.go：都要 import "<项目>/internal/infra/iscope"。
-// 服务构造函数保持不变。有返回值时，在回调外声明结果变量，向下传回调收到的 ctx。以 GetProduct 为例：
+// 第 4 步，service/product.go 和 module.go：都要 import "<项目>/internal/infra/idb"。
+// 服务构造函数保持不变。以 GetProduct 为例，先借库，再把派生的 ctx 传给用例：
 //
-//	var p *biz.Product
-//	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
-//		var err error
-//		p, err = s.uc.GetProduct(ctx, id)
-//		return err
-//	})
+//	ctx, release, err := idb.Business.WithDB(ctx)
+//	if err != nil {
+//		return nil, err
+//	}
+//	defer release()
+//	p, err := s.uc.GetProduct(ctx, id)
 //	if err != nil {
 //		return nil, err
 //	}
 //
-// CreateProduct 和 ListProduct 同样处理。UpdateProduct 要更新再读回，在同一事务里做，把 iscope.Business.Use 换成 iscope.Business.Transaction。
-// DeleteProduct 只返回错误，直接用 iscope.Business.Use：
+// CreateProduct 和 ListProduct 同样处理。UpdateProduct 要更新再读回，用 idb.Business.Transaction，
+// 在回调外声明结果变量，回调内赋值并返回错误，提交成功后再用结果。照 goods 的 UpdateGoods 写。
+// DeleteProduct 只返回错误，直接用 idb.Business.Use：
 //
-//	return iscope.Business.Use(ctx, func(ctx context.Context) error {
+//	return idb.Business.Use(ctx, func(ctx context.Context) error {
 //	    return s.uc.DeleteProduct(ctx, id)
 //	})
 //
@@ -182,7 +240,7 @@
 // Routes 里先传入数据库管理器，再挂登录中间件，最后注册路由。中间件只管这个模块自己的接口：
 //
 //	Routes: func(r chi.Router, a *app.App) {
-//		r.Use(iscope.Middleware(a.DB))
+//		r.Use(idb.Middleware(a.DB))
 //		r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
 //		entry.NewHTTP(svc).Routes(r)
 //	},
@@ -194,19 +252,19 @@
 // entry/http.go 不用改：过了登录的请求都有租户。
 //
 // 第 6 步，data/product_test.go 的 import 里把 "<项目>/internal/infra/idbtest" 换成 "<项目>/internal/infra/idb/idbtest"，
-// 再加 "context" 和 "<项目>/internal/infra/iscope/iscopetest"。用下面的写法替换测试开头的建库、创建仓储和 ctx，
+// 再加 "context"。用下面的写法替换测试开头的建库、创建仓储和 ctx，
 // 把原来读写仓储的代码放到回调里。
 //
 //	dbs := idbtest.Open(t)
 //	idbtest.Seed(t, dbs) // 1、2 号租户在 shop_biz_01，3 号在 shop_biz_02
 //	repo := NewProductRepo()
-//	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+//	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 //		// 在这里用 repo 读写 1 号租户的商品。
 //	})
 //
 // 再照 internal/module/goods/data/goods_test.go 补测试。TestTenantIsolation 检查其他租户看不到、改不了、删不掉这家的行。
 // TestUnknownTenant 检查认不出租户时无法进入业务库作用域，TestMissingScope 检查仓储在漏传作用域时返回错误。
-// 内存仓储测试里，service 用 iscope.WithMemoryRepositories(t.Context())，entry 的路由挂 iscopetest.MemoryMiddleware。
+// 内存仓储测试里，service 用 idb.WithMemoryRepositories(t.Context())，entry 的路由挂 idbtest.MemoryMiddleware。
 // biz 的测试不用改。
 //
 // 接口有没有漏挂登录，由 internal/module/goods/module_test.go 的 TestRoutesRequireLogin 检查：
@@ -214,9 +272,9 @@
 // 启动要有队列，不能直接加进去。
 //
 // 第 7 步，带 --with-queue、--with-job 的模块才有。清理和消费消息时访问业务库，同样由 service
-// 用 iscope.Business.Use 包住数据库操作，发消息放到回调返回后。批量清理时要控制每次调用的工作量，避免长时间占用连接。
+// 用 idb.Business.Use 包住数据库操作，发消息放到回调返回后。批量清理时要控制每次调用的工作量，避免长时间占用连接。
 //
-// entry/consumer.go：入口先用 iscope.WithManager(ctx, a.DB) 传入管理器。import 加 idb。新建事件带着发送时的租户，消费者处理时 ctx 里是同一个租户。认不出租户的消息
+// entry/consumer.go：入口先用 idb.WithManager(ctx, a.DB) 传入管理器。import 加 idb。新建事件带着发送时的租户，消费者处理时 ctx 里是同一个租户。认不出租户的消息
 // 再试也不会成功，直接进死信，consumeError 里把
 //
 //	if errors.Is(err, biz.ErrNotFound) {
@@ -225,7 +283,7 @@
 //
 //	if errors.Is(err, biz.ErrNotFound) || errors.Is(err, idb.ErrUnknownTenant) {
 //
-// data/product.go 的 PurgeInactive 和其他仓储方法一样，先用 iscope.DB(ctx, iscope.Business) 取库，
+// data/product.go 的 PurgeInactive 和其他仓储方法一样，先用 idb.Business.DB(ctx) 取库，
 // 出错时 return 0, err。把 inactive 里的 db.Model(&record{}) 换成 rows(db)，查和删都要按租户过滤。
 //
 // module.go 的 Jobs：任务执行时 ctx 里没有租户，本包也没有逐个租户执行的方法。在 Run 里查出分了业务库的租户，
@@ -233,7 +291,7 @@
 // import 加 "fmt"、"strconv" 和 "github.com/qq1060656096/drugox/mtenant"：
 //
 //	Run: func(ctx context.Context) error {
-//		ctx = iscope.WithManager(ctx, a.DB)
+//		ctx = idb.WithManager(ctx, a.DB)
 //		var ids []uint64
 //		err := a.DB.MustDefault().WithContext(ctx).Table("tenant").
 //			Where("db_name IS NOT NULL").Order("tenant_id").Pluck("tenant_id", &ids).Error
@@ -259,7 +317,7 @@
 // 改完执行 make check，再执行 make init 给每个业务库建表。
 //
 // 表要留在公共库、只按 tenant_id 分租户（TenantRows）时，也照上面改：Tenancy 写成 idb.TenantRows；
-// 迁移留在 migrations/default/，只加 tenant_id 列和索引。样子是 account 模块（internal/module/account/data）。服务和仓储用 iscope.Public，测试用 iscopetest.Public，在回调里用 mtenant.WithID 给 ctx 加上租户。
+// 迁移留在 migrations/default/，只加 tenant_id 列和索引。样子是 account 模块（internal/module/account/data）。服务和仓储用 idb.Public，测试用 idbtest.Public，在回调里用 mtenant.WithID 给 ctx 加上租户。
 package idb
 
 import "errors"

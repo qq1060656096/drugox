@@ -14,7 +14,7 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz/biztest"
@@ -35,7 +35,7 @@ func newService() (*EmployeeService, *biztest.Store, biz.Employee) {
 // TestEmployeeService 走一遍建、改、查、停用启用、分角色、删，检查输出的字段。
 func TestEmployeeService(t *testing.T) {
 	svc, _, boss := newService()
-	ctx := iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
+	ctx := idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
 
 	created, err := svc.CreateEmployee(ctx, &CreateEmployeeInput{
 		LoginName: "Wang", Password: "correct horse 1", Name: " 王伟 ", Position: "店员",
@@ -91,7 +91,7 @@ func TestEmployeeService(t *testing.T) {
 // TestEmptyList 检查没有员工的那一页 items 是空数组，不是 null。
 func TestEmptyList(t *testing.T) {
 	svc, _, _ := newService()
-	list, err := svc.ListEmployees(iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1")), &ListEmployeesInput{Page: 9})
+	list, err := svc.ListEmployees(idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1")), &ListEmployeesInput{Page: 9})
 	require.NoError(t, err)
 	body, err := json.Marshal(list)
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestEmptyList(t *testing.T) {
 // TestErrors 检查各个方法把错误原样返回。
 func TestErrors(t *testing.T) {
 	svc, store, boss := newService()
-	ctx := iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
+	ctx := idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
 
 	var invalid *mvalid.Error
 	_, err := svc.CreateEmployee(ctx, &CreateEmployeeInput{})
@@ -168,7 +168,7 @@ func TestCreateEmployeeRace(t *testing.T) {
 	accounts := &racing{Store: store}
 	uc := biz.NewEmployeeUsecase(store)
 	svc := NewEmployeeService(uc, accounts, store, store)
-	_, err := svc.CreateEmployee(iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1")), &CreateEmployeeInput{
+	_, err := svc.CreateEmployee(idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1")), &CreateEmployeeInput{
 		LoginName: "wang", Password: "password", Name: "Wang",
 	})
 	require.ErrorIs(t, err, biz.ErrLoginNameTaken)
@@ -184,7 +184,7 @@ func memoryService() (*EmployeeService, *biztest.Store) {
 // TestCreateEmployee 检查密码哈希、查重和创建失败时的错误。
 func TestCreateEmployee(t *testing.T) {
 	svc, store := memoryService()
-	ctx := iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
+	ctx := idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
 	in := &CreateEmployeeInput{LoginName: " Wang ", Name: "Wang", Password: "correct horse 1"}
 	e, err := svc.CreateEmployee(ctx, in)
 	require.NoError(t, err)
@@ -208,7 +208,7 @@ func TestCreateEmployee(t *testing.T) {
 // TestReadEmployees 检查读出来的员工填上账号和角色、分页的默认值，账号刚没了的员工当成不存在。
 func TestReadEmployees(t *testing.T) {
 	svc, store := memoryService()
-	ctx := iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
+	ctx := idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
 	first := store.Add(biz.Employee{Name: "First", LoginName: "first"})
 	second := store.Add(biz.Employee{Name: "Second", LoginName: "second"})
 	store.Assign(first.AccountID, biztest.ClerkRole)
@@ -245,7 +245,7 @@ func TestReadEmployees(t *testing.T) {
 // TestChangeEmployee 检查停用、启用、删除、改角色检查操作人，返回改完的员工。
 func TestChangeEmployee(t *testing.T) {
 	svc, store := memoryService()
-	ctx := iscope.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
+	ctx := idb.WithMemoryRepositories(mtenant.WithID(t.Context(), "1"))
 	boss := store.Add(biz.Employee{Name: "Boss", LoginName: "boss"})
 	store.Assign(boss.AccountID, biztest.AdminRole)
 	clerk := store.Add(biz.Employee{Name: "Clerk", LoginName: "clerk"})

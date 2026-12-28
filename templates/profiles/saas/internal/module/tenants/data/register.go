@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
@@ -31,7 +31,7 @@ func NewRegisterRepo(configured func() ([]string, error)) biz.RegisterRepo {
 // 同时注册时，先查的那一步可能还看不到别人刚插的行，插入才撞上唯一键。这时整个事务回滚，再到事务外查一次是谁占的：
 // PostgreSQL 上出过错的事务不能再用；各种数据库报唯一键冲突的错误也各不相同，所以不认错误，只看查到什么。
 func (r *registerRepo) Create(ctx context.Context, reg *biz.Registration) (*biz.Tenant, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +66,8 @@ func (r *registerRepo) Create(ctx context.Context, reg *biz.Registration) (*biz.
 	// 别的错误会返回，由调用方记
 	if err := db.Session(&gorm.Session{Logger: logger.Discard}).Create(&rec).Error; err != nil {
 		// 事务回滚后再查，查库失败时也不能把可能含手机号的插入错误带进日志。
-		return nil, iscope.Recheck(ctx, fmt.Errorf("tenants: create tenant: %w", err), func(ctx context.Context) error {
-			db, err := iscope.DB(ctx, iscope.Public)
+		return nil, idb.Recheck(ctx, fmt.Errorf("tenants: create tenant: %w", err), func(ctx context.Context) error {
+			db, err := idb.Public.DB(ctx)
 			if err != nil {
 				return err
 			}

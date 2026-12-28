@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 )
 
@@ -111,7 +111,7 @@ func NewAppService(uc *biz.AppUsecase) *AppService {
 // CreateApp 新建一个草稿状态的应用。编码被占时返回 biz.ErrCodeTaken。
 func (s *AppService) CreateApp(ctx context.Context, in *CreateAppInput) (*AppOutput, error) {
 	var app *biz.App
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		app, err = s.uc.CreateApp(ctx, biz.CreateAppParams{
 			Code: in.Code, Name: in.Name, Icon: in.Icon, Summary: in.Summary, Detail: in.Detail,
@@ -125,7 +125,7 @@ func (s *AppService) CreateApp(ctx context.Context, in *CreateAppInput) (*AppOut
 // UpdateApp 改应用的展示信息和收费类型。
 func (s *AppService) UpdateApp(ctx context.Context, in *UpdateAppInput) (*AppOutput, error) {
 	var app *biz.App
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		app, err = s.uc.UpdateApp(ctx, biz.UpdateAppParams{
 			Code: in.Code, Name: in.Name, Icon: in.Icon, Summary: in.Summary, Detail: in.Detail,
@@ -139,7 +139,7 @@ func (s *AppService) UpdateApp(ctx context.Context, in *UpdateAppInput) (*AppOut
 // SetAppStatus 把应用改成上架、停售或停用。
 func (s *AppService) SetAppStatus(ctx context.Context, in *SetAppStatusInput) (*AppOutput, error) {
 	var app *biz.App
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		app, err = s.uc.SetAppStatus(ctx, biz.SetAppStatusParams{Code: in.Code, Status: in.Status})
 		return err
@@ -150,7 +150,7 @@ func (s *AppService) SetAppStatus(ctx context.Context, in *SetAppStatusInput) (*
 // AddDependency 让一个草稿状态的应用依赖另一个应用。
 func (s *AppService) AddDependency(ctx context.Context, in *AddDependencyInput) (*AppOutput, error) {
 	var app *biz.App
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		app, err = s.uc.AddDependency(ctx, biz.DependencyParams{Code: in.Code, DependsOn: in.DependsOn})
 		return err
@@ -161,7 +161,7 @@ func (s *AppService) AddDependency(ctx context.Context, in *AddDependencyInput) 
 // RemoveDependency 去掉一个草稿状态的应用的依赖。
 func (s *AppService) RemoveDependency(ctx context.Context, in *RemoveDependencyInput) (*AppOutput, error) {
 	var app *biz.App
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		app, err = s.uc.RemoveDependency(ctx, biz.DependencyParams{Code: in.Code, DependsOn: in.DependsOn})
 		return err
@@ -172,7 +172,7 @@ func (s *AppService) RemoveDependency(ctx context.Context, in *RemoveDependencyI
 // ListApp 列出全部应用。
 func (s *AppService) ListApp(ctx context.Context) (*ListAppOutput, error) {
 	var apps []*biz.App
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		apps, err = s.uc.ListApps(ctx)
 		return err

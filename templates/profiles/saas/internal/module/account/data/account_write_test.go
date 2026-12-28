@@ -12,8 +12,8 @@ import (
 	"github.com/qq1060656096/drugox/mdb"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 )
@@ -183,7 +183,7 @@ func TestCreateInternalTwiceInTransaction(t *testing.T) {
 // TestCreateInternalIgnoresContextTenant 检查给哪家建看参数，不看 ctx 里的租户。
 func TestCreateInternalIgnoresContextTenant(t *testing.T) {
 	db := open(t)
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(idbtest.Context(t, 2), db), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(idbtest.Context(t, 2), db), func(ctx context.Context) error {
 		_, err := biz.NewAccountUsecase(data.NewAccountRepo()).CreateInternal(ctx, byMobile(1, "13800000000"))
 		return err
 	}))
@@ -239,7 +239,7 @@ var changedAt = createdAt.Add(time.Hour)
 // inTx 开一个事务执行 fn，成功了就提交。
 func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return iscope.Public.Transaction(iscope.WithManager(t.Context(), db), fn)
+	return idb.Public.Transaction(idb.WithManager(t.Context(), db), fn)
 }
 
 // enabled 在事务里调 Enabled。
@@ -257,7 +257,7 @@ func createExternal(t *testing.T, db *mdb.Manager, tenantID uint64) uint64 {
 	t.Helper()
 	var id uint64
 	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
-		tx, err := iscope.DB(ctx, iscope.Public)
+		tx, err := idb.Public.DB(ctx)
 		if err != nil {
 			return err
 		}
@@ -420,9 +420,9 @@ func TestMissingScope(t *testing.T) {
 	accounts := biz.NewAccountUsecase(data.NewAccountRepo())
 	ctx := t.Context()
 	_, err := accounts.CreateInternal(ctx, byName(1, "wang"))
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, err = accounts.Enabled(ctx, 1, 1)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	require.ErrorIs(t, accounts.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), iscope.ErrScopeNotFound)
-	require.ErrorIs(t, accounts.DeleteAccount(ctx, 1, 1, changedAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, accounts.SetStatus(ctx, 1, 1, biz.StatusDisabled, changedAt), idb.ErrScopeNotFound)
+	require.ErrorIs(t, accounts.DeleteAccount(ctx, 1, 1, changedAt), idb.ErrScopeNotFound)
 }

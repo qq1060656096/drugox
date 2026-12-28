@@ -17,7 +17,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/service"
@@ -40,7 +39,7 @@ func runCommand(t *testing.T, dbs *mdb.Manager, args ...string) (string, error) 
 	repo := data.NewDatabaseRepo()
 	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, func() ([]string, error) { return idb.Databases(dbs) }))
 	cmd := Command(t.Context(), func(ctx context.Context) (context.Context, *service.DatabaseService) {
-		return iscope.WithManager(ctx, dbs), svc
+		return idb.WithManager(ctx, dbs), svc
 	})
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	var out bytes.Buffer
@@ -100,7 +99,7 @@ func TestDatabaseCommandNotConfigured(t *testing.T) {
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_99", AcceptNewTenant: true},
 		time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	err = iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	err = idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		_, err := data.NewDatabaseRepo().Save(ctx, d)
 		return err
 	})

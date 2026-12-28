@@ -1,4 +1,4 @@
-// Package data 是租户模块的数据层。仓储用 iscope.DB 从 ctx 取公共库。tenant.go 的 tenantRepo 实现
+// Package data 是租户模块的数据层。仓储用 idb.Public.DB 从 ctx 取公共库。tenant.go 的 tenantRepo 实现
 // biz.TenantRepo，读表 tenant；database.go 的 databaseRepo 实现 biz.DatabaseRepo，读写表 business_database；
 // register.go 的 registerRepo 实现 biz.RegisterRepo，选择业务库、领取租户编号并保存租户。
 //

@@ -23,7 +23,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
@@ -69,7 +68,7 @@ func newFixture(t *testing.T) *fixture {
 	repo := data.NewRegisterRepo(func() ([]string, error) { return idb.Databases(f.dbs) })
 	uc := biz.NewRegisterUsecase(repo, "Asia/Shanghai", biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
-	r.Use(iscope.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
+	r.Use(idb.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))
 	NewHTTP(service.NewRegisterService(uc, f.codes,
 		accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()),
 		rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo()),
@@ -92,7 +91,7 @@ func (f *fixture) post(body string) *httptest.ResponseRecorder {
 func (f *fixture) sendCode(t *testing.T, mobile string) string {
 	t.Helper()
 	svc := verificationservice.NewCodeService(f.codes)
-	require.NoError(t, svc.SendCode(iscope.WithManager(t.Context(), f.dbs), &verificationservice.SendCodeInput{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}))
+	require.NoError(t, svc.SendCode(idb.WithManager(t.Context(), f.dbs), &verificationservice.SendCodeInput{Mobile: mobile, Purpose: int(verificationbiz.PurposeRegister)}))
 	return f.sender.LastCode()
 }
 

@@ -14,8 +14,8 @@ import (
 
 	"github.com/qq1060656096/drugox/mdb"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/data"
 )
@@ -47,7 +47,7 @@ func open(t *testing.T) *mdb.Manager {
 // inTx 开一个事务执行 fn，成功了就提交。
 func inTx(t *testing.T, db *mdb.Manager, fn func(ctx context.Context) error) error {
 	t.Helper()
-	return iscope.Public.Transaction(iscope.WithManager(t.Context(), db), fn)
+	return idb.Public.Transaction(idb.WithManager(t.Context(), db), fn)
 }
 
 // createAdmin 给租户 tenantID 建系统角色，返回它的 ID。
@@ -67,7 +67,7 @@ func createRole(t *testing.T, db *mdb.Manager, tenantID uint64, code string) uin
 	r, err := biz.NewRole(ctx, biz.CreateRoleParams{Code: code, Name: code}, createdAt)
 	require.NoError(t, err)
 	var saved *biz.Role
-	err = iscope.Public.Transaction(iscope.WithManager(ctx, db), func(ctx context.Context) error {
+	err = idb.Public.Transaction(idb.WithManager(ctx, db), func(ctx context.Context) error {
 		var err error
 		saved, err = data.NewRoleRepo().Save(ctx, r)
 		return err
@@ -167,7 +167,7 @@ func TestSetAccountRolesNotFound(t *testing.T) {
 	clerk, sales := createRole(t, db, 1, "clerk"), createRole(t, db, 1, "sales")
 	other := createRole(t, db, 2, "clerk")
 	require.NoError(t, inTx(t, db, func(ctx context.Context) error {
-		tx, err := iscope.DB(ctx, iscope.Public)
+		tx, err := idb.Public.DB(ctx)
 		if err != nil {
 			return err
 		}
@@ -303,11 +303,11 @@ func TestStorageErrors(t *testing.T) {
 func TestMissingScope(t *testing.T) {
 	roles := biz.NewRoleUsecase(data.NewRoleRepo())
 	ctx := t.Context()
-	require.ErrorIs(t, roles.LockAssignments(ctx, 1), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, roles.LockAssignments(ctx, 1), idb.ErrScopeNotFound)
 	_, err := roles.CreateAdmin(ctx, 1, createdAt)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, err = roles.IsAdmin(mtenant.WithID(ctx, strconv.FormatUint(1, 10)), 1)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	require.ErrorIs(t, roles.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), iscope.ErrScopeNotFound)
-	require.ErrorIs(t, roles.RemoveAccount(ctx, 1, 1), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, roles.SetAccountRoles(ctx, 1, 1, []uint64{1}, createdAt), idb.ErrScopeNotFound)
+	require.ErrorIs(t, roles.RemoveAccount(ctx, 1, 1), idb.ErrScopeNotFound)
 }

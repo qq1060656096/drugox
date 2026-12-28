@@ -36,6 +36,9 @@ func databaseName(t mdb.Target) string {
 //
 // 登记了库的连接不按连接名找：池里的连接停在上一次切到的库上，直接用会读写到别的业务库。
 func locate(dbs *mdb.Manager, name string) (mdb.Target, error) {
+	if name == "" {
+		return mdb.Target{}, fmt.Errorf("%w: empty name", ErrDatabaseNotConfigured)
+	}
 	targets, err := dbs.Targets(BusinessGroup)
 	if err != nil {
 		return mdb.Target{}, fmt.Errorf("%w: %q: %w", ErrDatabaseNotConfigured, name, err)

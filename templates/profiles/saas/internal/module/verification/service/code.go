@@ -3,7 +3,7 @@ package service
 import (
 	"context"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 )
 
@@ -32,7 +32,7 @@ func (s *CodeService) SendCode(ctx context.Context, in *SendCodeInput) error {
 	if err != nil {
 		return err
 	}
-	err = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err = idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		return s.uc.SaveCode(ctx, pending)
 	})
 	if err != nil {

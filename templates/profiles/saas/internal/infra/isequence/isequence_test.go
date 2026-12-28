@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	tenantdbtest "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 )
 
@@ -25,7 +25,7 @@ var now = time.Date(2026, 12, 24, 5, 6, 7, 123456000, time.UTC)
 func open(t *testing.T) context.Context {
 	t.Helper()
 	dbs, _ := idbtest.Open(t)
-	return iscope.WithManager(t.Context(), dbs)
+	return idb.WithManager(t.Context(), dbs)
 }
 
 // accountRule 返回租户 tenantID 的账号编号的号段：没有前缀，8 位。
@@ -36,13 +36,13 @@ func accountRule(tenantID uint64) isequence.Rule {
 // define 在自己的事务里建号段 r。
 func define(t *testing.T, ctx context.Context, r isequence.Rule) {
 	t.Helper()
-	require.NoError(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error { return isequence.Define(ctx, r, now) }))
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error { return isequence.Define(ctx, r, now) }))
 }
 
 // issue 在自己的事务里领一个编号。
 func issue(ctx context.Context, tenantID uint64, name string) (string, error) {
 	var code string
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		code, err = isequence.Next(ctx, tenantID, name, now)
 		return err
@@ -92,7 +92,7 @@ func TestNext(t *testing.T) {
 // TestNextTwiceInTransaction 检查一个事务里连领两个，后一个接着前一个。
 func TestNextTwiceInTransaction(t *testing.T) {
 	ctx := open(t)
-	require.NoError(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		for _, want := range []string{"GS000001", "GS000002"} {
 			code, err := isequence.Next(ctx, 0, isequence.TenantCode, now)
 			if err != nil {
@@ -124,7 +124,7 @@ func TestNextRollback(t *testing.T) {
 
 	errAbort := errors.New("abort")
 	var lost string
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		if lost, err = isequence.Next(ctx, 0, isequence.TenantCode, now); err != nil {
 			return err
@@ -159,7 +159,7 @@ func TestNextNotDefined(t *testing.T) {
 		})
 	}
 
-	require.NoError(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		_, err := isequence.Next(ctx, 2, isequence.AccountCode, now)
 		require.ErrorIs(t, err, isequence.ErrNotDefined)
 		if err := isequence.Define(ctx, accountRule(2), now); err != nil {
@@ -188,7 +188,7 @@ func TestDefined(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var got bool
-			err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+			err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 				var err error
 				got, err = isequence.Defined(ctx, tt.tenantID, tt.sequence)
 				return err
@@ -197,7 +197,7 @@ func TestDefined(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
-	require.NoError(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		if err := isequence.Define(ctx, accountRule(2), now); err != nil {
 			return err
 		}
@@ -245,14 +245,14 @@ func TestDefineTwice(t *testing.T) {
 	define(t, ctx, accountRule(1))
 	assert.Equal(t, "00000001", next(t, ctx, 1, isequence.AccountCode))
 
-	require.Error(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error { return isequence.Define(ctx, accountRule(1), now) }))
+	require.Error(t, idb.Public.Transaction(ctx, func(ctx context.Context) error { return isequence.Define(ctx, accountRule(1), now) }))
 	assert.Equal(t, "00000002", next(t, ctx, 1, isequence.AccountCode))
 }
 
 // TestTimes 检查 Define 写 created_at、updated_at，Next 只改 updated_at；传进来的不是 UTC 时存的还是同一时刻。
 func TestTimes(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	ctx := iscope.WithManager(t.Context(), dbs)
+	ctx := idb.WithManager(t.Context(), dbs)
 	read := func(column string) time.Time {
 		t.Helper()
 		var got time.Time
@@ -264,12 +264,12 @@ func TestTimes(t *testing.T) {
 		assert.True(t, want.Equal(got), "%s: want %s, got %s", column, want, got)
 	}
 	local := now.In(time.FixedZone("UTC+8", 8*60*60))
-	require.NoError(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error { return isequence.Define(ctx, accountRule(1), local) }))
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error { return isequence.Define(ctx, accountRule(1), local) }))
 	equal(now, read("created_at"), "created_at")
 	equal(now, read("updated_at"), "updated_at")
 
 	later := local.Add(time.Hour)
-	require.NoError(t, iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		_, err := isequence.Next(ctx, 1, isequence.AccountCode, later)
 		return err
 	}))
@@ -280,11 +280,11 @@ func TestTimes(t *testing.T) {
 // TestMissingScope 检查漏传事务时直接返回错误。
 func TestMissingScope(t *testing.T) {
 	ctx := t.Context()
-	require.ErrorIs(t, isequence.Define(ctx, accountRule(1), now), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, isequence.Define(ctx, accountRule(1), now), idb.ErrScopeNotFound)
 	_, err := isequence.Defined(ctx, 1, isequence.AccountCode)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, err = isequence.Next(ctx, 0, isequence.TenantCode, now)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 }
 
 // TestBusinessSequence 检查同时借两个库时，领号和用号的记录都在当前业务库的事务中。
@@ -292,38 +292,38 @@ func TestMissingScope(t *testing.T) {
 func TestBusinessSequence(t *testing.T) {
 	dbs := tenantdbtest.Open(t)
 	tenantdbtest.Seed(t, dbs)
-	ctx := iscope.WithManager(tenantdbtest.Context(t, 1), dbs)
+	ctx := idb.WithManager(tenantdbtest.Context(t, 1), dbs)
 	const name = "order_code"
 	rule := isequence.Rule{TenantID: 1, Name: name, Prefix: "P", PadWidth: 3}
 	define(t, ctx, rule)
 	rule.Prefix = "B"
-	require.NoError(t, iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Business.Transaction(ctx, func(ctx context.Context) error {
 		return isequence.Define(ctx, rule, now)
 	}))
 
 	// 只借库时不能领号。业务库的号段也不能跨租户访问。
-	require.NoError(t, iscope.Public.Use(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(ctx, func(ctx context.Context) error {
 		_, err := isequence.Next(ctx, 1, name, now)
-		require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-		return iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+		require.ErrorIs(t, err, idb.ErrScopeNotFound)
+		return idb.Business.Transaction(ctx, func(ctx context.Context) error {
 			defined, err := isequence.Defined(ctx, 1, name)
 			require.NoError(t, err)
 			assert.True(t, defined)
 			_, err = isequence.Next(ctx, 2, name, now)
-			require.ErrorIs(t, err, iscope.ErrInvalidScope)
+			require.ErrorIs(t, err, idb.ErrInvalidScope)
 			return nil
 		})
 	}))
 
 	// 用商品表记录领到的号。第一次写入后回滚，重试时应拿到相同的编号。
 	write := func(ctx context.Context, abort bool) error {
-		return iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+		return idb.Business.Transaction(ctx, func(ctx context.Context) error {
 			code, err := isequence.Next(ctx, 1, name, now)
 			if err != nil {
 				return err
 			}
 			assert.Equal(t, "B001", code)
-			db, err := iscope.DB(ctx, iscope.Business)
+			db, err := idb.Business.DB(ctx)
 			if err != nil {
 				return err
 			}
@@ -336,12 +336,12 @@ func TestBusinessSequence(t *testing.T) {
 			return nil
 		})
 	}
-	require.NoError(t, iscope.Public.Use(ctx, func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(ctx, func(ctx context.Context) error {
 		require.ErrorIs(t, write(ctx, true), assert.AnError)
 		return write(ctx, false)
 	}))
-	require.NoError(t, iscope.Business.Use(ctx, func(ctx context.Context) error {
-		db, err := iscope.DB(ctx, iscope.Business)
+	require.NoError(t, idb.Business.Use(ctx, func(ctx context.Context) error {
+		db, err := idb.Business.DB(ctx)
 		require.NoError(t, err)
 		var codes []string
 		require.NoError(t, db.Table("goods").Where("tenant_id = ?", 1).Pluck("name", &codes).Error)
@@ -350,4 +350,20 @@ func TestBusinessSequence(t *testing.T) {
 		assert.Equal(t, "P001", next(t, ctx, 1, name))
 		return nil
 	}))
+}
+
+// TestNativeTransaction 检查直接用 GORM 开事务时，领号也跟随原生事务回滚。
+func TestNativeTransaction(t *testing.T) {
+	ctx, release, err := idb.Public.WithDB(open(t))
+	require.NoError(t, err)
+	defer release()
+	db, err := idb.Public.DB(ctx)
+	require.NoError(t, err)
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	code, err := isequence.Next(ctx, 0, isequence.TenantCode, now)
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback().Error)
+	assert.Equal(t, code, next(t, ctx, 0, isequence.TenantCode))
 }

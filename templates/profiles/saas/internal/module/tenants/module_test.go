@@ -21,8 +21,8 @@ import (
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mlog"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification"
 	verificationbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
@@ -36,7 +36,7 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs})
 	require.NoError(t, err)
 
-	require.NoError(t, iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		tenant, err := uc.GetTenantByCode(ctx, " shop3 ")
 		require.NoError(t, err)
 		assert.EqualValues(t, 3, tenant.ID)
@@ -87,7 +87,7 @@ func TestModule(t *testing.T) {
 
 	codes, err := verification.NewUsecase(a)
 	require.NoError(t, err)
-	require.NoError(t, verificationservice.NewCodeService(codes).SendCode(iscope.WithManager(t.Context(), a.DB), &verificationservice.SendCodeInput{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
+	require.NoError(t, verificationservice.NewCodeService(codes).SendCode(idb.WithManager(t.Context(), a.DB), &verificationservice.SendCodeInput{Mobile: "13800000001", Purpose: int(verificationbiz.PurposeRegister)}))
 	logged, err := os.ReadFile(logFile)
 	require.NoError(t, err)
 	code := regexp.MustCompile(`"code":"([0-9]{6})"`).FindSubmatch(logged)
@@ -104,7 +104,7 @@ func TestModule(t *testing.T) {
 
 	uc, err := NewUsecase(a)
 	require.NoError(t, err)
-	require.NoError(t, iscope.Public.Use(iscope.WithManager(t.Context(), a.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(idb.WithManager(t.Context(), a.DB), func(ctx context.Context) error {
 		tenant, err := uc.GetTenantByCode(ctx, "GS000001")
 		require.NoError(t, err)
 		assert.Equal(t, "Asia/Tokyo", tenant.TimeZone)

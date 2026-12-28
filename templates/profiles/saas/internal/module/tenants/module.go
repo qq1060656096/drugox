@@ -27,7 +27,6 @@ import (
 	"github.com/qq1060656096/drugox/app"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
@@ -102,12 +101,12 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(iscope.Middleware(a.DB))
+			r.Use(idb.Middleware(a.DB))
 			entry.NewHTTP(register).Routes(r)
 		},
 		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
 			return []*cobra.Command{entry.Command(lctx, func(ctx context.Context) (context.Context, *service.DatabaseService) {
-				return iscope.WithManager(ctx, a.DB), databases
+				return idb.WithManager(ctx, a.DB), databases
 			})}
 		},
 	}

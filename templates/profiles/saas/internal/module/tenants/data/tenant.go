@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -72,7 +72,7 @@ func (r *tenantRepo) FindByID(ctx context.Context, id uint64) (*biz.Tenant, erro
 // find 返回符合条件 cond 的那家租户，cond 是带一个 ? 的条件，arg 是它的参数。没有时返回 biz.ErrNotFound；
 // 别的错误原样返回，由调用它的方法说明是按什么查的。停用的、到期的租户照样返回。
 func (r *tenantRepo) find(ctx context.Context, cond string, arg any) (*biz.Tenant, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}

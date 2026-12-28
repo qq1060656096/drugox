@@ -7,7 +7,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mtenant"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
@@ -95,7 +95,7 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 		return nil, err
 	}
 	var pair *biz.TokenPair
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		if p.GrantType == biz.GrantPassword {
 			pair, err = s.passwordLogin(ctx, p)
@@ -155,7 +155,7 @@ func (s *TokenService) refresh(ctx context.Context, plain string) (*biz.TokenPai
 	}
 
 	var pair *biz.TokenPair
-	err = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err = idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		pair, err = s.uc.RotateToken(ctx, old, account, tenant, now)
 		return err
@@ -168,7 +168,7 @@ func (s *TokenService) refresh(ctx context.Context, plain string) (*biz.TokenPai
 
 // Revoke 退出 in.Token 所在的那次登录。token 不认识、过期了、已经作废了也算成功。
 func (s *TokenService) Revoke(ctx context.Context, in *RevokeInput) error {
-	return iscope.Public.Use(ctx, func(ctx context.Context) error {
+	return idb.Public.Use(ctx, func(ctx context.Context) error {
 		return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
 	})
 }

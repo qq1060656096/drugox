@@ -11,7 +11,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mtenant"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz/biztest"
 )
@@ -31,7 +31,7 @@ func newSubscriptionService(t *testing.T) (*SubscriptionService, context.Context
 	repo.Depend("coupon", "shop")
 	uc := biz.NewSubscriptionUsecase(repo, biztest.NewSubscriptionRepo(),
 		biz.WithClock(func() time.Time { return at }))
-	return NewSubscriptionService(uc, biztest.Tenants{"SHOP1": 1}), mtenant.WithID(iscope.WithMemoryRepositories(t.Context()), "1")
+	return NewSubscriptionService(uc, biztest.Tenants{"SHOP1": 1}), mtenant.WithID(idb.WithMemoryRepositories(t.Context()), "1")
 }
 
 // assertJSON 检查 v 编码成的 JSON 和 want 一样：字段名、哪些项省略是对外的约定。
@@ -96,7 +96,7 @@ func TestInstalledOutput(t *testing.T) {
 	assert.Empty(t, got.UnavailableReason)
 	require.NoError(t, svc.CheckApp(ctx, "coupon"))
 
-	got, err = svc.GrantApp(iscope.WithMemoryRepositories(t.Context()), &GrantAppInput{TenantCode: "SHOP1", Code: "report", ExpiresAt: new(at)})
+	got, err = svc.GrantApp(idb.WithMemoryRepositories(t.Context()), &GrantAppInput{TenantCode: "SHOP1", Code: "report", ExpiresAt: new(at)})
 	require.NoError(t, err)
 	assert.Equal(t, ReasonExpired, got.UnavailableReason)
 	require.NotNil(t, got.ExpiresAt)

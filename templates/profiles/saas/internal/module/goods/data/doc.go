@@ -1,4 +1,4 @@
-// Package data 是商品模块的数据层。仓储用 iscope.DB 从 ctx 取业务库。
+// Package data 是商品模块的数据层。仓储用 idb.Business.DB 从 ctx 取业务库。
 // goods.go 的 goodsRepo 实现 biz.GoodsRepo，读写业务库的表 goods。
 //
 // internal/infra/idb 按 ctx 里的租户选好业务库，但一个业务库里有好几家租户：读、改、删、数总数都从 rows 开始，

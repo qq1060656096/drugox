@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -35,8 +36,8 @@ func assertDatabase(t *testing.T, got *biz.Database, name string, accept bool, t
 
 // TestDatabaseRepo 在临时库上执行项目的实际迁移，检查登记、重复登记、开关收新租户和列表，租户按 db_name 数。
 func TestDatabaseRepo(t *testing.T) {
-	dbs, db := idbtest.Open(t)
-	iscopetest.Public(t, dbs, func(ctx context.Context) {
+	dbs, db := plain.Open(t)
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		repo := NewDatabaseRepo()
 
 		items, err := repo.List(ctx)
@@ -88,33 +89,36 @@ func TestDatabaseRepo(t *testing.T) {
 
 // TestDatabaseRepoSaveConcurrently 检查同时登记同一个库时只有一个成功，其他的都是 biz.ErrDatabaseExists。
 func TestDatabaseRepoSaveConcurrently(t *testing.T) {
-	dbs, _ := idbtest.Open(t)
-	iscopetest.Public(t, dbs, func(ctx context.Context) {
-		repo := NewDatabaseRepo()
-		d := newDatabase(t, "shop_biz_01", false)
-
-		errs := make([]error, 8)
-		var wg sync.WaitGroup
-		for i := range errs {
-			wg.Go(func() { _, errs[i] = repo.Save(ctx, d) })
+	dbs, _ := plain.Open(t)
+	repo := NewDatabaseRepo()
+	d := newDatabase(t, "shop_biz_01", false)
+	errs := make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() {
+			ctx := idb.WithManager(t.Context(), dbs)
+			errs[i] = idb.Public.Use(ctx, func(ctx context.Context) error {
+				_, err := repo.Save(ctx, d)
+				return err
+			})
+		})
+	}
+	wg.Wait()
+	saved := 0
+	for _, err := range errs {
+		if err == nil {
+			saved++
+			continue
 		}
-		wg.Wait()
-		saved := 0
-		for _, err := range errs {
-			if err == nil {
-				saved++
-				continue
-			}
-			assert.Equal(t, biz.ErrDatabaseExists, err)
-		}
-		assert.Equal(t, 1, saved)
-	})
+		assert.Equal(t, biz.ErrDatabaseExists, err)
+	}
+	assert.Equal(t, 1, saved)
 }
 
 // TestDatabaseRepoStorageErrors 检查库出错时（这里是表没了）返回库的错误，不当成登记过或没登记过。
 func TestDatabaseRepoStorageErrors(t *testing.T) {
-	dbs, db := idbtest.Open(t)
-	iscopetest.Public(t, dbs, func(ctx context.Context) {
+	dbs, db := plain.Open(t)
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		repo := NewDatabaseRepo()
 		d := newDatabase(t, "shop_biz_01", false)
 		require.NoError(t, db.WithContext(ctx).Exec("DROP TABLE business_database").Error)

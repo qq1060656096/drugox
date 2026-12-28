@@ -18,7 +18,7 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/service"
@@ -524,7 +524,7 @@ func TestRevoke(t *testing.T) {
 			tt.change(token)
 			repo := &fakeRepo{tokens: stored(token)}
 			svc, _ := newTokenService(t, repo, nil, nil)
-			require.NoError(t, svc.Revoke(iscope.WithMemoryRepositories(t.Context()), &service.RevokeInput{Token: testPlain}))
+			require.NoError(t, svc.Revoke(idb.WithMemoryRepositories(t.Context()), &service.RevokeInput{Token: testPlain}))
 			if tt.revoked {
 				assert.Equal(t, []string{token.ChainID}, repo.revoked)
 			} else {
@@ -534,7 +534,7 @@ func TestRevoke(t *testing.T) {
 	}
 
 	svc, _ := newTokenService(t, nil, nil, nil)
-	assert.Equal(t, []string{"token"}, invalidFields(t, svc.Revoke(iscope.WithMemoryRepositories(t.Context()), &service.RevokeInput{})))
+	assert.Equal(t, []string{"token"}, invalidFields(t, svc.Revoke(idb.WithMemoryRepositories(t.Context()), &service.RevokeInput{})))
 }
 
 // TestStorageErrors 检查找租户、找账号、找 refresh token 出错（如连不上库）时原样返回，
@@ -556,10 +556,10 @@ func TestStorageErrors(t *testing.T) {
 	_, err = issueToken(svc, ctx, refreshParams)
 	require.ErrorIs(t, err, errStorage, "finding the refresh token fails")
 	assert.NotErrorIs(t, err, biz.ErrRefreshTokenInvalid)
-	require.ErrorIs(t, svc.Revoke(iscope.WithMemoryRepositories(ctx), &service.RevokeInput{Token: testPlain}), errStorage)
+	require.ErrorIs(t, svc.Revoke(idb.WithMemoryRepositories(ctx), &service.RevokeInput{Token: testPlain}), errStorage)
 
 	svc, _ = newTokenService(t, &fakeRepo{tokens: stored(issued()), revokeErr: errStorage}, nil, nil)
-	require.ErrorIs(t, svc.Revoke(iscope.WithMemoryRepositories(ctx), &service.RevokeInput{Token: testPlain}), errStorage, "revoking the chain fails")
+	require.ErrorIs(t, svc.Revoke(idb.WithMemoryRepositories(ctx), &service.RevokeInput{Token: testPlain}), errStorage, "revoking the chain fails")
 }
 
 // TestPasswordLoginSaveFails 检查 refresh token 存不进去时登录失败，不把没存的 token 交出去。
@@ -619,5 +619,5 @@ func TestTime(t *testing.T) {
 // issueToken 通过登录服务执行完整的登录或续期。
 func issueToken(svc *service.TokenService, ctx context.Context, p biz.IssueTokenParams) (*service.TokenOutput, error) {
 	in := service.IssueTokenInput(p)
-	return svc.IssueToken(iscope.WithMemoryRepositories(ctx), &in)
+	return svc.IssueToken(idb.WithMemoryRepositories(ctx), &in)
 }

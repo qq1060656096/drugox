@@ -18,8 +18,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
@@ -70,19 +68,19 @@ func (f *fixture) service(now time.Time) *service.EmployeeService {
 }
 
 func (f *fixture) disable(ctx context.Context, operatorID, id uint64, now time.Time) (*service.EmployeeOutput, error) {
-	return f.service(now).DisableEmployee(iscope.WithManager(ctx, f.dbs), &service.DisableEmployeeInput{ID: id, OperatorID: operatorID})
+	return f.service(now).DisableEmployee(idb.WithManager(ctx, f.dbs), &service.DisableEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) enable(ctx context.Context, operatorID, id uint64, now time.Time) (*service.EmployeeOutput, error) {
-	return f.service(now).EnableEmployee(iscope.WithManager(ctx, f.dbs), &service.EnableEmployeeInput{ID: id, OperatorID: operatorID})
+	return f.service(now).EnableEmployee(idb.WithManager(ctx, f.dbs), &service.EnableEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) delete(ctx context.Context, operatorID, id uint64, now time.Time) error {
-	return f.service(now).DeleteEmployee(iscope.WithManager(ctx, f.dbs), &service.DeleteEmployeeInput{ID: id, OperatorID: operatorID})
+	return f.service(now).DeleteEmployee(idb.WithManager(ctx, f.dbs), &service.DeleteEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) setRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*service.EmployeeOutput, error) {
-	return f.service(now).SetEmployeeRoles(iscope.WithManager(ctx, f.dbs), &service.SetEmployeeRolesInput{ID: id, OperatorID: operatorID, RoleIDs: roleIDs})
+	return f.service(now).SetEmployeeRoles(idb.WithManager(ctx, f.dbs), &service.SetEmployeeRolesInput{ID: id, OperatorID: operatorID, RoleIDs: roleIDs})
 }
 
 // save 用工厂 biz.NewEmployee 造一个员工，登录名是 loginName，存进 ctx 的租户。
@@ -99,7 +97,7 @@ func (f *fixture) save(t *testing.T, ctx context.Context, loginName string) *biz
 func (f *fixture) assign(t *testing.T, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
 	roles := rolesbiz.NewRoleUsecase(f.roles)
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		if err := roles.LockAssignments(ctx, tenantID); err != nil {
 			return err
 		}
@@ -112,7 +110,7 @@ func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Em
 	t.Helper()
 	roleID, ok := f.adminRoles[tenantID]
 	if !ok {
-		require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
+		require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
 			roleID, err = rolesbiz.NewRoleUsecase(f.roles).CreateAdmin(ctx, tenantID, start)
 			return err
 		}))
@@ -127,7 +125,7 @@ func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Em
 func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
 	t.Helper()
 	hash := fmt.Sprintf("%064d", accountID)
-	err := iscope.Public.Use(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Use(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
 			TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
 			ExpiresAt: later.Add(time.Hour), CreatedAt: start,
@@ -142,7 +140,7 @@ func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
 func (f *fixture) lateLogin(t *testing.T, tenantID, accountID uint64, mark string) string {
 	t.Helper()
 	hash := strings.Repeat(mark, 64)
-	err := iscope.Public.Use(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Use(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
 			TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: strings.Repeat(mark, 26),
 			ExpiresAt: later.Add(time.Hour), CreatedAt: start,
@@ -157,7 +155,7 @@ func (f *fixture) lateLogin(t *testing.T, tenantID, accountID uint64, mark strin
 func (f *fixture) revoked(t *testing.T, hash string) bool {
 	t.Helper()
 	var token *oauthbiz.RefreshToken
-	err := iscope.Public.Use(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Use(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
 		var err error
 		token, err = f.tokens.FindByHash(ctx, hash)
 		return err
@@ -170,7 +168,7 @@ func (f *fixture) revoked(t *testing.T, hash string) bool {
 func (f *fixture) account(t *testing.T, tenantID, id uint64) *accountbiz.Account {
 	t.Helper()
 	var a *accountbiz.Account
-	err := iscope.Public.Use(iscope.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Use(idb.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
 		var err error
 		a, err = f.accounts.GetAccount(ctx, id)
 		return err
@@ -183,7 +181,7 @@ func (f *fixture) account(t *testing.T, tenantID, id uint64) *accountbiz.Account
 func (f *fixture) assigned(t *testing.T, tenantID, accountID uint64) []uint64 {
 	t.Helper()
 	var byAccount map[uint64][]*rolesbiz.Role
-	err := iscope.Public.Use(iscope.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Use(idb.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
 		var err error
 		byAccount, err = f.roles.ListByAccounts(ctx, []uint64{accountID})
 		return err
@@ -208,7 +206,7 @@ func names(employees []*biz.Employee) []string {
 // TestSaveAndRead 检查建员工同时建账号，读、分页和修改，以及别家租户看不到。
 func TestSaveAndRead(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 
 		e := f.save(t, ctx, "wang@example.com")
@@ -273,7 +271,7 @@ func TestSaveAndRead(t *testing.T) {
 // TestDuplicateLoginName 检查登录名撞上时整个事务回滚，不会多出员工。
 func TestDuplicateLoginName(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		f.save(t, ctx, "wang")
 
@@ -288,7 +286,7 @@ func TestDuplicateLoginName(t *testing.T) {
 // TestDisableEnable 检查停用账号并作废它的登录，启用后登录不复活；不能停用自己。
 func TestDisableEnable(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		boss := f.admin(t, 1, "boss")
 		clerk := f.save(t, ctx, "clerk")
@@ -329,7 +327,7 @@ func TestDisableEnable(t *testing.T) {
 // TestOperator 检查事务里复查操作人：要是启用的管理员，这在找员工之前；别家的管理员找不到这家的员工。
 func TestOperator(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
 		clerk := f.save(t, ctx, "clerk")
@@ -369,31 +367,29 @@ func TestOperator(t *testing.T) {
 // TestConcurrentDisable 检查两个管理员同时互相停用：只有一个成功，这家还剩一个管理员。
 func TestConcurrentDisable(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
-		ctx := mtenant.WithID(base, "1")
-		a, b := f.admin(t, 1, "a"), f.admin(t, 1, "b")
+	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs) // 每个请求各自借库
+	a, b := f.admin(t, 1, "a"), f.admin(t, 1, "b")
 
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		for i, pair := range [][2]*biz.Employee{{a, b}, {b, a}} {
-			wg.Go(func() {
-				_, errs[i] = f.disable(ctx, pair[0].AccountID, pair[1].ID, later)
-			})
-		}
-		wg.Wait()
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, pair := range [][2]*biz.Employee{{a, b}, {b, a}} {
+		wg.Go(func() {
+			_, errs[i] = f.disable(ctx, pair[0].AccountID, pair[1].ID, later)
+		})
+	}
+	wg.Wait()
 
-		if errs[0] != nil {
-			errs[0], errs[1] = errs[1], errs[0]
-		}
-		require.NoError(t, errs[0])
-		require.ErrorIs(t, errs[1], biz.ErrAdminRequired)
-	})
+	if errs[0] != nil {
+		errs[0], errs[1] = errs[1], errs[0]
+	}
+	require.NoError(t, errs[0])
+	require.ErrorIs(t, errs[1], biz.ErrAdminRequired)
 }
 
 // TestDelete 检查删除员工、账号、登录和角色都在一起，删完同一个登录名能再建。
 func TestDelete(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
 		token := f.login(t, 1, deputy.AccountID)
@@ -445,7 +441,7 @@ func TestDeleteRollback(t *testing.T) {
 		f.accounts, failingRoles{Roles: rolesbiz.NewRoleUsecase(f.roles), err: failure},
 		oauthbiz.NewSessionUsecase(oauthdata.NewSessionRepo()),
 	)
-	ctx := iscope.WithManager(idbtest.Context(t, 1), f.dbs)
+	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs)
 	err := svc.DeleteEmployee(ctx, &service.DeleteEmployeeInput{ID: deputy.ID, OperatorID: boss.AccountID})
 	require.ErrorIs(t, err, failure)
 
@@ -460,7 +456,7 @@ func TestDeleteRollback(t *testing.T) {
 // TestSetRoles 检查整体替换角色；有别家的角色时什么都不改。
 func TestSetRoles(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		boss := f.admin(t, 1, "boss")
 		clerk := f.save(t, ctx, "clerk")
@@ -496,7 +492,7 @@ func TestSetRoles(t *testing.T) {
 // TestUnknownTenant 检查 ctx 里没有租户时什么都读写不到。
 func TestUnknownTenant(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := base
 		_, err := f.create(ctx, &biz.Employee{LoginName: "wang", Name: "wang", CreatedAt: start}, "hash")
 		require.ErrorIs(t, err, idb.ErrUnknownTenant)
@@ -513,7 +509,7 @@ func TestUnknownTenant(t *testing.T) {
 // create 和创建员工的服务一样，用公共库事务保存账号和员工。
 func (f *fixture) create(ctx context.Context, e *biz.Employee, hash string) (*biz.Employee, error) {
 	var saved *biz.Employee
-	err := iscope.Public.Transaction(iscope.WithManager(ctx, f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.WithManager(ctx, f.dbs), func(ctx context.Context) error {
 		tenantID, err := idb.TenantID(ctx)
 		if err != nil {
 			return err

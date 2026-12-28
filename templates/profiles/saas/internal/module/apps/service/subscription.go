@@ -8,7 +8,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mtenant"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
@@ -146,7 +146,7 @@ func NewSubscriptionService(uc *biz.SubscriptionUsecase, tenants Tenants) *Subsc
 // ListStoreApps 列出商店里的应用，标明当前租户开通了哪些。
 func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreAppsOutput, error) {
 	var items []*biz.Listing
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		items, err = s.uc.ListStoreApps(ctx)
 		return err
@@ -164,7 +164,7 @@ func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreApps
 // GetStoreApp 返回商店里一个应用的详情。
 func (s *SubscriptionService) GetStoreApp(ctx context.Context, code string) (*StoreAppOutput, error) {
 	var l *biz.Listing
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		l, err = s.uc.GetStoreApp(ctx, code)
 		return err
@@ -184,7 +184,7 @@ func (s *SubscriptionService) GetStoreApp(ctx context.Context, code string) (*St
 // InstallApp 给当前租户安装一个免费应用。
 func (s *SubscriptionService) InstallApp(ctx context.Context, code string) (*InstalledAppOutput, error) {
 	var listing *biz.Listing
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		listing, err = s.uc.InstallApp(ctx, code)
 		return err
@@ -195,7 +195,7 @@ func (s *SubscriptionService) InstallApp(ctx context.Context, code string) (*Ins
 // ListInstalledApps 列出当前租户开通了的应用。
 func (s *SubscriptionService) ListInstalledApps(ctx context.Context) (*ListInstalledAppsOutput, error) {
 	var items []*biz.Listing
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		items, err = s.uc.ListInstalledApps(ctx)
 		return err
@@ -213,7 +213,7 @@ func (s *SubscriptionService) ListInstalledApps(ctx context.Context) (*ListInsta
 // EnableApp 启用当前租户开通了的应用。
 func (s *SubscriptionService) EnableApp(ctx context.Context, code string) (*InstalledAppOutput, error) {
 	var listing *biz.Listing
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		listing, err = s.uc.EnableApp(ctx, code)
 		return err
@@ -224,7 +224,7 @@ func (s *SubscriptionService) EnableApp(ctx context.Context, code string) (*Inst
 // DisableApp 禁用当前租户开通了的应用。有启用着的应用依赖它而没确认时返回 *biz.DependentsError。
 func (s *SubscriptionService) DisableApp(ctx context.Context, in *DisableAppInput) (*InstalledAppOutput, error) {
 	var listing *biz.Listing
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		listing, err = s.uc.DisableApp(ctx, biz.DisableAppParams{Code: in.Code, Confirmed: in.Confirmed})
 		return err
@@ -239,7 +239,7 @@ func (s *SubscriptionService) GrantApp(ctx context.Context, in *GrantAppInput) (
 		return nil, err
 	}
 	var listing *biz.Listing
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		tenant, err := s.tenants.GetTenantByCode(ctx, p.TenantCode)
 		if errors.Is(err, tenantsbiz.ErrNotFound) {
 			return biz.ErrTenantNotFound
@@ -256,7 +256,7 @@ func (s *SubscriptionService) GrantApp(ctx context.Context, in *GrantAppInput) (
 
 // CheckApp 检查当前租户现在能不能用应用 code，能用返回 nil。
 func (s *SubscriptionService) CheckApp(ctx context.Context, code string) error {
-	return iscope.Public.Use(ctx, func(ctx context.Context) error {
+	return idb.Public.Use(ctx, func(ctx context.Context) error {
 		return s.uc.CheckApp(ctx, code)
 	})
 }

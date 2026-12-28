@@ -10,7 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 )
@@ -83,7 +83,7 @@ func (r *accountRepo) FindByID(ctx context.Context, id uint64) (*biz.Account, er
 // ListByIDs 返回 ctx 的租户、没删的账号里 id 在 ids 里的，按 id 从小到大排；没有的、删了的、别家租户的不在结果里。
 // ids 不为空。
 func (r *accountRepo) ListByIDs(ctx context.Context, ids []uint64) ([]*biz.Account, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (r *accountRepo) ListByIDs(ctx context.Context, ids []uint64) ([]*biz.Accou
 
 // find 在 ctx 的租户的账号里找符合条件 where 的那一个，找不到返回 biz.ErrNotFound；op 是在做什么，写在错误里。
 func (r *accountRepo) find(ctx context.Context, op, where string, args ...any) (*biz.Account, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ const (
 // 必须在事务里调：从领编号到事务结束，这家租户的别的账号都要等着才能建；事务回滚，编号也退回去。
 // 同一家已经有用这个登录名、或者用这个验证过的号的内部账号时，返回数据库报的唯一键冲突。
 func (r *accountRepo) Save(ctx context.Context, in *biz.Account) (*biz.Account, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +171,7 @@ func (r *accountRepo) Save(ctx context.Context, in *biz.Account) (*biz.Account, 
 // 从停用改回启用时再调一次（停用那一刻正在用密码登录的请求，可能在第一次作废之后才存下它的 refresh token）。
 // 不作废的话，账号重新启用后旧的登录会复活。
 func (r *accountRepo) SetStatus(ctx context.Context, tenantID, accountID uint64, status int8, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (r *accountRepo) SetStatus(ctx context.Context, tenantID, accountID uint64,
 //
 // 同一个事务里要再调 oauth 模块的 RevokeAccount 作废它的登录。
 func (r *accountRepo) Delete(ctx context.Context, tenantID, accountID uint64, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func (r *accountRepo) Delete(ctx context.Context, tenantID, accountID uint64, no
 // Enabled 在调用方的公共库事务里查租户 tenantID 的内部账号 accountID 能不能用：账号存在、没删、启用时返回 true。
 // 不看 ctx 里的租户。没有这个账号、是别家租户的或者是外部账号时返回 false，不算错。
 func (r *accountRepo) Enabled(ctx context.Context, tenantID, accountID uint64) (bool, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return false, err
 	}

@@ -221,13 +221,13 @@ func TestResourceRegistration(t *testing.T) {
 			assert.Contains(t, out, "\t\t\ttenantLogSvc = service.NewTenantLogService(biz.NewTenantLogUsecase(data.NewTenantLogRepo(data.NewData(a.DB.MustDefault()))))\n"+
 				"\t\t\treturn nil\n", "Boot has no shared data variable in this module")
 			assert.Contains(t, out, "\t\tRoutes: func(r chi.Router, a *app.App) {\n"+
-				"\t\t\tr.Use(iscope.Middleware(a.DB))\n"+
+				"\t\t\tr.Use(idb.Middleware(a.DB))\n"+
 				"\t\t\tentry.NewHTTP(register).Routes(r)\n"+
 				"\t\t\tentry.NewTenantLogHTTP(tenantLogSvc).Routes(r)\n"+
 				"\t\t},\n")
 			assert.Contains(t, out, "\t\t\treturn []*cobra.Command{\n"+
 				"\t\t\t\tentry.Command(lctx, func(ctx context.Context) (context.Context, *service.DatabaseService) {\n"+
-				"\t\t\t\t\treturn iscope.WithManager(ctx, a.DB), databases\n"+
+				"\t\t\t\t\treturn idb.WithManager(ctx, a.DB), databases\n"+
 				"\t\t\t\t}),\n"+
 				"\t\t\t\tentry.TenantLogCommand(lctx, func() *service.TenantLogService { return tenantLogSvc }),\n"+
 				"\t\t\t}\n")

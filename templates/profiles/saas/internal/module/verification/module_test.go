@@ -14,8 +14,8 @@ import (
 	"github.com/qq1060656096/drugox/mlog"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/service"
 )
@@ -40,7 +40,7 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs, Log: logger, Config: loadConfig(t, "verification:\n  overseas_codes: [\"44\"]\n")})
 	require.NoError(t, err)
 
-	ctx := iscope.WithManager(t.Context(), dbs)
+	ctx := idb.WithManager(t.Context(), dbs)
 	svc := service.NewCodeService(uc)
 	require.NoError(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+44 7911 123456", Purpose: 1}))
 	require.ErrorIs(t, svc.SendCode(ctx, &service.SendCodeInput{Mobile: "+44 7911 123456", Purpose: 1}), biz.ErrTooFrequent)

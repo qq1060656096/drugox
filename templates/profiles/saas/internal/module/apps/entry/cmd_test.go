@@ -12,7 +12,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mlang"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/service"
 )
@@ -22,10 +22,10 @@ func (f *fixture) run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	ctx := mlang.WithTranslator(t.Context(), translator(t))
 	cmd := Command(context.Background(), func(ctx context.Context) (context.Context, *service.AppService) {
-		return iscope.WithMemoryRepositories(ctx), f.apps
+		return idb.WithMemoryRepositories(ctx), f.apps
 	},
 		func(ctx context.Context) (context.Context, *service.SubscriptionService) {
-			return iscope.WithMemoryRepositories(ctx), f.svc
+			return idb.WithMemoryRepositories(ctx), f.svc
 		})
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
 	var out bytes.Buffer

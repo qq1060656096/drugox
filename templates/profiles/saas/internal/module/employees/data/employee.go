@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 )
 
@@ -50,7 +50,7 @@ func NewEmployeeRepo() biz.EmployeeRepo { return &employeeRepo{} }
 
 // Save 为指定租户的已有账号创建员工资料。
 func (r *employeeRepo) Save(ctx context.Context, tenantID uint64, in *biz.Employee) (*biz.Employee, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func (r *employeeRepo) Save(ctx context.Context, tenantID uint64, in *biz.Employ
 // Update 按 e.ID 更新姓名、手机号、邮箱、职务和修改时间，再读回整行返回。
 // 当前租户没有这个员工时返回 biz.ErrNotFound。
 func (r *employeeRepo) Update(ctx context.Context, e *biz.Employee) (*biz.Employee, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (r *employeeRepo) Update(ctx context.Context, e *biz.Employee) (*biz.Employ
 
 // FindByID 返回当前租户的员工 id，没有时返回 biz.ErrNotFound。
 func (r *employeeRepo) FindByID(ctx context.Context, id uint64) (*biz.Employee, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (r *employeeRepo) FindByID(ctx context.Context, id uint64) (*biz.Employee, 
 
 // List 按 ID 倒序返回当前租户第 page 页的 size 个员工，以及这家租户的员工总数。
 func (r *employeeRepo) List(ctx context.Context, page, size int) ([]*biz.Employee, int64, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -134,7 +134,7 @@ func (r *employeeRepo) List(ctx context.Context, page, size int) ([]*biz.Employe
 
 // Delete 软删除当前租户的员工资料。
 func (r *employeeRepo) Delete(ctx context.Context, id uint64, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}

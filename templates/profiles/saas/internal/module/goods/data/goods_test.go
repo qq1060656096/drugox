@@ -12,8 +12,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/goods/biz"
 )
 
@@ -41,7 +39,7 @@ func save(t *testing.T, repo biz.GoodsRepo, ctx context.Context, p biz.CreateGoo
 // TestRepo 在临时库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
 func TestRepo(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 
 		first := save(t, repo, ctx, biz.CreateGoodsParams{Name: "钢笔", Price: new(int64(1250))})
 		require.NotZero(t, first.ID)
@@ -93,13 +91,13 @@ func TestRepo(t *testing.T) {
 func TestTenantIsolation(t *testing.T) {
 	repo, dbs := newRepo(t)
 	var mine *biz.Goods
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		// 业务库各自从 1 开始编号，用 1 号的第二件商品测试，避免和 3 号自己的第一件 ID 相同。
 		save(t, repo, ctx, biz.CreateGoodsParams{Name: "one-a", Price: new(int64(0))})
 		mine = save(t, repo, ctx, biz.CreateGoodsParams{Name: "one-b", Price: new(int64(100))})
 	})
 	for id, name := range map[uint64]string{2: "two", 3: "three"} {
-		iscopetest.Business(t, dbs, id, func(ctx context.Context) {
+		idbtest.Business(t, dbs, id, func(ctx context.Context) {
 			theirs := save(t, repo, ctx, biz.CreateGoodsParams{Name: name, Price: new(int64(0))})
 			_, err := repo.FindByID(ctx, mine.ID)
 			assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d reads", id)
@@ -114,7 +112,7 @@ func TestTenantIsolation(t *testing.T) {
 		})
 	}
 
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		got, err := repo.FindByID(ctx, mine.ID)
 		require.NoError(t, err)
 		assert.Equal(t, mine, got, "the goods is untouched")
@@ -140,7 +138,7 @@ func TestUnknownTenant(t *testing.T) {
 		"not in the table": idbtest.Context(t, 99),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := iscope.Business.Use(iscope.WithManager(ctx, dbs), func(context.Context) error {
+			err := idb.Business.Use(idb.WithManager(ctx, dbs), func(context.Context) error {
 				t.Fatal("the repository must not run for an unknown tenant")
 				return nil
 			})
@@ -155,22 +153,22 @@ func TestMissingScope(t *testing.T) {
 	ctx := idbtest.Context(t, 1)
 	g := &biz.Goods{ID: 1, Name: "Pen", Status: biz.StatusOnSale, CreatedAt: start, UpdatedAt: start}
 	_, err := repo.Save(ctx, g)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, err = repo.Update(ctx, g)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, err = repo.FindByID(ctx, g.ID)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, _, err = repo.List(ctx, 1, 10)
-	require.ErrorIs(t, err, iscope.ErrScopeNotFound)
-	require.ErrorIs(t, repo.Delete(ctx, g.ID), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.ErrorIs(t, repo.Delete(ctx, g.ID), idb.ErrScopeNotFound)
 }
 
 // TestScopedUpdate 检查同一个仓储在普通作用域写入，在事务里修改后回滚，再读到原值。
 func TestScopedUpdate(t *testing.T) {
 	repo, dbs := newRepo(t)
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		saved := save(t, repo, ctx, biz.CreateGoodsParams{Name: "Pen", Price: new(int64(0))})
-		err := iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+		err := idb.Business.Transaction(ctx, func(ctx context.Context) error {
 			change := *saved
 			change.Name = "Pencil"
 			updated, err := repo.Update(ctx, &change)
@@ -189,7 +187,7 @@ func TestScopedUpdate(t *testing.T) {
 func TestRowsWithoutTenant(t *testing.T) {
 	repo, dbs := newRepo(t)
 	var kept *biz.Goods
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		kept = save(t, repo, ctx, biz.CreateGoodsParams{Name: "Pen", Price: new(int64(0))})
 	})
 	tx := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").WithContext(t.Context())
@@ -203,7 +201,7 @@ func TestRowsWithoutTenant(t *testing.T) {
 	require.ErrorIs(t, rows(tx).Where("goods_id = ?", kept.ID).Updates(map[string]any{"name": "x"}).Error, idb.ErrUnknownTenant)
 	require.ErrorIs(t, rows(tx).Where("goods_id = ?", kept.ID).Delete(&record{}).Error, idb.ErrUnknownTenant)
 
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		got, err := repo.FindByID(ctx, kept.ID)
 		require.NoError(t, err)
 		assert.Equal(t, kept, got)

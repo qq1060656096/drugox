@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/data"
 )
@@ -28,7 +28,7 @@ func open(t *testing.T) (*gorm.DB, context.Context) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	db := dbs.MustDefault()
-	return db, iscope.WithManager(t.Context(), dbs)
+	return db, idb.WithManager(t.Context(), dbs)
 }
 
 // sessionToken 返回一张还没保存的 refresh token：租户 tenantID 的账号 accountID 的，没用过、没作废。
@@ -48,7 +48,7 @@ func sessionToken(n int, tenantID, accountID uint64) *biz.RefreshToken {
 func saveSession(t *testing.T, ctx context.Context, token *biz.RefreshToken) *biz.RefreshToken {
 	t.Helper()
 	var saved *biz.RefreshToken
-	err := iscope.Public.Use(ctx, func(ctx context.Context) error {
+	err := idb.Public.Use(ctx, func(ctx context.Context) error {
 		var err error
 		saved, err = data.NewRefreshTokenRepo().Save(ctx, token)
 		return err
@@ -59,7 +59,7 @@ func saveSession(t *testing.T, ctx context.Context, token *biz.RefreshToken) *bi
 
 // revoke 开一个事务作废账号的 refresh token，成功了就提交。
 func revoke(ctx context.Context, tenantID, accountID uint64, now time.Time) error {
-	return iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	return idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		return biz.NewSessionUsecase(data.NewSessionRepo()).RevokeAccount(ctx, tenantID, accountID, now)
 	})
 }
@@ -121,7 +121,7 @@ func TestRevokeAccountRollback(t *testing.T) {
 	token := saveSession(t, ctx, sessionToken(1, 1, 1001))
 	errAbort := errors.New("abort")
 
-	err := iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		if err := biz.NewSessionUsecase(data.NewSessionRepo()).RevokeAccount(ctx, 1, 1001, sessionIssuedAt); err != nil {
 			return err
 		}
@@ -142,7 +142,7 @@ func TestRevokeAccountWhileRotating(t *testing.T) {
 		var rotateErr, revokeErr error
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			rotateErr = iscope.Public.Transaction(ctx, func(ctx context.Context) error {
+			rotateErr = idb.Public.Transaction(ctx, func(ctx context.Context) error {
 				_, err := data.NewRefreshTokenRepo().Rotate(ctx, old.ID, now, 10*time.Second, sessionToken(2*i+1, 1, account))
 				return err
 			})
@@ -170,5 +170,5 @@ func TestRevokeAccountStorageError(t *testing.T) {
 // TestMissingScope 检查漏传公共库作用域时直接返回错误。
 func TestMissingScope(t *testing.T) {
 	ctx := t.Context()
-	require.ErrorIs(t, biz.NewSessionUsecase(data.NewSessionRepo()).RevokeAccount(ctx, 1, 1, sessionIssuedAt), iscope.ErrScopeNotFound)
+	require.ErrorIs(t, biz.NewSessionUsecase(data.NewSessionRepo()).RevokeAccount(ctx, 1, 1, sessionIssuedAt), idb.ErrScopeNotFound)
 }

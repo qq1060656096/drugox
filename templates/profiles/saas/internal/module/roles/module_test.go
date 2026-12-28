@@ -22,8 +22,8 @@ import (
 	"github.com/qq1060656096/drugox/mlog"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
@@ -96,7 +96,7 @@ func (f *fixture) addAccount(t *testing.T, tenantID uint64, name string, admin b
 	roleUC := biz.NewRoleUsecase(data.NewRoleRepo())
 	hash, err := iauth.HashPassword(password)
 	require.NoError(t, err)
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
 		created, err := accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()).CreateInternal(ctx, accountbiz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     name,
@@ -235,7 +235,7 @@ func TestAdminOnly(t *testing.T) {
 	assert.Equal(t, []string{"Administrator"}, f.names(t, admin))
 
 	// 摘掉管理员的角色，下一次请求就进不来
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.app.DB), func(ctx context.Context) error {
 		return biz.NewRoleUsecase(data.NewRoleRepo()).RemoveAccount(ctx, 1, boss)
 	}))
 	rec = f.call(http.MethodGet, "/tenant/roles", admin, "")
@@ -249,7 +249,7 @@ func TestUsecase(t *testing.T) {
 	uc, err := NewUsecase(f.app)
 	require.NoError(t, err)
 
-	require.NoError(t, iscope.Public.Use(iscope.WithManager(idbtest.Context(t, 1), f.app.DB), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(idb.WithManager(idbtest.Context(t, 1), f.app.DB), func(ctx context.Context) error {
 		ok, err := uc.IsAdmin(ctx, boss)
 		require.NoError(t, err)
 		assert.True(t, ok)

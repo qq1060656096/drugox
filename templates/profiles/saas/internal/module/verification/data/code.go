@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/verification/biz"
 )
 
@@ -81,7 +81,7 @@ func NewCodeRepo() biz.CodeRepo {
 // Save 在一个事务里先占住这个号，再插入验证码 c，返回填上 ID 的整条记录，不修改 c。
 // 离上一条不到 interval 时占不到，返回 biz.ErrTooFrequent；插入失败时事务回滚，占的也退回去。
 func (r *codeRepo) Save(ctx context.Context, c *biz.Code, interval time.Duration) (*biz.Code, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func occupy(db *gorm.DB, contact string, now time.Time, interval time.Duration) 
 
 // FindLatestByPurpose 返回号 contact、用途 purpose 最新的一条（ID 最大的）；一条都没有返回 biz.ErrNotFound。
 func (r *codeRepo) FindLatestByPurpose(ctx context.Context, contact string, purpose int8) (*biz.Code, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (r *codeRepo) FindLatestByPurpose(ctx context.Context, contact string, purp
 // TakeAttempt 用一条带条件的 UPDATE 把验证码 id 的 fail_count 加一：没用掉、fail_count 小于 maxFails 才改。
 // 同时来的几条 UPDATE 在这一行上排队，后面的按前面改过的值判断，所以 fail_count 不会超过 maxFails。
 func (r *codeRepo) TakeAttempt(ctx context.Context, id uint64, maxFails int) (bool, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -157,7 +157,7 @@ func (r *codeRepo) TakeAttempt(ctx context.Context, id uint64, maxFails int) (bo
 
 // ReturnAttempt 用一条带条件的 UPDATE 把验证码 id 的 fail_count 减一，已经是 0 时不改。
 func (r *codeRepo) ReturnAttempt(ctx context.Context, id uint64) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func (r *codeRepo) ReturnAttempt(ctx context.Context, id uint64) error {
 // Consume 在调用方的公共库事务里把验证码 codeID 标成在 now 用掉。已经用掉了，或者没有这一条，返回 biz.ErrInvalidCode。
 // 用一条带条件的 UPDATE 完成：两个事务同时用同一条验证码，后到的等前一个提交后改不到行，只有一个成功。
 func (r *codeRepo) Consume(ctx context.Context, codeID uint64, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}

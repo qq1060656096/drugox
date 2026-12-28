@@ -8,7 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 )
 
@@ -72,7 +72,7 @@ func NewRefreshTokenRepo() biz.RefreshTokenRepo {
 
 // Save 插入 refresh token t，返回填上 ID 的整条记录，不修改 t。
 func (r *refreshTokenRepo) Save(ctx context.Context, t *biz.RefreshToken) (*biz.RefreshToken, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (r *refreshTokenRepo) Save(ctx context.Context, t *biz.RefreshToken) (*biz.
 
 // FindByHash 按哈希找一张 refresh token；找不到返回 biz.ErrNotFound。哈希有唯一键，最多一行。
 func (r *refreshTokenRepo) FindByHash(ctx context.Context, hash string) (*biz.RefreshToken, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +104,7 @@ func (r *refreshTokenRepo) FindByHash(ctx context.Context, hash string) (*biz.Re
 // 用过的那次也要改这一行，不能查一下就插入：改了才占得住它，同时在作废这条链的 RevokeChain 要等这个事务结束，
 // 不会漏掉刚插入的那一张。
 func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, now time.Time, grace time.Duration, next *biz.RefreshToken) (*biz.RefreshToken, error) {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func (r *refreshTokenRepo) Rotate(ctx context.Context, oldID uint64, now time.Ti
 // 改到没有行可改为止：正好有别的请求在这条链上续期时，第一条 UPDATE 会等它的事务结束，
 // 但是在 PostgreSQL 这样的数据库上看不到它刚插入的那一张，要再执行一次才改得到。
 func (r *refreshTokenRepo) RevokeChain(ctx context.Context, chainID string, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func NewSessionRepo() biz.SessionRepo { return &refreshTokenRepo{} }
 // 它管不到之后才插入的：正好在这时用密码登录、已经查过账号状态的请求，可能在这之后才存下它的 refresh token。
 // 已经发出的 access token 也不受影响，不过停用、删除的账号下一次请求就进不来（鉴权每次都查账号）。
 func (r *refreshTokenRepo) RevokeAccount(ctx context.Context, tenantID, accountID uint64, now time.Time) error {
-	db, err := iscope.DB(ctx, iscope.Public)
+	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}

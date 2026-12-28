@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 
+	"gorm.io/gorm"
+
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mtenant"
 )
@@ -22,15 +24,30 @@ func TenantID(ctx context.Context) (uint64, error) {
 	return uint64(id), nil
 }
 
-// databaseOf 查公共库，返回租户 id 的业务库名 tenant.db_name；没有这个租户、还没给它分业务库时返回包装 ErrUnknownTenant 的错误。
-// 返回时查询已经结束、连接已经还回去：公共库可能只有一个连接（SQLite），占着它再做别的会互相等待。
-func databaseOf(ctx context.Context, dbs *mdb.Manager, id uint64) (string, error) {
-	db, err := dbs.Default()
+// businessName 优先用已借到的公共库查租户，避免在单连接的池里再次借连接。
+func businessName(ctx context.Context, dbs *mdb.Manager) (string, error) {
+	id, err := TenantID(ctx)
+	if err != nil {
+		return "", err
+	}
+	b, err := Public.lookup(ctx)
+	if err != nil {
+		return "", err
+	}
+	if b != nil && b.inTransaction() {
+		return "", fmt.Errorf("%w: use business before starting a public transaction", ErrInvalidScope)
+	}
+	var public *gorm.DB
+	if b != nil {
+		public, err = b.database(ctx)
+	} else {
+		public, err = dbs.Default()
+	}
 	if err != nil {
 		return "", fmt.Errorf("idb: %w", err)
 	}
 	var name sql.NullString // 没分业务库时是 NULL
-	res := db.WithContext(ctx).Raw("SELECT db_name FROM tenant WHERE tenant_id = ?", id).Scan(&name)
+	res := public.WithContext(ctx).Raw("SELECT db_name FROM tenant WHERE tenant_id = ?", id).Scan(&name)
 	switch {
 	case res.Error != nil:
 		return "", fmt.Errorf("idb: find the database of tenant %d: %w", id, res.Error)

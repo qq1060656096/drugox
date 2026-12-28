@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
+	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -60,8 +60,8 @@ func assertTenant(t *testing.T, rec record, got *biz.Tenant) {
 // TestTenantRepo 在临时库上执行项目的实际迁移，检查按编号、按 ID 查到的每一项都和插进去的一样，没有时返回 biz.ErrNotFound；
 // 停用的、到期的、还没分业务库的租户照样查得到。
 func TestTenantRepo(t *testing.T) {
-	dbs, db := idbtest.Open(t)
-	iscopetest.Public(t, dbs, func(ctx context.Context) {
+	dbs, db := plain.Open(t)
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		repo := NewTenantRepo()
 
 		first := tenantRow("GS000001")
@@ -90,8 +90,8 @@ func TestTenantRepo(t *testing.T) {
 // TestTenantUsecaseCode 检查经过 usecase 按编号查：大小写不同、首尾有空白都查得到同一家。
 // 库里比较字符串分不分大小写各不相同，所以要连着库测。
 func TestTenantUsecaseCode(t *testing.T) {
-	dbs, db := idbtest.Open(t)
-	iscopetest.Public(t, dbs, func(ctx context.Context) {
+	dbs, db := plain.Open(t)
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		uc := biz.NewTenantUsecase(NewTenantRepo())
 		id := insertTenant(t, db, tenantRow("GS000001"), nil)
 
@@ -109,8 +109,8 @@ func TestTenantUsecaseCode(t *testing.T) {
 
 // TestTenantRepoStorageErrors 检查库出错时（这里是表没了）返回库的错误，不当成没有这家租户。
 func TestTenantRepoStorageErrors(t *testing.T) {
-	dbs, db := idbtest.Open(t)
-	iscopetest.Public(t, dbs, func(ctx context.Context) {
+	dbs, db := plain.Open(t)
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		repo := NewTenantRepo()
 		require.NoError(t, db.WithContext(ctx).Exec("DROP TABLE tenant").Error)
 

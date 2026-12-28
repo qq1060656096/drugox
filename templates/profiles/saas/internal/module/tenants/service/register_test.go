@@ -19,8 +19,8 @@ import (
 	"github.com/qq1060656096/drugox/mdb"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/isequence"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
@@ -58,7 +58,7 @@ func newRegisterTest(t *testing.T) *registerTest {
 	cfg := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_01", AcceptNewTenant: true}, at)
 	require.NoError(t, err)
-	require.NoError(t, iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		_, err := data.NewDatabaseRepo().Save(ctx, d)
 		return err
 	}))
@@ -81,7 +81,7 @@ func insertExisting(t *testing.T, db *gorm.DB, code string) {
 // register 从核验完成的步骤开始，验证多模块写入的事务边界。
 func (rt *registerTest) register(t *testing.T, reg *verifiedRegistration) (*biz.Tenant, error) {
 	t.Helper()
-	return rt.svc.register(iscope.WithManager(t.Context(), rt.dbs), reg.Registration, reg.CodeID)
+	return rt.svc.register(idb.WithManager(t.Context(), rt.dbs), reg.Registration, reg.CodeID)
 }
 
 // registration 给手机号 mobile 存一条注册用的验证码，返回用它注册的内容；tenantCode 是自己填的编号，空串由系统领。
@@ -91,7 +91,7 @@ func (rt *registerTest) registration(t *testing.T, mobile, tenantCode string) *v
 	require.NoError(t, err)
 	// 忘掉这个号上次是什么时候发的：同一个号可以连着存，不用隔够时间
 	require.NoError(t, rt.db.Exec("DELETE FROM verification_contact WHERE contact = ?", mobile).Error)
-	err = iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err = idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
 		var err error
 		c, err = verificationdata.NewCodeRepo().Save(ctx, c, verificationbiz.SendInterval)
 		return err
@@ -163,7 +163,7 @@ func TestRegister(t *testing.T) {
 	want := &biz.Tenant{ID: tenant.ID, Code: "GS000001", Name: "Shop 13800000001", Status: biz.StatusEnabled, TimeZone: "Asia/Shanghai", CreatedAt: reg.Now, UpdatedAt: reg.Now}
 	assert.Equal(t, want, tenant)
 	var stored *biz.Tenant
-	err = iscope.Public.Use(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err = idb.Public.Use(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
 		var err error
 		stored, err = data.NewTenantRepo().FindByCode(ctx, "GS000001")
 		return err
@@ -442,7 +442,7 @@ func TestRegisterSimilarCodes(t *testing.T) {
 	require.Len(t, want, 8)
 	for code, id := range want {
 		var got *biz.Tenant
-		err := iscope.Public.Use(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		err := idb.Public.Use(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
 			var err error
 			got, err = data.NewTenantRepo().FindByCode(ctx, code)
 			return err

@@ -13,8 +13,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 )
 
@@ -42,7 +40,7 @@ func newFixture(t *testing.T) fixture {
 func (f fixture) create(t *testing.T, tenantID uint64, loginName string) *biz.Account {
 	t.Helper()
 	var created *biz.Account
-	require.NoError(t, iscope.Public.Transaction(iscope.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
+	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
 		created, err = biz.NewAccountUsecase(NewAccountRepo()).CreateInternal(ctx, biz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     loginName,
@@ -79,7 +77,7 @@ func (f fixture) exec(t *testing.T, query string, args ...any) {
 // TestFind 检查按登录名、按 id 找到的是同一个账号，每一项都对；没有的登录名、没有的 id 返回 ErrNotFound。
 func TestFind(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		created := f.create(t, 1, mobile)
 
@@ -115,7 +113,7 @@ func TestFind(t *testing.T) {
 // TestFindTenants 检查租户之间互相看不到：别家的账号按登录名、按 id 都找不到；两家用同一个登录名时各找到各的。
 func TestFindTenants(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx1, ctx2 := mtenant.WithID(base, "1"), mtenant.WithID(base, "2")
 		second := f.create(t, 2, mobile)
 
@@ -140,7 +138,7 @@ func TestFindTenants(t *testing.T) {
 // TestFindLoginNameCase 检查大小写不同的登录名是同一个：建的时候、找的时候怎么写都能找到，存的是小写。
 func TestFindLoginNameCase(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		created := f.create(t, 1, "Wang@Example.com")
 		for _, loginName := range []string{"wang@example.com", "Wang@Example.com", "WANG@EXAMPLE.COM"} {
@@ -156,7 +154,7 @@ func TestFindLoginNameCase(t *testing.T) {
 // 内部、外部账号都用它时拿到内部的。
 func TestFindForLoginInternalOnly(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		f.createExternal(t, 1, mobile, "EXT-1")
 		_, err := f.uc.FindForLogin(ctx, mobile)
@@ -179,7 +177,7 @@ func TestFindForLoginInternalOnly(t *testing.T) {
 // TestFindDisabled 检查停用的账号原样返回，由调用方判断。
 func TestFindDisabled(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		created := f.create(t, 1, mobile)
 		f.exec(t, "UPDATE tenant_account SET status = ? WHERE account_id = ?", biz.StatusDisabled, created.ID)
@@ -196,7 +194,7 @@ func TestFindDisabled(t *testing.T) {
 // TestFindDeleted 检查删了的账号按登录名、按 id 都找不到；它的登录名能再用，编号不再发给别人。
 func TestFindDeleted(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		deleted := f.create(t, 1, mobile)
 		f.markDeleted(t, deleted.ID)
@@ -218,7 +216,7 @@ func TestFindDeleted(t *testing.T) {
 // TestListAccounts 检查按一批 id 找：按 id 从小到大排，停用的也在；别家租户的、删了的、没有的不在结果里。
 func TestListAccounts(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
 		first := f.create(t, 1, "13800000001")
 		second := f.create(t, 1, "13800000002")
@@ -247,7 +245,7 @@ func TestListAccounts(t *testing.T) {
 // TestFindUnknownTenant 检查 ctx 里没有租户、租户不是正整数时返回 idb.ErrUnknownTenant，不会当成找不到。
 func TestFindUnknownTenant(t *testing.T) {
 	f := newFixture(t)
-	iscopetest.Public(t, f.dbs, func(base context.Context) {
+	idbtest.Public(t, f.dbs, func(base context.Context) {
 		created := f.create(t, 1, mobile)
 		noTenant, notNumber := base, mtenant.WithID(base, "a")
 

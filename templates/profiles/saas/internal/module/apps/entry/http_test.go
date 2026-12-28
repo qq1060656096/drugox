@@ -20,8 +20,8 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
 
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope/iscopetest"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz/biztest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/service"
@@ -78,14 +78,14 @@ func allow(next http.Handler) http.Handler { return next }
 func (f *fixture) router(t *testing.T) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
-	r.Use(translator(t).Middleware, iscopetest.MemoryMiddleware)
+	r.Use(translator(t).Middleware, idbtest.MemoryMiddleware)
 	NewHTTP(f.svc, allow).Routes(r)
 	return r
 }
 
 // tenant 返回带着 1 号租户的 ctx，和鉴权中间件放进去的一样。
 func tenant(t *testing.T) context.Context {
-	return mtenant.WithID(iscope.WithMemoryRepositories(t.Context()), "1")
+	return mtenant.WithID(idb.WithMemoryRepositories(t.Context()), "1")
 }
 
 // serve 发送请求，body 不为空时作为 JSON 请求体。

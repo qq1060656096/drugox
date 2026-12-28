@@ -12,8 +12,8 @@ import (
 
 	"github.com/qq1060656096/drugox/mdb"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iscope"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 )
 
@@ -31,7 +31,7 @@ type registerTest struct {
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	err := iscope.Public.Use(iscope.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	err := idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
 		_, err := NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
 		return err
 	})
@@ -43,7 +43,7 @@ func newRegisterTest(t *testing.T) *registerTest {
 func (rt *registerTest) create(t *testing.T, mobile string) (*biz.Tenant, error) {
 	t.Helper()
 	var tenant *biz.Tenant
-	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
 		var err error
 		tenant, err = rt.repo.Create(ctx, &biz.Registration{Mobile: mobile, TenantName: "Shop", TimeZone: "Asia/Shanghai", Now: at})
 		return err
@@ -57,7 +57,7 @@ func TestRegisterPickDatabase(t *testing.T) {
 	databases := NewDatabaseRepo()
 	// 在配置里、不收的，收、不在配置里的，都不能分
 	for name, accept := range map[string]bool{"shop_biz_02": false, "shop_biz_99": true} {
-		err := iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+		err := idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
 			_, err := databases.Save(ctx, newDatabase(t, name, accept))
 			return err
 		})
@@ -77,7 +77,7 @@ func TestRegisterPickDatabase(t *testing.T) {
 		assert.Equal(t, "shop_biz_01", register())
 	}
 
-	err := iscope.Public.Transaction(iscope.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
 		_, err := databases.Update(ctx, &biz.Database{Name: "shop_biz_02", AcceptNewTenant: true, UpdatedAt: at})
 		return err
 	})
