@@ -42,40 +42,107 @@ func inUse(ctx context.Context) bool {
 // 回调里不要再调用 Use。如果嵌套的 Use 收到的 ctx 来自回调里的 tx（tx.Statement.Context），
 // 会立即返回 ErrNestedUse；直接用外层 ctx 嵌套时发现不了，见包文档。
 func (m *Manager) Use(ctx context.Context, group, database string, fn func(tx *gorm.DB) error) error {
-	if inUse(ctx) {
-		return ErrNestedUse
-	}
-	c, err := m.lookupDatabase(group, database)
+	db, release, err := m.Borrow(ctx, Target{Group: group, Database: database})
 	if err != nil {
 		return err
 	}
-	stmt, err := c.driver.UseStatement(database)
-	if err != nil {
-		return fmt.Errorf("mdb: use %s.%s: %w", group, database, err)
-	}
+	defer release()
+	return fn(db)
+}
 
-	mark := &useMark{}
-	mark.active.Store(true)
-	defer mark.active.Store(false)
-	ctx = context.WithValue(ctx, useKey{}, mark)
-
-	// 切库语句和回调里的 SQL 日志另带库名。换的是借出的这个会话的日志器，不能把库名放进 ctx：
-	// 回调里的 ctx 可能被带去查别的连接。WithGormConfig 换掉了日志器时不动它
-	db := c.db.WithContext(ctx)
-	if db.Logger == c.sqlLog {
-		db = db.Session(&gorm.Session{Logger: newSQLLogger(c.log.With(slog.String("database", database)))})
-	}
-
-	// DB.Connection 用 defer 归还连接，fn panic 或 ctx 取消时连接也会归还
-	return db.Connection(func(tx *gorm.DB) error {
-		// 每次借出都先切库，不能因为连接"已经在这个库"而跳过：连接的当前库由上一个使用者决定
-		if err := tx.Exec(stmt).Error; err != nil {
-			return fmt.Errorf("mdb: use %s.%s: %w", group, database, err)
+// Borrow 借出目标库的一条固定连接，供回调以外有明确归还时机的调用方使用。
+// Database 非空时按白名单切库，Conn 可以省略。只给 Conn 时该连接不能登记过其他库。
+// 成功后必须调用 release 归还连接。归还前先结束事务，归还后不能再用 db。一般用 Use 即可。
+func (m *Manager) Borrow(ctx context.Context, t Target) (*gorm.DB, func(), error) {
+	if t.Database == "" && t.Conn != "" {
+		c, err := m.lookupConn(t.Group, t.Conn)
+		if err != nil {
+			return nil, nil, err
 		}
-		// 必须交新会话：DB.Connection 给的 tx 共享 Statement，写操作结束事务时
-		// 会把 Statement 的连接重置成连接池，之后的语句会离开固定连接
-		return fn(tx.Session(&gorm.Session{NewDB: true}))
-	})
+		if err := m.checkDirect(c); err != nil {
+			return nil, nil, err
+		}
+		db, release, err := acquireConn(ctx, c.db)
+		if err != nil {
+			return nil, nil, err
+		}
+		// 排队借连接期间可能有人调用 AddDatabase 并切过库。
+		if err := m.checkDirect(c); err != nil {
+			release()
+			return nil, nil, err
+		}
+		return db, release, nil
+	}
+	if inUse(ctx) {
+		return nil, nil, ErrNestedUse
+	}
+	c, err := m.lookupDatabase(t.Group, t.Database)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.Conn != "" && t.Conn != c.name {
+		return nil, nil, fmt.Errorf("%w: %s.%s.%s", ErrDatabaseNotFound, t.Group, t.Conn, t.Database)
+	}
+	stmt, err := c.driver.UseStatement(t.Database)
+	if err != nil {
+		return nil, nil, fmt.Errorf("mdb: use %s.%s: %w", t.Group, t.Database, err)
+	}
+	mark := &useMark{}
+	ctx = context.WithValue(ctx, useKey{}, mark)
+	db := c.db
+	if db.Logger == c.sqlLog {
+		db = db.Session(&gorm.Session{Logger: newSQLLogger(c.log.With(slog.String("database", t.Database)))})
+	}
+	tx, closeConn, err := acquireConn(ctx, db)
+	if err != nil {
+		return nil, nil, err
+	}
+	mark.active.Store(true)
+	release := func() {
+		if mark.active.Swap(false) {
+			closeConn()
+		}
+	}
+	// 切库失败或驱动 panic 时，调用方还没拿到 release。
+	ready := false
+	defer func() {
+		if !ready {
+			release()
+		}
+	}()
+	if err := tx.Exec(stmt).Error; err != nil {
+		return nil, nil, fmt.Errorf("mdb: use %s.%s: %w", t.Group, t.Database, err)
+	}
+	ready = true
+	return tx, release, nil
+}
+
+// checkDirect 拒绝直接借用登记过库名的连接，避免读写上一个使用者切到的库。
+func (m *Manager) checkDirect(c *conn) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, owner := range m.groups[c.group].dbs {
+		if owner == c {
+			return fmt.Errorf("%w: database required for %s", ErrDatabaseNotFound, c.path())
+		}
+	}
+	return nil
+}
+
+// acquireConn 只改新会话，写操作的默认事务结束时 GORM 会把 Statement.ConnPool 重置为 Config.ConnPool。
+func acquireConn(ctx context.Context, db *gorm.DB) (*gorm.DB, func(), error) {
+	pool, err := db.DB()
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	tx := db.Session(&gorm.Session{Context: ctx, NewDB: true})
+	tx.Statement.ConnPool = conn
+	tx.Config.ConnPool = conn
+	return tx, func() { _ = conn.Close() }, nil
 }
 
 // AddDatabase 在运行时把库 database 注册到分组 group 的连接 conn 上，之后就可以 Use 到这个库。

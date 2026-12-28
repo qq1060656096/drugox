@@ -300,3 +300,42 @@ func TestUsePanic(t *testing.T) {
 		return nil
 	}))
 }
+
+// TestBorrowAfterAddDatabase 检查运行时登记业务库后不能再按旧的连接名单独借库。
+func TestBorrowAfterAddDatabase(t *testing.T) {
+	m := newSQLiteManager(t, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	targets, err := m.Targets("business")
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+
+	// 排队期间连接登记了库名，拿到连接后也要拒绝旧目标，并把连接还回去。
+	pool := sqlDB(t, m.MustConn("business", "default"))
+	held, err := pool.Conn(ctx)
+	require.NoError(t, err)
+	defer held.Close()
+	done := make(chan error, 1)
+	go func(target mdb.Target) {
+		_, release, err := m.Borrow(ctx, target)
+		if err == nil {
+			release()
+		}
+		done <- err
+	}(targets[0])
+	require.Eventually(t, func() bool { return pool.Stats().WaitCount > 0 }, time.Second, time.Millisecond)
+	require.NoError(t, m.AddDatabase("business", "default", "shop_a"))
+	require.NoError(t, held.Close())
+	require.ErrorIs(t, <-done, mdb.ErrDatabaseNotFound)
+	require.Zero(t, pool.Stats().InUse)
+
+	_, _, err = m.Borrow(ctx, targets[0])
+	require.ErrorIs(t, err, mdb.ErrDatabaseNotFound)
+	targets[0].Database = "shop_a"
+	db, release, err := m.Borrow(ctx, targets[0])
+	require.NoError(t, err)
+	defer release()
+	assert.Equal(t, "shop_a", currentDB(t, db))
+	_, _, err = m.Borrow(db.Statement.Context, targets[0])
+	require.ErrorIs(t, err, mdb.ErrNestedUse)
+}

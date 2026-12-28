@@ -212,6 +212,8 @@ if err != nil {
 err = m.Use(ctx, "business", tenantDB(id), fn) // tenantDB 由应用实现
 ```
 
+需要在回调外使用固定连接，可以调用 `db, release, err := m.Borrow(ctx, target)`。成功后立即 `defer release()`，归还前关闭查询结果、结束事务。`target` 可以从 `Targets` 取得。按库名切库时也可以直接传 `mdb.Target{Group: "business", Database: "tenant_1"}`，同样检查白名单。只指定 `Conn` 的用法限于没有登记库名的连接。
+
 ### 登记新库
 
 新租户开通后用 `AddDatabase` 把它的库登记到某个连接上，之后就可以 `Use`：
@@ -561,6 +563,7 @@ if res.Error != nil {
 | `(*Manager).Default() (*gorm.DB, error)` | 单库约定的连接池，即 `Conn("default", "default")` |
 | `(*Manager).MustDefault() *gorm.DB` | 同 `Default`，出错时 panic，只在启动装配阶段使用 |
 | `(*Manager).Use(ctx, group, database, fn) error` | 借一个固定连接切到 `database`，在上面调用 `fn` |
+| `(*Manager).Borrow(ctx, target) (*gorm.DB, func(), error)` | 借目标库的一条固定连接，返回会话和归还函数 |
 | `(*Manager).AddDatabase(group, conn, database) error` | 运行时把库登记到连接上 |
 | `(*Manager).Targets(group) ([]Target, error)` | 分组里要处理的目标库，给迁移用 |
 | `(*Manager).TargetDSN(t) (string, error)` | 直接连到目标库的 DSN |
