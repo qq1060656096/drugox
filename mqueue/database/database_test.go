@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/internal/mqueuetest"
 	"github.com/qq1060656096/drugox/mdb"
@@ -249,8 +248,8 @@ func TestOpenErrors(t *testing.T) {
 			"database queue.default: the database section is not configured"},
 		{"unknown group", func(t *testing.T) mqueue.Env {
 			env := sqliteEnv(t, sqliteParams)
-			return mqueue.Env{DB: func(_, name string) (*gorm.DB, error) { return env.DB("other", name) }}
-		}, "database queue.default: mdb: group not found: other"},
+			return mqueue.Env{DB: func(_, name string) (*mdb.Connection, error) { return env.DB("other", name) }}
+		}, "database queue.default: mdb: connection not found: other.default"},
 		{"not wal", func(t *testing.T) mqueue.Env { return sqliteEnv(t, "?_busy_timeout=5000&_synchronous=FULL") },
 			"database queue.default: sqlite journal mode is delete, the queue needs wal: add _journal_mode=WAL to the dsn"},
 		{"no busy timeout", func(t *testing.T) mqueue.Env {

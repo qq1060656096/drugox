@@ -147,10 +147,11 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 	if cfg.Env.DB == nil {
 		return nil, fmt.Errorf("database %s.%s: the database section is not configured", group, name)
 	}
-	db, err := cfg.Env.DB(group, name)
+	connection, err := cfg.Env.DB(group, name)
 	if err != nil {
 		return nil, fmt.Errorf("database %s.%s: %w", group, name, err)
 	}
+	db := connection.DB()
 	d := dialect(db.Dialector.Name())
 	switch d {
 	case sqlite:

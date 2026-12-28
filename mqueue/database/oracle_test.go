@@ -86,7 +86,7 @@ func TestOracleAppUser(t *testing.T) {
 	db, err := env.DB("queue", "default")
 	require.NoError(t, err)
 	var n int64
-	err = db.Raw("SELECT COUNT(*) FROM v$parameter").Scan(&n).Error
+	err = db.DB().Raw("SELECT COUNT(*) FROM v$parameter").Scan(&n).Error
 	require.ErrorContains(t, err, "ORA-00942", "the app user cannot read v$parameter")
 
 	c := connOn(t, env, map[string]int{"orders": 1}, 0)

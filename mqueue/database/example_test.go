@@ -104,10 +104,11 @@ func run(file string, lookup func(string) (string, bool)) error {
 	defer dbs.Close()
 
 	// 队列的表：项目里用迁移建（见 Schema 的说明），示例直接执行
-	db, err := dbs.Conn("queue", "default")
+	conn, err := dbs.Conn("queue", "default")
 	if err != nil {
 		return err
 	}
+	db := conn.DB()
 	schema, err := database.Schema(db.Name())
 	if err != nil {
 		return err

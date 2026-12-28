@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
-	"gorm.io/gorm"
+
+	"github.com/qq1060656096/drugox/mdb"
 )
 
 // ErrUnsupported 表示后端不支持这个操作，如 Kafka 连接上没有 SQL 可以打印。
@@ -184,7 +185,7 @@ type SQLPrinter interface {
 // Env 是驱动创建 Conn 时可以使用的共享资源，由 app 传入。
 type Env struct {
 	// DB 按分组名和连接名返回数据库连接（mdb.Manager.Conn），数据库后端使用；没有配置数据库时为 nil。
-	DB func(group, name string) (*gorm.DB, error)
+	DB func(group, name string) (*mdb.Connection, error)
 }
 
 // DriverConfig 是驱动创建 Conn 时拿到的配置和共享资源，配置都已经通过校验。
