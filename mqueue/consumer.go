@@ -33,7 +33,10 @@ func (c *Consumer) Info() GroupInfo { return c.conn.groupInfo(c.g) }
 // permanentError 是 Permanent 包装的错误。
 type permanentError struct{ err error }
 
+// Error 返回被包装错误的消息。
 func (e *permanentError) Error() string { return e.err.Error() }
+
+// Unwrap 返回标为不可重试的原始错误。
 func (e *permanentError) Unwrap() error { return e.err }
 
 // Permanent 包装 err，表示这条消息再试也没用（如内容格式不对）：Handler 返回它时不再原地重试，

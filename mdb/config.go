@@ -29,6 +29,7 @@ type ConnConfig struct {
 
 type key struct{ group, name string }
 
+// String 返回点号分隔的连接分组名和连接名。
 func (k key) String() string { return k.group + "." + k.name }
 
 // Validate 汇总配置错误，不打开连接池。

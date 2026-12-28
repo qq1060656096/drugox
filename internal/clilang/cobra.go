@@ -19,7 +19,10 @@ type uiError struct {
 	err error
 }
 
+// Error 返回翻译后的命令行错误提示。
 func (e *uiError) Error() string { return e.msg }
+
+// Unwrap 返回原始错误，供调用方判断错误类型。
 func (e *uiError) Unwrap() error { return e.err }
 
 // WrapError 返回消息是已翻译的 msg、包装 err（可以为 nil）的错误。
