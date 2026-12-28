@@ -44,8 +44,13 @@ func TestSubscriptionRepo(t *testing.T) {
 		require.NotNil(t, second.ExpiresAt)
 		assert.Equal(t, start.AddDate(1, 0, 0), *second.ExpiresAt)
 
-		_, err = repo.Save(ctx, subscription(5))
-		require.ErrorIs(t, err, biz.ErrInstalled)
+		// 触发唯一键冲突后，仍然可以在同一个事务里查询。
+		require.NoError(t, idb.Public.Transaction(ctx, func(txCtx context.Context) error {
+			_, err := repo.Save(txCtx, subscription(5))
+			require.ErrorIs(t, err, biz.ErrInstalled)
+			_, err = repo.List(txCtx)
+			return err
+		}))
 
 		items, err = repo.List(ctx)
 		require.NoError(t, err)

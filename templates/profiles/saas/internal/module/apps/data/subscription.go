@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
@@ -62,8 +63,7 @@ func (r *subscriptionRepo) List(ctx context.Context) ([]*biz.Subscription, error
 	return items, nil
 }
 
-// Save 给当前租户插入开通记录 s：开通过时返回 biz.ErrInstalled；插入失败时再查一次，
-// 同时开通的另一个请求先插进去了（唯一索引冲突）也返回 biz.ErrInstalled。
+// Save 由租户和应用的联合唯一索引防止重复开通。
 func (r *subscriptionRepo) Save(ctx context.Context, s *biz.Subscription) (*biz.Subscription, error) {
 	db, err := idb.Public.DB(ctx)
 	if err != nil {
@@ -77,26 +77,15 @@ func (r *subscriptionRepo) Save(ctx context.Context, s *biz.Subscription) (*biz.
 		TenantID: tenantID, AppID: s.AppID, Status: s.Status, ExpiresAt: s.ExpiresAt,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
-	if installed(db, s.AppID) {
+	// 冲突时跳过插入，避免在写入失败的事务里继续查重。
+	res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "app_id"}}, DoNothing: true}).Create(&rec)
+	if res.Error != nil {
+		return nil, fmt.Errorf("apps: create subscription: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
 		return nil, biz.ErrInstalled
 	}
-	if err := db.Create(&rec).Error; err != nil {
-		// PostgreSQL 写失败后事务不能继续查询，先识别驱动的唯一键错误。
-		if tr, ok := db.Dialector.(gorm.ErrorTranslator); ok && errors.Is(tr.Translate(err), gorm.ErrDuplicatedKey) {
-			return nil, biz.ErrInstalled
-		}
-		if installed(db, s.AppID) {
-			return nil, biz.ErrInstalled
-		}
-		return nil, fmt.Errorf("apps: create subscription: %w", err)
-	}
 	return rec.toBiz(), nil
-}
-
-// installed 报告当前租户开通过应用 appID 没有，查询失败时返回 false。
-func installed(db *gorm.DB, appID uint64) bool {
-	var n int64
-	return rows(db).Where("app_id = ?", appID).Count(&n).Error == nil && n > 0
 }
 
 // Update 按 s.ID 改状态、到期时间和修改时间，读回整行返回；当前租户没有这条记录时返回 biz.ErrNotInstalled。

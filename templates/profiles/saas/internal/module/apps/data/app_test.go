@@ -10,6 +10,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mdb"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
 )
@@ -59,8 +60,13 @@ func TestAppRepo(t *testing.T) {
 
 		a, err := biz.NewApp(ctx, biz.CreateAppParams{Code: "shop", Name: "Another"}, start)
 		require.NoError(t, err)
-		_, err = repo.Save(ctx, a)
-		require.ErrorIs(t, err, biz.ErrCodeTaken)
+		// 触发唯一键冲突后，仍然可以在同一个事务里查询。
+		require.NoError(t, idb.Public.Transaction(ctx, func(txCtx context.Context) error {
+			_, err := repo.Save(txCtx, a)
+			require.ErrorIs(t, err, biz.ErrCodeTaken)
+			_, err = repo.List(txCtx)
+			return err
+		}))
 
 		items, err := repo.List(ctx)
 		require.NoError(t, err)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps/biz"
@@ -74,30 +75,22 @@ type appRepo struct{}
 // NewAppRepo 返回在公共库上存取应用和依赖的 biz.AppRepo。
 func NewAppRepo() biz.AppRepo { return &appRepo{} }
 
-// Save 插入应用 a：先按编码查，有了返回 biz.ErrCodeTaken；插入失败时再查一次，
-// 别人刚用了同一个编码（唯一索引冲突）也返回 biz.ErrCodeTaken。
+// Save 由应用编码的唯一索引防止重复创建。
 func (r *appRepo) Save(ctx context.Context, a *biz.App) (*biz.App, error) {
 	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rec := toRecord(a)
-	if taken(db, rec.Code) {
+	// 冲突时跳过插入，避免在写入失败的事务里继续查重。
+	res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "app_code"}}, DoNothing: true}).Create(&rec)
+	if res.Error != nil {
+		return nil, fmt.Errorf("apps: create app: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
 		return nil, biz.ErrCodeTaken
 	}
-	if err := db.Create(&rec).Error; err != nil {
-		if taken(db, rec.Code) {
-			return nil, biz.ErrCodeTaken
-		}
-		return nil, fmt.Errorf("apps: create %q: %w", rec.Code, err)
-	}
 	return rec.toBiz(), nil
-}
-
-// taken 报告编码 code 有应用用了没有，查询失败时返回 false。
-func taken(db *gorm.DB, code string) bool {
-	var n int64
-	return db.Model(&appRecord{}).Where("app_code = ?", code).Count(&n).Error == nil && n > 0
 }
 
 // Update 按 a.ID 改除编码和创建时间以外的列，读回整行返回。
