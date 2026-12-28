@@ -21,9 +21,10 @@ const createRows = "CREATE TABLE idbtest_rows (id INTEGER PRIMARY KEY, v VARCHAR
 func TestOpen(t *testing.T) {
 	dbs, db := idbtest.Open(t)
 
-	conn, err := dbs.Conn("default", "default")
+	conn, err := dbs.Default()
 	require.NoError(t, err, "the manager has the connection default of the group default")
 	require.NotNil(t, conn)
+	assert.Same(t, conn.DB(), db)
 
 	sts, err := mmigrate.New(dbs, migrations.FS).Status(t.Context(), mmigrate.Filter{Group: "default"})
 	require.NoError(t, err)

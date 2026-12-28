@@ -32,12 +32,12 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
 	require.NoError(tb, err)
 	defer admin.Close()
-	require.NoError(tb, admin.MustConn("admin", "default").Exec("CREATE DATABASE ["+db+"]").Error)
+	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE DATABASE ["+db+"]").Error)
 	tb.Cleanup(func() {
 		admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
 		if err == nil {
 			// 先断开还连着这个库的会话，否则删不掉
-			admin.MustConn("admin", "default").Exec("IF DB_ID(N'" + db + "') IS NOT NULL BEGIN " +
+			admin.MustConn("admin", "default").DB().Exec("IF DB_ID(N'" + db + "') IS NOT NULL BEGIN " +
 				"ALTER DATABASE [" + db + "] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [" + db + "]; END")
 			_ = admin.Close()
 		}

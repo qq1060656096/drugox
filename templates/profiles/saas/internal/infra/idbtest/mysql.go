@@ -32,11 +32,11 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: mysql.Name, DSN: dsn}}})
 	require.NoError(tb, err)
 	defer admin.Close()
-	require.NoError(tb, admin.MustConn("admin", "default").Exec("CREATE DATABASE `"+db+"`").Error)
+	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE DATABASE `"+db+"`").Error)
 	tb.Cleanup(func() {
 		admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: mysql.Name, DSN: dsn}}})
 		if err == nil {
-			admin.MustConn("admin", "default").Exec("DROP DATABASE IF EXISTS `" + db + "`")
+			admin.MustConn("admin", "default").DB().Exec("DROP DATABASE IF EXISTS `" + db + "`")
 			_ = admin.Close()
 		}
 	})

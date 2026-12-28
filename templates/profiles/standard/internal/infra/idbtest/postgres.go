@@ -33,11 +33,11 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: postgres.Name, DSN: dsn}}})
 	require.NoError(tb, err)
 	defer admin.Close()
-	require.NoError(tb, admin.MustConn("admin", "default").Exec("CREATE SCHEMA "+schema).Error)
+	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE SCHEMA "+schema).Error)
 	tb.Cleanup(func() {
 		admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: postgres.Name, DSN: dsn}}})
 		if err == nil {
-			admin.MustConn("admin", "default").Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
+			admin.MustConn("admin", "default").DB().Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE")
 			_ = admin.Close()
 		}
 	})

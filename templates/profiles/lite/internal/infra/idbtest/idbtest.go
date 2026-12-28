@@ -32,7 +32,7 @@ func Open(tb testing.TB) (*mdb.Manager, *gorm.DB) {
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
 	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: group}))
-	return dbs, dbs.MustConn(group, connName)
+	return dbs, dbs.MustDefault().DB()
 }
 
 // Cache 返回模块测试用的进程内缓存，bin 的名字和项目配置里的一样（cache.bins.default）；测试结束时关闭。
