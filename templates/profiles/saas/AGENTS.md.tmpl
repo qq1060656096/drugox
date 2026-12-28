@@ -51,7 +51,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 ### 各层要做的事
 
 - **entry**：把调用方的输入转成 `service` 的 Input（方法只要一个 ID 时直接传 id），调用 `service`，再按调用方的方式输出。`service` 返回的错误有三类，每个入口都要处理：`*mvalid.Error`（没通过校验）、`biz.ErrNotFound` 这样的业务错误、其他错误。HTTP 在 `httpError` 里转成状态码，命令行在 `cmdError` 里转成一行文字，消费者在 `consumeError` 里决定重试还是进死信。
-- **service**：按下文“数据库和事务”直接调用 `Use` 或 `Transaction`。把 Input 拼成 `biz` 的 Params 调用 usecase，把返回的业务对象用 `toXxxOutput` 转成 Output，该发消息的发消息；不调用 `mvalid.Validate`，不去空白，不填默认值。Input 只带 `json` 标签；方法只要一个 ID 时直接收 `id uint64`，不建 Input；删除只返回 `error`。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`，消息的类型和对消息的校验也在那里。
+- **service**：按下文“数据库和事务”直接调用 `WithDB` 或 `Transaction`。把 Input 拼成 `biz` 的 Params 调用 usecase，把返回的业务对象用 `toXxxOutput` 转成 Output，该发消息的发消息；不调用 `mvalid.Validate`，不去空白，不填默认值。Input 只带 `json` 标签；方法只要一个 ID 时直接收 `id uint64`，不建 Input；删除只返回 `error`。它不知道是谁在调用。发消息、处理消息的方法放在 `service/event.go`，消息的类型和对消息的校验也在那里。
 - **biz**：校验、整理（如去空白）、默认值和业务规则都写在这里。单步调用时，usecase 的方法和 `service` 里调用它的方法同名，收 `<方法名>Params`（传值）：校验规则写在 Params 的 `validate` 标签上，用 `mvalid.Validate` 校验；`json` 标签名是校验错误里的字段名，和对应的 Input 一样。分页的列表返回 `XxxPage{Items, Total, Page, Size}`，默认的页码和每页条数在这里填。usecase 只依赖自己定义的接口 `XxxRepo`，不知道数据存在哪。
 - **业务对象**：不带标签，新的用工厂 `biz.NewXxx(ctx, p)` 造：它整理、填默认值、校验 Params，返回的对象还没有 ID 和时间，由仓储的 `Save` 填上。测试里要一条已有的记录时也用它造，再交给仓储的 `Save`，不手写 `&biz.Xxx{...}`。
 - **data**：实现 `biz` 的接口，构造函数返回接口，如 `NewXxxRepo() biz.XxxRepo`；方法收发业务对象。`record` 只在 `data` 里面，和业务对象之间用 `toBiz`、`toRecord` 转换：只换形状，业务上的值（如默认状态）由 `biz` 算好。查重等需要读库的规则由仓储执行；查重还要有唯一索引，保存失败后在事务外再查一次（两个请求同时到达时，事务里都能查过去）。数据库的“没找到”在这里转成 `biz.ErrNotFound`，上层不用认识 gorm 的错误。
@@ -65,25 +65,29 @@ HTTP 在鉴权前挂 `idb.Middleware(a.DB)`，命令、任务和消费者在入�
 
 | 数据库 | 查询、单条独立写入 | 同库多步操作需要一起提交或回滚 | `data` 取库 |
 | --- | --- | --- | --- |
-| 公共库，如租户、账号 | `idb.Public.Use` | `idb.Public.Transaction` | `idb.Public.DB(ctx)` |
-| 当前租户的业务库，如商品 | `idb.Business.Use` | `idb.Business.Transaction` | `idb.Business.DB(ctx)` |
+| 公共库，如租户、账号 | `idb.Public.WithDB` | `idb.Public.Transaction` | `idb.Public.DB(ctx)` |
+| 当前租户的业务库，如商品 | `idb.Business.WithDB` | `idb.Business.Transaction` | `idb.Business.DB(ctx)` |
 
-- `service` 也可以用 `ctx, release, err := idb.Business.WithDB(ctx)`，成功后立即 `defer release()`。单库用 `release`，同时借公共库和业务库时分别用 `releasePublic`、`releaseBusiness`。平台任务按可信配置选库用 `WithDBName`，释放方式相同。入口不代为归还。`module.go` 的 `Boot` 直接组装，例如 `biz.NewGoodsUsecase(data.NewGoodsRepo())`。
-- 每层回调都用 `func(ctx context.Context) error`，向下传**当前回调的 `ctx`**。并发请求各自借库。不要改用 `context.Background()`。回调结束后不能继续使用它的 `ctx` 和数据库句柄，也不能把它们保存到结构体或交给后台任务。
+- `service` 普通借库用 `ctx, release, err := idb.Business.WithDB(ctx)`，成功后立即 `defer release()`。单库用 `release`，同时借公共库和业务库时分别用 `releasePublic`、`releaseBusiness`。平台任务按可信配置选库用 `WithDBName`，释放方式相同。入口不代为归还。`module.go` 的 `Boot` 直接组装，例如 `biz.NewGoodsUsecase(data.NewGoodsRepo())`。
+- 普通操作向下传 `WithDB` 返回的 `ctx`，事务内传 `Transaction` 回调收到的 `ctx`。并发请求各自借库。不要改用 `context.Background()`。归还连接或事务结束后不能继续使用对应的 `ctx` 和数据库句柄，也不能把它们保存到结构体或交给后台任务。
 - `biz` 的用例和仓储接口只传 `ctx` 和业务参数，不为选库传库名、数据库角色、`db` 或 `tx`。
-- `data` 只用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取当前库。取库失败直接返回错误，禁止回退到默认库。仓储不保存数据库句柄，不调用 `Use` 或 `Transaction`，不判断事务状态。
+- `data` 只用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取当前库。取库失败直接返回错误，禁止回退到默认库。仓储不保存数据库句柄，不调用 `WithDB` 或 `Transaction`，不判断事务状态。
 - `idb` 不替查询加条件。`data.Tenancy` 为 `idb.TenantRows`（公共库）或 `idb.TenantShards`（业务库）时，都要按 `tenant_id` 隔离。查询、更新和删除从 `rows(db)` 开始，新增用 `idb.TenantID(ctx)` 填入租户 ID，Join 和原生 SQL 也要带租户条件。
 
 #### 商品删除和更新
 
-`internal/module/goods/service/goods.go` 中，删除只有一条 SQL，用 `Use`。更新后还要读回整行，直接用 `Transaction`，它会按需借库。有返回值时，在回调外声明结果，回调内用 `=` 赋值并返回错误。**先检查 `Use` 或 `Transaction` 返回的错误，再使用结果。** 即使回调成功，提交也可能失败。
+`internal/module/goods/service/goods.go` 中，删除只有一条 SQL，用 `WithDB` 借库，成功后立即 `defer release()`。更新后还要读回整行，直接用 `Transaction`，它会按需借库。有返回值时，在回调外声明结果，回调内用 `=` 赋值并返回错误。**先检查 `Transaction` 返回的错误，再使用结果。** 即使回调成功，提交也可能失败。
 
 ```go
 // DeleteGoods 删除当前租户的商品。
 func (s *GoodsService) DeleteGoods(ctx context.Context, id uint64) error {
-	return idb.Business.Use(ctx, func(ctx context.Context) error {
-		return s.uc.DeleteGoods(ctx, id)
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return s.uc.DeleteGoods(ctx, id)
 }
 
 // UpdateGoods 更新商品并返回保存后的结果。
@@ -144,7 +148,7 @@ func (r *goodsRepo) Update(ctx context.Context, g *biz.Goods) (*biz.Goods, error
 
 #### 先用库，再开事务
 
-`internal/module/tenants/service/register.go` 的 `RegisterTenant` 先调用 `PrepareRegistration` 校验输入、计算密码哈希，再用 `idb.Public.Use` 借公共库。`CheckCode` 输错次数单独保存。验证码正确时，`register` 在公共库开启事务。
+`internal/module/tenants/service/register.go` 的 `RegisterTenant` 先调用 `PrepareRegistration` 校验输入、计算密码哈希，再用 `idb.Public.WithDB` 借公共库。`CheckCode` 输错次数单独保存。验证码正确时，`register` 在公共库开启事务。
 
 ```go
 func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, codeID uint64) (*biz.Tenant, error) {
@@ -190,12 +194,12 @@ func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, c
 ```
 
 - 从已绑定的句柄调用 GORM 的 `Transaction` 或 `Begin`，仓储通过原 `ctx` 再取库时自动加入事务。`WithTx` 可以派生只在事务期间有效的上下文。禁止缓存事务前的普通句柄来执行事务内的 SQL。
-- 同一角色的 `Use` 复用已有句柄。上例内层 `Transaction` 复用外层借到的库，内外两层已绑定的 `ctx` 都能取到事务。事务内再调用同角色的 `Use` 会复用该事务。禁止嵌套 `Transaction`，包括不同库之间的嵌套。
+- 同一角色的 `WithDB` 复用已有句柄。上例内层 `Transaction` 复用外层借到的库，内外两层已绑定的 `ctx` 都能取到事务。事务内再调用同角色的 `WithDB` 会复用该事务。禁止嵌套 `Transaction`，包括不同库之间的嵌套。
 - 创建员工、删除角色、轮换令牌只给写入步骤开事务。遇到唯一键冲突，等事务回滚后再复查。发送验证码先在事务里保存，提交成功后再调用短信网关。
 
 #### 跨库和跨模块
 
-- **两个库**优先依次使用，例如先用 `idb.Public.Use` 读配置，结束后再用 `idb.Business.Transaction` 写业务数据。公共库事务中需要访问业务库时，先在外层调用 `idb.Business.Use`，再开 `idb.Public.Transaction`。事务只能回滚本库的写入。
+- **两个库**优先依次使用，例如先在独立函数中用 `idb.Public.WithDB` 读配置，函数返回并归还连接后再用 `idb.Business.Transaction` 写业务数据。公共库事务中需要访问业务库时，先在外层调用 `idb.Business.WithDB`，再开 `idb.Public.Transaction`。事务只能回滚本库的写入。
 - **跨模块**由 `module.go` 组装各模块的用例，注入调用方的 `service`。`service` 直接调用用例，向每个用例传入同一个回调的 `ctx`。每个 `data` 只读写本模块的表。注册时还没有登录租户，显式传入刚创建的租户 ID。
 - 修改已有租户的角色分配或员工账号时，事务里的第一条 SQL 要先锁住该租户的角色分配。员工服务调用 `RoleUsecase.LockAssignments` 后，再复查操作人是否仍为启用的管理员。注册时新租户尚未提交，首次分配角色无需加锁。
 - **发号**用保存记录的那个库，在同一事务里给 `isequence.Define`、`Defined`、`Next` 传回调的 `ctx`。写入失败时把错误返回到事务外，编号随记录一起回滚。
@@ -242,7 +246,7 @@ func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, c
 | 迁移 | 从 `migrations/default/` 移到 `migrations/business/`，序号接在那里已有的后面；加 `tenant_id` 列，索引以它开头 |
 | `data/data.go` | 保留 `now`，加常量 `Tenancy = idb.TenantShards`，删掉仅存数据库的 `Data` 和 `NewData` |
 | `data/<资源>.go` | `record` 加 `TenantID`，加函数 `rows()`；构造函数不再收数据库，每个方法用 `idb.Business.DB(ctx)` 取库，读写从 `rows(db)` 开始；新建时用 `idb.TenantID` 填上 `tenant_id` |
-| `service/<资源>.go` | 构造函数只收 usecase。用 `WithDB` 借库并 `defer release()`，也可以用 `idb.Business.Use` 或 `idb.Business.Transaction` 包住业务调用，有返回值时在回调外声明变量，在回调里赋值并返回错误，调用成功后再用结果。向下传回调的 ctx，不得把它带出回调 |
+| `service/<资源>.go` | 构造函数只收 usecase。普通操作用 `idb.Business.WithDB` 借库并 `defer release()`，事务用 `idb.Business.Transaction`。把借库返回的 ctx 或事务回调的 ctx 传给用例，提交成功后再使用事务结果 |
 | `module.go` | `Requires` 加 `oauth`；在 `Boot` 里直接用 `data.NewXxxRepo()` 创建仓储，取 `oauth.RequireLogin(a)`；`Routes` 里先挂 `idb.Middleware(a.DB)`，再挂登录中间件 |
 | `entry/cmd.go` | 命令行里没有租户，连同测试和 `module.go` 的 `Commands` 一起删掉 |
 | `service`、`entry` 的内存仓储测试 | 服务用 `idb.WithMemoryRepositories(t.Context())`，HTTP 路由挂 `idbtest.MemoryMiddleware` |

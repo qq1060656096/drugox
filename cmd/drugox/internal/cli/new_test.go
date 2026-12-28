@@ -579,7 +579,7 @@ func TestNewProfiles(t *testing.T) {
 	}
 }
 
-// TestNewSaaS 检查 profile saas：七个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
+// TestNewSaaS 检查 profile saas：八个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
 // 签名密钥是必填的环境变量，所以用 SQLite 时也提示复制 .env。
 func TestNewSaaS(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "demo")
@@ -670,6 +670,10 @@ func TestNewSaaS(t *testing.T) {
 	assert.Contains(t, readmeEn, "the profile `saas`")
 	assert.Contains(t, readmeEn, "## Example\n")
 	for _, text := range []string{readme, readmeEn} {
+		assert.Contains(t, text, "idb.Public.WithDB")
+		assert.Contains(t, text, "idb.Business.WithDB(ctx)")
+		assert.Contains(t, text, "defer release()")
+		assert.Contains(t, text, "Transaction")
 		assert.Contains(t, text, "```bash\ncp .env.example .env ")
 	}
 

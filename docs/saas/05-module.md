@@ -250,7 +250,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 
 ## 服务层：指定业务库和事务边界
 
-在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/idb"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。`WithDB` 成功后立即 `defer release()`，把派生的 `ctx` 传给 usecase。删除用 `Use`，回调结束后自动归还连接。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
+在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/idb"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。`WithDB` 成功后立即 `defer release()`，把派生的 `ctx` 传给 usecase。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
 
 ```go
 type CustomerService struct {
@@ -295,9 +295,13 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomer
 
 // DeleteCustomer 删除客户。
 func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
-	return idb.Business.Use(ctx, func(ctx context.Context) error {
-		return s.uc.DeleteCustomer(ctx, id)
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return s.uc.DeleteCustomer(ctx, id)
 }
 
 // GetCustomer 返回指定的客户。

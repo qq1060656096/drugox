@@ -71,7 +71,7 @@ A module has four layers. Those of `goods` are the four directories under `inter
 Three steps keep the shops apart.
 
 - **Login**. In `internal/module/goods/module.go`, `Routes` installs `idb.Middleware(a.DB)` to pass the database manager through the context before the login middleware runs.
-- **Database selection**. In `service/goods.go`, `GetGoods` calls `idb.Business.WithDB(ctx)` and uses `defer release()` after a successful call. `DeleteGoods` borrows the database for an `idb.Business.Use` callback. `UpdateGoods` uses `idb.Business.Transaction` to update and read the row in one transaction. In each case, `biz` passes the resulting context to the repository.
+- **Database selection**. In `service/goods.go`, `GetGoods` and `DeleteGoods` call `idb.Business.WithDB(ctx)` and use `defer release()` after a successful call. `UpdateGoods` uses `idb.Business.Transaction` to update and read the row in one transaction. In each case, `biz` passes the resulting context to the repository.
 - **Release functions**. Use `release` for a single database. When borrowing both databases, use `releasePublic` for the shared database and `releaseBusiness` for the business database.
 - **Row selection**. In `data/data.go`, `Tenancy = idb.TenantShards` describes how goods are partitioned. In `data/goods.go`, `idb.Business.DB(ctx)` retrieves the business database and `rows` filters by tenant.
 

@@ -150,8 +150,8 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 | `idb.TenantShards` | `goods`，手工改的模块 | 当前租户的业务库（`database.business`），表有 `tenant_id` 列，仓储按当前租户过滤 |
 
 1. **请求入口**先挂 `idb.Middleware(a.DB)`，只把数据库管理器放入 ctx。需要登录的模块再挂 `oauth.RequireLogin`，验 access token 的签名，查公共库里的租户和账号还能不能用，再用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。
-2. **选库和事务**由服务或中间件按需发起。第一次调用 `idb.Business.WithDB`、`idb.Business.Use` 或 `idb.Business.Transaction` 时，`idb` 按当前租户 ID 查公共库的 `tenant.db_name`，再选中对应的业务库。认不出租户返回 `idb.ErrUnknownTenant`，租户的库没有配置返回 `idb.ErrDatabaseNotConfigured`。`WithDB` 和按可信库名选库的 `WithDBName` 返回子上下文和释放函数，成功后立即 `defer release()`。`Use` 和 `Transaction` 在回调结束时归还本次借用的连接。同库嵌套借用复用当前绑定，从该绑定开启的 GORM 原生事务也能通过 `DB(ctx)` 取得。一次调用可以用两个库，事务只在指定的一个库上生效。
-3. **读写数据**时，`biz` 透传选库或事务返回的 ctx，仓储用 `idb.Business.DB(ctx)` 或 `idb.Public.DB(ctx)` 取库。回调结束就不能再用借到的句柄。一个业务库里有好几家租户，仓储还要用 `rows()` 给读写加上 `tenant_id = 当前租户` 的条件。
+2. **选库和事务**由服务或中间件按需发起。第一次调用 `idb.Business.WithDB` 或 `idb.Business.Transaction` 时，`idb` 按当前租户 ID 查公共库的 `tenant.db_name`，再选中对应的业务库。认不出租户返回 `idb.ErrUnknownTenant`，租户的库没有配置返回 `idb.ErrDatabaseNotConfigured`。`WithDB` 和按可信库名选库的 `WithDBName` 返回子上下文和释放函数，成功后立即 `defer release()`。`Transaction` 按需借库，事务结束后归还自己借的连接。同库嵌套借用复用当前绑定，从该绑定开启的 GORM 原生事务也能通过 `DB(ctx)` 取得。一次调用可以用两个库，事务只在指定的一个库上生效。
+3. **读写数据**时，`biz` 透传选库或事务返回的 ctx，仓储用 `idb.Business.DB(ctx)` 或 `idb.Public.DB(ctx)` 取库。归还连接后不能再用该绑定，事务结束后不能再用事务上下文。一个业务库里有好几家租户，仓储还要用 `rows()` 给读写加上 `tenant_id = 当前租户` 的条件。
 4. **日志**：`oauth.RequireLogin` 用 `mhttpx.WithLogAttrs` 加上 `x-tenant-id`，登录后这次请求的日志（错误、SQL、访问日志等）都带着它。没通过登录检查的请求（401、403）日志里没有租户。
 
 注册时怎么分业务库、怎么把自己的模块放进业务库，见[从零做一个 SaaS](saas/README.md)。

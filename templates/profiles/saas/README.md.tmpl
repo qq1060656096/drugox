@@ -495,7 +495,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 - 公共库是 `config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`；业务库是 `database.business`，有好几个，结构都一样，迁移在 `migrations/business/`，对每个业务库各执行一遍。一个业务库里放好几家租户。
 - 租户在哪个业务库，注册时定下来，记在公共库的表 `tenant` 的 `db_name` 列。每个请求由鉴权中间件从 token 里取出租户，`internal/infra/idb` 再按它找到业务库。
-- HTTP 入口在鉴权前挂 `idb.Middleware(a.DB)`，命令执行时用 `idb.WithManager(ctx, a.DB)`。服务用 `idb.Public.Use` 或 `idb.Business.Use` 按需借库，同库嵌套时复用句柄。`Transaction` 在回调内把该库的句柄换成事务。`biz` 传递回调里的 `ctx`，仓储直接调用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库。一次调用可以同时用公共库和业务库，只有指定的一个库参与事务。
+- HTTP 入口在鉴权前挂 `idb.Middleware(a.DB)`，命令执行时用 `idb.WithManager(ctx, a.DB)`。服务用 `idb.Public.WithDB` 或 `idb.Business.WithDB` 按需借库，同库嵌套时复用句柄。需要事务时直接用 `Transaction`，它会按需借库并在事务结束后归还自己借的连接。`biz` 传递借库返回的 `ctx` 或事务回调里的 `ctx`，仓储直接调用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库。一次调用可以同时用公共库和业务库，只有指定的一个库参与事务。
 - 显式借库用 `ctx, release, err := idb.Business.WithDB(ctx)`，平台任务按可信库名选库用 `WithDBName(ctx, name)`。成功后立即 `defer release()`。单库用 `release`。同时借公共库和业务库时，分别用 `releasePublic` 和 `releaseBusiness`。中间件只传管理器，并发请求各自借库。
 - 在绑定的句柄上调用 GORM 的 `Transaction` 或 `Begin`，仓储用 `DB(ctx)` 再取库时会自动加入事务。`WithTx(ctx, tx)` 可派生随事务结束而失效的上下文。手动事务要在释放连接前提交或回滚。
 - 公共库和每个业务库各有一张 `sequence` 表。服务在用号记录所在的库开启事务，仓储把回调里的 `ctx` 传给 `isequence.Next`。写入失败时返回错误，记录和号段计数一起回滚。

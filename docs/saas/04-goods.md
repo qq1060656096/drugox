@@ -71,7 +71,7 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 商家之间的隔离分三步完成。
 
 - **登录**。`internal/module/goods/module.go` 的 `Routes` 先用 `idb.Middleware(a.DB)` 把数据库管理器放入 context，再挂登录中间件。
-- **选库**。`service/goods.go` 里的 `GetGoods` 用 `idb.Business.WithDB(ctx)` 借库，成功后立即 `defer release()`。`DeleteGoods` 用 `idb.Business.Use` 在回调结束时归还连接。`UpdateGoods` 用 `idb.Business.Transaction` 把更新和读回放进同一个事务。三种写法都把得到的 `ctx` 交给 `biz`，再传到仓储。
+- **选库**。`service/goods.go` 里的 `GetGoods` 和 `DeleteGoods` 都用 `idb.Business.WithDB(ctx)` 借库，成功后立即 `defer release()`。`UpdateGoods` 用 `idb.Business.Transaction` 把更新和读回放进同一个事务。两种写法都把得到的 `ctx` 交给 `biz`，再传到仓储。
 - **释放函数**。单库用 `release`。同时借公共库和业务库时，分别用 `releasePublic` 和 `releaseBusiness`。
 - **选行**。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `idb.Business.DB(ctx)` 取业务库，`rows` 给查询加上租户条件。
 

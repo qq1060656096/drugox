@@ -253,7 +253,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 
 ## The service sets the transaction boundary
 
-In `internal/module/customer/service/customer.go`, add `"shop/internal/infra/idb"` to the imports. Replace everything from `type CustomerService struct` to the end of the file with the following code. After `WithDB` succeeds, call `defer release()` and pass the derived context to the use case. For deletion, `Use` returns the connection when its callback ends. Only `UpdateCustomer` needs a transaction. The business layer stays unchanged.
+In `internal/module/customer/service/customer.go`, add `"shop/internal/infra/idb"` to the imports. Replace everything from `type CustomerService struct` to the end of the file with the following code. After `WithDB` succeeds, call `defer release()` and pass the derived context to the use case. Only `UpdateCustomer` needs a transaction. The business layer stays unchanged.
 
 ```go
 type CustomerService struct {
@@ -298,9 +298,13 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomer
 
 // DeleteCustomer deletes a customer.
 func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
-	return idb.Business.Use(ctx, func(ctx context.Context) error {
-		return s.uc.DeleteCustomer(ctx, id)
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return s.uc.DeleteCustomer(ctx, id)
 }
 
 // GetCustomer returns the requested customer.
