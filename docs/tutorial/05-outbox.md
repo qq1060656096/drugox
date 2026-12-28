@@ -31,8 +31,8 @@
    - 再做三项故障演练：部分读者发送失败后补发，重放死信，从发件箱补发。
 
 3. 读代码：为什么要用发件箱。第 3 章的 `order` 在记录保存之后才发事件，保存成功、发送失败时，记录在库里，事件却丢了。`standard-queue` 把事件和还书写在同一个事务里：
-   - lending 模块在还书的事务里调用钩子 `Hook.Returned`（`internal/module/lending/event`）；
-   - notice 模块的钩子把还书事件写进发件箱表 `notice_outbox`（`data.AddOutbox`），和还书一起提交或回滚。
+   - lending 模块在还书的事务里调用钩子 `Hook.Returned`（`internal/module/lending/event`），传入事务回调的 `ctx`；
+   - notice 模块的仓储通过 `mdb.Default.DB(ctx)` 拿到同一个事务，把还书事件写进发件箱表 `notice_outbox`（`data.AddOutbox`），和还书一起提交或回滚。
 
 4. 读代码：提交后发送，发不出去就补发。事务提交后，钩子的 `Committed` 马上把事件发到 topic `notice.available`。发送失败不影响还书，事件留在发件箱里，由任务 `notice:relay` 补发。把配置 `notice.publish_after_commit` 改成 `false`，就只写发件箱、全部由任务发送：
 

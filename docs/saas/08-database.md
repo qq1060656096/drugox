@@ -8,15 +8,9 @@
 
 ## 选一种加法
 
-新库写进配置有两种写法：
+每个业务库在 `business` 分组里有唯一的名字和自己的连接池。多家商家可以共用一个业务库，新增一家商家不需要为它新建连接池。
 
-| | 加一个连接 | 在已有连接的 `db_names` 里加库名 |
-| --- | --- | --- |
-| 新库在哪 | 单独的 SQLite 文件，或者另一个数据库实例 | 和现有的业务库在同一个实例上 |
-| 连接池 | 新连接自己一个 | 和这个实例上的业务库共用 |
-| 什么时候用 | 用 SQLite；或者实例的 CPU、磁盘、连接数不够了 | 单个库太大，实例还有余量 |
-
-这一章的项目用 SQLite，一个库就是一个文件，只能加连接，下面照这种做。换成 MySQL 以后通常先加 `db_names`，实例撑不住了再加连接，写法见[用 MySQL 时怎么写](#用-mysql-时怎么写)。两种只有这一步不同，后面的建表、重启、登记都一样。
+本章用 SQLite，一个库对应一个文件，下面直接加连接。MySQL 还可以给已建好表的库指定一个来源连接，见[用 MySQL 时怎么写](#用-mysql-时怎么写)。
 
 ## 让程序认识新库
 
@@ -70,40 +64,40 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## 用 MySQL 时怎么写
 
-[第 9 章](09-ship.md)会换成 MySQL。那时现有的业务库都在一个实例上，是配置里的连接 `cluster_1`。
-
-**同一个实例上加库**：先在这个实例上建库，再把名字加进 `db_names`：
-
-```sql
-CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4;
-```
+[第 9 章](09-ship.md)会换成 MySQL。先在目标实例上建好 `shop_biz_03`，再在 `database.business` 下加一个连接。
 
 ```yaml
-      db_names: [shop_biz_01, shop_biz_02, shop_biz_03]
-```
-
-**加一个实例**：在新的实例上建库，再在 `database.business` 下照着 `cluster_1` 加一个连接 `cluster_2`，里面只写新实例上的库：
-
-```yaml
-    cluster_2:
+    shop_biz_03:
       driver: mysql
-      dsn: "${DB_CLUSTER2_DSN}" # 不带库名，值在 .env 里
-      max_idle_conns: 50
-      max_open_conns: 50
-      conn_max_lifetime: 3600
-      conn_max_idle_time: 600
-      db_names: [shop_biz_03]
+      dsn: "${DB_BUSINESS3_DSN}"
+      max_open_conns: 25
 ```
 
-`.env` 里加上新实例的地址，写法和 `DB_CLUSTER1_DSN` 一样，换成新实例的主机、端口和密码：
+`.env` 中的连接串要带上库名。使用别的实例时，换成对应的地址和账号。
+
+```dotenv
+DB_BUSINESS3_DSN=root:drugox@tcp(127.0.0.1:13306)/shop_biz_03?parseTime=true&loc=UTC&charset=utf8mb4
+```
+
+接下来照上面的步骤执行 `make init`，重启所有服务实例，再登记业务库。
+
+**从已有连接派生**适用于已建好表的业务库。迁移配置中保留直连，服务配置中把新增的直连换成 `database.cluster` 下的来源连接。同名直连优先。来源连接的账号要能访问新库。
+
+```yaml
+  cluster:
+    cluster_1:
+      driver: mysql
+      dsn: "${DB_BUSINESS1_DSN}"
+      max_open_conns: 25
+```
+
+所有实例重启后，改用下面的命令登记一次。
 
 ```bash
-DB_CLUSTER2_DSN=root:drugox@tcp(10.0.0.2:3306)/?parseTime=true&loc=UTC&charset=utf8mb4
+go run ./cmd/app tenants database add shop_biz_03 --connection cluster_1 --accept-new-tenant
 ```
 
-- 库名在所有连接里不能重复：登记和商家的记录里只有库名，程序靠它找到是哪个实例。重复时应用不肯启动，报 `duplicate database "shop_biz_01" (already in cluster_1)`。
-- `cluster_1` 和里面的库名不要动，老商家还在那里。
-- 之后一样是 `make init`、重启、登记 `shop_biz_03`。
+登记表的 `business_database.connection_name` 保存 `cluster_1`。每个进程首次访问时用 `WithDatabase` 派生连接串，用 `AddConn` 注册连接池。登记不会建库或建表，独立的迁移进程需要自己的目标库配置。
 
 ## 为什么最后才登记
 

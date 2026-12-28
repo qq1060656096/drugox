@@ -52,11 +52,13 @@ Take `GET /goods/1` of A:
 
 ```text
 the request carries a token
-  → oauth.RequireLogin   checks the signature, whether the tenant and the account may be used, and notes tenant 1
-  → entry                takes the goods ID from the address
-  → service              uses idb.Business.WithDB to locate shop_biz_01 for tenant 1
-  → biz                  applies the business rules and passes ctx to the repository
-  → data                 uses the scoped database and filters by tenant_id = 1 AND goods_id = 1
+  → app / mdb.Default       binds the shared database
+  → oauth.RequireLogin      validates the token, tenant and account, then sets tenant ID 1
+  → idb.BusinessMiddleware  looks up tenant 1 and binds shop_biz_01
+  → entry                   reads the goods ID from the URL
+  → service                 passes ctx to the use case
+  → biz                     checks the business rules and passes ctx to the repository
+  → data                    calls idb.Business.DB(ctx) and filters by tenant_id = 1 AND goods_id = 1
 ```
 
 A module has four layers. Those of `goods` are the four directories under `internal/module/goods/`:
@@ -64,16 +66,17 @@ A module has four layers. Those of `goods` are the four directories under `inter
 | Directory | What it does |
 | --- | --- |
 | `entry` | The API: parses the request, writes the response |
-| `service` | Selects databases, sets transaction boundaries and converts inputs and outputs |
+| `service` | Sets transaction boundaries and converts inputs and outputs |
 | `biz` | Business rules: validation, default values |
 | `data` | Reads and writes the database |
 
 Three steps keep the shops apart.
 
-- **Login**. In `internal/module/goods/module.go`, `Routes` installs `idb.Middleware(a.DB)` to pass the database manager through the context before the login middleware runs.
-- **Database selection**. In `service/goods.go`, `GetGoods` and `DeleteGoods` call `idb.Business.WithDB(ctx)` and use `defer release()` after a successful call. `UpdateGoods` uses `idb.Business.Transaction` to update and read the row in one transaction. In each case, `biz` passes the resulting context to the repository.
-- **Release functions**. Use `release` for a single database. When borrowing both databases, use `releasePublic` for the shared database and `releaseBusiness` for the business database.
-- **Row selection**. In `data/data.go`, `Tenancy = idb.TenantShards` describes how goods are partitioned. In `data/goods.go`, `idb.Business.DB(ctx)` retrieves the business database and `rows` filters by tenant.
+- **Authenticate the request** with `oauth.RequireLogin`. It uses the shared database bound by `app`. Only the token supplies the tenant ID.
+- **Select the database** with `idb.BusinessMiddleware(a.DB)` after login. It uses `tenant.db_name` to bind the matching connection in the `business` group. All repositories on the request can reuse that pool.
+- **Select the rows** in `data/goods.go`. The module declares `Tenancy = idb.TenantShards`. Each query gets the database with `idb.Business.DB(ctx)` and uses `rows` to restrict access to the current tenant.
+
+`GetGoods` and `DeleteGoods` pass `ctx` directly. `UpdateGoods` uses `idb.Business.Transaction` to update and read back a row together. Passing the callback context makes the same repository methods use the transaction. The application closes pools at shutdown.
 
 ```go
 func rows(db *gorm.DB) *gorm.DB {

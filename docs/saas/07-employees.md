@@ -87,7 +87,6 @@ curl -s -X POST localhost:8080/tenant/installed-apps/customer/disable -H "Author
 拦住他的是 `roles` 模块的中间件。`internal/module/employees/module.go` 的 `Routes` 里，它挂在登录后面：
 
 ```go
-r.Use(idb.Middleware(a.DB))
 r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录，而且要是管理员
 r.Use(requireAdmin)
 h.Routes(r)

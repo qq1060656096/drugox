@@ -93,18 +93,18 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 每个租户一个库（配了 `database.tenant` 分组，如 `drugox new --profile tenant-db`）的项目，开通一个租户：
 
 1. 建库：MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字是 `tenant_<租户 ID>`。生成的配置里租户分组的注释写了每种数据库的建法。
-2. 把它写进配置里租户分组 `database.tenant` 的 `db_names`；SQLite 每个租户是一个连接，照已有的加一个。
-3. 只给它执行迁移：`app migrate up --group tenant --database tenant_<租户 ID>`；SQLite 用 `--conn tenant_<租户 ID>`。
+2. 在 `database.tenant` 下增加 `tenant_<租户 ID>` 连接，DSN 指向对应库或 schema。
+3. 运行 `app migrate up --group tenant --conn tenant_<租户 ID>`。
 4. 滚动重启所有常驻进程，让它们加载新配置：`serve` 的各个实例，以及每个 `queue consumer run`。`job run` 每次执行都重新读配置，不用重启，但要在配置更新后才执行。
 5. 以上都完成后，才放开这个租户的请求和消息。还没加载新配置的进程不认识这个租户：HTTP 请求返回 400；消息处理返回项目 `internal/infra/idb` 的 `idb.ErrUnknownTenant`，被当作不会成功的错误，不重试，按消费组的 `on_exhausted` 直接进死信（`drop` 时丢弃）。进了死信的消息在重启后可以用 `queue dead-letter replay` 重新处理，见 [mqueue：死信](../../mqueue/README.md#死信)。
 
-不想重启时，业务可以在运行时用 mdb 的 `AddDatabase` 登记新库，但它只改当前进程，每个实例都要登记，见 [mdb：登记新库](../../mdb/README.md#登记新库)。
+运行时可用 `Manager.AddConn` 在当前进程增加连接，其他实例需单独配置。见 [mdb：动态添加连接](../../mdb/README.md#动态添加连接)。
 
 几家租户合用一个业务库（`drugox new --profile saas`）的项目，租户自己注册，不用逐个开通。现有的业务库快满时加一个业务库，顺序不能换：
 
 1. 建库：SQLite 不用单独建；MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字自己定，如 `shop_biz_03`。具体语句在项目 `README.md` 的“加一个业务库”一节。
-2. 把它写进配置的业务库分组 `database.business`：加进连接的 `db_names`；SQLite 每个业务库是一个连接，照已有的加一个。
-3. 只给它执行迁移：`app migrate up --group business --database shop_biz_03`；SQLite 用 `--conn shop_biz_03`。
+2. 在 `database.business` 增加 `shop_biz_03` 连接。
+3. 运行 `app migrate up --group business --conn shop_biz_03`。
 4. 滚动重启所有常驻进程，让它们都认识新库。
 5. 登记：`app tenants database add shop_biz_03 --accept-new-tenant`。从这时起，新注册的租户才会分到它。
 
@@ -113,9 +113,9 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 一个实例的 CPU、磁盘或连接数不够时，把新的业务库建在另一个实例上。和上面不同的只有前两步，SQLite 没有实例，不适用：
 
 1. 建库：在新实例上执行第 1 步的语句。
-2. 写配置：在 `database.business` 下照 `cluster_1` 加一个连接 `cluster_2`，`dsn` 用新的环境变量，如 `${DB_CLUSTER2_DSN}`，`db_names` 只写新实例上的业务库。先给所有进程设好这个环境变量，包括执行迁移的，再发布新配置：变量没设置时进程启动报错。
+2. 新连接的 DSN 指向新实例上的库或 schema，先为各个进程提供对应的环境变量，再执行迁移。
 
-业务库的名字在所有连接里不能重复，重复时进程启动报错；老的连接和库名不要动，已有的租户还在那里。`max_open_conns` 是每个进程、每个连接的上限，每个实例上最多的连接数是它乘以进程数。配置的例子见[从零做一个 SaaS：用 MySQL 时怎么写](../saas/08-database.md#用-mysql-时怎么写)。
+每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库。每个进程、每个连接都有自己的 `max_open_conns`，规划实例容量时要加总所有池的上限。见 [SaaS 教程](../saas/08-database.md)。
 
 ## 日常运维
 

@@ -248,9 +248,9 @@ func find(db *gorm.DB, id uint64) (record, error) {
 }
 ```
 
-## 服务层：指定业务库和事务边界
+## 服务层：控制事务边界
 
-在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/idb"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。`WithDB` 成功后立即 `defer release()`，把派生的 `ctx` 传给 usecase。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
+在 `internal/module/customer/service/customer.go` 里导入 `"shop/internal/infra/idb"`，从 `type CustomerService struct` 到文件末尾换成下面的代码。普通操作直接传 `ctx`。只有更新后要读回同一行的 `UpdateCustomer` 需要事务。`biz` 不用改。
 
 ```go
 type CustomerService struct {
@@ -264,12 +264,6 @@ func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
 
 // CreateCustomer 新建客户。
 func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	p, err := s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
 	if err != nil {
 		return nil, err
@@ -295,23 +289,11 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomer
 
 // DeleteCustomer 删除客户。
 func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	return s.uc.DeleteCustomer(ctx, id)
 }
 
 // GetCustomer 返回指定的客户。
 func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	p, err := s.uc.GetCustomer(ctx, id)
 	if err != nil {
 		return nil, err
@@ -322,12 +304,6 @@ func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*Customer
 
 // ListCustomer 返回一页客户。
 func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	page, err := s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
 	if err != nil {
 		return nil, err
@@ -342,7 +318,7 @@ func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInpu
 
 ## 登录：不登录进不来
 
-`internal/module/customer/module.go` 里，把 `Module` 整个换成下面的。它依赖 `oauth` 模块，在 `Boot` 里取登录的中间件，在 `Routes` 里先传入数据库管理器，再挂登录中间件。
+把 `internal/module/customer/module.go` 里的 `Module` 整个换成下面的代码。它依赖 `oauth` 模块，在 `Boot` 中取登录中间件。`Routes` 先绑定公共库，登录后再绑定业务库。
 
 ```go
 // Module 返回 customer 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
@@ -370,8 +346,8 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
+			r.Use(idb.BusinessMiddleware(a.DB))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -391,10 +367,10 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 服务和 HTTP 测试用内存仓储。在 `internal/module/customer/` 下改两处。
 
-- 在 `service/customer_test.go` 导入 `"shop/internal/infra/idb"`，把每个 `t.Context()` 换成 `idb.WithMemoryRepositories(t.Context())`。
-- 在 `entry/http_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，在 `r.Use(tr.Middleware)` 后加一行 `r.Use(idbtest.MemoryMiddleware)`。
+- 在 `service/customer_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，把每个 `t.Context()` 换成 `idbtest.MemoryBusiness(t, t.Context())`。
+- 在 `entry/http_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，在 `r.Use(tr.Middleware)` 后加一行 `r.Use(idbtest.MemoryBusinessMiddleware(t))`。
 
-在 `internal/module/customer/data/customer_test.go` 的 import 里加上 `"context"`，把 `"shop/internal/infra/idbtest"` 换成下面这一行。
+在 `internal/module/customer/data/customer_test.go` 的 import 里删掉 `"github.com/qq1060656096/drugox/mdb"`，加上 `"context"`，把 `"shop/internal/infra/idbtest"` 换成下面这一行。
 
 ```go
 	"shop/internal/infra/idb/idbtest"
@@ -409,7 +385,7 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 ```
 
-在文件最后加一个测试，每次换租户都重新建立作用域。
+在文件最后加一个测试，每次换租户都重新绑定业务库。
 
 ```go
 // TestTenantIsolation 检查同一个业务库里的 2 号租户、别的业务库里的 3 号租户，都读不到、改不了、删不掉 1 号的客户。

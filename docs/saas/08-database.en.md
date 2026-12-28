@@ -8,15 +8,9 @@ More and more shops sign up, and the two business databases are filling up. In t
 
 ## Choose how to add it
 
-There are two ways to write the new database into the configuration:
+Each business database has a unique name in the `business` group and its own pool. Several shops may use the same database. Adding a shop to an existing database uses the existing pool.
 
-| | Add a connection | Add the name to `db_names` of an existing connection |
-| --- | --- | --- |
-| Where the new database is | A SQLite file of its own, or another database instance | On the same instance as the existing business databases |
-| Connection pool | The new connection has its own | Shared with the business databases on that instance |
-| When to use it | With SQLite; or when the instance runs out of CPU, disk or connections | One database is too big, but the instance has room |
-
-The project of this chapter uses SQLite, where a database is a file, so adding a connection is the only way, and the steps below do that. With MySQL you usually add to `db_names` first and add a connection when the instance cannot keep up, see [What to write with MySQL](#what-to-write-with-mysql). Only this step differs: creating the tables, restarting and registering are the same.
+SQLite uses one file per database. Add a direct connection as shown below. With MySQL you can also derive a connection from an existing configuration once the database and tables exist. See [the MySQL example](#what-to-write-with-mysql).
 
 ## Let the program know the new database
 
@@ -70,40 +64,40 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## What to write with MySQL
 
-[Chapter 9](09-ship.en.md) moves to MySQL. The existing business databases are then all on one instance, the connection `cluster_1` in the configuration.
-
-**A database on the same instance**: create it on that instance, then add its name to `db_names`:
-
-```sql
-CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4;
-```
+[Chapter 9](09-ship.en.md) uses MySQL. Create `shop_biz_03` on the chosen instance and add this entry under `database.business`.
 
 ```yaml
-      db_names: [shop_biz_01, shop_biz_02, shop_biz_03]
-```
-
-**Another instance**: create the database on the new instance, then add a connection `cluster_2` under `database.business`, modelled on `cluster_1`, that lists only the databases on the new instance:
-
-```yaml
-    cluster_2:
+    shop_biz_03:
       driver: mysql
-      dsn: "${DB_CLUSTER2_DSN}" # without a database name; the value is in .env
-      max_idle_conns: 50
-      max_open_conns: 50
-      conn_max_lifetime: 3600
-      conn_max_idle_time: 600
-      db_names: [shop_biz_03]
+      dsn: "${DB_BUSINESS3_DSN}"
+      max_open_conns: 25
 ```
 
-Add the address of the new instance to `.env`. It looks like `DB_CLUSTER1_DSN`, with the host, port and password of the new instance:
+The DSN in `.env` includes the database name. Change the address and credentials when using a different instance.
+
+```dotenv
+DB_BUSINESS3_DSN=root:drugox@tcp(127.0.0.1:13306)/shop_biz_03?parseTime=true&loc=UTC&charset=utf8mb4
+```
+
+Run `make init`, restart every service instance and register the database as above.
+
+**Deriving a connection** is another option for a database that already has all its tables. Keep the direct entry in the migration configuration. In the service configuration, replace the new direct entry with a source under `database.cluster`. A direct entry of the same name takes priority. The source must have access to the new database.
+
+```yaml
+  cluster:
+    cluster_1:
+      driver: mysql
+      dsn: "${DB_BUSINESS1_DSN}"
+      max_open_conns: 25
+```
+
+After restarting all instances, use this registration command instead of the direct one.
 
 ```bash
-DB_CLUSTER2_DSN=root:drugox@tcp(10.0.0.2:3306)/?parseTime=true&loc=UTC&charset=utf8mb4
+go run ./cmd/app tenants database add shop_biz_03 --connection cluster_1 --accept-new-tenant
 ```
 
-- A database name must be unique across all connections: the registration and the record of a shop hold only the name, and the program finds the instance by it. With a duplicate the application refuses to start and reports `duplicate database "shop_biz_01" (already in cluster_1)`.
-- Leave `cluster_1` and the names in it alone: the existing shops are still there.
-- Then, as before: `make init`, restart, and register `shop_biz_03`.
+The registry stores `cluster_1` in `business_database.connection_name`. On first access, each process derives the DSN with `WithDatabase` and registers the pool with `AddConn`. Registration creates neither databases nor tables. Migration processes need their own list of targets.
 
 ## Why registering comes last
 

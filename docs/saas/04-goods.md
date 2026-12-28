@@ -52,11 +52,13 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 
 ```text
 请求带着 token
-  → oauth.RequireLogin   检查签名，查租户和账号能不能用，记下当前租户是 1
-  → entry                从地址里取出商品 ID
-  → service              用 idb.Business.WithDB 查到 1 号租户在 shop_biz_01
-  → biz                  执行业务规则，向仓储传递 ctx
-  → data                 从作用域取库，按 tenant_id = 1 AND goods_id = 1 选行
+  → app / mdb.Default       绑定公共库
+  → oauth.RequireLogin      验证 token、租户和账号，写入租户 ID 1
+  → idb.BusinessMiddleware  查到 1 号租户在 shop_biz_01，绑定该业务库
+  → entry                   从地址里取出商品 ID
+  → service                 把 ctx 传给用例
+  → biz                     执行业务规则，向仓储传递 ctx
+  → data                    用 idb.Business.DB(ctx) 取库，按 tenant_id = 1 AND goods_id = 1 选行
 ```
 
 一个模块分四层，`goods` 的四层在 `internal/module/goods/` 下的四个目录里：
@@ -64,16 +66,17 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 | 目录 | 管什么 |
 | --- | --- |
 | `entry` | 接口：解析请求，写响应 |
-| `service` | 指定要用的库和事务边界，转换输入输出 |
+| `service` | 控制事务边界，转换输入输出 |
 | `biz` | 业务规则：校验、默认值 |
 | `data` | 读写数据库 |
 
 商家之间的隔离分三步完成。
 
-- **登录**。`internal/module/goods/module.go` 的 `Routes` 先用 `idb.Middleware(a.DB)` 把数据库管理器放入 context，再挂登录中间件。
-- **选库**。`service/goods.go` 里的 `GetGoods` 和 `DeleteGoods` 都用 `idb.Business.WithDB(ctx)` 借库，成功后立即 `defer release()`。`UpdateGoods` 用 `idb.Business.Transaction` 把更新和读回放进同一个事务。两种写法都把得到的 `ctx` 交给 `biz`，再传到仓储。
-- **释放函数**。单库用 `release`。同时借公共库和业务库时，分别用 `releasePublic` 和 `releaseBusiness`。
-- **选行**。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `idb.Business.DB(ctx)` 取业务库，`rows` 给查询加上租户条件。
+- **登录**时，`oauth.RequireLogin` 使用 `app` 绑定的公共库。租户身份只取自 token。
+- **选库**在登录后进行。`idb.BusinessMiddleware(a.DB)` 按 `tenant.db_name` 绑定 `business` 分组中的同名连接。请求中的仓储共用这个连接池。
+- **选行**由仓储负责。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `idb.Business.DB(ctx)` 取业务库，`rows` 给查询加上租户条件。
+
+`GetGoods` 和 `DeleteGoods` 直接传 `ctx`。`UpdateGoods` 用 `idb.Business.Transaction` 把更新和读回放在同一个事务里。向下传递回调中的上下文，仓储就能取到该事务。连接池由应用在退出时统一关闭。
 
 ```go
 func rows(db *gorm.DB) *gorm.DB {

@@ -56,8 +56,8 @@ func Module() app.Module {
 			return err
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin, requireApp) // log in first: the check needs to know which shop it is
+			r.Use(idb.BusinessMiddleware(a.DB))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -66,7 +66,7 @@ func Module() app.Module {
 
 Add `shop/internal/module/apps` to the imports at the top of the file.
 
-The order of the two middlewares matters: you need to know which shop is calling before you can check what it has opened. The cases of the middleware are tested in the module `apps`, so here it is enough to see that the project builds:
+The login check identifies the tenant. The app check verifies access in the shared database. Only then does the route select the business database. The `apps` module tests the access checks. Run the following command to verify the build.
 
 ```bash
 go build ./...

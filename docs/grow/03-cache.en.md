@@ -14,33 +14,37 @@ Caching is a matter of the `data` package alone; the API and the business rules 
 
 ## Read the cache first
 
-In `internal/module/product/data/data.go`, import `github.com/qq1060656096/drugox/mcache` and give `Data` the cache:
+Import `github.com/qq1060656096/drugox/mcache` in `internal/module/product/data/product.go`. Replace the repository type and constructor with the following code.
 
 ```go
-type Data struct {
-	db    *gorm.DB
-	cache mcache.Cache
+type productRepo struct {
+    cache mcache.Cache
 }
 
-func NewData(db *gorm.DB, cache mcache.Cache) *Data {
-	return &Data{db: db, cache: cache}
+// NewProductRepo creates a product repository with a cache.
+func NewProductRepo(cache mcache.Cache) biz.ProductRepo {
+    return &productRepo{cache: cache}
 }
 ```
 
-In `internal/module/product/module.go`, replace the line that creates it:
+In `internal/module/product/module.go`, pass the cache to the repository.
 
 ```go
-			d := data.NewData(a.DB.MustDefault(), a.Cache.MustBin("default"))
+uc := biz.NewProductUsecase(data.NewProductRepo(a.Cache.MustBin("default")))
 ```
 
-Import `mcache` in `internal/module/product/data/product.go` too, and replace `FindByID` so that it reads the cache first and queries the database only when the product is not there:
+In `data/product.go`, replace `FindByID` so it only queries the database on a cache miss.
 
 ```go
 func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, error) {
-	rec, err := mcache.Remember(ctx, r.data.cache, cacheKey(id), 0, func(ctx context.Context) (record, error) {
+	rec, err := mcache.Remember(ctx, r.cache, cacheKey(id), 0, func(ctx context.Context) (record, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return find(r.data.db.WithContext(ctx), id) // only when it is not in the cache
+		db, err := mdb.Default.DB(ctx)
+		if err != nil {
+			return record{}, err
+		}
+		return find(db, id) // only when it is not in the cache
 	})
 	if err != nil {
 		return nil, err
@@ -57,16 +61,16 @@ func cacheKey(id uint64) string { return fmt.Sprintf("product:%d", id) }
 In the same file, replace the last line of `Update`, `return rec.toBiz(), nil`, with:
 
 ```go
-	return rec.toBiz(), r.data.cache.Delete(ctx, cacheKey(p.ID))
+	return rec.toBiz(), r.cache.Delete(ctx, cacheKey(p.ID))
 ```
 
 Replace the last line of `Delete`, `return nil`, with:
 
 ```go
-	return r.data.cache.Delete(ctx, cacheKey(id))
+	return r.cache.Delete(ctx, cacheKey(id))
 ```
 
-In `internal/module/product/data/product_test.go`, change `NewData(db)` to `NewData(db, idbtest.Cache(t))`, then run the tests:
+In `internal/module/product/data/product_test.go`, change `NewProductRepo()` to `NewProductRepo(idbtest.Cache(t))`, then run the tests:
 
 ```bash
 go test ./internal/module/...

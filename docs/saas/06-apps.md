@@ -56,8 +56,8 @@ func Module() app.Module {
 			return err
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin, requireApp) // 先登录，才知道查哪一家开通了没有
+			r.Use(idb.BusinessMiddleware(a.DB))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -66,7 +66,7 @@ func Module() app.Module {
 
 文件开头的 import 加上 `shop/internal/module/apps`。
 
-两个中间件的顺序不能反：要先知道是哪一家，才能查这家开通了没有。中间件各种情况的测试在 `apps` 模块里，这里确认能编译就行：
+先登录确定租户，再到公共库查这家有没有开通应用，通过后才选业务库。开通检查的测试在 `apps` 模块里，这里确认能编译就行。
 
 ```bash
 go build ./...

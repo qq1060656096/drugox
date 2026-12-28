@@ -30,7 +30,7 @@
    - 还书，重复还书返回 409；
    - 把 `lending.fail_return` 改成 `true` 演练还书失败：库存、借阅记录和读者的借阅数一起回滚。
 
-3. 读代码：借书的事务。`internal/module/lending/data/lending.go` 的 `Borrow` 在 `r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {...})` 里做三步：
+3. 读代码：借书的事务。`internal/module/lending/data/lending.go` 的 `Borrow` 在 `mdb.Default.Transaction(ctx, func(ctx context.Context) error { ... })` 里做三步：
    1. 读者的借阅数加 1；
    2. 借出一册；
    3. 写一条借阅记录。
@@ -47,21 +47,24 @@
 
 5. 读代码：在同一个事务里改别的模块的表。`books` 表归 book 模块管，lending 不直接写它，而是调用 book 模块提供给别的模块用的 `stock` 包（`internal/module/book/stock`）：`stock.Take`、`stock.Restore` 接收 lending 的事务 `tx`，在这个事务里借出、还回一册。
 
-6. 在自己的模块里用事务。`module new` 生成的模块，`data` 包的 `Data` 里是应用的默认库（`*gorm.DB`），仓储里直接用 gorm 的 `Transaction`：
+6. 在生成的模块里，给每个操作传递事务回调的上下文。仓储统一用 `mdb.Default.DB(ctx)` 取得当前会话。
 
    ```go
-   err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-   	// 只用 tx 读写；返回错误或 panic 时整个事务回滚
-   	return nil
+   err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+       db, err := mdb.Default.DB(txCtx)
+       if err != nil {
+           return err
+       }
+       return db.Create(&rec).Error
    })
    ```
 
-   回调里只用 `tx` 读写：用 `r.data.db` 的读写不在这个事务里。不要把 `tx` 带出回调；调用别的服务这样的慢操作放在回调外面，回调期间占着一个数据库连接。
+   回调返回错误或发生 panic 时回滚。父上下文仍绑定原句柄。调用其他服务等慢操作应放在事务外。
 
 ## 进一步了解
 
 - **要加缓存时**：项目里的模块都直接读库。某个查询确实要缓存时，先用 `drugox cache add memory`（或 `redis`）给项目加上缓存，再只在这个模块的 `data` 包里做：读的时候用 `mcache.Remember`，自己的修改、删除提交之后删掉对应的 key。别的模块会在它们的事务里改的列（如这里的可借册数）不要放进缓存，这样别的模块不用知道有缓存。用法见 [mcache：Remember](../../mcache/README.md#remember)；开多个实例时缓存要用 Redis，见[部署和运维：多实例](../guides/deploy.md#多实例)。
-- **按租户切库时的事务**：第 6 章的项目里，分租户的模块不直接拿连接池，读写和事务都写在 `Use`、`Transaction` 的回调里；回调里为什么只能用 `tx`、不能嵌套，见 [mdb：回调里的规矩](../../mdb/README.md#回调里的规矩)、[mdb：不要嵌套 Use](../../mdb/README.md#不要嵌套-use)。
+- **按租户选库**时，第 6 章的项目在入口绑定租户专用连接，随后可用 `data.Tenancy.Transaction` 开启事务。见 [mdb](../../mdb/README.md#默认库和上下文)。
 
 ## 相关概念
 

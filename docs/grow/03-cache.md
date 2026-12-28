@@ -14,33 +14,37 @@ drugox cache add memory
 
 ## 读的时候先读缓存
 
-`internal/module/product/data/data.go` 导入 `github.com/qq1060656096/drugox/mcache`，让 `Data` 带上缓存：
+在 `internal/module/product/data/product.go` 中导入 `github.com/qq1060656096/drugox/mcache`，替换仓储类型和构造函数。
 
 ```go
-type Data struct {
-	db    *gorm.DB
-	cache mcache.Cache
+type productRepo struct {
+    cache mcache.Cache
 }
 
-func NewData(db *gorm.DB, cache mcache.Cache) *Data {
-	return &Data{db: db, cache: cache}
+// NewProductRepo 创建使用缓存的商品仓储。
+func NewProductRepo(cache mcache.Cache) biz.ProductRepo {
+    return &productRepo{cache: cache}
 }
 ```
 
-`internal/module/product/module.go` 里创建它的那一行换成：
+在 `internal/module/product/module.go` 中，把创建 usecase 的一行改为下面这样。
 
 ```go
-			d := data.NewData(a.DB.MustDefault(), a.Cache.MustBin("default"))
+uc := biz.NewProductUsecase(data.NewProductRepo(a.Cache.MustBin("default")))
 ```
 
-`internal/module/product/data/product.go` 也导入 `mcache`，把 `FindByID` 换成先读缓存、没有时才查库：
+回到 `data/product.go`，把 `FindByID` 换成先读缓存、没有时才查库。
 
 ```go
 func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, error) {
-	rec, err := mcache.Remember(ctx, r.data.cache, cacheKey(id), 0, func(ctx context.Context) (record, error) {
+	rec, err := mcache.Remember(ctx, r.cache, cacheKey(id), 0, func(ctx context.Context) (record, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return find(r.data.db.WithContext(ctx), id) // 缓存里没有时才查库
+		db, err := mdb.Default.DB(ctx)
+		if err != nil {
+			return record{}, err
+		}
+		return find(db, id) // 缓存里没有时才查库
 	})
 	if err != nil {
 		return nil, err
@@ -57,16 +61,16 @@ func cacheKey(id uint64) string { return fmt.Sprintf("product:%d", id) }
 还是这个文件，`Update` 的最后一行 `return rec.toBiz(), nil` 换成：
 
 ```go
-	return rec.toBiz(), r.data.cache.Delete(ctx, cacheKey(p.ID))
+	return rec.toBiz(), r.cache.Delete(ctx, cacheKey(p.ID))
 ```
 
 `Delete` 的最后一行 `return nil` 换成：
 
 ```go
-	return r.data.cache.Delete(ctx, cacheKey(id))
+	return r.cache.Delete(ctx, cacheKey(id))
 ```
 
-`internal/module/product/data/product_test.go` 里的 `NewData(db)` 改成 `NewData(db, idbtest.Cache(t))`，跑一遍测试：
+`internal/module/product/data/product_test.go` 里的 `NewProductRepo()` 改成 `NewProductRepo(idbtest.Cache(t))`，跑一遍测试：
 
 ```bash
 go test ./internal/module/...

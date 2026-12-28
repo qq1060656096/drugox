@@ -71,6 +71,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"shop/internal/infra/idbtest"
 	"shop/internal/module/shipment/biz"
 	"shop/internal/module/shipment/data"
@@ -79,15 +80,16 @@ import (
 // TestHandleOrderCreated 检查新订单有了发货单，重复的消息只建一张，缺收货人的消息返回错误。
 func TestHandleOrderCreated(t *testing.T) {
 	_, db := idbtest.Open(t)
-	svc := NewShipmentService(biz.NewShipmentUsecase(data.NewShipmentRepo(data.NewData(db))))
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	svc := NewShipmentService(biz.NewShipmentUsecase(data.NewShipmentRepo()))
 	for range 2 {
-		require.NoError(t, svc.HandleOrderCreated(t.Context(), &OrderCreatedEvent{ID: 7, Name: "Alice"}))
+		require.NoError(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 7, Name: "Alice"}))
 	}
-	page, err := svc.ListShipment(t.Context(), &ListShipmentInput{})
+	page, err := svc.ListShipment(ctx, &ListShipmentInput{})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, uint64(7), page.Items[0].ID)
-	assert.Error(t, svc.HandleOrderCreated(t.Context(), &OrderCreatedEvent{ID: 8}))
+	assert.Error(t, svc.HandleOrderCreated(ctx, &OrderCreatedEvent{ID: 8}))
 }
 ```
 

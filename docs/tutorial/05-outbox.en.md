@@ -31,8 +31,8 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
    - then rehearse three failures: resending after some readers failed, replaying a dead letter, and relaying from the outbox.
 
 3. Read the code: why an outbox. The `order` module in chapter 3 sends its event after the record is saved; when saving succeeds and sending fails, the record is in the database but the event is lost. `standard-queue` writes the event in the same transaction as the return:
-   - the lending module calls the hook `Hook.Returned` (`internal/module/lending/event`) inside the return transaction;
-   - the notice module's hook writes the return event to the outbox table `notice_outbox` (`data.AddOutbox`), which commits or rolls back with the return.
+   - the lending module calls the hook `Hook.Returned` (`internal/module/lending/event`) with the context of the return transaction;
+   - the notice repository calls `mdb.Default.DB(ctx)` to get the same transaction and writes the return event to the outbox table `notice_outbox` (`data.AddOutbox`), which commits or rolls back with the return.
 
 4. Read the code: send after commit, relay what was not sent. After the transaction commits, the hook's `Committed` sends the event to the topic `notice.available` right away. A failed send does not affect the return; the event stays in the outbox and the job `notice:relay` sends it later. Set `notice.publish_after_commit` to `false` in the configuration to only write the outbox and leave all sending to the job:
 

@@ -44,7 +44,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    The tenant ID rule is in `TenantID` in `idb/tenant.go`: only lowercase letters, digits and `_`. The rule belongs to the project, and you can change it.
 
-5. Read the code: jobs are per tenant too. The job `notice:relay` runs branch by branch with `Each` of `idb.DB`. No module of the project uses a cache; a tenant-aware module that needs one uses the cache bin `tenant` (`data.Tenancy.CacheBin()`), whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese).
+5. Read the code: jobs are per tenant too. The job `notice:relay` runs branch by branch with `Each` of `idb.Tenancy`. No module of the project uses a cache; a tenant-aware module that needs one uses the cache bin `tenant` (`data.Tenancy.CacheBin()`), whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese).
 
 6. Open a new branch `c`. With SQLite each tenant is a connection in the tenant group `database.tenant`; add one like `tenant_b`:
 
@@ -65,7 +65,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    A running `serve` and running consumers must be restarted to load the new configuration.
 
-7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: the table is in the shared business database (`database.default`), and the module reads and writes it directly with `a.DB.MustDefault()`, without `idb`. To split one by tenant, change it by hand to go through `idb` and declare where its data is with the constant `Tenancy` in its `data` package, the way the book module of this project does. The three modes can be mixed in one project:
+7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: the table is in the shared business database (`database.default`), and the module reads and writes it directly with `mdb.Default.DB(ctx)`, without `idb`. To split one by tenant, change it by hand to go through `idb` and declare where its data is with the constant `Tenancy` in its `data` package, the way the book module of this project does. The three modes can be mixed in one project:
 
    | The module's `data.Tenancy` | Where the data is | What to change |
    | --- | --- | --- |
@@ -82,10 +82,10 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    Changing to `idb.TenantDBs` takes 6 steps. Which lines each step changes, and to what, is in the section “把模块改成分租户” of the package documentation of `internal/infra/idb`; follow it. Here is only what each step does:
 
-   1. `data/data.go`: add the constant `Tenancy` (`idb.TenantDBs`) and the interface `DB`, and change the database in `Data` from `*gorm.DB` to `DB`.
-   2. `data/invoice.go`: put the reads and writes of every method inside the callback of `r.data.db.Use`, and use only `tx` in the callback.
-   3. `module.go`: the database becomes `idb.New(a.DB, data.Tenancy)`, and `idb.Flags` adds `--tenant-id` to the command.
-   4. `entry`: the commands put the tenant into ctx with `idb.CommandContext`; the command line and HTTP turn `idb.ErrUnknownTenant` into their own errors, 400 for HTTP.
+   1. Declare `const Tenancy = idb.TenantDBs` in `data/data.go`.
+   2. In `data/invoice.go`, replace `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)`. Use `Tenancy.Transaction` for transactions.
+   3. In `module.go`, bind the HTTP routes with `data.Tenancy.Middleware(a.DB)`. Use `idb.Flags` and `data.Tenancy.Command(a)` for commands.
+   4. In `entry`, call the supplied command context function and handle tenant errors. Use `data.Tenancy.Consumer` for consumers and `data.Tenancy.Each` for jobs.
    5. The migration: move it from `migrations/default/` to `migrations/tenant/`, numbered after the ones that are there.
    6. The tests: the tests of the `data` package switch to `internal/infra/idb/idbtest`, which creates the databases for the `Tenancy` and gives a ctx with a tenant.
 
@@ -117,7 +117,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 - **Other ways to resolve the tenant**: subdomain, query parameter and path, see [mtenant: resolvers](../../mtenant/README.md#识别方式) (in Chinese).
 - **Adding a tenant in production**: how to create the database on MySQL, PostgreSQL, SQL Server and Oracle, how to migrate only the new database, and when it can be used, see [Deployment: databases for new tenants](../guides/deploy.md#新租户的库) (in Chinese).
 - **Many tenants sharing a few business databases**: shops sign themselves up and use a token after signing in, see [Build a SaaS from scratch](../saas/README.en.md).
-- **Details of switching databases by tenant**: how several tenant databases share one connection pool, see [mdb: multi-tenancy](../../mdb/README.md#多租户) (in Chinese).
+- **Switching databases by tenant** lets several tenant databases share a connection pool. See [multi-tenancy in mdb](../../mdb/README.en.md#multi-tenancy).
 
 ## Related concepts
 

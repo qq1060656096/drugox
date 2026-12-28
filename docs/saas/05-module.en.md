@@ -253,7 +253,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 
 ## The service sets the transaction boundary
 
-In `internal/module/customer/service/customer.go`, add `"shop/internal/infra/idb"` to the imports. Replace everything from `type CustomerService struct` to the end of the file with the following code. After `WithDB` succeeds, call `defer release()` and pass the derived context to the use case. Only `UpdateCustomer` needs a transaction. The business layer stays unchanged.
+In `internal/module/customer/service/customer.go`, import `"shop/internal/infra/idb"`. Replace everything from `type CustomerService struct` to the end of the file. Pass `ctx` directly for ordinary calls. Only `UpdateCustomer` needs a transaction to update and read the same row. The business layer stays unchanged.
 
 ```go
 type CustomerService struct {
@@ -267,12 +267,6 @@ func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
 
 // CreateCustomer creates a customer.
 func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	p, err := s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
 	if err != nil {
 		return nil, err
@@ -298,23 +292,11 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomer
 
 // DeleteCustomer deletes a customer.
 func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-
 	return s.uc.DeleteCustomer(ctx, id)
 }
 
 // GetCustomer returns the requested customer.
 func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	p, err := s.uc.GetCustomer(ctx, id)
 	if err != nil {
 		return nil, err
@@ -325,12 +307,6 @@ func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*Customer
 
 // ListCustomer returns a page of customers.
 func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
-	ctx, release, err := idb.Business.WithDB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
 	page, err := s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
 	if err != nil {
 		return nil, err
@@ -345,7 +321,7 @@ func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInpu
 
 ## The login: no entry without it
 
-In `internal/module/customer/module.go`, replace the whole of `Module` with the following. It depends on the `oauth` module, gets the login middleware in `Boot`, and installs it after the database manager middleware in `Routes`.
+In `internal/module/customer/module.go`, replace `Module` with the code below. It depends on `oauth` and gets the login middleware in `Boot`. The routes bind the shared database, authenticate the request and then bind the business database.
 
 ```go
 // Module returns the customer module, registered in the Modules of app.Options in cmd/app/main.go.
@@ -373,8 +349,8 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin) // before the routes: every endpoint of this module requires a login
+			r.Use(idb.BusinessMiddleware(a.DB))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -394,10 +370,10 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 The service and HTTP tests use in-memory repositories. Under `internal/module/customer/`, make these two changes.
 
-- In `service/customer_test.go`, import `"shop/internal/infra/idb"` and replace each `t.Context()` with `idb.WithMemoryRepositories(t.Context())`.
-- In `entry/http_test.go`, import `"shop/internal/infra/idb/idbtest"` and add `r.Use(idbtest.MemoryMiddleware)` after `r.Use(tr.Middleware)`.
+- In `service/customer_test.go`, import `"shop/internal/infra/idb/idbtest"` and replace each `t.Context()` with `idbtest.MemoryBusiness(t, t.Context())`.
+- In `entry/http_test.go`, import `"shop/internal/infra/idb/idbtest"` and add `r.Use(idbtest.MemoryBusinessMiddleware(t))` after `r.Use(tr.Middleware)`.
 
-In `internal/module/customer/data/customer_test.go`, add `"context"` to the imports. Replace `"shop/internal/infra/idbtest"` with the following import.
+In `internal/module/customer/data/customer_test.go`, remove `"github.com/qq1060656096/drugox/mdb"` and add `"context"` to the imports. Replace `"shop/internal/infra/idbtest"` with the following import.
 
 ```go
 	"shop/internal/infra/idb/idbtest"
@@ -412,7 +388,7 @@ Replace the first three lines of `TestRepo` (from `_, db := ...` to `ctx := ...`
 	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 ```
 
-Add this test at the end of the file. Each tenant has a separate scope.
+Add this test at the end of the file. Bind the business database again for each tenant.
 
 ```go
 // TestTenantIsolation checks that tenant 2 in the same business database and tenant 3 in another one can neither

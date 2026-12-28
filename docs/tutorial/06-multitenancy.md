@@ -44,7 +44,7 @@
 
    租户 ID 的规则写在 `idb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
 
-5. 读代码：任务也按租户分开。任务 `notice:relay` 用 `idb.DB` 的 `Each` 逐个馆执行。项目里的模块都不用缓存；分租户的模块要缓存时用缓存 bin `tenant`（`data.Tenancy.CacheBin()`），key 里自动带上租户 ID，两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。
+5. 读代码：任务也按租户分开。任务 `notice:relay` 用 `idb.Tenancy` 的 `Each` 逐个馆执行。项目里的模块都不用缓存；分租户的模块要缓存时用缓存 bin `tenant`（`data.Tenancy.CacheBin()`），key 里自动带上租户 ID，两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。
 
 6. 开一个新馆 `c`。SQLite 每个租户是租户分组 `database.tenant` 里的一个连接，照着 `tenant_b` 加一个：
 
@@ -65,7 +65,7 @@
 
    正在运行的 `serve` 和消费者要重启，才会加载新配置。
 
-7. 给自己的模块分租户。`module new` 生成的模块不分租户，也没有分租户的参数：表在共享业务库（`database.default`）里，直接用 `a.DB.MustDefault()` 读写，不经过 `idb`。要分租户时手工改成经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据在哪，写法照本项目的 book 模块。同一个项目里三种可以混用：
+7. 给自己的模块分租户。`module new` 生成的模块不分租户，也没有分租户的参数：表在共享业务库（`database.default`）里，直接用 `mdb.Default.DB(ctx)` 读写，不经过 `idb`。要分租户时手工改成经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据在哪，写法照本项目的 book 模块。同一个项目里三种可以混用：
 
    | 模块的 `data.Tenancy` | 数据在哪 | 要改的 |
    | --- | --- | --- |
@@ -82,10 +82,10 @@
 
    改成 `idb.TenantDBs` 一共 6 步。每一步改哪几行、换成什么，写在 `internal/infra/idb` 包文档的“把模块改成分租户”一节，照着它改；这里只列每一步做什么：
 
-   1. `data/data.go`：加上常量 `Tenancy`（`idb.TenantDBs`）和接口 `DB`，`Data` 里的库从 `*gorm.DB` 换成 `DB`。
-   2. `data/invoice.go`：每个方法的读写放进 `r.data.db.Use` 的回调，回调里只用 `tx`。
-   3. `module.go`：库换成 `idb.New(a.DB, data.Tenancy)`，用 `idb.Flags` 给命令加上 `--tenant-id`。
-   4. `entry`：命令用 `idb.CommandContext` 把租户放进 ctx；命令行和 HTTP 把 `idb.ErrUnknownTenant` 转成自己的错误，HTTP 是 400。
+   1. `data/data.go` 加上 `const Tenancy = idb.TenantDBs`。
+   2. `data/invoice.go` 把 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`。事务用 `Tenancy.Transaction`。
+   3. `module.go` 给路由挂 `data.Tenancy.Middleware(a.DB)`。命令用 `idb.Flags` 加 `--tenant-id`，把 `data.Tenancy.Command(a)` 传给命令入口。
+   4. `entry` 在执行命令时调用传入的函数取得上下文，处理租户错误。消费者用 `data.Tenancy.Consumer`，任务用 `data.Tenancy.Each`。
    5. 迁移：从 `migrations/default/` 移到 `migrations/tenant/`，序号接在已有的后面。
    6. 测试：`data` 包的测试换成用 `internal/infra/idb/idbtest`，它按 `Tenancy` 建库、给出带租户的 ctx。
 
