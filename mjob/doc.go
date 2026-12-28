@@ -9,7 +9,7 @@
 //			Name:        "clean_drafts",
 //			Description: "Delete drafts not updated for 30 days",
 //			Run: func(ctx context.Context) error {
-//				return cleanDrafts(ctx, a.DB.MustDefault()) // 执行时 a 已经 New 并 Boot
+//				return cleanDrafts(ctx) // 执行时 a 已经 New 并 Boot
 //			},
 //		}}
 //	},

@@ -33,7 +33,7 @@ func Module() app.Module {
 				Name:        "clean_drafts",
 				Description: "Delete drafts not updated for 30 days",
 				Run: func(ctx context.Context) error {
-					return cleanDrafts(ctx, a.DB.MustDefault())
+					return cleanDrafts(ctx)
 				},
 			}}
 		},

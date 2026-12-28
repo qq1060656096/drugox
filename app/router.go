@@ -50,6 +50,13 @@ func (a *App) newRouter(tc *mtenant.Config) error {
 	mux.Method(http.MethodGet, "/readyz", mhttpx.Health(ready))
 
 	a.mux, a.Router = mux, mux
+	if a.DB != nil {
+		a.Router = mux.With(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(a.withDefault(r.Context())))
+			})
+		})
+	}
 	if tc == nil {
 		return nil
 	}
@@ -57,7 +64,7 @@ func (a *App) newRouter(tc *mtenant.Config) error {
 	if err != nil {
 		return err
 	}
-	a.Router = mux.With(mtenant.Middleware(resolvers,
+	a.Router = a.Router.With(mtenant.Middleware(resolvers,
 		mtenant.Required(tc.Required),
 		mtenant.OnError(tenantError),
 		mtenant.OnResolved(func(ctx context.Context, id string) context.Context {

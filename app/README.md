@@ -278,6 +278,10 @@ Routes: func(r chi.Router, a *app.App) {
 
 页面、图片这些静态文件也在 `Routes` 里挂，用 `mhttpx.Static`，见 [mhttpx 的静态文件](../mhttpx/README.md#静态文件)。
 
+### 默认库和事务
+
+配置 `database.default.default` 后，`app` 在模块 Boot、HTTP、命令、定时任务和队列消费者入口绑定 `mdb.Default`。仓储用 `db, err := mdb.Default.DB(ctx)` 取得会话，事务用 `mdb.Default.Transaction(ctx, fn)`，下层接收回调的子上下文。只有具名连接的应用可以自行绑定角色，缺少绑定时返回 `mdb.ErrDatabaseNotFound`。详见 [mdb](../mdb/README.md#默认库和上下文)。
+
 ### 模块命令
 
 `Commands` 返回的命令挂到根命令下，可以带子命令：
@@ -288,7 +292,8 @@ Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
 		Use:   "reindex",
 		Short: mlang.T(lctx, "Rebuild the article search index"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			db := a.DB.MustDefault() // 执行时 a 已经 New 并 Boot
+			db, err := mdb.Default.DB(cmd.Context())
+			if err != nil { return err }
 			return rebuild(cmd.Context(), db)
 		},
 	}
@@ -319,7 +324,7 @@ Jobs: func(a *app.App) []mjob.Job {
 		Name:        "clean_drafts", // 完整的任务名是 article:clean_drafts
 		Description: "Delete drafts not updated for 30 days",
 		Run: func(ctx context.Context) error {
-			return cleanDrafts(ctx, a.DB.MustDefault()) // 执行时 a 已经 New 并 Boot
+			return cleanDrafts(ctx) // 执行时 a 已经 New 并 Boot
 		},
 	}}
 },
@@ -345,7 +350,7 @@ func Module() app.Module {
 		Name: "order",
 		Boot: func(ctx context.Context, a *app.App) error {
 			q := a.Queue.MustConnection("main")
-			svc = newService(a.DB.MustDefault(), q.MustProducer("order")) // 发送用的生产者
+			svc = newService(q.MustProducer("order")) // 发送用的生产者
 			return nil
 		},
 		Consumers: func(*app.App) []app.Consumer {
@@ -1257,6 +1262,6 @@ func TestArticle(t *testing.T) {
 ```
 
 - 数据库驱动由 `main` 包空导入（drugox 生成的项目在 `cmd/app/driver.go`），测试编译不到 `main` 包。配置里用了 app 没有自带的驱动（如 SQLite）时，测试文件也要空导入，如 `_ "github.com/qq1060656096/drugox/mdb/sqlite"`，否则 `New` 报 `unknown driver "sqlite"`，见[驱动](#驱动)。
-- drugox 生成的项目里业务库是默认库（`database.default.default`）：测试里用 `a.DB.MustDefault()` 取。多租户的项目另有别的库，经项目的 `internal/infra/idb` 取：`drugox new --profile tenant-db` 的每个租户一个库，在 `tenant` 分组；`--profile saas` 的几家租户合用一个业务库，在 `business` 分组，默认库是它的公共库。
+- drugox 生成的项目里业务库是默认库（`database.default.default`）：应用在入口自动绑定，仓储用 `mdb.Default.DB(ctx)` 取会话，测试可用 `mdb.Default.WithDB(ctx, a.DB.MustDefault().DB())` 绑定。多租户的项目另有别的库，经项目的 `internal/infra/idb` 取：`drugox new --profile tenant-db` 的每个租户一个库，在 `tenant` 分组；`--profile saas` 的几家租户合用一个业务库，在 `business` 分组，默认库是它的公共库。
 - 项目的 `translations/` 按当前目录查找；测试在包目录下运行，需要时用 `t.Chdir` 切到项目根目录。
 - `New` 不改 `slog` 的默认 logger，并行的测试各自用自己的 `a.Log`。

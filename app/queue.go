@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -34,6 +35,9 @@ func (a *App) newQueue(cfg *mqueue.Config, needHandlers bool) error {
 			continue
 		}
 		for _, c := range m.Consumers(a) {
+			if handler := c.Handler; handler != nil {
+				c.Handler = func(ctx context.Context, msg mqueue.TopicMessage) error { return handler(a.withDefault(ctx), msg) }
+			}
 			if err := registerConsumer(q, c); err != nil {
 				errs = append(errs, fmt.Errorf("app: module %s: %w", m.Name, err))
 			}

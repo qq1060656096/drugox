@@ -323,6 +323,6 @@ func withApp(cmd *cobra.Command, a *App, opts Options, fn func() error) (err err
 	if err := a.Boot(ctx); err != nil {
 		return err
 	}
-	cmd.SetContext(mlang.WithTranslator(ctx, a.Lang))
+	cmd.SetContext(a.withDefault(mlang.WithTranslator(ctx, a.Lang)))
 	return fn()
 }

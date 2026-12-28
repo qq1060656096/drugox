@@ -9,7 +9,19 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/qq1060656096/drugox/mdb"
 )
+
+// withDefault 只绑定已配置的默认连接。仅使用具名连接的应用自行选择数据库。
+func (a *App) withDefault(ctx context.Context) context.Context {
+	if a.DB != nil {
+		if c, err := a.DB.Default(); err == nil {
+			return mdb.Default.WithDB(ctx, c.DB())
+		}
+	}
+	return ctx
+}
 
 // Boot 启动应用：
 //
@@ -35,6 +47,7 @@ func (a *App) Boot(ctx context.Context) error {
 			return fmt.Errorf("app: ping redis: %w", err)
 		}
 	}
+	ctx = a.withDefault(ctx)
 	a.routesAdded("")
 	for _, m := range a.Modules {
 		if m.Boot != nil {

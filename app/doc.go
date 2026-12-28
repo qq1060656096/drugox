@@ -26,7 +26,7 @@
 //			Name:         "article",
 //			Translations: translations,
 //			Boot: func(ctx context.Context, a *app.App) error {
-//				h = newHandler(a.DB.MustDefault(), a.Cache.MustBin("default"))
+//				h = newHandler(a.DB.MustDefault().DB(), a.Cache.MustBin("default"))
 //				return nil
 //			},
 //			Routes: func(r chi.Router, a *app.App) {
