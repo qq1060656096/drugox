@@ -14,7 +14,8 @@ import (
 )
 
 func TestRegistered(t *testing.T) {
-	assert.Contains(t, mdb.Drivers(), postgres.Name)
+	cfg := mdb.Config{"test": {"primary": {Driver: postgres.Name, DSN: "unused"}}}
+	require.NoError(t, cfg.Validate())
 }
 
 func TestUseStatement(t *testing.T) {
@@ -47,12 +48,9 @@ func TestUseStatement(t *testing.T) {
 	}
 }
 
-// TestValidateLongSchema 验证超过 PostgreSQL 标识符长度的 schema 名在 Validate 时就报错。
-func TestValidateLongSchema(t *testing.T) {
-	long := strings.Repeat("a", 64)
-	err := mdb.Config{"business": {"pg_1": {Driver: postgres.Name, DSN: "postgres://localhost/app", DBNames: []string{long}}}}.Validate()
-	require.ErrorIs(t, err, mdb.ErrInvalidName)
-	assert.EqualError(t, err, `database.business.pg_1.db_names[0]: mdb: invalid name "`+long+`": postgres: schema name longer than 63 bytes`)
+func TestDSNRejectsLongSchema(t *testing.T) {
+	_, err := postgres.Driver{}.DSNWithDatabase("postgres://localhost/app", strings.Repeat("a", 64))
+	require.EqualError(t, err, "postgres: schema name longer than 63 bytes")
 }
 
 func TestDSNWithDatabase(t *testing.T) {

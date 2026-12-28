@@ -4,8 +4,8 @@
 //
 //	import _ "github.com/qq1060656096/drugox/mdb/postgres"
 //
-// PostgreSQL 不能在一个连接上换库，所以 mdb 的"库"在这里是 schema：db_names 里写 schema 名，
-// Use 把连接的 search_path 设成这个 schema，schema 不存在时切库失败；TargetDSN 在 DSN 上加 search_path 参数。
+// PostgreSQL 不能在一个连接上换库，所以 mdb 的"库"在这里是 schema。
+// Use 把连接的 search_path 设成这个 schema，schema 不存在时切库失败；Connection.WithDatabase 在 DSN 上加 search_path 参数。
 // schema 名原样使用（加引号，区分大小写），PostgreSQL 里不加引号建的 schema 名是小写。
 //
 // 底层用 gorm.io/driver/postgres（pgx）打开连接池。

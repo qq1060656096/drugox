@@ -4,10 +4,10 @@
 //
 //	import _ "github.com/qq1060656096/drugox/mdb/oracle"
 //
-// Oracle 不能在一个连接上换库，所以 mdb 的"库"在这里是 schema：db_names 里写 schema 名，
-// Use 执行 ALTER SESSION SET CURRENT_SCHEMA，schema 不存在时切库失败；TargetDSN 在 DSN 上加
+// Oracle 不能在一个连接上换库，所以 mdb 的"库"在这里是 schema。
+// Use 执行 ALTER SESSION SET CURRENT_SCHEMA，schema 不存在时切库失败；Connection.WithDatabase 在 DSN 上加
 // alterSession 参数，连上时设置 CURRENT_SCHEMA。schema 名按 Oracle 不加引号时的规则转成大写，
-// 所以 db_names 里写 tenant_1 对应 schema TENANT_1。
+// 例如传入 tenant_1 对应 schema TENANT_1。
 //
 // 表名、列名不加引号（gorm-oracle 的 SkipQuoteIdentifiers），Oracle 按大写匹配，和其他数据库一样不区分大小写：
 // 建表时名字不加引号，gorm 的模型、Where("status = ?") 这样手写的条件和 SQL 在各种数据库上写法相同。

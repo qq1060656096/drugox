@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/internal/mdbtest"
 	"github.com/qq1060656096/drugox/internal/testutil"
+	"github.com/qq1060656096/drugox/mdb/internal/mdbtest"
 	"github.com/qq1060656096/drugox/mdb/postgres"
 )
 

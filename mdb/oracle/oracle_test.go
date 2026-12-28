@@ -13,7 +13,8 @@ import (
 )
 
 func TestRegistered(t *testing.T) {
-	assert.Contains(t, mdb.Drivers(), oracle.Name)
+	cfg := mdb.Config{"test": {"primary": {Driver: oracle.Name, DSN: "unused"}}}
+	require.NoError(t, cfg.Validate())
 }
 
 func TestUseStatement(t *testing.T) {

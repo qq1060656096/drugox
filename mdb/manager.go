@@ -1,267 +1,156 @@
+// Package mdb 按分组名和连接名管理 GORM 连接池。
+// 通过 Manager.Conn 取得连接，通过 Connection.DB 使用原生 GORM 查询和事务。
+// 共享池切库时，在 GORM 的 Connection 回调内调用 Connection.Use。
 package mdb
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
 	"sync"
-	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
-// Option 是 New 的可选参数。
-type Option func(*options)
+var (
+	// ErrConnNotFound 表示指定的分组和连接名没有对应连接。
+	ErrConnNotFound = errors.New("mdb: connection not found")
+	// ErrConnExists 表示该分组已存在同名连接。
+	ErrConnExists = errors.New("mdb: connection already exists")
+	// ErrClosed 表示管理器已经关闭。
+	ErrClosed = errors.New("mdb: manager closed")
+)
 
 type options struct {
-	logger      *slog.Logger
-	gormConfigs []func(*gorm.Config)
+	log   *slog.Logger
+	hooks []func(*gorm.Config)
 }
 
-// WithLogger 设置 gorm 日志输出到的 logger（用 gorm 的 logger.NewSlogLogger 适配），
-// 只记录 warn 及以上和超过 200ms 的慢查询，忽略 ErrRecordNotFound。
-// 不设置或 l 为 nil 时用 slog.Default()。
-//
-// 每条日志带上 group（分组名）和 connection（连接名），Use 里的语句另带 database（库名）。
-func WithLogger(l *slog.Logger) Option {
-	return func(o *options) {
-		o.logger = l
-	}
-}
+// Option 配置管理器打开连接池的方式。
+type Option func(*options)
 
-// WithGormConfig 在打开每个连接前修改它的 gorm 配置。
-// 每个连接都有自己的 *gorm.Config，fn 对每个连接各调用一次；调用时 Logger 已经设置好，fn 可以覆盖它。
-// 多次使用时按顺序调用。
+// WithLogger 指定 SQL 日志的接收者，默认使用 slog.Default。
+func WithLogger(l *slog.Logger) Option { return func(o *options) { o.log = l } }
+
+// WithGormConfig 在每次开池前依次修改独立的 GORM 配置。
+// 回调内不要对同一管理器调用 AddConn 或 Close。
 func WithGormConfig(fn func(*gorm.Config)) Option {
-	return func(o *options) {
-		if fn != nil {
-			o.gormConfigs = append(o.gormConfigs, fn)
-		}
-	}
+	return func(o *options) { o.hooks = append(o.hooks, fn) }
 }
 
-// Manager 按"分组 → 连接"管理数据库连接池，可以并发使用。
+// Manager 管理所有连接池，可以并发使用。用 New 创建，退出时调用 Close。
 type Manager struct {
-	groups map[string]*group // 分组名 → 分组，New 之后不再变化
-	conns  []*conn           // 所有连接，按分组名、连接名排序，Ping、Close 按这个顺序
-
-	mu sync.RWMutex // 保护所有分组的 dbs，AddDatabase 会修改
-
-	closeOnce sync.Once
-	closeErr  error
+	opts     options
+	write    sync.Mutex   // 注册与关闭串行；开池期间可以读取其他连接
+	mu       sync.RWMutex // 仅保护连接表
+	conns    map[key]*Connection
+	closeErr error
 }
 
-// group 是一个分组。
-type group struct {
-	conns map[string]*conn // 连接名 → 连接，New 之后不再变化
-	dbs   map[string]*conn // 库名 → 所在连接，即 Use 的白名单，受 Manager.mu 保护
-}
-
-// conn 是一个连接，对应一个连接池。
-type conn struct {
-	group      string
-	name       string
-	dsn        string
-	driverName string
-	driver     Driver
-	db         *gorm.DB
-	log        *slog.Logger     // 带着分组名、连接名的日志器
-	sqlLog     logger.Interface // 打开连接时给的 gorm 日志器，Use 靠它判断有没有被 WithGormConfig 换掉
-}
-
-// path 返回连接的路径 <分组名>.<连接名>，用于错误信息。
-func (c *conn) path() string {
-	return c.group + "." + c.name
-}
-
-// New 校验配置，按分组名、连接名的顺序为每个连接打开一个连接池并设置池参数。
-// 某个连接打开失败时，会关闭已打开的连接池再返回错误。
+// New 先校验全部配置，再按组名和连接名开池。失败时关闭已经打开的池。
 func New(cfg Config, opts ...Option) (*Manager, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	o := options{}
+	m := &Manager{conns: make(map[key]*Connection)}
 	for _, opt := range opts {
-		opt(&o)
+		opt(&m.opts)
 	}
-	if o.logger == nil {
-		o.logger = slog.Default()
+	if m.opts.log == nil {
+		m.opts.log = slog.Default()
 	}
-
-	m := &Manager{groups: make(map[string]*group, len(cfg))}
-	for _, g := range slices.Sorted(maps.Keys(cfg)) {
-		grp := &group{conns: make(map[string]*conn), dbs: make(map[string]*conn)}
-		m.groups[g] = grp
-		for _, name := range slices.Sorted(maps.Keys(cfg[g])) {
-			cc := cfg[g][name]
-			c, err := openConn(g, name, cc, &o)
-			if err != nil {
-				return nil, errors.Join(err, m.closeAll())
-			}
-			m.conns = append(m.conns, c)
-			grp.conns[name] = c
-			// Validate 已经保证同一分组内库名不重复
-			for _, db := range cc.DBNames {
-				grp.dbs[db] = c
+	for _, group := range slices.Sorted(maps.Keys(cfg)) {
+		for _, name := range slices.Sorted(maps.Keys(cfg[group])) {
+			if _, err := m.AddConn(group, name, cfg[group][name]); err != nil {
+				return nil, errors.Join(err, m.Close())
 			}
 		}
 	}
 	return m, nil
 }
 
-// openConn 打开一个连接池并设置池参数。Validate 已经保证驱动已注册。
-func openConn(g, name string, cc ConnConfig, o *options) (*conn, error) {
-	d, _ := lookupDriver(cc.Driver)
-	c := &conn{group: g, name: name, dsn: cc.DSN, driverName: cc.Driver, driver: d}
-	c.log = o.logger.With(slog.String("group", g), slog.String("connection", name))
-	c.sqlLog = newSQLLogger(c.log)
-
-	gcfg := &gorm.Config{Logger: c.sqlLog}
-	for _, fn := range o.gormConfigs {
-		fn(gcfg)
+// Conn 获取已打开的连接，同一分组和连接名总是返回同一个对象。
+func (m *Manager) Conn(group, name string) (*Connection, error) {
+	k := key{group, name}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.conns == nil {
+		return nil, ErrClosed
 	}
-	db, err := gorm.Open(d.Dialector(cc.DSN), gcfg)
-	if err != nil {
-		// gorm.Open 失败时已经关闭了它打开的连接池
-		return nil, fmt.Errorf("mdb: open %s: %w", c.path(), err)
+	if c := m.conns[k]; c != nil {
+		return c, nil
 	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		return nil, fmt.Errorf("mdb: open %s: %w", c.path(), err)
-	}
-	// 只设置配置了的参数，0 保持 database/sql 的默认值（SetMaxIdleConns(0) 会关掉空闲连接）
-	if cc.MaxOpenConns > 0 {
-		sqlDB.SetMaxOpenConns(cc.MaxOpenConns)
-	}
-	if cc.MaxIdleConns > 0 {
-		sqlDB.SetMaxIdleConns(cc.MaxIdleConns)
-	}
-	if cc.ConnMaxLifetime > 0 {
-		sqlDB.SetConnMaxLifetime(time.Duration(cc.ConnMaxLifetime) * time.Second)
-	}
-	if cc.ConnMaxIdleTime > 0 {
-		sqlDB.SetConnMaxIdleTime(time.Duration(cc.ConnMaxIdleTime) * time.Second)
-	}
-	c.db = db
-	return c, nil
+	return nil, fmt.Errorf("%w: %s", ErrConnNotFound, k)
 }
 
-// newSQLLogger 返回把 SQL 日志写到 l 的 gorm 日志器，记录哪些见 WithLogger。
-func newSQLLogger(l *slog.Logger) logger.Interface {
-	return logger.NewSlogLogger(l, logger.Config{
-		SlowThreshold:             200 * time.Millisecond,
-		LogLevel:                  logger.Warn,
-		IgnoreRecordNotFoundError: true,
-	})
-}
-
-// Conn 返回分组 group 里名为 name 的连接池。
-//
-// 配了 db_names 的连接也可以取连接池，但池里的连接可能还停在上一次 Use 的库上，
-// 只适合执行和库无关的语句，见包文档。
-func (m *Manager) Conn(group, name string) (*gorm.DB, error) {
-	c, err := m.lookupConn(group, name)
-	if err != nil {
-		return nil, err
-	}
-	return c.db, nil
-}
-
-// MustConn 同 Conn，出错时 panic，只在启动装配阶段使用。
-func (m *Manager) MustConn(group, name string) *gorm.DB {
-	db, err := m.Conn(group, name)
+// MustConn 获取连接，失败时 panic，适用于启动装配。
+func (m *Manager) MustConn(group, name string) *Connection {
+	c, err := m.Conn(group, name)
 	if err != nil {
 		panic(err)
 	}
-	return db
+	return c
 }
 
-// Default 返回单库约定用的连接池：default 分组的 default 连接（配置里的 database.default.default），
-// 等价于 Conn("default", "default")。没配这个分组或连接时返回 ErrGroupNotFound 或 ErrConnNotFound。
-func (m *Manager) Default() (*gorm.DB, error) { return m.Conn("default", "default") }
-
-// MustDefault 同 Default，出错时 panic，只在启动装配阶段使用。
-func (m *Manager) MustDefault() *gorm.DB { return m.MustConn("default", "default") }
-
-// Groups 返回排好序的分组名。
-func (m *Manager) Groups() []string {
-	return slices.Sorted(maps.Keys(m.groups))
-}
-
-// Conns 返回分组 group 里排好序的连接名。
-func (m *Manager) Conns(group string) ([]string, error) {
-	g, err := m.lookupGroup(group)
-	if err != nil {
+// AddConn 打开并登记连接池。重名时保留原池并返回 ErrConnExists，开池失败可以重试。
+func (m *Manager) AddConn(group, name string, cfg ConnConfig) (*Connection, error) {
+	k := key{group, name}
+	m.write.Lock()
+	defer m.write.Unlock()
+	if m.conns == nil {
+		return nil, ErrClosed
+	}
+	if m.conns[k] != nil {
+		return nil, fmt.Errorf("%w: %s", ErrConnExists, k)
+	}
+	if err := cfg.validate(k); err != nil {
 		return nil, err
 	}
-	return slices.Sorted(maps.Keys(g.conns)), nil
-}
-
-// Ping 逐个 ping 所有连接池，所有错误用 errors.Join 合并返回。
-func (m *Manager) Ping(ctx context.Context) error {
-	var errs []error
-	for _, c := range m.conns {
-		if err := ping(ctx, c.db); err != nil {
-			errs = append(errs, fmt.Errorf("mdb: ping %s: %w", c.path(), err))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// ping 取出 gorm DB 底层的 *sql.DB 执行 PingContext。
-func ping(ctx context.Context, db *gorm.DB) error {
-	sqlDB, err := db.DB()
+	c, err := m.opts.open(k, cfg)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("mdb: open %s: %w", k, err)
 	}
-	return sqlDB.PingContext(ctx)
+	m.mu.Lock()
+	m.conns[k] = c
+	m.mu.Unlock()
+	return c, nil
 }
 
-// Close 关闭所有连接池，多次调用安全，之后的调用返回第一次的结果。
+// Ping 检查调用时已登记的连接池，汇总所有错误。
+func (m *Manager) Ping(ctx context.Context) error {
+	m.mu.RLock()
+	conns := maps.Clone(m.conns)
+	m.mu.RUnlock()
+	if conns == nil {
+		return ErrClosed
+	}
+	return visit(conns, "ping", func(p *sql.DB) error { return p.PingContext(ctx) })
+}
+
+// Close 停止接收新连接并关闭所有池。多次调用返回第一次的结果。
 func (m *Manager) Close() error {
-	m.closeOnce.Do(func() {
-		m.closeErr = m.closeAll()
-	})
+	m.write.Lock()
+	defer m.write.Unlock()
+	if m.conns != nil {
+		m.mu.Lock()
+		conns := m.conns
+		m.conns = nil
+		m.mu.Unlock()
+		m.closeErr = visit(conns, "close", (*sql.DB).Close)
+	}
 	return m.closeErr
 }
 
-// closeAll 按打开的相反顺序关闭已打开的连接池，汇总所有错误。
-func (m *Manager) closeAll() error {
+func visit(conns map[key]*Connection, op string, fn func(*sql.DB) error) error {
 	var errs []error
-	for _, c := range slices.Backward(m.conns) {
-		sqlDB, err := c.db.DB()
-		if err == nil {
-			err = sqlDB.Close()
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("mdb: close %s: %w", c.path(), err))
+	for k, c := range conns {
+		if err := fn(c.pool); err != nil {
+			errs = append(errs, fmt.Errorf("mdb: %s %s: %w", op, k, err))
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// lookupGroup 按名字查找分组。
-func (m *Manager) lookupGroup(name string) (*group, error) {
-	g, ok := m.groups[name]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrGroupNotFound, name)
-	}
-	return g, nil
-}
-
-// lookupConn 按分组名、连接名查找连接。
-func (m *Manager) lookupConn(group, name string) (*conn, error) {
-	g, err := m.lookupGroup(group)
-	if err != nil {
-		return nil, err
-	}
-	c, ok := g.conns[name]
-	if !ok {
-		return nil, fmt.Errorf("%w: %s.%s", ErrConnNotFound, group, name)
-	}
-	return c, nil
 }

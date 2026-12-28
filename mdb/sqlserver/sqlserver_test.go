@@ -13,7 +13,8 @@ import (
 )
 
 func TestRegistered(t *testing.T) {
-	assert.Contains(t, mdb.Drivers(), sqlserver.Name)
+	cfg := mdb.Config{"test": {"primary": {Driver: sqlserver.Name, DSN: "unused"}}}
+	require.NoError(t, cfg.Validate())
 }
 
 func TestUseStatement(t *testing.T) {
@@ -28,6 +29,7 @@ func TestUseStatement(t *testing.T) {
 		{name: "injection string is treated as a whole database name", database: "a]; DROP DATABASE [b", want: "USE [a]]; DROP DATABASE [b]"},
 		{name: "128 characters", database: strings.Repeat("库", 128), want: "USE [" + strings.Repeat("库", 128) + "]"},
 		{name: "more than 128 characters", database: strings.Repeat("a", 129), wantErr: "sqlserver: database name longer than 128 characters"},
+		{name: "NUL", database: "a\x00b", wantErr: "sqlserver: database name contains NUL"},
 		{name: "empty", database: "", wantErr: "sqlserver: empty database name"},
 	}
 	for _, tt := range tests {

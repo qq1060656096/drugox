@@ -1,6 +1,7 @@
 package mysql_test
 
 import (
+	"strings"
 	"testing"
 
 	gosqlmysql "github.com/go-sql-driver/mysql"
@@ -13,7 +14,8 @@ import (
 )
 
 func TestRegistered(t *testing.T) {
-	assert.Contains(t, mdb.Drivers(), mysql.Name)
+	cfg := mdb.Config{"test": {"primary": {Driver: mysql.Name, DSN: "unused"}}}
+	require.NoError(t, cfg.Validate())
 }
 
 func TestUseStatement(t *testing.T) {
@@ -51,7 +53,6 @@ func TestDSNWithDatabase(t *testing.T) {
 		{name: "DSN without a database name", dsn: "root:secret@tcp(127.0.0.1:43306)/?parseTime=true&multiStatements=true", database: "test_data_1"},
 		{name: "replaces an existing database name", dsn: "root:secret@tcp(127.0.0.1:43306)/old?parseTime=true&multiStatements=true", database: "test_data_2"},
 		{name: "special characters in the password", dsn: "root:p@ss/w:rd@tcp(db.example.com:3306)/?parseTime=true&multiStatements=true", database: "test_data_3"},
-		{name: "empty database name removes the database name", dsn: "root:secret@tcp(127.0.0.1:43306)/old?parseTime=true&multiStatements=true", database: ""},
 		{name: "invalid DSN", dsn: "not a dsn", database: "test_data_1", wantErr: true},
 	}
 	for _, tt := range tests {
@@ -83,4 +84,16 @@ func TestDialector(t *testing.T) {
 	require.IsType(t, &gormmysql.Dialector{}, d)
 	assert.Equal(t, "mysql", d.Name())
 	assert.Equal(t, dsn, d.(*gormmysql.Dialector).DSN)
+}
+
+func TestInvalidDatabaseNames(t *testing.T) {
+	d := mysql.Driver{}
+	for _, name := range []string{"", "a\x00b", strings.Repeat("a", 65)} {
+		_, useErr := d.UseStatement(name)
+		_, dsnErr := d.DSNWithDatabase("root@tcp(localhost)/", name)
+		require.Error(t, useErr)
+		require.EqualError(t, dsnErr, useErr.Error())
+	}
+	_, err := d.UseStatement(strings.Repeat("库", 64))
+	require.NoError(t, err)
 }

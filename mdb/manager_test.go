@@ -1,10 +1,13 @@
 package mdb_test
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,255 +16,256 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mdb/sqlite"
 )
 
-func TestNewInvalidConfig(t *testing.T) {
-	m, err := mdb.New(mdb.Config{"default": {"default": {Driver: "pg", DSN: fakeDSN}}})
-	require.ErrorIs(t, err, mdb.ErrUnknownDriver)
-	assert.Nil(t, m)
+func memory() mdb.ConnConfig {
+	return mdb.ConnConfig{Driver: sqlite.Name, DSN: ":memory:", MaxOpenConns: 1}
 }
 
-// TestNewClosesOnFailure 验证某个连接打开失败时，已经打开的连接池会被关闭。
-func TestNewClosesOnFailure(t *testing.T) {
-	okDSN := "root@tcp(127.0.0.1:1)/close_on_failure"
-	cfg := mdb.Config{"a": {
-		"c1": {Driver: fakeDriverName, DSN: okDSN},
-		"c2": {Driver: fakeDriverName, DSN: "invalid dsn"}, // 按连接名排序，c1 先打开
-	}}
-	m, err := mdb.New(cfg, mdb.WithGormConfig(noPing))
-	require.ErrorContains(t, err, "mdb: open a.c2: ")
-	assert.Nil(t, m)
-
-	v, ok := opened.Load(okDSN)
-	require.True(t, ok, "c1 should have been opened")
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	_, err = v.(*sql.DB).Conn(ctx)
-	assert.EqualError(t, err, "sql: database is closed")
+func newManager(t *testing.T, cfg mdb.Config, opts ...mdb.Option) *mdb.Manager {
+	t.Helper()
+	quiet := mdb.WithLogger(slog.New(slog.DiscardHandler))
+	m, err := mdb.New(cfg, append([]mdb.Option{quiet}, opts...)...)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, m.Close()) })
+	return m
 }
 
-// TestNewConnPoolError 验证连接池打开后取不到 *sql.DB 时，New 返回带连接路径的错误。
-func TestNewConnPoolError(t *testing.T) {
-	cc, _ := brokenConn(t, true)
-	m, err := mdb.New(mdb.Config{"default": {"default": cc}})
-	require.ErrorIs(t, err, errBrokenPool)
-	assert.EqualError(t, err, "mdb: open default.default: fake_broken: no sql.DB")
-	assert.Nil(t, m)
+func pool(t *testing.T, c *mdb.Connection) *sql.DB {
+	t.Helper()
+	p, err := c.DB().DB()
+	require.NoError(t, err)
+	return p
 }
 
-func TestManagerConn(t *testing.T) {
+// TestConn 用有相同前缀或相同连接名的配置验证分组隔离和复用。
+func TestConn(t *testing.T) {
 	m := newManager(t, mdb.Config{
-		"default":  {"default": fakeConn()},
-		"business": {"cluster_1": fakeConn("t1")},
+		"account":  {"master": memory()},
+		"business": {"master": memory()},
+		"a.b":      {"c": memory()},
 	})
-	tests := []struct {
-		name    string
-		group   string
-		conn    string
-		wantErr error
-	}{
-		{name: "single-database connection", group: "default", conn: "default"},
-		{name: "a connection with db_names can also return its pool", group: "business", conn: "cluster_1"},
-		{name: "group does not exist", group: "nope", conn: "default", wantErr: mdb.ErrGroupNotFound},
-		{name: "connection does not exist", group: "default", conn: "nope", wantErr: mdb.ErrConnNotFound},
-		{name: "does not fall back to another group", group: "business", conn: "default", wantErr: mdb.ErrConnNotFound},
+	first, err := m.Conn("account", "master")
+	require.NoError(t, err)
+	assert.Same(t, first, m.MustConn("account", "master"))
+	assert.Same(t, first.DB(), m.MustConn("account", "master").DB())
+	assert.NotSame(t, first.DB(), m.MustConn("business", "master").DB())
+	added, err := m.AddConn("a", "b.c", memory())
+	require.NoError(t, err)
+	assert.Same(t, added, m.MustConn("a", "b.c"))
+	assert.NotSame(t, added, m.MustConn("a.b", "c"))
+	assert.Equal(t, 1, pool(t, added).Stats().MaxOpenConnections)
+	for _, name := range []string{"missing", ""} {
+		got, err := m.Conn("account", name)
+		require.ErrorIs(t, err, mdb.ErrConnNotFound)
+		assert.Nil(t, got)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			db, err := m.Conn(tt.group, tt.conn)
-			if tt.wantErr != nil {
-				require.ErrorIs(t, err, tt.wantErr)
-				assert.Nil(t, db)
-				assert.Panics(t, func() { m.MustConn(tt.group, tt.conn) })
+	assert.Panics(t, func() { m.MustConn("missing", "master") })
+}
+
+func TestNewValidatesBeforeOpening(t *testing.T) {
+	cfg := mdb.Config{
+		"account": {"master": memory()},
+		"b":       {"one": {Driver: "unregistered", DSN: "private"}, "two": {Driver: sqlite.Name}},
+	}
+	m, err := mdb.New(cfg, mdb.WithGormConfig(func(*gorm.Config) { t.Fatal("opened a pool before validating all entries") }))
+	require.Nil(t, m)
+	require.ErrorIs(t, err, mdb.ErrUnknownDriver)
+	require.ErrorContains(t, err, "database.b.one.driver")
+	require.ErrorContains(t, err, "database.b.two.dsn")
+	assert.NotContains(t, err.Error(), "private")
+}
+
+// TestNewRollsBack 验证后一个连接打开失败时，前一个已打开的池会被关闭。
+func TestNewRollsBack(t *testing.T) {
+	bad := memory()
+	bad.DSN = filepath.Join(t.TempDir(), "missing", "shop.db")
+	var configs []*gorm.Config
+	m, err := mdb.New(mdb.Config{"business": {"a": memory(), "b": bad}},
+		mdb.WithLogger(slog.New(slog.DiscardHandler)),
+		mdb.WithGormConfig(func(c *gorm.Config) { configs = append(configs, c) }))
+	require.Nil(t, m)
+	require.ErrorContains(t, err, "mdb: open business.b")
+	require.Len(t, configs, 2)
+	require.NotSame(t, configs[0], configs[1])
+	require.EqualError(t, configs[0].ConnPool.(*sql.DB).Ping(), "sql: database is closed")
+}
+
+func TestAddConnFailureAndRetry(t *testing.T) {
+	m := newManager(t, nil)
+	bad := memory()
+	bad.DSN = filepath.Join(t.TempDir(), "missing", "shop.db")
+	c, err := m.AddConn("order", "master", bad)
+	require.Nil(t, c)
+	require.ErrorContains(t, err, "open order.master")
+	_, err = m.Conn("order", "master")
+	require.ErrorIs(t, err, mdb.ErrConnNotFound)
+	c, err = m.AddConn("order", "master", memory())
+	require.NoError(t, err)
+	_, err = m.AddConn("order", "master", bad)
+	require.ErrorIs(t, err, mdb.ErrConnExists)
+	assert.Same(t, c, m.MustConn("order", "master"))
+	require.NoError(t, m.Ping(t.Context()))
+}
+
+// TestRegistrationDoesNotBlockReaders 在开池回调中暂停，检查其他池可用且新池尚不可见。
+func TestRegistrationDoesNotBlockReaders(t *testing.T) {
+	started, resume := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	m := newManager(t, mdb.Config{"one": {"primary": memory()}}, mdb.WithGormConfig(func(*gorm.Config) {
+		if calls.Add(1) == 2 {
+			close(started)
+			<-resume
+		}
+	}))
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.AddConn("two", "primary", memory())
+		done <- err
+	}()
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("registration returned before initialization: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out opening a pool")
+	}
+	read := make(chan struct{})
+	go func() {
+		_, err := m.Conn("two", "primary")
+		assert.ErrorIs(t, err, mdb.ErrConnNotFound)
+		_, err = m.Conn("one", "primary")
+		assert.NoError(t, err)
+		close(read)
+	}()
+	select {
+	case <-read:
+	case <-time.After(3 * time.Second):
+		t.Fatal("reader blocked while opening another pool")
+	}
+	release()
+	require.NoError(t, <-done)
+	_, err := m.Conn("two", "primary")
+	require.NoError(t, err)
+}
+
+func TestConcurrentRegistration(t *testing.T) {
+	var opens atomic.Int32
+	m := newManager(t, nil, mdb.WithGormConfig(func(*gorm.Config) { opens.Add(1) }))
+	var wg sync.WaitGroup
+	var results [32]error
+	for i := range results {
+		wg.Go(func() {
+			_, results[i] = m.AddConn("tenant", "shop", memory())
+			_, err := m.Conn("tenant", "shop")
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	var success int
+	for _, err := range results {
+		if err == nil {
+			success++
+		} else {
+			require.ErrorIs(t, err, mdb.ErrConnExists)
+		}
+	}
+	assert.Equal(t, 1, success)
+	assert.EqualValues(t, 1, opens.Load())
+}
+
+func TestPingClose(t *testing.T) {
+	m := newManager(t, mdb.Config{"a": {"primary": memory()}})
+	first := m.MustConn("a", "primary")
+	second, err := m.AddConn("b", "primary", memory())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err = m.Ping(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.ErrorContains(t, err, "a.primary")
+	assert.ErrorContains(t, err, "b.primary")
+	require.NoError(t, m.Close())
+	require.NoError(t, m.Close())
+	for _, c := range []*mdb.Connection{first, second} {
+		require.EqualError(t, pool(t, c).Ping(), "sql: database is closed")
+	}
+	require.ErrorIs(t, m.Ping(t.Context()), mdb.ErrClosed)
+	_, err = m.AddConn("c", "primary", memory())
+	require.ErrorIs(t, err, mdb.ErrClosed)
+	_, err = m.Conn("a", "primary")
+	require.ErrorIs(t, err, mdb.ErrClosed)
+}
+
+func TestRegistrationDuringClose(t *testing.T) {
+	m := newManager(t, nil)
+	var wg sync.WaitGroup
+	for i := range 24 {
+		wg.Go(func() {
+			if i%4 == 0 {
+				assert.NoError(t, m.Close())
 				return
 			}
-			require.NoError(t, err)
-			assert.NotNil(t, db)
-			assert.Same(t, db, m.MustConn(tt.group, tt.conn), "the same connection returns the same pool every time")
+			c, err := m.AddConn("tenant", fmt.Sprintf("shop_%d", i), memory())
+			if err != nil {
+				assert.ErrorIs(t, err, mdb.ErrClosed)
+				return
+			}
+			assert.NoError(t, m.Close())
+			p, err := c.DB().DB()
+			if assert.NoError(t, err) {
+				assert.EqualError(t, p.Ping(), "sql: database is closed")
+			}
 		})
 	}
+	wg.Wait()
 }
 
-func TestManagerDefault(t *testing.T) {
-	t.Run("default connection", func(t *testing.T) {
-		m := newManager(t, mdb.Config{"default": {"default": fakeConn(), "other": fakeConn()}})
-		db, err := m.Default()
-		require.NoError(t, err)
-		assert.Same(t, m.MustConn("default", "default"), db)
-		assert.Same(t, db, m.MustDefault())
-	})
+// poolPlugin 模拟开池后插件初始化失败或 GORM 无法解析底层池的情形。
+type poolPlugin struct {
+	pool *sql.DB
+	wrap bool
+}
 
-	tests := []struct {
-		name    string
-		cfg     mdb.Config
-		wantErr error
-	}{
-		{name: "no default group", cfg: mdb.Config{"business": {"default": fakeConn()}}, wantErr: mdb.ErrGroupNotFound},
-		{name: "no default connection", cfg: mdb.Config{"default": {"main": fakeConn()}}, wantErr: mdb.ErrConnNotFound},
+// Name 返回测试插件名。
+func (*poolPlugin) Name() string { return "pool_plugin" }
+
+// Initialize 保存底层池，模拟两种不同的失败路径。
+func (p *poolPlugin) Initialize(db *gorm.DB) error {
+	p.pool, _ = db.DB()
+	if !p.wrap {
+		return assert.AnError
 	}
-	for _, tt := range tests {
+	db.Statement.ConnPool = brokenConnector{p.pool}
+	return nil
+}
+
+type brokenConnector struct{ *sql.DB }
+
+// GetDBConn 模拟 GORM 插件的连接包装器无法返回底层池。
+func (brokenConnector) GetDBConn() (*sql.DB, error) { return nil, assert.AnError }
+
+func TestPluginFailureClosesPool(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		wrap bool
+	}{{"initialization fails", false}, {"pool resolution fails", true}} {
 		t.Run(tt.name, func(t *testing.T) {
-			m := newManager(t, tt.cfg)
-			db, err := m.Default()
-			require.ErrorIs(t, err, tt.wantErr)
-			assert.Nil(t, db)
-			assert.Panics(t, func() { m.MustDefault() })
+			plugin := &poolPlugin{wrap: tt.wrap}
+			m := newManager(t, nil, mdb.WithGormConfig(func(cfg *gorm.Config) {
+				cfg.Plugins = map[string]gorm.Plugin{plugin.Name(): plugin}
+			}))
+			c, err := m.AddConn("orders", "master", memory())
+			require.ErrorIs(t, err, assert.AnError)
+			require.Nil(t, c)
+			require.NotNil(t, plugin.pool)
+			t.Cleanup(func() { _ = plugin.pool.Close() })
+			require.EqualError(t, plugin.pool.Ping(), "sql: database is closed")
+			_, err = m.Conn("orders", "master")
+			require.ErrorIs(t, err, mdb.ErrConnNotFound)
 		})
 	}
-}
-
-func TestManagerGroupsConns(t *testing.T) {
-	m := newManager(t, mdb.Config{
-		"default":  {"default": fakeConn()},
-		"business": {"cluster_2": fakeConn(), "cluster_1": fakeConn(), "cluster_10": fakeConn()},
-	})
-	assert.Equal(t, []string{"business", "default"}, m.Groups())
-
-	tests := []struct {
-		name    string
-		group   string
-		want    []string
-		wantErr error
-	}{
-		{name: "sorted", group: "business", want: []string{"cluster_1", "cluster_10", "cluster_2"}},
-		{name: "single connection", group: "default", want: []string{"default"}},
-		{name: "group does not exist", group: "nope", wantErr: mdb.ErrGroupNotFound},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := m.Conns(tt.group)
-			require.ErrorIs(t, err, tt.wantErr)
-			assert.Equal(t, tt.want, got)
-		})
-	}
-}
-
-func TestManagerPoolSettings(t *testing.T) {
-	m := newManager(t, mdb.Config{"default": {
-		"limited":   {Driver: fakeDriverName, DSN: fakeDSN, MaxOpenConns: 7, MaxIdleConns: 7, ConnMaxLifetime: 60, ConnMaxIdleTime: 30},
-		"unlimited": fakeConn(),
-	}})
-	tests := []struct {
-		conn        string
-		wantMaxOpen int
-	}{
-		{conn: "limited", wantMaxOpen: 7},
-		{conn: "unlimited", wantMaxOpen: 0}, // 0 保持 database/sql 的默认值：不限制
-	}
-	for _, tt := range tests {
-		t.Run(tt.conn, func(t *testing.T) {
-			stats := sqlDB(t, m.MustConn("default", tt.conn)).Stats()
-			assert.Equal(t, tt.wantMaxOpen, stats.MaxOpenConnections)
-		})
-	}
-}
-
-// TestWithGormConfig 验证每个连接都有自己的 gorm 配置，fn 对每个连接各调用一次，多个 fn 按顺序调用。
-func TestWithGormConfig(t *testing.T) {
-	var calls []string
-	configs := map[*gorm.Config]bool{}
-	m := newManager(t, mdb.Config{"default": {"a": fakeConn(), "b": fakeConn()}},
-		mdb.WithGormConfig(func(c *gorm.Config) {
-			calls = append(calls, "first")
-			assert.NotNil(t, c.Logger, "Logger should already be set when called")
-			configs[c] = true
-		}),
-		mdb.WithGormConfig(func(c *gorm.Config) {
-			calls = append(calls, "second")
-			c.SkipDefaultTransaction = true
-		}),
-		mdb.WithGormConfig(nil),
-	)
-	assert.Equal(t, []string{"first", "second", "first", "second"}, calls)
-	assert.Len(t, configs, 2, "each connection should have its own *gorm.Config")
-	for _, name := range []string{"a", "b"} {
-		assert.True(t, m.MustConn("default", name).SkipDefaultTransaction, name)
-	}
-}
-
-// TestWithLogger 验证 gorm 的错误日志写到 WithLogger 给的 logger。
-func TestWithLogger(t *testing.T) {
-	var buf bytes.Buffer
-	l := slog.New(slog.NewTextHandler(&buf, nil))
-	m := newManager(t, mdb.Config{"default": {"default": fakeConn()}}, mdb.WithLogger(l))
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	// fakeDSN 指向没有服务的端口，执行语句会失败，gorm 记录一条错误日志
-	err := m.MustConn("default", "default").WithContext(ctx).Exec("SELECT 1").Error
-	require.Error(t, err)
-	assert.Contains(t, buf.String(), "level=ERROR")
-	assert.Contains(t, buf.String(), "SELECT 1")
-}
-
-func TestManagerClose(t *testing.T) {
-	m, err := mdb.New(mdb.Config{"default": {"a": fakeConn(), "b": fakeConn()}}, mdb.WithGormConfig(noPing))
-	require.NoError(t, err)
-
-	require.NoError(t, m.Close())
-	require.NoError(t, m.Close(), "calling Close more than once is safe")
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	for _, name := range []string{"a", "b"} {
-		_, err := sqlDB(t, m.MustConn("default", name)).Conn(ctx)
-		assert.EqualError(t, err, "sql: database is closed", name)
-	}
-}
-
-// TestManagerCloseConnPoolError 验证某个连接池取不到 *sql.DB 时，Close 报告这个连接，
-// 其他连接池照常关闭，再次调用返回同样的错误。
-func TestManagerCloseConnPoolError(t *testing.T) {
-	broken, st := brokenConn(t, false)
-	m, err := mdb.New(mdb.Config{"default": {"a": sqliteConn(t.TempDir(), "a.db"), "b": broken}})
-	require.NoError(t, err)
-	a := sqlDB(t, m.MustConn("default", "a"))
-	st.broken.Store(true)
-
-	err = m.Close()
-	require.ErrorIs(t, err, errBrokenPool)
-	assert.EqualError(t, err, "mdb: close default.b: fake_broken: no sql.DB")
-	assert.Equal(t, err, m.Close(), "later calls return the first result")
-	assert.EqualError(t, a.Ping(), "sql: database is closed", "the other connection is still closed")
-}
-
-// TestManagerPing 验证 Ping 逐个 ping 所有连接池，错误带上连接路径、包装原错误，按连接顺序合并。
-// 子测试按顺序执行，最后一个会关闭一个连接池。
-func TestManagerPing(t *testing.T) {
-	dir := t.TempDir()
-	m := newManager(t, mdb.Config{
-		"local":  {"b": sqliteConn(dir, "b.db"), "a": sqliteConn(dir, "a.db")},
-		"remote": {"c": sqliteConn(dir, "c.db")},
-	})
-
-	t.Run("all connections reachable", func(t *testing.T) {
-		assert.NoError(t, m.Ping(t.Context()))
-	})
-
-	t.Run("errors are joined in connection order and wrap the cause", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		err := m.Ping(ctx)
-		require.ErrorIs(t, err, context.Canceled)
-		assert.EqualError(t, err, "mdb: ping local.a: context canceled\n"+
-			"mdb: ping local.b: context canceled\n"+
-			"mdb: ping remote.c: context canceled")
-	})
-
-	t.Run("only the failing connection is reported", func(t *testing.T) {
-		require.NoError(t, sqlDB(t, m.MustConn("local", "b")).Close())
-		assert.EqualError(t, m.Ping(t.Context()), "mdb: ping local.b: sql: database is closed")
-	})
-}
-
-// TestManagerPingConnPoolError 验证取不到 *sql.DB 的连接池在 Ping 时报错，不会 panic。
-func TestManagerPingConnPoolError(t *testing.T) {
-	broken, st := brokenConn(t, false)
-	m := newManager(t, mdb.Config{"default": {"a": sqliteConn(t.TempDir(), "a.db"), "b": broken}})
-	require.NoError(t, m.Ping(t.Context()))
-
-	st.broken.Store(true)
-	err := m.Ping(t.Context())
-	require.ErrorIs(t, err, errBrokenPool)
-	assert.EqualError(t, err, "mdb: ping default.b: fake_broken: no sql.DB")
 }

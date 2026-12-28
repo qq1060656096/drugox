@@ -10,13 +10,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/qq1060656096/drugox/internal/mdbtest"
 	"github.com/qq1060656096/drugox/internal/testutil"
+	"github.com/qq1060656096/drugox/mdb/internal/mdbtest"
 	"github.com/qq1060656096/drugox/mdb/oracle"
 )
 
 // TestIntegrationUse 用共用的切库套件验证 Oracle 驱动：每个租户是一个 schema（不能登录的用户）。
-// gorm-oracle 默认给标识符加引号，所以表名、列名建成小写的 "items"、"id"、"owner"。
+// 表名、列名不加引号，与驱动的 SkipQuoteIdentifiers 设置一致。
 func TestIntegrationUse(t *testing.T) {
 	dsn := testutil.OracleDSN(t)
 	admin, err := sql.Open("godror", dsn)

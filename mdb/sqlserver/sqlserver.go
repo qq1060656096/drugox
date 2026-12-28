@@ -4,7 +4,7 @@
 //
 //	import _ "github.com/qq1060656096/drugox/mdb/sqlserver"
 //
-// Use 用 USE [库名] 切库；TargetDSN 设置 DSN 的 database 参数。
+// Use 用 USE [库名] 切库；Connection.WithDatabase 设置 DSN 的 database 参数。
 // 底层用 gorm.io/driver/sqlserver 打开连接池，用 github.com/microsoft/go-mssqldb 解析 DSN。
 //
 // 插入时 clause.OnConflict 按 Columns 里的列判断冲突，和其他数据库一样；gorm.io/driver/sqlserver 自己只按主键判断。
@@ -96,11 +96,13 @@ func (Driver) UseStatement(database string) (string, error) {
 	return "USE [" + strings.ReplaceAll(database, "]", "]]") + "]", nil
 }
 
-// checkName 检查库名：不能为空，不能超过 128 个字符。
+// checkName 检查库名：不能为空，不能含 NUL，不能超过 128 个字符。
 func checkName(name string) error {
 	switch {
 	case name == "":
 		return errors.New("sqlserver: empty database name")
+	case strings.ContainsRune(name, 0):
+		return errors.New("sqlserver: database name contains NUL")
 	case len([]rune(name)) > maxIdentLen:
 		return fmt.Errorf("sqlserver: database name longer than %d characters", maxIdentLen)
 	}

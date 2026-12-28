@@ -4,8 +4,8 @@
 //
 //	import _ "github.com/qq1060656096/drugox/mdb/sqlite"
 //
-// SQLite 一个文件就是一个库，不能在连接上切换，所以 sqlite 连接不能配 db_names，也不能 AddDatabase，
-// 只能用 Conn 当单库使用。
+// SQLite 一个文件就是一个库。Use 和 WithDatabase 都返回 mdb.ErrUseNotSupported。
+// 要打开另一个文件，应使用新的 DSN 调用 Manager.AddConn。
 //
 // 底层用 gorm.io/driver/sqlite（github.com/mattn/go-sqlite3），需要 cgo：CGO_ENABLED=0 编译时可以通过，
 // 但打开连接会失败。

@@ -38,6 +38,9 @@ func (Driver) Dialector(dsn string) gorm.Dialector {
 
 // DSNWithDatabase 解析 dsn，把库名换成 database 后重新生成 DSN，其他参数保持不变。
 func (Driver) DSNWithDatabase(dsn, database string) (string, error) {
+	if err := checkName(database); err != nil {
+		return "", err
+	}
 	cfg, err := gosqlmysql.ParseDSN(dsn)
 	if err != nil {
 		return "", fmt.Errorf("mysql: parse dsn: %w", err)
@@ -48,8 +51,8 @@ func (Driver) DSNWithDatabase(dsn, database string) (string, error) {
 
 // UseStatement 返回 USE `database`，库名里的反引号写成两个。
 func (Driver) UseStatement(database string) (string, error) {
-	if database == "" {
-		return "", errors.New("mysql: empty database name")
+	if err := checkName(database); err != nil {
+		return "", err
 	}
 	return "USE " + quoteIdent(database), nil
 }
@@ -57,4 +60,17 @@ func (Driver) UseStatement(database string) (string, error) {
 // quoteIdent 用反引号包裹标识符，内部的反引号写成两个（MySQL 的转义规则）。
 func quoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+}
+
+// checkName 对切库和派生连接串使用相同的标识符检查。
+func checkName(name string) error {
+	switch {
+	case name == "":
+		return errors.New("mysql: empty database name")
+	case strings.ContainsRune(name, 0):
+		return errors.New("mysql: database name contains NUL")
+	case len([]rune(name)) > 64:
+		return errors.New("mysql: database name longer than 64 characters")
+	}
+	return nil
 }

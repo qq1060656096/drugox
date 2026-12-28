@@ -12,8 +12,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/qq1060656096/drugox/internal/mdbtest"
 	"github.com/qq1060656096/drugox/internal/testutil"
+	"github.com/qq1060656096/drugox/mdb/internal/mdbtest"
 	"github.com/qq1060656096/drugox/mdb/sqlserver"
 )
 
