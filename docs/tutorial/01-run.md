@@ -21,11 +21,11 @@
 1. 安装命令行：
 
    ```bash
-   go install github.com/qq1060656096/drugox/cmd/drugox@latest
+   go install github.com/qq1060656096/drugox/cmd/drugox@0.4.x
    drugox version
    ```
 
-   提示找不到 `drugox` 时，把 `$(go env GOPATH)/bin` 加进 `PATH`。要装 0.4.x 分支，把 `@latest` 换成 `@0.4.x`。
+   提示找不到 `drugox` 时，把 `$(go env GOPATH)/bin` 加进 `PATH`。本教程使用 `0.4.x` 分支。生成项目和添加模块时使用同一版本的命令行，后续代码才与样板一致。
 
 2. 在想存放项目的目录生成项目：
 

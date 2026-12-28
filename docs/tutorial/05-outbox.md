@@ -2,12 +2,12 @@
 
 简体中文 | [English](05-outbox.en.md)
 
-读者可以订阅借完了的书，有人还书、这本书又能借了，就给订阅的读者发提醒。还书写库和发消息必须都成功，提醒也不能重复发。这一章用profile `standard-queue` 看发件箱、补发任务和按读者去重，再给自己的模块加一个后台任务。
+所有副本都借出后，读者可以订阅可借提醒。有人还书时，系统把还书记录和待发送的事件一起写入数据库。本章用 `standard-queue` 演示发送失败如何补发、重复投递如何去重，再给自己的模块加一个后台任务。
 
 ## 目标
 
-- 用发件箱保证写库和发消息都不丢。
-- 同一个事件投递多次，每位读者也只收到一条提醒。
+- 在同一个事务里保存还书记录和发件箱事件，提交后再发消息。
+- 重复投递同一个事件时，每位读者只留一条通知记录。
 - 用后台任务补发没发出去的事件，知道任务怎么定时执行。
 
 ## 前提
@@ -32,7 +32,7 @@
 
 3. 读代码：为什么要用发件箱。第 3 章的 `order` 在记录保存之后才发事件，保存成功、发送失败时，记录在库里，事件却丢了。`standard-queue` 把事件和还书写在同一个事务里：
    - lending 模块在还书的事务里调用钩子 `Hook.Returned`（`internal/module/lending/event`），传入事务回调的 `ctx`；
-   - notice 模块的仓储通过 `mdb.Default.DB(ctx)` 拿到同一个事务，把还书事件写进发件箱表 `notice_outbox`（`data.AddOutbox`），和还书一起提交或回滚。
+   - notice 模块的仓储通过 `mdb.Default.DB(ctx)` 拿到同一个事务，把还书事件写进发件箱表 `notice_outbox`（`noticeRepo.AddOutbox`），和还书一起提交或回滚。
 
 4. 读代码：提交后发送，发不出去就补发。事务提交后，钩子的 `Committed` 马上把事件发到 topic `notice.available`。发送失败不影响还书，事件留在发件箱里，由任务 `notice:relay` 补发。把配置 `notice.publish_after_commit` 改成 `false`，就只写发件箱、全部由任务发送：
 
@@ -46,9 +46,15 @@
 5. 读代码：两个模块怎么接上。lending 不依赖 notice。`cmd/app/main.go` 里注册的是 `lending.Module(notice.ReturnHook)`，lending 在 `Boot` 里用这个函数创建钩子。lending 的表只有 lending 自己读写，notice 只在钩子拿到的事务里写自己的表。
 
 6. 读代码：按读者去重。消费组 `notice.notifier` 处理事件时调用 `biz` 的 `NotifySubscribers`：
-   - 只给还在等这本书的订阅发提醒，发完在一个事务里记下通知，并把订阅标成已通知（`SaveNotification`）。所以重复投递时，已经通知过的读者不会再收到。
+   - `SaveNotification` 在同一事务里写入通知并把订阅标为已通知。唯一键 `(event_id, reader_id)` 保证同一事件给每位读者只记一条通知。以后接入短信服务时，还要给外部发送接口传幂等键。
    - 只管还书时就在等的订阅。还书时把在等这本书的订阅里最大的 ID 记进事件（`last_subscription_id`），处理时不碰 ID 比它大的：事件可能很久以后才处理（重试、重放死信），这期间新来的订阅等的是下一次还书，被旧事件结束掉的话，下一次还书时就收不到提醒了。
    - 有读者发送失败时返回错误，整条消息重试，或者进死信。重试、重放时只剩还没通知到的读者。
+
+   运行发件箱、部分失败和重放测试。发送成功后，如果进程还没写入 `sent_at` 就退出，补发任务可能再次发布同一事件。
+
+   ```bash
+   go test -count=1 -v ./internal/module/notice/service -run 'Test(Outbox|PartialFailure|ReplayOldEvent)$'
+   ```
 
 7. 给自己的模块加一个后台任务：
 

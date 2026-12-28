@@ -21,11 +21,11 @@ In this chapter you install the drugox CLI, generate the library project (profil
 1. Install the CLI:
 
    ```bash
-   go install github.com/qq1060656096/drugox/cmd/drugox@latest
+   go install github.com/qq1060656096/drugox/cmd/drugox@0.4.x
    drugox version
    ```
 
-   If `drugox` is not found, add `$(go env GOPATH)/bin` to your `PATH`. To install the 0.4.x branch, replace `@latest` with `@0.4.x`.
+   If `drugox` is not found, add `$(go env GOPATH)/bin` to your `PATH`. This tutorial uses the `0.4.x` branch. Use the same CLI version when creating projects and adding modules so the generated files match the examples.
 
 2. Generate the project in the directory where you keep projects:
 

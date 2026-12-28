@@ -77,58 +77,55 @@ In this chapter you add a review module `review` to the library: generate it wit
      f.Uint64Var(&in.BookID, "book-id", 0, mlang.T(lctx, "ID of the book reviewed, 0 for none"))
      ```
 
-6. Check in the service that the book exists. A service only calls usecases, across modules too, so it uses the book module's `BookUsecase`. Add this to `service/review.go`, where `bookbiz` is `example.com/library/internal/module/book/biz`:
+6. Check the book in the review use case. In `biz/review.go`, add this field to the existing `ReviewUsecase` struct. The service still calls just one use case.
 
    ```go
-   type ReviewService struct {
-   	uc *biz.ReviewUsecase
-   	// Books 是 book 模块的业务规则，在模块的 Boot 里设置，用来检查图书存在。
-   	Books *bookbiz.BookUsecase
+   // CheckBook 检查要关联的图书，由模块在启动时设置。
+   CheckBook func(context.Context, uint64) error
+   ```
+
+   In `CreateReview` and `UpdateReview`, insert this block just before `return uc.repo.Save(...)` and `return uc.repo.Update(...)` respectively, after validating the review. Book ID 0 keeps the review independent. A nonzero ID requires a configured lookup.
+
+   ```go
+   if p.BookID != 0 {
+       if uc.CheckBook == nil {
+           return nil, errors.New("review: book lookup not configured")
+       }
+       if err := uc.CheckBook(ctx, p.BookID); err != nil {
+           return nil, err
+       }
    }
+   ```
 
-   // checkBook 在 id 不为 0 时检查图书存在，不存在时返回 book 模块的 biz.ErrNotFound。
-   func (s *ReviewService) checkBook(ctx context.Context, id uint64) error {
-   	if id == 0 || s.Books == nil {
-   		return nil
-   	}
-   	_, err := s.Books.GetBook(ctx, id)
-   	return err
+7. In `module.go`, import `"example.com/library/internal/module/book"` and change `Requires` to `[]string{"book"}`. Keep the existing database check in `Boot`. After `uc := biz.NewReviewUsecase(data.NewReviewRepo())` and before creating the service, add the following.
+
+   ```go
+   books, err := book.NewUsecase(a)
+   if err != nil {
+       return err
+   }
+   uc.CheckBook = func(ctx context.Context, id uint64) error {
+       _, err := books.GetBook(ctx, id)
+       return err
    }
    ```
 
-   The comments are in Chinese because the project's conventions ask for Chinese comments. `CreateReview` and `UpdateReview` call it before calling the usecase:
+   The application checks that `book` is registered before `review`. `Boot` wires the two modules once. At request time, `GetBook` receives the same `ctx` as the review repository and uses the default database bound by the application.
+
+8. Add `bookbiz "example.com/library/internal/module/book/biz"` to the imports of both `entry/http.go` and `entry/cmd.go`. In `httpError`, insert this check before the existing `if errors.Is(err, biz.ErrNotFound)`.
 
    ```go
-   	if err := s.checkBook(ctx, in.BookID); err != nil {
-   		return nil, err
-   	}
+   if errors.Is(err, bookbiz.ErrNotFound) {
+       return mhttpx.NotFound(mlang.T(ctx, "Book not found"))
+   }
    ```
 
-7. Declare the dependency in `module.go` and get the book usecase. Import `example.com/library/internal/module/book`:
+   In `cmdError`, add a case to the existing switch before `case errors.Is(err, biz.ErrNotFound):`.
 
    ```go
-   		Requires: []string{"book"}, // book 要在 main.go 里注册在 review 前面
-   		Boot: func(_ context.Context, a *app.App) error {
-   			// ……生成的代码，创建 svc 之后加：
-   			books, err := book.NewUsecase(a) // book 模块导出的构造函数，用同一个业务库和缓存
-   			if err != nil {
-   				return err
-   			}
-   			svc.Books = books
-   			return nil
-   		},
+   case errors.Is(err, bookbiz.ErrNotFound):
+       return errors.New(mlang.T(ctx, "Book not found"))
    ```
-
-   With `Requires`, app checks at startup that book is registered and comes before review. Modules boot in the order they are registered, so book is ready when review's `Boot` runs.
-
-8. Turn "book not found" into a message. Add a case to both `httpError` in `entry/http.go` and `cmdError` in `entry/cmd.go`, before the case for `biz.ErrNotFound`:
-
-   ```go
-   	case errors.Is(err, bookbiz.ErrNotFound):
-   		return mhttpx.NotFound(mlang.T(ctx, "Book not found")) // cmd.go 里写 errors.New(mlang.T(ctx, "Book not found"))
-   ```
-
-   In `cmd.go` the line is `return errors.New(mlang.T(ctx, "Book not found"))`.
 
 9. Update the translations. `make lang` extracts the text to translate from the code and adds two empty entries to `internal/module/review/translations/zh-CN.toml`. Fill them in:
 
@@ -143,6 +140,7 @@ In this chapter you add a review module `review` to the library: generate it wit
 10. Apply the migration and try again:
 
     ```bash
+    gofmt -w internal/module/review
     make init                                                        # applies 000003, which adds the column
     go run ./cmd/app review create --name "Must read" --book-id 1    # "book_id": 1
     go run ./cmd/app review create --name "Lost" --book-id 99        # 错误：图书不存在 (book not found)

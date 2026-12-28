@@ -37,12 +37,11 @@
 
    命令行用 `--tenant-id` 指定租户。消息的租户写在 `x-tenant-id` header 里：发送时从 ctx 取，处理时放回 ctx。
 
-4. 读代码：按租户选库。每个模块在 `data` 包用常量 `Tenancy` 声明数据怎么按租户分开，这个示例里三个模块都是 `idb.TenantDBs`。读写经过 `internal/infra/idb`，它用 ctx 里的租户 ID 选库 `tenant_<租户 ID>`。下面三种情况都返回 `idb.ErrUnknownTenant`，HTTP 返回 400：
-   - ctx 里没有租户；
-   - 租户 ID 不合规；
-   - 这个租户没有库。
+4. 跟着分馆 `a` 的请求看一次选库。图书、借阅、提醒三个模块都在 `data` 包声明 `const Tenancy = idb.TenantDBs`。
 
-   租户 ID 的规则写在 `idb/tenant.go` 的 `TenantID` 里，只能用小写字母、数字和 `_`。这条规则是项目自己定的，可以改。
+   - 租户中间件把 `a` 放入请求上下文。这个本地示例直接读取请求头。实际部署时，选库前还要校验调用者是否有权访问这个租户。
+   - `data.Tenancy.Middleware(a.DB)` 为这次请求选定 `database.tenant.tenant_a` 连接。仓储调用 `Tenancy.DB(ctx)`。开启 `Tenancy.Transaction` 后，把回调收到的上下文传给每次读写和钩子。
+   - 缺少租户、格式无效或没有配置对应的连接，HTTP 都返回 400，不会回退到共享库。`idb.TenantID` 只接受 1 到 56 个小写字母、数字或下划线。
 
 5. 读代码：任务也按租户分开。任务 `notice:relay` 用 `idb.Tenancy` 的 `Each` 逐个馆执行。项目里的模块都不用缓存；分租户的模块要缓存时用缓存 bin `tenant`（`data.Tenancy.CacheBin()`），key 里自动带上租户 ID，两个馆的图书 1 不会串，见 [mcache：按租户隔离](../../mcache/README.md#按租户隔离)。
 
@@ -65,7 +64,7 @@
 
    正在运行的 `serve` 和消费者要重启，才会加载新配置。
 
-7. 给自己的模块分租户。`module new` 生成的模块不分租户，也没有分租户的参数：表在共享业务库（`database.default`）里，直接用 `mdb.Default.DB(ctx)` 读写，不经过 `idb`。要分租户时手工改成经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据在哪，写法照本项目的 book 模块。同一个项目里三种可以混用：
+7. 给自己的模块分租户。`module new` 生成的模块不分租户，也没有分租户的参数：表在共享业务库（`database.default.default`）里，直接用 `mdb.Default.DB(ctx)` 读写，不经过 `idb`。要分租户时手工改成经过 `idb` 读写，在 `data` 包里用常量 `Tenancy` 声明数据在哪，写法照本项目的 book 模块。同一个项目里三种可以混用：
 
    | 模块的 `data.Tenancy` | 数据在哪 | 要改的 |
    | --- | --- | --- |
@@ -77,29 +76,58 @@
 
    ```bash
    drugox module new invoice      # 表在共享业务库，迁移在 migrations/default/
-   go doc ./internal/infra/idb            # “把模块改成分租户”一节：每一步改哪几行
+   go doc ./internal/infra/idb            # “把模块改成分租户”一节：选库和测试示例
    ```
 
-   改成 `idb.TenantDBs` 一共 6 步。每一步改哪几行、换成什么，写在 `internal/infra/idb` 包文档的“把模块改成分租户”一节，照着它改；这里只列每一步做什么：
+   对照 book 模块和 `idb` 的包文档完成下面六步。代码路径相对于 `internal/module/invoice/`。
 
-   1. `data/data.go` 加上 `const Tenancy = idb.TenantDBs`。
-   2. `data/invoice.go` 把 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`。事务用 `Tenancy.Transaction`。
-   3. `module.go` 给路由挂 `data.Tenancy.Middleware(a.DB)`。命令用 `idb.Flags` 加 `--tenant-id`，把 `data.Tenancy.Command(a)` 传给命令入口。
-   4. `entry` 在执行命令时调用传入的函数取得上下文，处理租户错误。消费者用 `data.Tenancy.Consumer`，任务用 `data.Tenancy.Each`。
-   5. 迁移：从 `migrations/default/` 移到 `migrations/tenant/`，序号接在已有的后面。
-   6. 测试：`data` 包的测试换成用 `internal/infra/idb/idbtest`，它按 `Tenancy` 建库、给出带租户的 ctx。
+   1. 在 `data/data.go` 导入 `"example.com/library/internal/infra/idb"`，声明 `const Tenancy = idb.TenantDBs`。
+   2. 在 `data/invoice.go` 把每处 `mdb.Default.DB(ctx)` 换成 `Tenancy.DB(ctx)`，删掉用不到的 `mdb` 导入。事务用 `Tenancy.Transaction`。
+   3. 在 `module.go` 导入 `idb`。`Boot` 保留 `a.DB == nil` 检查，去掉对 `a.DB.Default()` 的检查。把 `Routes` 和 `Commands` 两个字段替换为下面的代码。`data.Tenancy.Command(a)` 把选库推迟到真正执行命令时。
 
-   第 5 步在这个项目里是把还没执行的迁移接在租户库已有的三个后面：
+      ```go
+      Routes: func(r chi.Router, a *app.App) {
+          entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB)))
+      },
+      Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+          cmd := entry.Command(lctx, data.Tenancy.Command(a), func() *service.InvoiceService { return svc })
+          idb.Flags(lctx, cmd, data.Tenancy)
+          return []*cobra.Command{cmd}
+      },
+      ```
+
+   4. 在 `entry/cmd.go` 的 `Command`、`createCommand`、`getCommand`、`listCommand` 签名中，给 `lctx` 和 `svc` 之间加一个参数 `commandContext func(*cobra.Command) (context.Context, error)`。在 `cmd.AddCommand` 里把 `commandContext` 作为第二个参数传给三个子命令。把每个 `RunE` 里的 `ctx := cmd.Context()` 换成下面几行。
+
+      ```go
+      ctx, err := commandContext(cmd)
+      if err != nil {
+          return err
+      }
+      ```
+
+      中间件和命令选库函数会在调用服务前拒绝未知租户。后续读写返回的 `idb.ErrUnknownTenant`，参照 book 模块的 `httpError`、`cmdError` 处理。带消费者或任务的模块，还要分别用 `data.Tenancy.Consumer` 和 `data.Tenancy.Each`。
+
+   5. 回到项目根目录，把**尚未执行**的迁移接在租户库已有的三个迁移后面。
+
+      ```bash
+      for f in migrations/default/000001_*.invoice.sqlite.sql; do
+        mv "$f" "migrations/tenant/000004${f#*/default/000001}"
+      done
+      rmdir migrations/default
+      ```
+
+   6. 在 `entry/cmd_test.go` 导入 `idb`，给 `Command` 加上第二个参数 `idb.CommandContext`。在 `data/invoice_test.go` 删掉 `mdb` 的导入，把测试辅助包换成 `"example.com/library/internal/infra/idb/idbtest"`。将 `TestRepo` 开头的三行改成下面这样。
+
+      ```go
+      dbs := idbtest.Open(t, Tenancy)
+      repo := NewInvoiceRepo()
+      ctx := idbtest.Context(t, dbs, Tenancy)
+      ```
+
+   格式化并测试，再建表验证两个馆的发票互相隔离。
 
    ```bash
-   f=$(ls migrations/default/*.invoice.sqlite.sql)
-   mv "$f" "migrations/tenant/000004${f#*000001}"   # 000001_… 改成 000004_…
-   rmdir migrations/default                         # 这个项目里它空了；空的分组目录编译不过
-   ```
-
-   6 步都改完后检查、建表，试一下：
-
-   ```bash
+   gofmt -w internal/module/invoice
    make check                                       # 格式、vet、lint、单元测试
    make init                                        # 在每个馆的库里建表
    go run ./cmd/app invoice create --tenant-id a --name Desk
@@ -109,7 +137,7 @@
 
    每个分组的迁移序号要连续，所以模块一生成就改最省事；已经在共享业务库执行过的迁移不要移。
 
-   改成 `idb.TenantRows` 时迁移留在 `migrations/default/`，另外要动表结构和查询，步骤在包文档的同一节。这种模块的读写都从 `data` 包的 `rows()` 开始，由它加上 `tenant_id = 当前租户`；后来加的查询也要从 `rows()` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
+   改成 `idb.TenantRows` 时迁移留在 `migrations/default/`，另外要动表结构和查询，步骤在包文档的同一节。这种模块的读写都从 `data` 包的 `rows(db)` 开始，由它加上 `tenant_id = 当前租户`；后来加的查询也要从 `rows(db)` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
 
 ## 进一步了解
 

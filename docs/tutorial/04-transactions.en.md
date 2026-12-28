@@ -2,7 +2,7 @@
 
 [简体中文](04-transactions.md) | English
 
-Every time a reader borrows or returns a book, several tables change together, and two people may try to borrow the last copy at the same time. This chapter uses the `standard` profile to show how to write a transaction, how to prevent lending more copies than exist, and how to change another module's table in the same transaction. Then you open a transaction in your own module.
+Every time a reader borrows or returns a book, several tables change together, and two people may try to borrow the last copy at the same time. This chapter uses the `standard` profile to show how to write a transaction, how to prevent lending more copies than exist, and how to change another module's table in the same transaction. Then you write a rollback test across two repositories.
 
 ## Goal
 
@@ -43,23 +43,41 @@ Every time a reader borrows or returns a book, several tables change together, a
    UPDATE books SET available = available - 1, updated_at = ? WHERE id = ? AND available > 0
    ```
 
-   If no row is affected, no copy is available. When two requests borrow the last copy at the same time, the database makes sure only one update succeeds; there is no need to lock and then read. The reader's loan limit is written the same way: `WHERE active_loans < limit`.
+   Updating zero rows can mean the book is missing or all its copies are on loan. `stock.Take` checks which happened and returns `ErrNotFound` or `ErrUnavailable`. For an existing book with one copy left, only one of two competing updates can decrement the stock. Lending also checks the reader’s limit in the update.
 
-5. Read the code: changing another module's table in the same transaction. The `books` table belongs to the book module, so lending does not write it directly. It calls the `stock` package (`internal/module/book/stock`), which the book module provides for other modules: `stock.Take` and `stock.Restore` take lending's transaction `tx` and take or restore a copy inside it.
+5. Follow the transaction across modules. `Borrow` gets `tx` from `mdb.Default.DB(ctx)` inside the transaction callback. It passes that GORM handle to `stock.Take(tx, bookID)` in `internal/module/book/stock`. The book module owns the stock update. If lending fails to save the loan, the stock change rolls back with it.
 
-6. In a generated module, pass the callback context to each operation. Every repository calls `mdb.Default.DB(ctx)` to get its current session.
+6. Try a rollback across two repositories. Append this test to `internal/module/lending/data/lending_test.go`. It uses the file’s existing imports and helpers. `newFixture` creates a temporary database, so the test leaves your library data intact.
 
    ```go
-   err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
-       db, err := mdb.Default.DB(txCtx)
-       if err != nil {
-           return err
-       }
-       return db.Create(&rec).Error
-   })
+   // TestRollbackAcrossRepositories 检查图书和读者记录是否一起回滚。
+   func TestRollbackAcrossRepositories(t *testing.T) {
+       f := newFixture(t, Options{})
+       ctx := mdb.Default.WithDB(t.Context(), f.db)
+       stop := errors.New("cancel registration")
+       var bookID, readerID uint64
+
+       err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+           bookID = f.book(t, txCtx, "9780132350884", 1)
+           readerID = f.reader(t, txCtx)
+           require.Equal(t, 1, f.available(t, txCtx, bookID))
+           return stop
+       })
+       require.ErrorIs(t, err, stop)
+
+       _, err = f.books.FindByID(ctx, bookID)
+       require.ErrorIs(t, err, bookbiz.ErrNotFound)
+       _, err = f.repo.FindReaderByID(ctx, readerID)
+       require.ErrorIs(t, err, biz.ErrReaderNotFound)
+   }
    ```
 
-   An error or panic rolls back the transaction. The parent context keeps its original handle. Keep slow calls outside the transaction.
+   ```bash
+   gofmt -w internal/module/lending/data/lending_test.go
+   go test -count=1 -v ./internal/module/lending/data -run 'Test(RollbackAcrossRepositories|BorrowLastCopy|ReturnRollsBack)$'
+   ```
+
+   All three tests should pass. Inside the callback, pass `txCtx` to both repositories. Each calls `mdb.Default.DB(txCtx)` and joins the same transaction. Returning `stop` rolls back both records. Query with the original `ctx` after the callback. The application binds the default database at entry points, so only the standalone test needs `WithDB` here.
 
 ## Expand your understanding
 

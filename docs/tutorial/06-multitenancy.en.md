@@ -37,12 +37,11 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    On the command line, pass the tenant with `--tenant-id`. In messages the tenant is in the `x-tenant-id` header: taken from ctx when sending, put back into ctx when handling.
 
-4. Read the code: choosing the database by tenant. Each module declares in its `data` package, with the constant `Tenancy`, how its data is split by tenant; in this example all three modules use `idb.TenantDBs`. Reads and writes go through `internal/infra/idb`, which uses the tenant ID in ctx to pick the database `tenant_<tenant ID>`. Each of the following returns `idb.ErrUnknownTenant`, and HTTP returns 400:
-   - there is no tenant in ctx;
-   - the tenant ID is not valid;
-   - the tenant has no database.
+4. Follow a request for branch `a`. The book, lending and notice modules all declare `const Tenancy = idb.TenantDBs` in `data`.
 
-   The tenant ID rule is in `TenantID` in `idb/tenant.go`: only lowercase letters, digits and `_`. The rule belongs to the project, and you can change it.
+   - The tenant middleware puts `a` in the request context. This example trusts the header for local testing. In production, check that the caller may access the selected tenant before selecting the database.
+   - `data.Tenancy.Middleware(a.DB)` selects the connection `database.tenant.tenant_a` once for this request. The repository calls `Tenancy.DB(ctx)`. In a `Tenancy.Transaction` callback, pass the callback context to every operation, including hooks.
+   - A missing, invalid or unknown tenant produces HTTP 400. There is no fallback to the shared database. `idb.TenantID` accepts 1 to 56 lowercase letters, digits or underscores.
 
 5. Read the code: jobs are per tenant too. The job `notice:relay` runs branch by branch with `Each` of `idb.Tenancy`. No module of the project uses a cache; a tenant-aware module that needs one uses the cache bin `tenant` (`data.Tenancy.CacheBin()`), whose keys include the tenant ID automatically, so book 1 of the two branches never mixes, see [mcache: per-tenant isolation](../../mcache/README.md#按租户隔离) (in Chinese).
 
@@ -65,7 +64,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    A running `serve` and running consumers must be restarted to load the new configuration.
 
-7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: the table is in the shared business database (`database.default`), and the module reads and writes it directly with `mdb.Default.DB(ctx)`, without `idb`. To split one by tenant, change it by hand to go through `idb` and declare where its data is with the constant `Tenancy` in its `data` package, the way the book module of this project does. The three modes can be mixed in one project:
+7. Split your own module by tenant. The modules that `module new` generates are not split by tenant, and there is no flag for it: the table is in the shared business database (`database.default.default`), and the module reads and writes it directly with `mdb.Default.DB(ctx)`, without `idb`. To split one by tenant, change it by hand to go through `idb` and declare where its data is with the constant `Tenancy` in its `data` package, the way the book module of this project does. The three modes can be mixed in one project:
 
    | The module's `data.Tenancy` | Where the data is | What to change |
    | --- | --- | --- |
@@ -77,29 +76,58 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    ```bash
    drugox module new invoice      # the table is in the shared business database, the migration in migrations/default/
-   go doc ./internal/infra/idb            # the section “把模块改成分租户”: which lines each step changes
+   go doc ./internal/infra/idb            # the section “把模块改成分租户”: database selection and test examples
    ```
 
-   Changing to `idb.TenantDBs` takes 6 steps. Which lines each step changes, and to what, is in the section “把模块改成分租户” of the package documentation of `internal/infra/idb`; follow it. Here is only what each step does:
+   Use the book module and the `idb` package documentation as references. All paths below start in `internal/module/invoice/`.
 
-   1. Declare `const Tenancy = idb.TenantDBs` in `data/data.go`.
-   2. In `data/invoice.go`, replace `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)`. Use `Tenancy.Transaction` for transactions.
-   3. In `module.go`, bind the HTTP routes with `data.Tenancy.Middleware(a.DB)`. Use `idb.Flags` and `data.Tenancy.Command(a)` for commands.
-   4. In `entry`, call the supplied command context function and handle tenant errors. Use `data.Tenancy.Consumer` for consumers and `data.Tenancy.Each` for jobs.
-   5. The migration: move it from `migrations/default/` to `migrations/tenant/`, numbered after the ones that are there.
-   6. The tests: the tests of the `data` package switch to `internal/infra/idb/idbtest`, which creates the databases for the `Tenancy` and gives a ctx with a tenant.
+   1. In `data/data.go`, import `"example.com/library/internal/infra/idb"` and declare `const Tenancy = idb.TenantDBs`.
+   2. In `data/invoice.go`, replace every `mdb.Default.DB(ctx)` with `Tenancy.DB(ctx)` and remove the unused `mdb` import. Use `Tenancy.Transaction` for transactions.
+   3. In `module.go`, import `idb`. Keep the `a.DB == nil` check in `Boot` and remove the call to `a.DB.Default()`. Replace the `Routes` and `Commands` fields with the following. `data.Tenancy.Command(a)` defers selecting the database until the command runs.
 
-   In this project step 5 puts the migration, which has not been applied yet, after the three of the tenant databases:
+      ```go
+      Routes: func(r chi.Router, a *app.App) {
+          entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB)))
+      },
+      Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+          cmd := entry.Command(lctx, data.Tenancy.Command(a), func() *service.InvoiceService { return svc })
+          idb.Flags(lctx, cmd, data.Tenancy)
+          return []*cobra.Command{cmd}
+      },
+      ```
+
+   4. In `entry/cmd.go`, add `commandContext func(*cobra.Command) (context.Context, error)` between `lctx` and `svc` in the signatures of `Command`, `createCommand`, `getCommand` and `listCommand`. Pass `commandContext` as the second argument to all three constructors in `cmd.AddCommand`. Replace `ctx := cmd.Context()` in each `RunE` with the following.
+
+      ```go
+      ctx, err := commandContext(cmd)
+      if err != nil {
+          return err
+      }
+      ```
+
+      The middleware and the command helper reject an unknown tenant before calling the service. For errors returned later, follow the book module’s `idb.ErrUnknownTenant` handling in `httpError` and `cmdError`. For a module with consumers or jobs, use `data.Tenancy.Consumer` or `data.Tenancy.Each`.
+
+   5. From the project root, move the **unapplied** migration after the three existing tenant migrations.
+
+      ```bash
+      for f in migrations/default/000001_*.invoice.sqlite.sql; do
+        mv "$f" "migrations/tenant/000004${f#*/default/000001}"
+      done
+      rmdir migrations/default
+      ```
+
+   6. In `entry/cmd_test.go`, import `idb` and pass `idb.CommandContext` as the second argument to `Command`. In `data/invoice_test.go`, remove the `mdb` import and change the test helper import to `"example.com/library/internal/infra/idb/idbtest"`. Replace the first three lines of `TestRepo` with these lines.
+
+      ```go
+      dbs := idbtest.Open(t, Tenancy)
+      repo := NewInvoiceRepo()
+      ctx := idbtest.Context(t, dbs, Tenancy)
+      ```
+
+   Format and test the module, then check that the branches are isolated.
 
    ```bash
-   f=$(ls migrations/default/*.invoice.sqlite.sql)
-   mv "$f" "migrations/tenant/000004${f#*000001}"   # 000001_… becomes 000004_…
-   rmdir migrations/default                         # it is empty in this project; an empty group directory does not compile
-   ```
-
-   When all 6 steps are done, check, create the tables and try it:
-
-   ```bash
+   gofmt -w internal/module/invoice
    make check                                       # format, vet, lint and unit tests
    make init                                        # create the table in every branch's database
    go run ./cmd/app invoice create --tenant-id a --name Desk
@@ -109,7 +137,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 
    The migrations of a group must be numbered without gaps, so it is easiest to make the change right after generating the module; do not move a migration that has already been applied to the shared business database.
 
-   When changing to `idb.TenantRows` the migration stays in `migrations/default/`, and the table and the queries change as well; the steps are in the same section of the package documentation. In such a module every read and write starts from `rows()` in the `data` package, which adds `tenant_id = current tenant`. Queries you add later must start from `rows()` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
+   When changing to `idb.TenantRows` the migration stays in `migrations/default/`, and the table and the queries change as well; the steps are in the same section of the package documentation. In such a module every read and write starts from `rows(db)` in the `data` package, which adds `tenant_id = current tenant`. Queries you add later must start from `rows(db)` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
 
 ## Expand your understanding
 

@@ -2,12 +2,12 @@
 
 [简体中文](05-outbox.md) | English
 
-Readers can subscribe to a book that is all lent out. When someone returns it and it can be borrowed again, the subscribed readers get a notice. Writing the return and sending the message must both succeed, and a notice must not be sent twice. This chapter uses the `standard-queue` profile to show the outbox, the relay job and per-reader deduplication, and then adds a background job to your own module.
+A reader can subscribe when every copy is on loan. When a copy comes back, the library records the return and a pending event together. This chapter uses `standard-queue` to show how to retry publication and avoid duplicate notices, then adds a job to your own module.
 
 ## Goal
 
-- Use an outbox so that neither the database write nor the message is lost.
-- Even when the same event is delivered several times, each reader gets only one notice.
+- Commit the return and its outbox event in one transaction. Publish the event after commit.
+- Keep one notification record per reader and event even if the event is delivered more than once.
 - Resend events that were not sent with a background job, and know how jobs are scheduled.
 
 ## Prerequisites
@@ -32,7 +32,7 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 
 3. Read the code: why an outbox. The `order` module in chapter 3 sends its event after the record is saved; when saving succeeds and sending fails, the record is in the database but the event is lost. `standard-queue` writes the event in the same transaction as the return:
    - the lending module calls the hook `Hook.Returned` (`internal/module/lending/event`) with the context of the return transaction;
-   - the notice repository calls `mdb.Default.DB(ctx)` to get the same transaction and writes the return event to the outbox table `notice_outbox` (`data.AddOutbox`), which commits or rolls back with the return.
+   - the notice repository calls `mdb.Default.DB(ctx)` to get the same transaction and writes the return event to the outbox table `notice_outbox` (`noticeRepo.AddOutbox`), which commits or rolls back with the return.
 
 4. Read the code: send after commit, relay what was not sent. After the transaction commits, the hook's `Committed` sends the event to the topic `notice.available` right away. A failed send does not affect the return; the event stays in the outbox and the job `notice:relay` sends it later. Set `notice.publish_after_commit` to `false` in the configuration to only write the outbox and leave all sending to the job:
 
@@ -46,9 +46,15 @@ Readers can subscribe to a book that is all lent out. When someone returns it an
 5. Read the code: how the two modules connect. Lending does not depend on notice. `cmd/app/main.go` registers `lending.Module(notice.ReturnHook)`, and lending creates the hook with this function in `Boot`. Only lending reads and writes its own tables; notice writes only its own tables, inside the transaction the hook receives.
 
 6. Read the code: per-reader deduplication. The consumer group `notice.notifier` handles an event by calling `NotifySubscribers` in `biz`:
-   - it notifies only subscriptions still waiting for the book, and after sending it records the notification and marks the subscription as notified in one transaction (`SaveNotification`). So on redelivery, readers already notified get nothing more.
+   - `SaveNotification` writes a notification and marks the subscription as notified in one transaction. The unique key on `(event_id, reader_id)` prevents a second record for the same reader and event. An external SMS provider would also need an idempotency key.
    - it handles only the subscriptions that were waiting at the return. The return stores the highest ID among the subscriptions waiting for the book in the event (`last_subscription_id`), and handling leaves subscriptions with a higher ID alone: an event may be handled much later (a retry, a replayed dead letter), and a subscription made in the meantime waits for the next return. If the old event closed it, its reader would miss the notice of that next return.
    - when sending to some reader fails, it returns an error and the whole message is retried or goes to the dead letter queue. On retry or replay only the readers not yet notified remain.
+
+   Run the outbox, retry and replay tests. A crash after publishing and before recording `sent_at` can cause the relay to publish the same event again.
+
+   ```bash
+   go test -count=1 -v ./internal/module/notice/service -run 'Test(Outbox|PartialFailure|ReplayOldEvent)$'
+   ```
 
 7. Add a background job to your own module:
 

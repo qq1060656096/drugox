@@ -45,13 +45,13 @@
    - 生产者 `bookimport`；
    - 消费组 `book.importer`。它的 `attempts: 5`、`backoff: 1s`、`on_exhausted: dead_letter` 决定了失败时怎么处理。
 
-7. 给自己的模块加队列。项目要带着队列：用 `drugox new --queue database` 或 `--queue kafka` 生成，已有的项目用 `drugox queue add database` 加上，或者就用这个示例项目。生成模块时加上 `--with-queue`：
+7. 在本章的 `library-queue` 项目里增加订单模块。先停掉第 2 步的消费者。生成模块后，先下单并查看积压，再启动消费者，让它加载新消费组。
 
    ```bash
    drugox module new order --with-queue
    make init                                   # 建 orders 表、topic 和消费组
    go run ./cmd/app order create --name Desk   # 保存后发一条新建事件
-   go run ./cmd/app queue consumer lag         # order.audit 的 LAG 是 1：还没有消费
+   go run ./cmd/app queue status               # order.audit: LAG = 1
    make consumer                               # 另开终端运行，日志里有 msg="order created" ... id=1
    ```
 
@@ -60,12 +60,12 @@
    - `service/event.go`：定义事件 `OrderCreatedEvent`，记录保存之后发出去；
    - `entry/consumer.go` 和 `module.go` 的 `Consumers`：注册消费组 `order.audit`。
 
-   收到事件后要做的事，写在 `service/event.go` 的 `HandleOrderCreated` 里。
+   回到原来的终端，再执行 `go run ./cmd/app queue status`，确认 `order.audit` 的积压降到 0。`app` 在消费入口绑定了 `mdb.Default`。如果 `service/event.go` 里的 `HandleOrderCreated` 需要写库，把收到的 `ctx` 传给用例，仓储就能调用 `mdb.Default.DB(ctx)`。
 
 ## 进一步了解
 
 - **事件在记录保存之后才发**：发送失败时，记录已经保存了，请求却报错。写库和发消息都要成功时，用第 5 章的发件箱。
-- **让已有的模块处理一个 topic**：`drugox module consumer add review --connection main --topic order.created --group review.stats` 给模块加上处理函数、注册和配置，见 [drugox 命令行：给已有的模块加消费处理](../../cmd/drugox/README.md#给已有的模块加消费处理)。完整的例子见[从小项目到大项目：加模块和消息队列](../grow/04-queue.md)。
+- **让已有的模块处理一个 topic**。例如，先用 `drugox module new shipment` 生成发货模块，再用 `drugox module consumer add shipment --connection main --topic order.created --group shipment.create` 给模块加上处理函数、注册和配置，见 [drugox 命令行：给已有的模块加消费处理](../../cmd/drugox/README.md#给已有的模块加消费处理)。完整的例子见[从小项目到大项目：加模块和消息队列](../grow/04-queue.md)。
 - **让已有的模块发消息，或者再加一种事件**：要加的东西就是上面 `--with-queue` 做的那几件，要改哪几个文件、配置里加什么，见 [drugox 命令行：给已有的模块加事件](../../cmd/drugox/README.md#给已有的模块加事件)。照着做最省事的办法，是交给 AI 编程助手，见[第 2 章：进一步了解](02-module.md#进一步了解)。
 - **失败处理和死信**：`attempts`、`backoff`、`on_exhausted`，以及死信的查看、重放、跳过，见 [mqueue：失败处理](../../mqueue/README.md#失败处理)、[mqueue：死信](../../mqueue/README.md#死信)、[app：queue 命令](../../app/README.md#queue-命令)。
 - **消费者是单独的进程**：`serve` 不消费消息，消费者用 `queue consumer run` 单独运行，可以和 HTTP 服务分开扩缩容。一个消费组里同时干活的进程数不超过分区数，见[部署和运维：进程](../guides/deploy.md#进程)。进程被杀掉后，它的分区要过 `session_timeout`（45 秒）才由别的进程接手，见 [mqueue：进程退出后谁接手](../../mqueue/README.md#进程退出后谁接手)。

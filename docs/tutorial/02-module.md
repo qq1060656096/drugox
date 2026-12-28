@@ -77,55 +77,54 @@
      f.Uint64Var(&in.BookID, "book-id", 0, mlang.T(lctx, "ID of the book reviewed, 0 for none"))
      ```
 
-6. 在 service 里检查图书是否存在。service 只调用 usecase，跨模块时也一样，这里用 book 模块的 `BookUsecase`。在 `service/review.go` 里加下面的代码，`bookbiz` 是 `example.com/library/internal/module/book/biz`：
+6. 在书评用例里检查图书。给 `biz/review.go` 中已有的 `ReviewUsecase` 结构体加一个字段。这样从 HTTP 和命令行创建书评会执行同一条业务规则，服务层仍只调用一个用例。
 
    ```go
-   type ReviewService struct {
-   	uc *biz.ReviewUsecase
-   	// Books 是 book 模块的业务规则，在模块的 Boot 里设置，用来检查图书存在。
-   	Books *bookbiz.BookUsecase
+   // CheckBook 检查要关联的图书，由模块在启动时设置。
+   CheckBook func(context.Context, uint64) error
+   ```
+
+   在 `CreateReview` 的 `return uc.repo.Save(...)` 和 `UpdateReview` 的 `return uc.repo.Update(...)` 之前各加上下面这段。先校验书评参数，再查图书。图书 ID 为 0 时允许不关联，有 ID 但漏装依赖时返回错误。
+
+   ```go
+   if p.BookID != 0 {
+       if uc.CheckBook == nil {
+           return nil, errors.New("review: book lookup not configured")
+       }
+       if err := uc.CheckBook(ctx, p.BookID); err != nil {
+           return nil, err
+       }
    }
+   ```
 
-   // checkBook 在 id 不为 0 时检查图书存在，不存在时返回 book 模块的 biz.ErrNotFound。
-   func (s *ReviewService) checkBook(ctx context.Context, id uint64) error {
-   	if id == 0 || s.Books == nil {
-   		return nil
-   	}
-   	_, err := s.Books.GetBook(ctx, id)
-   	return err
+7. 在 `module.go` 中导入 `"example.com/library/internal/module/book"`，把 `Requires` 改成 `[]string{"book"}`。保留 `Boot` 中已有的数据库检查，在 `uc := biz.NewReviewUsecase(data.NewReviewRepo())` 之后、创建服务之前加上这段。
+
+   ```go
+   books, err := book.NewUsecase(a)
+   if err != nil {
+       return err
+   }
+   uc.CheckBook = func(ctx context.Context, id uint64) error {
+       _, err := books.GetBook(ctx, id)
+       return err
    }
    ```
 
-   `CreateReview`、`UpdateReview` 在调用 usecase 之前调用它：
+   应用启动时会检查 `book` 是否注册在 `review` 前面。`Boot` 只负责装配。执行命令或处理请求时，`GetBook` 和书评仓储收到同一个 `ctx`，都能取到应用入口绑定的默认库。
+
+8. 在 `entry/http.go` 和 `entry/cmd.go` 中都导入 `bookbiz "example.com/library/internal/module/book/biz"`。在 `httpError` 原有的 `if errors.Is(err, biz.ErrNotFound)` 之前加上这段。
 
    ```go
-   	if err := s.checkBook(ctx, in.BookID); err != nil {
-   		return nil, err
-   	}
+   if errors.Is(err, bookbiz.ErrNotFound) {
+       return mhttpx.NotFound(mlang.T(ctx, "Book not found"))
+   }
    ```
 
-7. 在 `module.go` 里声明依赖，拿到 book 的 usecase。要导入 `example.com/library/internal/module/book`：
+   在 `cmdError` 已有的 `switch` 中，把下面这个分支放在 `case errors.Is(err, biz.ErrNotFound):` 前面。
 
    ```go
-   		Requires: []string{"book"}, // book 要在 main.go 里注册在 review 前面
-   		Boot: func(_ context.Context, a *app.App) error {
-   			// ……生成的代码，创建 svc 之后加：
-   			books, err := book.NewUsecase(a) // book 模块导出的构造函数，用同一个业务库
-   			if err != nil {
-   				return err
-   			}
-   			svc.Books = books
-   			return nil
-   		},
-   ```
-
-   有了 `Requires`，启动时 app 会检查 book 已经注册、并且排在 review 前面。模块按注册顺序 `Boot`，所以 review 的 `Boot` 执行时 book 已经启动好了。
-
-8. 把“图书不存在”转成提示语。`entry/http.go` 的 `httpError`、`entry/cmd.go` 的 `cmdError` 各加一个分支，放在 `biz.ErrNotFound` 那个分支前面：
-
-   ```go
-   	case errors.Is(err, bookbiz.ErrNotFound):
-   		return mhttpx.NotFound(mlang.T(ctx, "Book not found")) // cmd.go 里写 errors.New(mlang.T(ctx, "Book not found"))
+   case errors.Is(err, bookbiz.ErrNotFound):
+       return errors.New(mlang.T(ctx, "Book not found"))
    ```
 
 9. 更新翻译。`make lang` 从代码里提取要翻译的文字，在 `internal/module/review/translations/zh-CN.toml` 里加上两条空的译文。把它们填上：
@@ -141,6 +140,7 @@
 10. 执行迁移，再试一下：
 
     ```bash
+    gofmt -w internal/module/review
     make init                                                        # 执行 000003，给 reviews 加列
     go run ./cmd/app review create --name "Must read" --book-id 1    # "book_id": 1
     go run ./cmd/app review create --name "Lost" --book-id 99        # 错误：图书不存在

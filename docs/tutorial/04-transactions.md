@@ -2,7 +2,7 @@
 
 简体中文 | [English](04-transactions.en.md)
 
-读者借书、还书，每次都要同时改好几张表，还可能两个人同时借最后一册。这一章用 profile `standard` 看事务怎么写、怎么防止超借、怎么在同一个事务里改别的模块的表，再在自己的模块里开事务。
+读者借书、还书，每次都要同时改好几张表，还可能两个人同时借最后一册。这一章用 profile `standard` 看事务怎么写、怎么防止超借、怎么在同一个事务里改别的模块的表，再写一个跨仓储的回滚测试。
 
 ## 目标
 
@@ -43,23 +43,41 @@
    UPDATE books SET available = available - 1, updated_at = ? WHERE id = ? AND available > 0
    ```
 
-   影响的行数是 0，说明没有可借的册数。两个请求同时借最后一册时，由数据库保证只有一个改成功，不需要先加锁再读。读者的借阅上限也是同样的写法：`WHERE active_loans < 上限`。
+   更新 0 行有两种可能，书不存在，或者已经借完。`stock.Take` 会再查一次，分别返回 `ErrNotFound` 或 `ErrUnavailable`。只剩一册时，两个请求中只有一个能把库存减到 0。读者的借阅上限也在更新语句里检查。
 
-5. 读代码：在同一个事务里改别的模块的表。`books` 表归 book 模块管，lending 不直接写它，而是调用 book 模块提供给别的模块用的 `stock` 包（`internal/module/book/stock`）：`stock.Take`、`stock.Restore` 接收 lending 的事务 `tx`，在这个事务里借出、还回一册。
+5. 看事务怎么跨模块。`Borrow` 在事务回调里用 `mdb.Default.DB(ctx)` 取出 `tx`，再把这个 GORM 句柄交给 `internal/module/book/stock` 的 `stock.Take(tx, bookID)`。扣库存的逻辑归 book 模块管。后面写借阅记录失败，库存也会回滚。
 
-6. 在生成的模块里，给每个操作传递事务回调的上下文。仓储统一用 `mdb.Default.DB(ctx)` 取得当前会话。
+6. 动手验证两个仓储能否一起回滚。把下面的测试追加到 `internal/module/lending/data/lending_test.go`。文件里已有所需的导入和辅助函数。`newFixture` 创建临时库，测试不会改动前面登记的馆藏。
 
    ```go
-   err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
-       db, err := mdb.Default.DB(txCtx)
-       if err != nil {
-           return err
-       }
-       return db.Create(&rec).Error
-   })
+   // TestRollbackAcrossRepositories 检查图书和读者记录是否一起回滚。
+   func TestRollbackAcrossRepositories(t *testing.T) {
+       f := newFixture(t, Options{})
+       ctx := mdb.Default.WithDB(t.Context(), f.db)
+       stop := errors.New("cancel registration")
+       var bookID, readerID uint64
+
+       err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+           bookID = f.book(t, txCtx, "9780132350884", 1)
+           readerID = f.reader(t, txCtx)
+           require.Equal(t, 1, f.available(t, txCtx, bookID))
+           return stop
+       })
+       require.ErrorIs(t, err, stop)
+
+       _, err = f.books.FindByID(ctx, bookID)
+       require.ErrorIs(t, err, bookbiz.ErrNotFound)
+       _, err = f.repo.FindReaderByID(ctx, readerID)
+       require.ErrorIs(t, err, biz.ErrReaderNotFound)
+   }
    ```
 
-   回调返回错误或发生 panic 时回滚。父上下文仍绑定原句柄。调用其他服务等慢操作应放在事务外。
+   ```bash
+   gofmt -w internal/module/lending/data/lending_test.go
+   go test -count=1 -v ./internal/module/lending/data -run 'Test(RollbackAcrossRepositories|BorrowLastCopy|ReturnRollsBack)$'
+   ```
+
+   三个测试都应该通过。回调内把 `txCtx` 传给两个仓储，它们各自调用 `mdb.Default.DB(txCtx)`，就能使用同一个事务。返回 `stop` 后，改用外层 `ctx` 查询，两条记录都应该查不到。应用入口已经绑定默认库，这里手动调用 `WithDB` 是因为测试直接调用仓储。
 
 ## 进一步了解
 

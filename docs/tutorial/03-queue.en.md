@@ -45,13 +45,13 @@ The library registers books in batches. The HTTP endpoint only sends each book t
    - the producer `bookimport`;
    - the consumer group `book.importer`. Its `attempts: 5`, `backoff: 1s` and `on_exhausted: dead_letter` decide what happens on failure.
 
-7. Add a queue to your own module. The project needs a queue: generate it with `drugox new --queue database` or `--queue kafka`, add one to an existing project with `drugox queue add database`, or use this example project. Add `--with-queue` when generating the module:
+7. Add an order module to `library-queue`. Stop the consumer from step 2 first. After generating the module, leave the consumer stopped until you have checked the backlog. Restart it to load the new consumer group.
 
    ```bash
    drugox module new order --with-queue
    make init                                   # create the orders table, the topic and the consumer group
    go run ./cmd/app order create --name Desk   # sends a created event after saving
-   go run ./cmd/app queue consumer lag         # LAG of order.audit is 1: not consumed yet
+   go run ./cmd/app queue status               # order.audit: LAG = 1
    make consumer                               # in another terminal; the log has msg="order created" ... id=1
    ```
 
@@ -60,12 +60,12 @@ The library registers books in batches. The HTTP endpoint only sends each book t
    - `service/event.go`: defines the event `OrderCreatedEvent` and sends it after the record is saved;
    - `entry/consumer.go` and `Consumers` in `module.go`: register the consumer group `order.audit`.
 
-   What to do when an event arrives goes in `HandleOrderCreated` in `service/event.go`.
+   In the first terminal, run `go run ./cmd/app queue status` again and check that `order.audit` has zero lag. `app` binds `mdb.Default` when it calls the consumer. If `HandleOrderCreated` in `service/event.go` needs to write to the database, pass its `ctx` to the use case so the repository can call `mdb.Default.DB(ctx)`.
 
 ## Expand your understanding
 
 - **The event is sent after the record is saved**: if sending fails, the record is already saved but the request reports an error. When both the write and the message must succeed, use the outbox from chapter 5.
-- **Handling a topic in a module that already exists**: `drugox module consumer add review --connection main --topic order.created --group review.stats` adds the handler, its registration and the configuration to the module, see [drugox CLI: add a consumer to an existing module](../../cmd/drugox/README.md#给已有的模块加消费处理) (in Chinese). For a complete example, see [From a small project to a big one: add a module and a message queue](../grow/04-queue.en.md).
+- **Handle a topic in an existing module**. For example, create the shipping module with `drugox module new shipment`. Running `drugox module consumer add shipment --connection main --topic order.created --group shipment.create` adds the handler, its registration and the configuration to the module, see [drugox CLI: add a consumer to an existing module](../../cmd/drugox/README.md#给已有的模块加消费处理) (in Chinese). For a complete example, see [From a small project to a big one: add a module and a message queue](../grow/04-queue.en.md).
 - **Sending messages, or one more event, from a module that already exists**: add what `--with-queue` adds above. For the files to change and what to add to the configuration, see [drugox CLI: add an event to an existing module](../../cmd/drugox/README.md#给已有的模块加事件) (in Chinese). The easiest way to do this is to hand it to an AI coding assistant, see [Chapter 2: Expand your understanding](02-module.en.md#expand-your-understanding).
 - **Failure handling and dead letters**: `attempts`, `backoff`, `on_exhausted`, and how to show, replay and skip dead letters, see [mqueue: failure handling](../../mqueue/README.md#失败处理), [mqueue: dead letters](../../mqueue/README.md#死信) and [app: queue commands](../../app/README.md#queue-命令) (in Chinese).
 - **The consumer is a separate process**: `serve` does not consume messages. Run consumers separately with `queue consumer run`, and scale them apart from the HTTP service. Within one consumer group, no more processes work at once than there are partitions, see [Deployment: processes](../guides/deploy.md#进程) (in Chinese). When a process is killed, another one takes over its partitions only after `session_timeout` (45 seconds), see [mqueue: who takes over when a process exits](../../mqueue/README.md#进程退出后谁接手) (in Chinese).
