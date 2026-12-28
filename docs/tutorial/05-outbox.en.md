@@ -31,7 +31,7 @@ A reader can subscribe when every copy is on loan. When a copy comes back, the l
    - then rehearse three failures: resending after some readers failed, replaying a dead letter, and relaying from the outbox.
 
 3. Read the code: why an outbox. The `order` module in chapter 3 sends its event after the record is saved; when saving succeeds and sending fails, the record is in the database but the event is lost. `standard-queue` writes the event in the same transaction as the return:
-   - the lending module calls the hook `Hook.Returned` (`internal/module/lending/event`) with the context of the return transaction;
+   - `ReturnBook` in `lending/service/lending.go` starts a transaction with `mdb.Default.Transaction` and passes the callback’s `txCtx` to the lending use case and to `Hook.Returned`.
    - the notice repository calls `mdb.Default.DB(ctx)` to get the same transaction and writes the return event to the outbox table `notice_outbox` (`noticeRepo.AddOutbox`), which commits or rolls back with the return.
 
 4. Read the code: send after commit, relay what was not sent. After the transaction commits, the hook's `Committed` sends the event to the topic `notice.available` right away. A failed send does not affect the return; the event stays in the outbox and the job `notice:relay` sends it later. Set `notice.publish_after_commit` to `false` in the configuration to only write the outbox and leave all sending to the job:
@@ -46,7 +46,7 @@ A reader can subscribe when every copy is on loan. When a copy comes back, the l
 5. Read the code: how the two modules connect. Lending does not depend on notice. `cmd/app/main.go` registers `lending.Module(notice.ReturnHook)`, and lending creates the hook with this function in `Boot`. Only lending reads and writes its own tables; notice writes only its own tables, inside the transaction the hook receives.
 
 6. Read the code: per-reader deduplication. The consumer group `notice.notifier` handles an event by calling `NotifySubscribers` in `biz`:
-   - `SaveNotification` writes a notification and marks the subscription as notified in one transaction. The unique key on `(event_id, reader_id)` prevents a second record for the same reader and event. An external SMS provider would also need an idempotency key.
+   - `NoticeService.saveNotification` starts a separate transaction for each reader. The repository’s `SaveNotification` calls `mdb.Default.DB(ctx)` to join it, writes the notification and marks the subscription as notified. The unique key on `(event_id, reader_id)` prevents a second record for the same reader and event. An external SMS provider would also need an idempotency key.
    - it handles only the subscriptions that were waiting at the return. The return stores the highest ID among the subscriptions waiting for the book in the event (`last_subscription_id`), and handling leaves subscriptions with a higher ID alone: an event may be handled much later (a retry, a replayed dead letter), and a subscription made in the meantime waits for the next return. If the old event closed it, its reader would miss the notice of that next return.
    - when sending to some reader fails, it returns an error and the whole message is retried or goes to the dead letter queue. On retry or replay only the readers not yet notified remain.
 

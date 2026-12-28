@@ -110,7 +110,7 @@ func newNoticeService(a *app.App) (*service.NoticeService, error) {
 	}
 	log := a.Log.Channel("notice")
 	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(), cfg.Drill(), log)
-	return service.NewNoticeService(uc, p, topicAvailable, cfg, log), nil
+	return service.NewNoticeService(uc, p, topicAvailable, cfg, log, data.Tenancy), nil
 }
 
 // loadConfig 读配置段 notice，没配的项用默认值。

@@ -198,10 +198,16 @@ func (uc *NoticeUsecase) RecordReturn(ctx context.Context, ev event.Return) erro
 	return uc.repo.AddOutbox(ctx, ev)
 }
 
+// SaveNotification 记录通知并结束订阅，返回是否首次通知。
+func (uc *NoticeUsecase) SaveNotification(ctx context.Context, sub *Subscription, eventID string) (bool, error) {
+	return uc.repo.SaveNotification(ctx, sub, eventID)
+}
+
 // NotifySubscribers 处理可借事件 av：给还书时在等这本书的每位读者发提醒（模拟：记一条通知、写一行日志）。attempt 是
 // 这条消息第几次处理。已经通知过的读者跳过；有读者发送失败时记下原因、返回错误，重试和重放死信时只补发失败的读者。
 // 还书之后才来的订阅（ID 比 av.LastSubscriptionID 大）不通知：它们等的是下一次还书，旧事件重放时不能把它们结束掉。
-func (uc *NoticeUsecase) NotifySubscribers(ctx context.Context, av *Available, attempt int) error {
+// save 由 service 提供，每位读者的通知单独提交。
+func (uc *NoticeUsecase) NotifySubscribers(ctx context.Context, av *Available, attempt int, save func(context.Context, *Subscription, string) (bool, error)) error {
 	subs, err := uc.repo.ListWaitingSubscriptions(ctx, av.BookID, av.LastSubscriptionID)
 	if err != nil {
 		return err
@@ -216,7 +222,7 @@ func (uc *NoticeUsecase) NotifySubscribers(ctx context.Context, av *Available, a
 			failed = append(failed, sub.ReaderID)
 			continue
 		}
-		sent, err := uc.repo.SaveNotification(ctx, sub, av.EventID)
+		sent, err := save(ctx, sub, av.EventID)
 		if err != nil {
 			return err
 		}

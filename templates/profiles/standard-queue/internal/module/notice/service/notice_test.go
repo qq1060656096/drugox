@@ -381,3 +381,41 @@ func TestSubscribeOnce(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{"notified": 2, "waiting": 1}, statuses)
 }
+
+// failNotification 在指定读者的通知和订阅都写入后模拟错误。
+type failNotification struct {
+	biz.NoticeRepo
+	readerID uint64
+	err      error
+}
+
+func (r failNotification) SaveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (bool, error) {
+	sent, err := r.NoticeRepo.SaveNotification(ctx, sub, eventID)
+	if err == nil && sub.ReaderID == r.readerID {
+		return false, r.err
+	}
+	return sent, err
+}
+
+// TestNotificationRollback 检查第二位读者的写入失败时，只回滚他的通知和订阅状态。
+func TestNotificationRollback(t *testing.T) {
+	_, db := idbtest.Open(t)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
+	_, err := l.lending.ReturnBook(ctx, l.loan)
+	require.NoError(t, err)
+
+	stop := errors.New("cancel notification")
+	repo := failNotification{NoticeRepo: l.repo, readerID: l.readers[1], err: stop}
+	l.svc.uc = biz.NewNoticeUsecase(repo, biz.Drill{}, nil)
+	require.ErrorIs(t, l.deliver(ctx, 0, 1), stop)
+	assert.Equal(t, [3]int{1, 0, 0}, l.notified(t, ctx))
+	subs := l.subscriptions(t, ctx)
+	require.Len(t, subs, 2)
+	assert.Equal(t, biz.StatusNotified, subs[0].Status)
+	assert.Equal(t, biz.StatusWaiting, subs[1].Status)
+
+	l.setDrill(biz.Drill{})
+	require.NoError(t, l.deliver(ctx, 0, 2))
+	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
+}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
@@ -135,7 +136,13 @@ func NewNoticeService(uc *biz.NoticeUsecase, p Producer, topic string, cfg Confi
 
 // CreateSubscription 让读者订阅一本书的可借提醒；已经在等时返回原来的订阅，Created 为 false。
 func (s *NoticeService) CreateSubscription(ctx context.Context, in *CreateSubscriptionInput) (*CreateSubscriptionOutput, error) {
-	sub, created, err := s.uc.CreateSubscription(ctx, biz.CreateSubscriptionParams{ReaderID: in.ReaderID, BookID: in.BookID})
+	var sub *biz.Subscription
+	var created bool
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		sub, created, err = s.uc.CreateSubscription(txCtx, biz.CreateSubscriptionParams{ReaderID: in.ReaderID, BookID: in.BookID})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +226,18 @@ func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailab
 	if err := mvalid.Validate(ctx, ev); err != nil {
 		return err
 	}
-	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID, LastSubscriptionID: *ev.LastSubscriptionID}, attempt)
+	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID, LastSubscriptionID: *ev.LastSubscriptionID}, attempt, s.saveNotification)
+}
+
+// saveNotification 按读者分别提交，某位读者失败时保留其他读者已经收到的通知。
+func (s *NoticeService) saveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (bool, error) {
+	var sent bool
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		sent, err = s.uc.SaveNotification(txCtx, sub, eventID)
+		return err
+	})
+	return sent && err == nil, err
 }
 
 // ReturnHook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱

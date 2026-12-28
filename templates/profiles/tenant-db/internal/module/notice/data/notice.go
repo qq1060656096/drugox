@@ -85,49 +85,37 @@ func NewNoticeRepo() biz.NoticeRepo { return &noticeRepo{} }
 // SaveSubscription 让读者订阅一本书的可借提醒。读者已经在等这本书时返回原来的订阅，created 为 false。
 // 不先查再插：直接插入，已经有在等的订阅时被唯一索引 uk_subscriptions_waiting 挡住（什么都不做），
 // 所以同一位读者同时提交几次也只有一条。
-func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) (sub *biz.Subscription, created bool, err error) {
+func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) (*biz.Subscription, bool, error) {
 	db, err := Tenancy.DB(ctx)
 	if err != nil {
 		return nil, false, err
 	}
 	readerID, bookID := s.ReaderID, s.BookID
-	err = Tenancy.Transaction(ctx, func(ctx context.Context) error {
-		tx, err := Tenancy.DB(ctx)
-		if err != nil {
-			return err
-		}
-		if ok, err := event.ReaderExists(tx, readerID); err != nil {
-			return err
-		} else if !ok {
-			return biz.ErrReaderNotFound
-		}
-		if _, err := stock.Available(tx, bookID); errors.Is(err, stock.ErrNotFound) {
-			return biz.ErrBookNotFound
-		} else if err != nil {
-			return err
-		}
-		rec := subscriptionRecord{ReaderID: readerID, BookID: bookID, Status: biz.StatusWaiting, CreatedAt: now()}
-		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reader_id"}, {Name: "book_id"}, {Name: "closed_id"}}, DoNothing: true}).Create(&rec)
-		if res.Error != nil {
-			return res.Error
-		}
-		created = res.RowsAffected > 0
-		return nil
-	})
-	if err == nil {
-		// 刚建的和原来就在等的都从库里读出来（没插入时 rec 里没有 ID），而且在事务提交之后读：MySQL 的事务从第一次
-		// 查询起看到的是那一刻的数据，别的请求刚提交的订阅挡住了这次插入，在这个事务里却读不到。
-		var waiting subscriptionRecord
-		err = db.Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID).First(&waiting).Error
-		sub = waiting.toBiz()
+	if ok, err := event.ReaderExists(db, readerID); err != nil {
+		return nil, false, fmt.Errorf("notice: subscribe: %w", err)
+	} else if !ok {
+		return nil, false, biz.ErrReaderNotFound
 	}
-	if err != nil {
-		if !errors.Is(err, biz.ErrReaderNotFound) && !errors.Is(err, biz.ErrBookNotFound) {
-			err = fmt.Errorf("notice: subscribe: %w", err)
-		}
-		return nil, false, err
+	if _, err := stock.Available(db, bookID); errors.Is(err, stock.ErrNotFound) {
+		return nil, false, biz.ErrBookNotFound
+	} else if err != nil {
+		return nil, false, fmt.Errorf("notice: subscribe: %w", err)
 	}
-	return sub, created, nil
+	rec := subscriptionRecord{ReaderID: readerID, BookID: bookID, Status: biz.StatusWaiting, CreatedAt: now()}
+	res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "reader_id"}, {Name: "book_id"}, {Name: "closed_id"}}, DoNothing: true}).Create(&rec)
+	if res.Error != nil {
+		return nil, false, fmt.Errorf("notice: subscribe: %w", res.Error)
+	}
+	q := db.Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID)
+	if db.Name() == "mysql" {
+		// 前面查询读者时可能已经建立了快照。用当前读才能看到并发请求刚提交的同一条订阅。
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var waiting subscriptionRecord
+	if err := q.First(&waiting).Error; err != nil {
+		return nil, false, fmt.Errorf("notice: subscribe: %w", err)
+	}
+	return waiting.toBiz(), res.RowsAffected > 0, nil
 }
 
 // ListSubscriptions 返回订阅，bookID 不为 0 时只返回这本书的，按 ID 排序。
@@ -172,26 +160,23 @@ func (r *noticeRepo) ListWaitingSubscriptions(ctx context.Context, bookID, lastI
 // SaveNotification 在一个事务里记下发给订阅 sub 的通知，并把订阅标成已通知（closed_id 改成自己的 ID，
 // 读者可以再订阅这本书）。
 // 这位读者已经有这个事件的通知时（重复投递、重放）不再记，sent 为 false。
-func (r *noticeRepo) SaveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (sent bool, err error) {
-	err = Tenancy.Transaction(ctx, func(ctx context.Context) error {
-		tx, err := Tenancy.DB(ctx)
-		if err != nil {
-			return err
-		}
-		t := now()
-		rec := notificationRecord{EventID: eventID, SubscriptionID: sub.ID, ReaderID: sub.ReaderID, BookID: sub.BookID, CreatedAt: t}
-		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}, {Name: "reader_id"}}, DoNothing: true}).Create(&rec)
-		if res.Error != nil {
-			return res.Error
-		}
-		sent = res.RowsAffected > 0
-		return tx.Model(&subscriptionRecord{}).Where("id = ? AND status = ?", sub.ID, biz.StatusWaiting).
-			Updates(map[string]any{"status": biz.StatusNotified, "notified_at": t, "closed_id": gorm.Expr("id")}).Error
-	})
+func (r *noticeRepo) SaveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (bool, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return false, err
+	}
+	t := now()
+	rec := notificationRecord{EventID: eventID, SubscriptionID: sub.ID, ReaderID: sub.ReaderID, BookID: sub.BookID, CreatedAt: t}
+	res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}, {Name: "reader_id"}}, DoNothing: true}).Create(&rec)
+	if res.Error != nil {
+		return false, fmt.Errorf("notice: notify reader %d: %w", sub.ReaderID, res.Error)
+	}
+	err = db.Model(&subscriptionRecord{}).Where("id = ? AND status = ?", sub.ID, biz.StatusWaiting).
+		Updates(map[string]any{"status": biz.StatusNotified, "notified_at": t, "closed_id": gorm.Expr("id")}).Error
 	if err != nil {
 		return false, fmt.Errorf("notice: notify reader %d: %w", sub.ReaderID, err)
 	}
-	return sent, nil
+	return res.RowsAffected > 0, nil
 }
 
 // RecordSubscriptionFailure 记下发给订阅 id 失败一次和原因，订阅仍然在等，下次处理时补发。

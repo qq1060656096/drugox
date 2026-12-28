@@ -45,7 +45,7 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 // newNoticeService 按 data → biz → service 组装 NoticeService，和模块的 newNoticeService 一样。
 func newNoticeService(p Producer, cfg Config) (*NoticeService, biz.NoticeRepo) {
 	repo := data.NewNoticeRepo()
-	return NewNoticeService(biz.NewNoticeUsecase(repo, cfg.Drill(), nil), p, "notice.available", cfg, nil), repo
+	return NewNoticeService(biz.NewNoticeUsecase(repo, cfg.Drill(), nil), p, "notice.available", cfg, nil, data.Tenancy), repo
 }
 
 // library 是一个测试的馆：一本只有一册的书、三位读者，第三位读者借走了这本书，前两位订阅了它。
@@ -407,4 +407,42 @@ func TestSubscribeOnce(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]int{"notified": 2, "waiting": 1}, statuses)
+}
+
+// failNotification 在指定读者的通知和订阅都写入后模拟错误。
+type failNotification struct {
+	biz.NoticeRepo
+	readerID uint64
+	err      error
+}
+
+func (r failNotification) SaveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (bool, error) {
+	sent, err := r.NoticeRepo.SaveNotification(ctx, sub, eventID)
+	if err == nil && sub.ReaderID == r.readerID {
+		return false, r.err
+	}
+	return sent, err
+}
+
+// TestNotificationRollback 检查第二位读者的写入失败时，只回滚他的通知和订阅状态。
+func TestNotificationRollback(t *testing.T) {
+	db := idbtest.Open(t, data.Tenancy)
+	ctx := idbtest.Context(t, db, data.Tenancy)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
+	_, err := l.lending.ReturnBook(ctx, l.loan)
+	require.NoError(t, err)
+
+	stop := errors.New("cancel notification")
+	repo := failNotification{NoticeRepo: l.repo, readerID: l.readers[1], err: stop}
+	l.svc.uc = biz.NewNoticeUsecase(repo, biz.Drill{}, nil)
+	require.ErrorIs(t, l.deliver(ctx, 0, 1), stop)
+	assert.Equal(t, [3]int{1, 0, 0}, l.notified(t, ctx))
+	subs := l.subscriptions(t, ctx)
+	require.Len(t, subs, 2)
+	assert.Equal(t, biz.StatusNotified, subs[0].Status)
+	assert.Equal(t, biz.StatusWaiting, subs[1].Status)
+
+	l.setDrill(biz.Drill{})
+	require.NoError(t, l.deliver(ctx, 0, 2))
+	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 }

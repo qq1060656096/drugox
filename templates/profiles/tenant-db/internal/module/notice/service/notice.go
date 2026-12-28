@@ -12,6 +12,7 @@ import (
 	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/lending/event"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/notice/biz"
 )
@@ -118,6 +119,7 @@ type Producer interface {
 
 // NoticeService 是可借提醒的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口和任务 notice:relay 使用。
 type NoticeService struct {
+	tenancy  idb.Tenancy
 	uc       *biz.NoticeUsecase
 	producer Producer
 	topic    string
@@ -127,16 +129,22 @@ type NoticeService struct {
 
 // NewNoticeService 返回调用 uc、用生产者 p 把可借事件发到 topic 的 NoticeService。cfg 里只用 PublishAfterCommit，
 // 演练开关在创建 uc 时用 cfg.Drill() 传入。log 为 nil 时用 slog.Default()。
-func NewNoticeService(uc *biz.NoticeUsecase, p Producer, topic string, cfg Config, log *slog.Logger) *NoticeService {
+func NewNoticeService(uc *biz.NoticeUsecase, p Producer, topic string, cfg Config, log *slog.Logger, tenancy idb.Tenancy) *NoticeService {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &NoticeService{uc: uc, producer: p, topic: topic, cfg: cfg, log: log}
+	return &NoticeService{tenancy: tenancy, uc: uc, producer: p, topic: topic, cfg: cfg, log: log}
 }
 
 // CreateSubscription 让读者订阅一本书的可借提醒；已经在等时返回原来的订阅，Created 为 false。
 func (s *NoticeService) CreateSubscription(ctx context.Context, in *CreateSubscriptionInput) (*CreateSubscriptionOutput, error) {
-	sub, created, err := s.uc.CreateSubscription(ctx, biz.CreateSubscriptionParams{ReaderID: in.ReaderID, BookID: in.BookID})
+	var sub *biz.Subscription
+	var created bool
+	err := s.tenancy.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		sub, created, err = s.uc.CreateSubscription(txCtx, biz.CreateSubscriptionParams{ReaderID: in.ReaderID, BookID: in.BookID})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +235,18 @@ func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailab
 	if err := mvalid.Validate(ctx, ev); err != nil {
 		return err
 	}
-	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID, LastSubscriptionID: *ev.LastSubscriptionID}, attempt)
+	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID, LastSubscriptionID: *ev.LastSubscriptionID}, attempt, s.saveNotification)
+}
+
+// saveNotification 按读者分别提交，某位读者失败时保留其他读者已经收到的通知。
+func (s *NoticeService) saveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (bool, error) {
+	var sent bool
+	err := s.tenancy.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		sent, err = s.uc.SaveNotification(txCtx, sub, eventID)
+		return err
+	})
+	return sent && err == nil, err
 }
 
 // ReturnHook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱
