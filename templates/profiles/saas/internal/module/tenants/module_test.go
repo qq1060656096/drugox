@@ -2,7 +2,6 @@ package tenants
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -36,17 +35,17 @@ func TestNewUsecase(t *testing.T) {
 	uc, err := NewUsecase(&app.App{DB: dbs})
 	require.NoError(t, err)
 
-	require.NoError(t, idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
-		tenant, err := uc.GetTenantByCode(ctx, " shop3 ")
-		require.NoError(t, err)
-		assert.EqualValues(t, 3, tenant.ID)
-		tenant, err = uc.GetTenant(ctx, 1)
-		require.NoError(t, err)
-		assert.Equal(t, "SHOP1", tenant.Code)
-		_, err = uc.GetTenant(ctx, 4)
-		require.ErrorIs(t, err, biz.ErrNotFound)
-		return nil
-	}))
+	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), dbs))
+	require.NoError(t, err)
+	defer release()
+	tenant, err := uc.GetTenantByCode(ctx, " shop3 ")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, tenant.ID)
+	tenant, err = uc.GetTenant(ctx, 1)
+	require.NoError(t, err)
+	assert.Equal(t, "SHOP1", tenant.Code)
+	_, err = uc.GetTenant(ctx, 4)
+	require.ErrorIs(t, err, biz.ErrNotFound)
 
 	_, err = NewUsecase(&app.App{})
 	require.ErrorIs(t, err, errNoDatabase)
@@ -104,12 +103,12 @@ func TestModule(t *testing.T) {
 
 	uc, err := NewUsecase(a)
 	require.NoError(t, err)
-	require.NoError(t, idb.Public.Use(idb.WithManager(t.Context(), a.DB), func(ctx context.Context) error {
-		tenant, err := uc.GetTenantByCode(ctx, "GS000001")
-		require.NoError(t, err)
-		assert.Equal(t, "Asia/Tokyo", tenant.TimeZone)
-		return nil
-	}))
+	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), a.DB))
+	require.NoError(t, err)
+	defer release()
+	tenant, err := uc.GetTenantByCode(ctx, "GS000001")
+	require.NoError(t, err)
+	assert.Equal(t, "Asia/Tokyo", tenant.TimeZone)
 }
 
 // TestBootErrors 检查没配数据库、配置段里有不认识的项、时区读不出来时 Boot 返回错误，应用启动不了。

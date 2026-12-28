@@ -99,11 +99,10 @@ func TestDatabaseCommandNotConfigured(t *testing.T) {
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_99", AcceptNewTenant: true},
 		time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC))
 	require.NoError(t, err)
-	err = idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		_, err := data.NewDatabaseRepo().Save(ctx, d)
-		return err
+		require.NoError(t, err)
 	})
-	require.NoError(t, err)
 
 	assert.Equal(t, []service.DatabaseOutput{{Name: "shop_biz_99", AcceptNewTenant: true}}, list(t, dbs))
 	assert.Equal(t, service.DatabaseOutput{Name: "shop_biz_99"}, database(t, dbs, "close", "shop_biz_99"))

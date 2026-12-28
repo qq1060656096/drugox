@@ -33,8 +33,8 @@ func Business(t testing.TB, dbs *mdb.Manager, tenantID uint64, fn func(context.C
 
 func use(t testing.TB, dbs *mdb.Manager, ctx context.Context, name idb.Database, fn func(context.Context)) {
 	t.Helper()
-	require.NoError(t, name.Use(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
-		fn(ctx)
-		return nil
-	}))
+	ctx, release, err := name.WithDB(idb.WithManager(ctx, dbs))
+	require.NoError(t, err)
+	defer release()
+	fn(ctx)
 }

@@ -218,35 +218,38 @@ func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployee
 		return nil, err
 	}
 
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	if err := s.checkLoginName(ctx, e.LoginName); err != nil {
+		return nil, err
+	}
 	var employee *biz.Employee
-	err = idb.Public.Use(ctx, func(ctx context.Context) error {
-		if err := s.checkLoginName(ctx, e.LoginName); err != nil {
-			return err
-		}
-		err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
-			account, err := s.accounts.CreateInternal(ctx, accountbiz.CreateInternalParams{
-				TenantID: tenantID, LoginName: e.LoginName, LoginNameType: e.LoginNameType,
-				PasswordHash: hash, Now: e.CreatedAt,
-			})
-			if err != nil {
-				return err
-			}
-			employee, err = s.uc.CreateForAccount(ctx, biz.CreateForAccountParams{
-				TenantID: tenantID, AccountID: account.ID, Name: e.Name,
-				Mobile: e.Mobile, Email: e.Email, Position: e.Position, Now: e.CreatedAt,
-			})
-			return err
+	err = idb.Public.Transaction(ctx, func(ctx context.Context) error {
+		account, err := s.accounts.CreateInternal(ctx, accountbiz.CreateInternalParams{
+			TenantID: tenantID, LoginName: e.LoginName, LoginNameType: e.LoginNameType,
+			PasswordHash: hash, Now: e.CreatedAt,
 		})
 		if err != nil {
-			// 并发创建撞上唯一键后，回滚再查，避免返回含手机号的插入错误。
-			if taken := s.checkLoginName(ctx, e.LoginName); taken != nil {
-				return taken
-			}
 			return err
 		}
-		return s.details(ctx, employee)
+		employee, err = s.uc.CreateForAccount(ctx, biz.CreateForAccountParams{
+			TenantID: tenantID, AccountID: account.ID, Name: e.Name,
+			Mobile: e.Mobile, Email: e.Email, Position: e.Position, Now: e.CreatedAt,
+		})
+		return err
 	})
-	return output(employee, err)
+	if err != nil {
+		// 并发创建撞上唯一键后，回滚再查，避免返回含手机号的插入错误。
+		if taken := s.checkLoginName(ctx, e.LoginName); taken != nil {
+			return nil, taken
+		}
+		return nil, err
+	}
+	return output(employee, s.details(ctx, employee))
 }
 
 // UpdateEmployee 用 in 整体替换员工资料，返回修改后的整个员工。in 不合法时返回 *mvalid.Error。
@@ -271,30 +274,32 @@ func (s *EmployeeService) UpdateEmployee(ctx context.Context, in *UpdateEmployee
 
 // GetEmployee 返回 ID 为 id 的员工。
 func (s *EmployeeService) GetEmployee(ctx context.Context, id uint64) (*EmployeeOutput, error) {
-	var employee *biz.Employee
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		employee, err = s.uc.GetEmployee(ctx, id)
-		if err != nil {
-			return err
-		}
-		return s.details(ctx, employee)
-	})
-	return output(employee, err)
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	employee, err := s.uc.GetEmployee(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return output(employee, s.details(ctx, employee))
 }
 
 // ListEmployees 按 ID 倒序（新的在前）分页列出员工。in 不合法时返回 *mvalid.Error。
 func (s *EmployeeService) ListEmployees(ctx context.Context, in *ListEmployeesInput) (*ListEmployeeOutput, error) {
-	var page *biz.EmployeePage
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		page, err = s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
-		if err != nil {
-			return err
-		}
-		page.Items, err = s.fill(ctx, page.Items)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	page, err := s.uc.ListEmployees(ctx, biz.ListEmployeesParams{Page: in.Page, Size: in.Size})
+	if err != nil {
+		return nil, err
+	}
+	page.Items, err = s.fill(ctx, page.Items)
 	if err != nil {
 		return nil, err
 	}

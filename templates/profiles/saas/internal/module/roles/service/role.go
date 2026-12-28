@@ -67,12 +67,13 @@ func NewRoleService(uc *biz.RoleUsecase) *RoleService {
 
 // ListRoles 列出当前租户的全部角色。
 func (s *RoleService) ListRoles(ctx context.Context) (*ListRoleOutput, error) {
-	var roles []*biz.Role
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		roles, err = s.uc.ListRoles(ctx)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	roles, err := s.uc.ListRoles(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,12 +86,13 @@ func (s *RoleService) ListRoles(ctx context.Context) (*ListRoleOutput, error) {
 
 // GetRole 返回 ID 为 id 的角色。
 func (s *RoleService) GetRole(ctx context.Context, id uint64) (*RoleOutput, error) {
-	var r *biz.Role
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		r, err = s.uc.GetRole(ctx, id)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	r, err := s.uc.GetRole(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -130,28 +132,29 @@ func (s *RoleService) UpdateRole(ctx context.Context, in *UpdateRoleInput) (*Rol
 
 // DeleteRole 删除 ID 为 id 的自定义角色。
 func (s *RoleService) DeleteRole(ctx context.Context, id uint64) error {
-	return idb.Public.Use(ctx, func(ctx context.Context) error {
-		role, err := s.uc.GetRole(ctx, id)
-		if err != nil {
-			return err
-		}
-		// 删除事务的第一条 SQL 必须锁住角色分配。
-		return idb.Public.Transaction(ctx, func(ctx context.Context) error {
-			return s.uc.DeleteRole(ctx, role)
-		})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	role, err := s.uc.GetRole(ctx, id)
+	if err != nil {
+		return err
+	}
+	// 删除事务的第一条 SQL 必须锁住角色分配。
+	return idb.Public.Transaction(ctx, func(ctx context.Context) error {
+		return s.uc.DeleteRole(ctx, role)
 	})
 }
 
 // IsAdmin 报告当前租户的账号 accountID 是不是管理员。
 func (s *RoleService) IsAdmin(ctx context.Context, accountID uint64) (bool, error) {
-	var admin bool
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		admin, err = s.uc.IsAdmin(ctx, accountID)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
 	if err != nil {
 		return false, err
 	}
-	return admin, nil
+	defer release()
+
+	return s.uc.IsAdmin(ctx, accountID)
 }

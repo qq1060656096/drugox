@@ -47,12 +47,10 @@ func sessionToken(n int, tenantID, accountID uint64) *biz.RefreshToken {
 // saveSession 保存 token，返回填上 ID 的那条。
 func saveSession(t *testing.T, ctx context.Context, token *biz.RefreshToken) *biz.RefreshToken {
 	t.Helper()
-	var saved *biz.RefreshToken
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		saved, err = data.NewRefreshTokenRepo().Save(ctx, token)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	saved, err := data.NewRefreshTokenRepo().Save(ctx, token)
 	require.NoError(t, err)
 	return saved
 }

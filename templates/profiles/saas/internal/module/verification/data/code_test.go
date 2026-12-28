@@ -100,9 +100,11 @@ func TestCodeRepoSave(t *testing.T) {
 // TestCodeRepoSaveInterval 检查同一个号隔够 interval 才存得下，不分用途，正好隔够也行；没存成的什么都不留，
 // 也不会让下一次等得更久；别的号不受影响。
 func TestCodeRepoSaveInterval(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewCodeRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		saveAt := func(contact string, purpose int8, after time.Duration) error {
 			t.Helper()
 			c := newCode(contact, purpose)
@@ -226,9 +228,11 @@ func TestCodeRepoFindLatest(t *testing.T) {
 
 // TestCodeRepoAttempts 检查占和还：占到上限就占不到了，还不会减到 0 以下，别的行不动；用掉的、没有的都占不到。
 func TestCodeRepoAttempts(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewCodeRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		c, other := save(t, ctx, repo, newCode(mobile, biz.PurposeRegister)), save(t, ctx, repo, newCode(mobile, biz.PurposeRegister))
 		take := func(id uint64) bool {
 			t.Helper()
@@ -257,29 +261,32 @@ func TestCodeRepoAttempts(t *testing.T) {
 func TestCheckCodeConcurrently(t *testing.T) {
 	dbs, _ := plain.Open(t)
 	repo, sender := data.NewCodeRepo(), &biztest.Sender{}
-	idbtest.Public(t, dbs, func(ctx context.Context) {
-		uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt }))
-		require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
-		code, wrong := sender.LastCode(), "000000"
-		if code == wrong {
-			wrong = "000001"
-		}
+	ctx := idb.WithManager(t.Context(), dbs)
+	uc := biz.NewCodeUsecase(repo, sender, biz.WithClock(func() time.Time { return sentAt }))
+	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
+	code, wrong := sender.LastCode(), "000000"
+	if code == wrong {
+		wrong = "000001"
+	}
 
-		errs := make([]error, 20)
-		var wg sync.WaitGroup
-		for i := range errs {
-			wg.Go(func() {
-				request := idb.WithManager(t.Context(), dbs)
-				errs[i] = idb.Public.Use(request, func(ctx context.Context) error {
-					_, err := uc.CheckCode(ctx, mobile, biz.PurposeRegister, wrong)
-					return err
-				})
-			})
-		}
-		wg.Wait()
-		for _, err := range errs {
-			require.ErrorIs(t, err, biz.ErrInvalidCode)
-		}
+	errs := make([]error, 20)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() {
+			ctx, release, err := idb.Public.WithDB(ctx)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer release()
+			_, errs[i] = uc.CheckCode(ctx, mobile, biz.PurposeRegister, wrong)
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		require.ErrorIs(t, err, biz.ErrInvalidCode)
+	}
+	idbtest.Public(t, dbs, func(ctx context.Context) {
 		c, err := repo.FindLatestByPurpose(ctx, mobile, biz.PurposeRegister)
 		require.NoError(t, err)
 		assert.Equal(t, biz.MaxFails, c.FailCount)
@@ -290,9 +297,11 @@ func TestCheckCodeConcurrently(t *testing.T) {
 
 // TestCodeRepoStorageErrors 检查库出错时（这里是表没了）每个方法都返回库的错误，不当成没有验证码，错误里不带手机号。
 func TestCodeRepoStorageErrors(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewCodeRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		require.NoError(t, db.Exec("DROP TABLE verification_code").Error)
 
 		_, saveErr := saveCode(ctx, repo, newCode(mobile, biz.PurposeRegister), biz.SendInterval)

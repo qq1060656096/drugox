@@ -145,12 +145,13 @@ func NewSubscriptionService(uc *biz.SubscriptionUsecase, tenants Tenants) *Subsc
 
 // ListStoreApps 列出商店里的应用，标明当前租户开通了哪些。
 func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreAppsOutput, error) {
-	var items []*biz.Listing
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		items, err = s.uc.ListStoreApps(ctx)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	items, err := s.uc.ListStoreApps(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -163,12 +164,13 @@ func (s *SubscriptionService) ListStoreApps(ctx context.Context) (*ListStoreApps
 
 // GetStoreApp 返回商店里一个应用的详情。
 func (s *SubscriptionService) GetStoreApp(ctx context.Context, code string) (*StoreAppOutput, error) {
-	var l *biz.Listing
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		l, err = s.uc.GetStoreApp(ctx, code)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	l, err := s.uc.GetStoreApp(ctx, code)
 	if err != nil {
 		return nil, err
 	}
@@ -194,12 +196,13 @@ func (s *SubscriptionService) InstallApp(ctx context.Context, code string) (*Ins
 
 // ListInstalledApps 列出当前租户开通了的应用。
 func (s *SubscriptionService) ListInstalledApps(ctx context.Context) (*ListInstalledAppsOutput, error) {
-	var items []*biz.Listing
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		items, err = s.uc.ListInstalledApps(ctx)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	items, err := s.uc.ListInstalledApps(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +259,11 @@ func (s *SubscriptionService) GrantApp(ctx context.Context, in *GrantAppInput) (
 
 // CheckApp 检查当前租户现在能不能用应用 code，能用返回 nil。
 func (s *SubscriptionService) CheckApp(ctx context.Context, code string) error {
-	return idb.Public.Use(ctx, func(ctx context.Context) error {
-		return s.uc.CheckApp(ctx, code)
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return s.uc.CheckApp(ctx, code)
 }

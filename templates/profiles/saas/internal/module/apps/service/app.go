@@ -110,14 +110,15 @@ func NewAppService(uc *biz.AppUsecase) *AppService {
 
 // CreateApp 新建一个草稿状态的应用。编码被占时返回 biz.ErrCodeTaken。
 func (s *AppService) CreateApp(ctx context.Context, in *CreateAppInput) (*AppOutput, error) {
-	var app *biz.App
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		app, err = s.uc.CreateApp(ctx, biz.CreateAppParams{
-			Code: in.Code, Name: in.Name, Icon: in.Icon, Summary: in.Summary, Detail: in.Detail,
-			Sort: in.Sort, ChargeType: in.ChargeType,
-		})
-		return err
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	app, err := s.uc.CreateApp(ctx, biz.CreateAppParams{
+		Code: in.Code, Name: in.Name, Icon: in.Icon, Summary: in.Summary, Detail: in.Detail,
+		Sort: in.Sort, ChargeType: in.ChargeType,
 	})
 	return appOutput(app, err)
 }
@@ -171,12 +172,13 @@ func (s *AppService) RemoveDependency(ctx context.Context, in *RemoveDependencyI
 
 // ListApp 列出全部应用。
 func (s *AppService) ListApp(ctx context.Context) (*ListAppOutput, error) {
-	var apps []*biz.App
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		apps, err = s.uc.ListApps(ctx)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	apps, err := s.uc.ListApps(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -116,9 +116,13 @@ func (s *GoodsService) UpdateGoods(ctx context.Context, in *UpdateGoodsInput) (*
 
 // DeleteGoods 删除 ID 为 id 的商品。
 func (s *GoodsService) DeleteGoods(ctx context.Context, id uint64) error {
-	return idb.Business.Use(ctx, func(ctx context.Context) error {
-		return s.uc.DeleteGoods(ctx, id)
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return s.uc.DeleteGoods(ctx, id)
 }
 
 // GetGoods 返回 ID 为 id 的商品。

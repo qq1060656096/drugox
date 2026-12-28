@@ -138,10 +138,7 @@ func TestUnknownTenant(t *testing.T) {
 		"not in the table": idbtest.Context(t, 99),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := idb.Business.Use(idb.WithManager(ctx, dbs), func(context.Context) error {
-				t.Fatal("the repository must not run for an unknown tenant")
-				return nil
-			})
+			_, _, err := idb.Business.WithDB(idb.WithManager(ctx, dbs))
 			require.ErrorIs(t, err, idb.ErrUnknownTenant)
 		})
 	}

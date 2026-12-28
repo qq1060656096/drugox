@@ -36,8 +36,10 @@ func assertDatabase(t *testing.T, got *biz.Database, name string, accept bool, t
 
 // TestDatabaseRepo 在临时库上执行项目的实际迁移，检查登记、重复登记、开关收新租户和列表，租户按 db_name 数。
 func TestDatabaseRepo(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		repo := NewDatabaseRepo()
 
 		items, err := repo.List(ctx)
@@ -97,10 +99,13 @@ func TestDatabaseRepoSaveConcurrently(t *testing.T) {
 	for i := range errs {
 		wg.Go(func() {
 			ctx := idb.WithManager(t.Context(), dbs)
-			errs[i] = idb.Public.Use(ctx, func(ctx context.Context) error {
-				_, err := repo.Save(ctx, d)
-				return err
-			})
+			ctx, release, err := idb.Public.WithDB(ctx)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer release()
+			_, errs[i] = repo.Save(ctx, d)
 		})
 	}
 	wg.Wait()
@@ -117,13 +122,15 @@ func TestDatabaseRepoSaveConcurrently(t *testing.T) {
 
 // TestDatabaseRepoStorageErrors 检查库出错时（这里是表没了）返回库的错误，不当成登记过或没登记过。
 func TestDatabaseRepoStorageErrors(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		repo := NewDatabaseRepo()
 		d := newDatabase(t, "shop_biz_01", false)
 		require.NoError(t, db.WithContext(ctx).Exec("DROP TABLE business_database").Error)
 
-		_, err := repo.Save(ctx, d)
+		_, err = repo.Save(ctx, d)
 		require.ErrorContains(t, err, `tenants: add database "shop_biz_01"`)
 		assert.NotErrorIs(t, err, biz.ErrDatabaseExists)
 		_, err = repo.Update(ctx, d)

@@ -91,9 +91,11 @@ func sameTime(t *testing.T, want time.Time, got *time.Time, column string) {
 // TestRefreshTokenRepoSaveAndFind 在临时库上执行项目的实际迁移，检查存一张 refresh token：库里那一行每一列都对，
 // 链的编号存的是 ULID 的 26 个字符；按哈希找回来和存进去的一样；找不到时返回 biz.ErrNotFound。
 func TestRefreshTokenRepoSaveAndFind(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		chain := ulid.Make().String()
 		require.Len(t, chain, 26)
 
@@ -145,9 +147,11 @@ func TestRefreshTokenRepoSaveAndFind(t *testing.T) {
 // TestRefreshTokenRepoRotate 检查续期时的那一步：把旧的标成用过、存下新的；旧的用过而且过了宽限期、已经作废、
 // 根本没有这一张时返回 biz.ErrStale，什么都不存。
 func TestRefreshTokenRepoRotate(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(1, chain))
 
@@ -195,9 +199,11 @@ func TestRefreshTokenRepoRotate(t *testing.T) {
 // TestRefreshTokenRepoRotateReuse 检查宽限期里用过的还能再换，换几次都行：每次都存下一张新的，都能用；
 // 第一次用掉的时间不变，所以宽限期不会越用越长；作废以后就不能换了。
 func TestRefreshTokenRepoRotateReuse(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(0, chain))
 
@@ -215,7 +221,7 @@ func TestRefreshTokenRepoRotateReuse(t *testing.T) {
 		assert.EqualValues(t, 4, count(t, db))
 
 		require.NoError(t, repo.RevokeChain(ctx, chain, usedAt))
-		_, err := rotate(ctx, repo, old.ID, usedAt, grace, newToken(4, chain))
+		_, err = rotate(ctx, repo, old.ID, usedAt, grace, newToken(4, chain))
 		require.ErrorIs(t, err, biz.ErrStale, "revoked")
 		assert.Equal(t, 2, load(t, db, old.ID).ReuseCount)
 		assert.EqualValues(t, 4, count(t, db))
@@ -242,37 +248,39 @@ func rotateConcurrently(t *testing.T, grace time.Duration) (won int, saved int64
 	t.Helper()
 	dbs, db := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
+	chain := ulid.Make().String()
+	var old *biz.RefreshToken
 	idbtest.Public(t, dbs, func(ctx context.Context) {
-		chain := ulid.Make().String()
-		old := save(t, ctx, repo, newToken(0, chain))
-
-		errs := make([]error, 8)
-		request := idb.WithManager(t.Context(), dbs) // 每个请求各自借库
-		var wg sync.WaitGroup
-		for i := range errs {
-			wg.Go(func() {
-				_, errs[i] = rotate(request, repo, old.ID, issuedAt.Add(time.Hour), grace, newToken(i+1, chain))
-			})
-		}
-		wg.Wait()
-
-		for _, err := range errs {
-			if err == nil {
-				won++
-				continue
-			}
-			require.ErrorIs(t, err, biz.ErrStale)
-		}
+		old = save(t, ctx, repo, newToken(0, chain))
 	})
+	errs := make([]error, 8)
+	request := idb.WithManager(t.Context(), dbs) // 每个请求各自借库
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() {
+			_, errs[i] = rotate(request, repo, old.ID, issuedAt.Add(time.Hour), grace, newToken(i+1, chain))
+		})
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		if err == nil {
+			won++
+			continue
+		}
+		require.ErrorIs(t, err, biz.ErrStale)
+	}
 	return won, count(t, db)
 }
 
 // TestRefreshTokenRepoRotateRollsBack 检查续期时新的那一张存不进去（哈希和已有的重复），整个事务回滚：
 // 旧的那张还是没用过，能再续。
 func TestRefreshTokenRepoRotateRollsBack(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		chain := ulid.Make().String()
 		old := save(t, ctx, repo, newToken(1, chain))
 
@@ -290,9 +298,11 @@ func TestRefreshTokenRepoRotateRollsBack(t *testing.T) {
 
 // TestRefreshTokenRepoRevokeChain 检查作废一条链：链上没作废的都作废，用过的、没用过的一起；早就作废的不动；别的链不受影响。
 func TestRefreshTokenRepoRevokeChain(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		chain, otherChain := ulid.Make().String(), ulid.Make().String()
 		require.NotEqual(t, chain, otherChain)
 
@@ -338,37 +348,48 @@ func revokeWhileRotating(t *testing.T, used bool) {
 	dbs, db := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	request := idb.WithManager(t.Context(), dbs) // 续期的请求自己借库，不和作废的共用
-	idbtest.Public(t, dbs, func(ctx context.Context) {
-		now := issuedAt.Add(time.Hour)
-		for i := range 10 {
-			chain := ulid.Make().String()
-			old := save(t, ctx, repo, newToken(3*i, chain))
-			if used {
-				_, err := rotate(ctx, repo, old.ID, now, grace, newToken(3*i+2, chain))
-				require.NoError(t, err)
-			}
-			var rotateErr, revokeErr error
-			var wg sync.WaitGroup
-			wg.Go(func() { _, rotateErr = rotate(request, repo, old.ID, now, grace, newToken(3*i+1, chain)) })
-			wg.Go(func() { revokeErr = repo.RevokeChain(ctx, chain, now) })
-			wg.Wait()
-			require.NoError(t, revokeErr)
-			if rotateErr != nil {
-				require.ErrorIs(t, rotateErr, biz.ErrStale)
-			}
-
-			var alive int64
-			require.NoError(t, db.Raw("SELECT COUNT(*) FROM tenant_refresh_token WHERE chain_id = ? AND revoked_at IS NULL", chain).Scan(&alive).Error)
-			assert.Zero(t, alive, "round %d", i)
+	now := issuedAt.Add(time.Hour)
+	for i := range 10 {
+		chain := ulid.Make().String()
+		var old *biz.RefreshToken
+		idbtest.Public(t, dbs, func(ctx context.Context) {
+			old = save(t, ctx, repo, newToken(3*i, chain))
+		})
+		if used {
+			_, err := rotate(request, repo, old.ID, now, grace, newToken(3*i+2, chain))
+			require.NoError(t, err)
 		}
-	})
+		var rotateErr, revokeErr error
+		var wg sync.WaitGroup
+		wg.Go(func() { _, rotateErr = rotate(request, repo, old.ID, now, grace, newToken(3*i+1, chain)) })
+		wg.Go(func() {
+			ctx, release, err := idb.Public.WithDB(request)
+			if err != nil {
+				revokeErr = err
+				return
+			}
+			defer release()
+			revokeErr = repo.RevokeChain(ctx, chain, now)
+		})
+		wg.Wait()
+		require.NoError(t, revokeErr)
+		if rotateErr != nil {
+			require.ErrorIs(t, rotateErr, biz.ErrStale)
+		}
+
+		var alive int64
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM tenant_refresh_token WHERE chain_id = ? AND revoked_at IS NULL", chain).Scan(&alive).Error)
+		assert.Zero(t, alive, "round %d", i)
+	}
 }
 
 // TestRefreshTokenRepoStorageErrors 检查库出错时（这里是表没了）每个方法都返回库的错误：不当成找不到、已经用过。
 func TestRefreshTokenRepoStorageErrors(t *testing.T) {
-	dbs, db := plain.Open(t)
+	dbs, _ := plain.Open(t)
 	repo := data.NewRefreshTokenRepo()
 	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
 		require.NoError(t, db.Exec("DROP TABLE tenant_refresh_token").Error)
 		chain := ulid.Make().String()
 

@@ -94,16 +94,18 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 	if err := p.Validate(ctx); err != nil {
 		return nil, err
 	}
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	var pair *biz.TokenPair
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		if p.GrantType == biz.GrantPassword {
-			pair, err = s.passwordLogin(ctx, p)
-		} else {
-			pair, err = s.refresh(ctx, p.RefreshToken)
-		}
-		return err
-	})
+	if p.GrantType == biz.GrantPassword {
+		pair, err = s.passwordLogin(ctx, p)
+	} else {
+		pair, err = s.refresh(ctx, p.RefreshToken)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -168,9 +170,13 @@ func (s *TokenService) refresh(ctx context.Context, plain string) (*biz.TokenPai
 
 // Revoke 退出 in.Token 所在的那次登录。token 不认识、过期了、已经作废了也算成功。
 func (s *TokenService) Revoke(ctx context.Context, in *RevokeInput) error {
-	return idb.Public.Use(ctx, func(ctx context.Context) error {
-		return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	return s.uc.Revoke(ctx, biz.RevokeParams{Token: in.Token})
 }
 
 // withTenant 把租户 tenantID 放进 ctx：account 模块从 ctx 里取租户，登录、续期的请求不带租户，是本模块查出来的。

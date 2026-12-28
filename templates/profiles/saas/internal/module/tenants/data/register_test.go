@@ -31,10 +31,10 @@ type registerTest struct {
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	err := idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
-		_, err := NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), dbs))
+	require.NoError(t, err)
+	defer release()
+	_, err = NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
 	require.NoError(t, err)
 	configured := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
 	return &registerTest{db: db, dbs: dbs, repo: NewRegisterRepo(configured).(*registerRepo)}

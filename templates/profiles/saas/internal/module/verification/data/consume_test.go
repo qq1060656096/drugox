@@ -33,16 +33,12 @@ func setup(t *testing.T) (ctx context.Context, db *gorm.DB, check func() (uint64
 	require.NoError(t, service.NewCodeService(uc).SendCode(ctx, &service.SendCodeInput{Mobile: mobile, Purpose: int(biz.PurposeRegister)}))
 	code := sender.LastCode()
 	check = func() (uint64, error) {
-		var id uint64
-		err := idb.Public.Use(ctx, func(ctx context.Context) error {
-			var err error
-			id, err = uc.CheckCode(ctx, mobile, biz.PurposeRegister, code)
-			return err
-		})
+		ctx, release, err := idb.Public.WithDB(ctx)
 		if err != nil {
 			return 0, err
 		}
-		return id, nil
+		defer release()
+		return uc.CheckCode(ctx, mobile, biz.PurposeRegister, code)
 	}
 	id, err := check()
 	require.NoError(t, err)

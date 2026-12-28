@@ -20,6 +20,7 @@ import (
 	"github.com/qq1060656096/drugox/mconfig"
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mlog"
+	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
@@ -249,7 +250,8 @@ func TestUsecase(t *testing.T) {
 	uc, err := NewUsecase(f.app)
 	require.NoError(t, err)
 
-	require.NoError(t, idb.Public.Use(idb.WithManager(idbtest.Context(t, 1), f.app.DB), func(ctx context.Context) error {
+	idbtest.Public(t, f.app.DB, func(base context.Context) {
+		ctx := mtenant.WithID(base, "1")
 		ok, err := uc.IsAdmin(ctx, boss)
 		require.NoError(t, err)
 		assert.True(t, ok)
@@ -257,8 +259,7 @@ func TestUsecase(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, byAccount[boss], 1)
 		assert.Equal(t, "Administrator", byAccount[boss][0].Name)
-		return nil
-	}))
+	})
 
 	requireAdmin, err := RequireAdmin(f.app)
 	require.NoError(t, err)

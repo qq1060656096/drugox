@@ -63,12 +63,13 @@ func NewDatabaseService(uc *biz.DatabaseUsecase) *DatabaseService {
 // AddDatabase 登记一个业务库，返回登记后的。不在配置里时返回 *biz.DatabaseNotConfiguredError，
 // 登记过时返回 biz.ErrDatabaseExists，不改原来的。
 func (s *DatabaseService) AddDatabase(ctx context.Context, in *AddDatabaseInput) (*DatabaseOutput, error) {
-	var d *biz.Database
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		d, err = s.uc.AddDatabase(ctx, biz.AddDatabaseParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	d, err := s.uc.AddDatabase(ctx, biz.AddDatabaseParams{Name: in.Name, AcceptNewTenant: in.AcceptNewTenant})
 	if err != nil {
 		return nil, err
 	}
@@ -93,12 +94,13 @@ func (s *DatabaseService) SetAcceptNewTenant(ctx context.Context, in *SetAcceptN
 
 // ListDatabase 列出登记过的全部业务库。
 func (s *DatabaseService) ListDatabase(ctx context.Context) (*ListDatabaseOutput, error) {
-	var items []*biz.Database
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		var err error
-		items, err = s.uc.ListDatabase(ctx)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	items, err := s.uc.ListDatabase(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -68,19 +68,19 @@ func (f *fixture) service(now time.Time) *service.EmployeeService {
 }
 
 func (f *fixture) disable(ctx context.Context, operatorID, id uint64, now time.Time) (*service.EmployeeOutput, error) {
-	return f.service(now).DisableEmployee(idb.WithManager(ctx, f.dbs), &service.DisableEmployeeInput{ID: id, OperatorID: operatorID})
+	return f.service(now).DisableEmployee(ctx, &service.DisableEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) enable(ctx context.Context, operatorID, id uint64, now time.Time) (*service.EmployeeOutput, error) {
-	return f.service(now).EnableEmployee(idb.WithManager(ctx, f.dbs), &service.EnableEmployeeInput{ID: id, OperatorID: operatorID})
+	return f.service(now).EnableEmployee(ctx, &service.EnableEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) delete(ctx context.Context, operatorID, id uint64, now time.Time) error {
-	return f.service(now).DeleteEmployee(idb.WithManager(ctx, f.dbs), &service.DeleteEmployeeInput{ID: id, OperatorID: operatorID})
+	return f.service(now).DeleteEmployee(ctx, &service.DeleteEmployeeInput{ID: id, OperatorID: operatorID})
 }
 
 func (f *fixture) setRoles(ctx context.Context, operatorID, id uint64, roleIDs []uint64, now time.Time) (*service.EmployeeOutput, error) {
-	return f.service(now).SetEmployeeRoles(idb.WithManager(ctx, f.dbs), &service.SetEmployeeRolesInput{ID: id, OperatorID: operatorID, RoleIDs: roleIDs})
+	return f.service(now).SetEmployeeRoles(ctx, &service.SetEmployeeRolesInput{ID: id, OperatorID: operatorID, RoleIDs: roleIDs})
 }
 
 // save 用工厂 biz.NewEmployee 造一个员工，登录名是 loginName，存进 ctx 的租户。
@@ -94,10 +94,10 @@ func (f *fixture) save(t *testing.T, ctx context.Context, loginName string) *biz
 }
 
 // assign 把角色 roleIDs 分给租户 tenantID 的账号 accountID。
-func (f *fixture) assign(t *testing.T, tenantID, accountID uint64, roleIDs ...uint64) {
+func (f *fixture) assign(t *testing.T, ctx context.Context, tenantID, accountID uint64, roleIDs ...uint64) {
 	t.Helper()
 	roles := rolesbiz.NewRoleUsecase(f.roles)
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		if err := roles.LockAssignments(ctx, tenantID); err != nil {
 			return err
 		}
@@ -106,86 +106,80 @@ func (f *fixture) assign(t *testing.T, tenantID, accountID uint64, roleIDs ...ui
 }
 
 // admin 在租户 tenantID 建一个管理员员工，这家还没有系统角色时先建。
-func (f *fixture) admin(t *testing.T, tenantID uint64, loginName string) *biz.Employee {
+func (f *fixture) admin(t *testing.T, ctx context.Context, tenantID uint64, loginName string) *biz.Employee {
 	t.Helper()
 	roleID, ok := f.adminRoles[tenantID]
 	if !ok {
-		require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
+		require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) (err error) {
 			roleID, err = rolesbiz.NewRoleUsecase(f.roles).CreateAdmin(ctx, tenantID, start)
 			return err
 		}))
 		f.adminRoles[tenantID] = roleID
 	}
-	e := f.save(t, idbtest.Context(t, tenantID), loginName)
-	f.assign(t, tenantID, e.AccountID, roleID)
+	e := f.save(t, mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10)), loginName)
+	f.assign(t, ctx, tenantID, e.AccountID, roleID)
 	return e
 }
 
 // login 给账号存一张 refresh token，返回它的哈希。
-func (f *fixture) login(t *testing.T, tenantID, accountID uint64) string {
+func (f *fixture) login(t *testing.T, ctx context.Context, tenantID, accountID uint64) string {
 	t.Helper()
 	hash := fmt.Sprintf("%064d", accountID)
-	err := idb.Public.Use(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
-		_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
-			TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
-			ExpiresAt: later.Add(time.Hour), CreatedAt: start,
-		})
-		return err
+	ctx, release, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	_, err = f.tokens.Save(ctx, &oauthbiz.RefreshToken{
+		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: fmt.Sprintf("%026d", accountID),
+		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 	})
 	require.NoError(t, err)
 	return hash
 }
 
 // lateLogin 给账号再存一张 refresh token，和 login 存的、和别的 mark 存的都不重复，返回它的哈希。
-func (f *fixture) lateLogin(t *testing.T, tenantID, accountID uint64, mark string) string {
+func (f *fixture) lateLogin(t *testing.T, ctx context.Context, tenantID, accountID uint64, mark string) string {
 	t.Helper()
 	hash := strings.Repeat(mark, 64)
-	err := idb.Public.Use(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
-		_, err := f.tokens.Save(ctx, &oauthbiz.RefreshToken{
-			TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: strings.Repeat(mark, 26),
-			ExpiresAt: later.Add(time.Hour), CreatedAt: start,
-		})
-		return err
+	ctx, release, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	_, err = f.tokens.Save(ctx, &oauthbiz.RefreshToken{
+		TokenHash: hash, TenantID: tenantID, AccountID: accountID, ChainID: strings.Repeat(mark, 26),
+		ExpiresAt: later.Add(time.Hour), CreatedAt: start,
 	})
 	require.NoError(t, err)
 	return hash
 }
 
 // revoked 报告哈希是 hash 的 refresh token 作废了没有。
-func (f *fixture) revoked(t *testing.T, hash string) bool {
+func (f *fixture) revoked(t *testing.T, ctx context.Context, hash string) bool {
 	t.Helper()
-	var token *oauthbiz.RefreshToken
-	err := idb.Public.Use(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) error {
-		var err error
-		token, err = f.tokens.FindByHash(ctx, hash)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	token, err := f.tokens.FindByHash(ctx, hash)
 	require.NoError(t, err)
 	return token.RevokedAt != nil
 }
 
 // account 读租户 tenantID 的账号。
-func (f *fixture) account(t *testing.T, tenantID, id uint64) *accountbiz.Account {
+func (f *fixture) account(t *testing.T, ctx context.Context, tenantID, id uint64) *accountbiz.Account {
 	t.Helper()
-	var a *accountbiz.Account
-	err := idb.Public.Use(idb.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
-		var err error
-		a, err = f.accounts.GetAccount(ctx, id)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10)))
+	require.NoError(t, err)
+	defer release()
+	a, err := f.accounts.GetAccount(ctx, id)
 	require.NoError(t, err)
 	return a
 }
 
 // assigned 返回租户 tenantID 的账号分到的角色 ID。
-func (f *fixture) assigned(t *testing.T, tenantID, accountID uint64) []uint64 {
+func (f *fixture) assigned(t *testing.T, ctx context.Context, tenantID, accountID uint64) []uint64 {
 	t.Helper()
-	var byAccount map[uint64][]*rolesbiz.Role
-	err := idb.Public.Use(idb.WithManager(idbtest.Context(t, tenantID), f.dbs), func(ctx context.Context) error {
-		var err error
-		byAccount, err = f.roles.ListByAccounts(ctx, []uint64{accountID})
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(mtenant.WithID(ctx, strconv.FormatUint(tenantID, 10)))
+	require.NoError(t, err)
+	defer release()
+	byAccount, err := f.roles.ListByAccounts(ctx, []uint64{accountID})
 	require.NoError(t, err)
 	ids := []uint64{}
 	for _, r := range byAccount[accountID] {
@@ -212,7 +206,7 @@ func TestSaveAndRead(t *testing.T) {
 		e := f.save(t, ctx, "wang@example.com")
 		require.NotZero(t, e.ID)
 		require.NotZero(t, e.AccountID)
-		a := f.account(t, 1, e.AccountID)
+		a := f.account(t, ctx, 1, e.AccountID)
 		assert.Equal(t, accountbiz.TypeInternal, a.Type)
 		assert.Equal(t, "wang@example.com", a.LoginName)
 		assert.Equal(t, accountbiz.LoginNameEmail, a.LoginNameType)
@@ -288,37 +282,37 @@ func TestDisableEnable(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		boss := f.admin(t, 1, "boss")
+		boss := f.admin(t, ctx, 1, "boss")
 		clerk := f.save(t, ctx, "clerk")
-		token, bossToken := f.login(t, 1, clerk.AccountID), f.login(t, 1, boss.AccountID)
+		token, bossToken := f.login(t, ctx, 1, clerk.AccountID), f.login(t, ctx, 1, boss.AccountID)
 
 		got, err := f.disable(ctx, boss.AccountID, clerk.ID, later)
 		require.NoError(t, err)
 		assert.Equal(t, clerk.ID, got.ID)
 		assert.Equal(t, clerk.AccountID, got.AccountID)
-		assert.Equal(t, accountbiz.StatusDisabled, f.account(t, 1, clerk.AccountID).Status)
-		assert.True(t, f.revoked(t, token))
-		assert.False(t, f.revoked(t, bossToken))
+		assert.Equal(t, accountbiz.StatusDisabled, f.account(t, ctx, 1, clerk.AccountID).Status)
+		assert.True(t, f.revoked(t, ctx, token))
+		assert.False(t, f.revoked(t, ctx, bossToken))
 		_, err = f.disable(ctx, boss.AccountID, clerk.ID, later)
 		require.NoError(t, err, "disabling again is not an error")
 
 		// 停用那一刻正在用密码登录的请求，可能在停用之后才存下它的 refresh token：启用时再作废一次
-		late := f.lateLogin(t, 1, clerk.AccountID, "a")
+		late := f.lateLogin(t, ctx, 1, clerk.AccountID, "a")
 		_, err = f.enable(ctx, boss.AccountID, clerk.ID, later)
 		require.NoError(t, err)
-		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, clerk.AccountID).Status)
-		assert.True(t, f.revoked(t, token), "enabling does not bring the old login back")
-		assert.True(t, f.revoked(t, late), "enabling revokes a token saved while the account was disabled")
+		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, ctx, 1, clerk.AccountID).Status)
+		assert.True(t, f.revoked(t, ctx, token), "enabling does not bring the old login back")
+		assert.True(t, f.revoked(t, ctx, late), "enabling revokes a token saved while the account was disabled")
 
-		current := f.lateLogin(t, 1, clerk.AccountID, "b")
+		current := f.lateLogin(t, ctx, 1, clerk.AccountID, "b")
 		_, err = f.enable(ctx, boss.AccountID, clerk.ID, later)
 		require.NoError(t, err)
-		assert.False(t, f.revoked(t, current), "enabling an enabled account does not sign it out")
+		assert.False(t, f.revoked(t, ctx, current), "enabling an enabled account does not sign it out")
 
 		_, err = f.disable(ctx, boss.AccountID, boss.ID, later)
 		require.ErrorIs(t, err, biz.ErrCannotChangeSelf)
-		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, boss.AccountID).Status)
-		assert.False(t, f.revoked(t, bossToken))
+		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, ctx, 1, boss.AccountID).Status)
+		assert.False(t, f.revoked(t, ctx, bossToken))
 		_, err = f.enable(ctx, boss.AccountID, boss.ID, later)
 		require.NoError(t, err, "enabling yourself changes nothing and is allowed")
 	})
@@ -329,7 +323,7 @@ func TestOperator(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
+		boss, deputy := f.admin(t, ctx, 1, "boss"), f.admin(t, ctx, 1, "deputy")
 		clerk := f.save(t, ctx, "clerk")
 
 		refused := func(t *testing.T, operatorID, id uint64, want error) {
@@ -347,20 +341,20 @@ func TestOperator(t *testing.T) {
 		refused(t, clerk.AccountID, deputy.ID, biz.ErrAdminRequired)
 		refused(t, clerk.AccountID, 999, biz.ErrAdminRequired)
 		// 别家的管理员
-		stranger := f.admin(t, 2, "boss")
+		stranger := f.admin(t, ctx, 2, "boss")
 		refused(t, stranger.AccountID, clerk.ID, biz.ErrAdminRequired)
 		_, err := f.disable(mtenant.WithID(base, "2"), stranger.AccountID, clerk.ID, later)
 		require.ErrorIs(t, err, biz.ErrNotFound)
 		// 员工不存在
 		refused(t, boss.AccountID, 999, biz.ErrNotFound)
-		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, deputy.AccountID).Status)
-		assert.Empty(t, f.assigned(t, 1, clerk.AccountID))
+		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, ctx, 1, deputy.AccountID).Status)
+		assert.Empty(t, f.assigned(t, ctx, 1, clerk.AccountID))
 
 		// 停用了的管理员：两个管理员互相停用时后一个在这里被挡住
 		_, err = f.disable(ctx, boss.AccountID, deputy.ID, later)
 		require.NoError(t, err)
 		refused(t, deputy.AccountID, boss.ID, biz.ErrAdminRequired)
-		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, 1, boss.AccountID).Status)
+		assert.Equal(t, accountbiz.StatusEnabled, f.account(t, ctx, 1, boss.AccountID).Status)
 	})
 }
 
@@ -368,7 +362,7 @@ func TestOperator(t *testing.T) {
 func TestConcurrentDisable(t *testing.T) {
 	f := newFixture(t)
 	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs) // 每个请求各自借库
-	a, b := f.admin(t, 1, "a"), f.admin(t, 1, "b")
+	a, b := f.admin(t, ctx, 1, "a"), f.admin(t, ctx, 1, "b")
 
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
@@ -391,8 +385,8 @@ func TestDelete(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
-		token := f.login(t, 1, deputy.AccountID)
+		boss, deputy := f.admin(t, ctx, 1, "boss"), f.admin(t, ctx, 1, "deputy")
+		token := f.login(t, ctx, 1, deputy.AccountID)
 
 		require.ErrorIs(t, f.delete(ctx, boss.AccountID, boss.ID, later), biz.ErrCannotChangeSelf)
 		require.NoError(t, f.delete(ctx, boss.AccountID, deputy.ID, later))
@@ -404,8 +398,8 @@ func TestDelete(t *testing.T) {
 		assert.Equal(t, int64(1), total)
 		_, err = f.accounts.GetAccount(ctx, deputy.AccountID)
 		require.ErrorIs(t, err, accountbiz.ErrNotFound)
-		assert.True(t, f.revoked(t, token))
-		assert.Empty(t, f.assigned(t, 1, deputy.AccountID))
+		assert.True(t, f.revoked(t, ctx, token))
+		assert.Empty(t, f.assigned(t, ctx, 1, deputy.AccountID))
 		require.ErrorIs(t, f.delete(ctx, boss.AccountID, deputy.ID, later), biz.ErrNotFound)
 		_, err = f.repo.Update(ctx, &biz.Employee{ID: deputy.ID, Name: "x", UpdatedAt: later})
 		require.ErrorIs(t, err, biz.ErrNotFound)
@@ -431,9 +425,10 @@ func (r failingRoles) RemoveAccount(ctx context.Context, tenantID, accountID uin
 // TestDeleteRollback 检查员工、账号、会话和角色分配共享同一个事务。
 func TestDeleteRollback(t *testing.T) {
 	f := newFixture(t)
-	boss, deputy := f.admin(t, 1, "boss"), f.admin(t, 1, "deputy")
-	token := f.login(t, 1, deputy.AccountID)
-	before := f.assigned(t, 1, deputy.AccountID)
+	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs)
+	boss, deputy := f.admin(t, ctx, 1, "boss"), f.admin(t, ctx, 1, "deputy")
+	token := f.login(t, ctx, 1, deputy.AccountID)
+	before := f.assigned(t, ctx, 1, deputy.AccountID)
 	require.NotEmpty(t, before)
 	failure := errors.New("role removal failed")
 	svc := service.NewEmployeeService(
@@ -441,7 +436,6 @@ func TestDeleteRollback(t *testing.T) {
 		f.accounts, failingRoles{Roles: rolesbiz.NewRoleUsecase(f.roles), err: failure},
 		oauthbiz.NewSessionUsecase(oauthdata.NewSessionRepo()),
 	)
-	ctx := idb.WithManager(idbtest.Context(t, 1), f.dbs)
 	err := svc.DeleteEmployee(ctx, &service.DeleteEmployeeInput{ID: deputy.ID, OperatorID: boss.AccountID})
 	require.ErrorIs(t, err, failure)
 
@@ -449,8 +443,8 @@ func TestDeleteRollback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, deputy.AccountID, got.AccountID)
 	assert.Equal(t, accountbiz.StatusEnabled, got.Status)
-	assert.False(t, f.revoked(t, token))
-	assert.Equal(t, before, f.assigned(t, 1, deputy.AccountID))
+	assert.False(t, f.revoked(t, ctx, token))
+	assert.Equal(t, before, f.assigned(t, ctx, 1, deputy.AccountID))
 }
 
 // TestSetRoles 检查整体替换角色；有别家的角色时什么都不改。
@@ -458,7 +452,7 @@ func TestSetRoles(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		boss := f.admin(t, 1, "boss")
+		boss := f.admin(t, ctx, 1, "boss")
 		clerk := f.save(t, ctx, "clerk")
 		newRole := func(tenantID uint64, code string) uint64 {
 			ctx := mtenant.WithID(base, strconv.FormatUint(tenantID, 10))
@@ -473,19 +467,19 @@ func TestSetRoles(t *testing.T) {
 		got, err := f.setRoles(ctx, boss.AccountID, clerk.ID, []uint64{sales, sales}, later)
 		require.NoError(t, err)
 		assert.Equal(t, clerk.AccountID, got.AccountID)
-		assert.Equal(t, []uint64{sales}, f.assigned(t, 1, clerk.AccountID))
+		assert.Equal(t, []uint64{sales}, f.assigned(t, ctx, 1, clerk.AccountID))
 
 		_, err = f.setRoles(ctx, boss.AccountID, clerk.ID, []uint64{sales, foreign}, later)
 		require.ErrorIs(t, err, biz.ErrRoleNotFound)
-		assert.Equal(t, []uint64{sales}, f.assigned(t, 1, clerk.AccountID), "nothing changes")
+		assert.Equal(t, []uint64{sales}, f.assigned(t, ctx, 1, clerk.AccountID), "nothing changes")
 
 		_, err = f.setRoles(ctx, boss.AccountID, clerk.ID, []uint64{}, later)
 		require.NoError(t, err)
-		assert.Empty(t, f.assigned(t, 1, clerk.AccountID))
+		assert.Empty(t, f.assigned(t, ctx, 1, clerk.AccountID))
 
 		_, err = f.setRoles(ctx, boss.AccountID, boss.ID, []uint64{}, later)
 		require.ErrorIs(t, err, biz.ErrCannotChangeSelf)
-		assert.Equal(t, []uint64{f.adminRoles[1]}, f.assigned(t, 1, boss.AccountID))
+		assert.Equal(t, []uint64{f.adminRoles[1]}, f.assigned(t, ctx, 1, boss.AccountID))
 	})
 }
 
@@ -509,7 +503,7 @@ func TestUnknownTenant(t *testing.T) {
 // create 和创建员工的服务一样，用公共库事务保存账号和员工。
 func (f *fixture) create(ctx context.Context, e *biz.Employee, hash string) (*biz.Employee, error) {
 	var saved *biz.Employee
-	err := idb.Public.Transaction(idb.WithManager(ctx, f.dbs), func(ctx context.Context) error {
+	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
 		tenantID, err := idb.TenantID(ctx)
 		if err != nil {
 			return err

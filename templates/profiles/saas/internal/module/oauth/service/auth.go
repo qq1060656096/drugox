@@ -43,25 +43,27 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (*Id
 		return nil, err
 	}
 
-	var id *biz.Identity
-	err = idb.Public.Use(ctx, func(ctx context.Context) error {
-		tenant, err := s.tenants.GetTenant(ctx, claims.TenantID)
-		if errors.Is(err, tenantsbiz.ErrNotFound) {
-			return fmt.Errorf("%w: %w", biz.ErrAccessTokenInvalid, err)
-		}
-		if err != nil {
-			return err
-		}
-		account, err := s.accounts.GetAccount(withTenant(ctx, claims.TenantID), claims.AccountID)
-		if errors.Is(err, accountbiz.ErrNotFound) {
-			return fmt.Errorf("%w: %w", biz.ErrAccessTokenInvalid, err)
-		}
-		if err != nil {
-			return err
-		}
-		id, err = s.uc.Authenticate(claims, tenant, account)
-		return err
-	})
+	ctx, release, err := idb.Public.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	tenant, err := s.tenants.GetTenant(ctx, claims.TenantID)
+	if errors.Is(err, tenantsbiz.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %w", biz.ErrAccessTokenInvalid, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	account, err := s.accounts.GetAccount(withTenant(ctx, claims.TenantID), claims.AccountID)
+	if errors.Is(err, accountbiz.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %w", biz.ErrAccessTokenInvalid, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.uc.Authenticate(claims, tenant, account)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,6 @@
 package account
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,13 +19,13 @@ func TestNewUsecase(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := idbtest.Context(t, 1)
-	require.NoError(t, idb.Public.Use(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
-		_, err = uc.FindForLogin(ctx, "13800000000")
-		require.ErrorIs(t, err, biz.ErrNotFound)
-		_, err = uc.GetAccount(ctx, 1)
-		require.ErrorIs(t, err, biz.ErrNotFound)
-		return nil
-	}))
+	ctx, release, err := idb.Public.WithDB(idb.WithManager(ctx, dbs))
+	require.NoError(t, err)
+	defer release()
+	_, err = uc.FindForLogin(ctx, "13800000000")
+	require.ErrorIs(t, err, biz.ErrNotFound)
+	_, err = uc.GetAccount(ctx, 1)
+	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 
 // TestNewUsecaseNoDatabase 检查应用没配数据库时 NewUsecase 返回错误。

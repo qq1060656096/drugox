@@ -302,17 +302,18 @@ func TestBusinessSequence(t *testing.T) {
 	}))
 
 	// 只借库时不能领号。业务库的号段也不能跨租户访问。
-	require.NoError(t, idb.Public.Use(ctx, func(ctx context.Context) error {
-		_, err := isequence.Next(ctx, 1, name, now)
-		require.ErrorIs(t, err, idb.ErrScopeNotFound)
-		return idb.Business.Transaction(ctx, func(ctx context.Context) error {
-			defined, err := isequence.Defined(ctx, 1, name)
-			require.NoError(t, err)
-			assert.True(t, defined)
-			_, err = isequence.Next(ctx, 2, name, now)
-			require.ErrorIs(t, err, idb.ErrInvalidScope)
-			return nil
-		})
+	ctx, releasePublic, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer releasePublic()
+	_, err = isequence.Next(ctx, 1, name, now)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	require.NoError(t, idb.Business.Transaction(ctx, func(ctx context.Context) error {
+		defined, err := isequence.Defined(ctx, 1, name)
+		require.NoError(t, err)
+		assert.True(t, defined)
+		_, err = isequence.Next(ctx, 2, name, now)
+		require.ErrorIs(t, err, idb.ErrInvalidScope)
+		return nil
 	}))
 
 	// 用商品表记录领到的号。第一次写入后回滚，重试时应拿到相同的编号。
@@ -336,20 +337,18 @@ func TestBusinessSequence(t *testing.T) {
 			return nil
 		})
 	}
-	require.NoError(t, idb.Public.Use(ctx, func(ctx context.Context) error {
-		require.ErrorIs(t, write(ctx, true), assert.AnError)
-		return write(ctx, false)
-	}))
-	require.NoError(t, idb.Business.Use(ctx, func(ctx context.Context) error {
-		db, err := idb.Business.DB(ctx)
-		require.NoError(t, err)
-		var codes []string
-		require.NoError(t, db.Table("goods").Where("tenant_id = ?", 1).Pluck("name", &codes).Error)
-		assert.Equal(t, []string{"B001"}, codes)
-		// 即使外层借着业务库，公共库事务也只推进公共库的号段。
-		assert.Equal(t, "P001", next(t, ctx, 1, name))
-		return nil
-	}))
+	require.ErrorIs(t, write(ctx, true), assert.AnError)
+	require.NoError(t, write(ctx, false))
+	ctx, releaseBusiness, err := idb.Business.WithDB(ctx)
+	require.NoError(t, err)
+	defer releaseBusiness()
+	db, err := idb.Business.DB(ctx)
+	require.NoError(t, err)
+	var codes []string
+	require.NoError(t, db.Table("goods").Where("tenant_id = ?", 1).Pluck("name", &codes).Error)
+	assert.Equal(t, []string{"B001"}, codes)
+	// 即使外层借着业务库，公共库事务也只推进公共库的号段。
+	assert.Equal(t, "P001", next(t, ctx, 1, name))
 }
 
 // TestNativeTransaction 检查直接用 GORM 开事务时，领号也跟随原生事务回滚。

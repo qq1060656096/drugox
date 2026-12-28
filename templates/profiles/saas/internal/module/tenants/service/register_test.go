@@ -58,10 +58,11 @@ func newRegisterTest(t *testing.T) *registerTest {
 	cfg := func() ([]string, error) { return []string{"shop_biz_01", "shop_biz_02"}, nil }
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_01", AcceptNewTenant: true}, at)
 	require.NoError(t, err)
-	require.NoError(t, idb.Public.Use(idb.WithManager(t.Context(), dbs), func(ctx context.Context) error {
-		_, err := data.NewDatabaseRepo().Save(ctx, d)
-		return err
-	}))
+	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), dbs))
+	require.NoError(t, err)
+	defer release()
+	_, err = data.NewDatabaseRepo().Save(ctx, d)
+	require.NoError(t, err)
 	svc := NewRegisterService(
 		biz.NewRegisterUsecase(data.NewRegisterRepo(cfg), "Asia/Shanghai"),
 		verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(), &biztest.Sender{}),
@@ -162,13 +163,7 @@ func TestRegister(t *testing.T) {
 
 	want := &biz.Tenant{ID: tenant.ID, Code: "GS000001", Name: "Shop 13800000001", Status: biz.StatusEnabled, TimeZone: "Asia/Shanghai", CreatedAt: reg.Now, UpdatedAt: reg.Now}
 	assert.Equal(t, want, tenant)
-	var stored *biz.Tenant
-	err = idb.Public.Use(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
-		var err error
-		stored, err = data.NewTenantRepo().FindByCode(ctx, "GS000001")
-		return err
-	})
-	require.NoError(t, err)
+	stored := rt.findByCode(t, "GS000001")
 	assert.Equal(t, want, stored)
 	var row struct {
 		RegistrantContact string
@@ -441,15 +436,19 @@ func TestRegisterSimilarCodes(t *testing.T) {
 	require.Contains(t, want, "GS000001", "the system still assigns its own code")
 	require.Len(t, want, 8)
 	for code, id := range want {
-		var got *biz.Tenant
-		err := idb.Public.Use(idb.WithManager(t.Context(), rt.dbs), func(ctx context.Context) error {
-			var err error
-			got, err = data.NewTenantRepo().FindByCode(ctx, code)
-			return err
-		})
-		require.NoError(t, err, code)
+		got := rt.findByCode(t, code)
 		assert.Equal(t, id, got.ID, code)
 	}
+}
+
+func (rt *registerTest) findByCode(t *testing.T, code string) *biz.Tenant {
+	t.Helper()
+	ctx, release, err := idb.Public.WithDB(idb.WithManager(t.Context(), rt.dbs))
+	require.NoError(t, err)
+	defer release()
+	got, err := data.NewTenantRepo().FindByCode(ctx, code)
+	require.NoError(t, err, code)
+	return got
 }
 
 // registerAll 同时注册 regs，返回各自的租户和错误，下标和 regs 对应。

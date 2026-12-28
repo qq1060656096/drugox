@@ -37,10 +37,10 @@ func newFixture(t *testing.T) fixture {
 }
 
 // create 在一个事务里给租户 tenantID 建一个内部账号，登录名是 loginName，密码的哈希是 hash-of-<登录名>。
-func (f fixture) create(t *testing.T, tenantID uint64, loginName string) *biz.Account {
+func (f fixture) create(t *testing.T, ctx context.Context, tenantID uint64, loginName string) *biz.Account {
 	t.Helper()
 	var created *biz.Account
-	require.NoError(t, idb.Public.Transaction(idb.WithManager(t.Context(), f.dbs), func(ctx context.Context) (err error) {
+	require.NoError(t, idb.Public.Transaction(ctx, func(ctx context.Context) (err error) {
 		created, err = biz.NewAccountUsecase(NewAccountRepo()).CreateInternal(ctx, biz.CreateInternalParams{
 			TenantID:      tenantID,
 			LoginName:     loginName,
@@ -54,22 +54,24 @@ func (f fixture) create(t *testing.T, tenantID uint64, loginName string) *biz.Ac
 }
 
 // createExternal 直接往表里插一个租户 tenantID 的外部账号，没有密码（password_hash 是 NULL）：现在还没有建外部账号的代码。
-func (f fixture) createExternal(t *testing.T, tenantID uint64, loginName, code string) {
+func (f fixture) createExternal(t *testing.T, ctx context.Context, tenantID uint64, loginName, code string) {
 	t.Helper()
-	f.exec(t, "INSERT INTO tenant_account (tenant_id, account_type, login_name, login_name_type, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+	f.exec(t, ctx, "INSERT INTO tenant_account (tenant_id, account_type, login_name, login_name_type, code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		tenantID, biz.TypeExternal, loginName, biz.LoginNameMobile, code, createdAt, createdAt)
 }
 
 // markDeleted 直接改库把账号 id 标成已删，写法和表上的约定一样：is_del 写自己的 id，和 deleted_at 一起改。
-func (f fixture) markDeleted(t *testing.T, id uint64) {
+func (f fixture) markDeleted(t *testing.T, ctx context.Context, id uint64) {
 	t.Helper()
-	f.exec(t, "UPDATE tenant_account SET is_del = account_id, deleted_at = ? WHERE account_id = ?", createdAt.Add(time.Hour), id)
+	f.exec(t, ctx, "UPDATE tenant_account SET is_del = account_id, deleted_at = ? WHERE account_id = ?", createdAt.Add(time.Hour), id)
 }
 
 // exec 直接在库上执行一条语句，要正好动到一行。
-func (f fixture) exec(t *testing.T, query string, args ...any) {
+func (f fixture) exec(t *testing.T, ctx context.Context, query string, args ...any) {
 	t.Helper()
-	res := f.dbs.MustDefault().WithContext(t.Context()).Exec(query, args...)
+	db, err := idb.Public.DB(ctx)
+	require.NoError(t, err)
+	res := db.Exec(query, args...)
 	require.NoError(t, res.Error)
 	assert.EqualValues(t, 1, res.RowsAffected, query)
 }
@@ -79,7 +81,7 @@ func TestFind(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		created := f.create(t, 1, mobile)
+		created := f.create(t, base, 1, mobile)
 
 		byName, err := f.uc.FindForLogin(ctx, mobile)
 		require.NoError(t, err)
@@ -115,14 +117,14 @@ func TestFindTenants(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx1, ctx2 := mtenant.WithID(base, "1"), mtenant.WithID(base, "2")
-		second := f.create(t, 2, mobile)
+		second := f.create(t, base, 2, mobile)
 
 		_, err := f.uc.FindForLogin(ctx1, mobile)
 		require.ErrorIs(t, err, biz.ErrNotFound, "the login name of another tenant")
 		_, err = f.uc.GetAccount(ctx1, second.ID)
 		require.ErrorIs(t, err, biz.ErrNotFound, "the id of another tenant's account")
 
-		first := f.create(t, 1, mobile)
+		first := f.create(t, base, 1, mobile)
 		require.NotEqual(t, first.ID, second.ID)
 		got, err := f.uc.FindForLogin(ctx1, mobile)
 		require.NoError(t, err)
@@ -140,7 +142,7 @@ func TestFindLoginNameCase(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		created := f.create(t, 1, "Wang@Example.com")
+		created := f.create(t, base, 1, "Wang@Example.com")
 		for _, loginName := range []string{"wang@example.com", "Wang@Example.com", "WANG@EXAMPLE.COM"} {
 			got, err := f.uc.FindForLogin(ctx, loginName)
 			require.NoError(t, err, loginName)
@@ -156,7 +158,7 @@ func TestFindForLoginInternalOnly(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		f.createExternal(t, 1, mobile, "EXT-1")
+		f.createExternal(t, base, 1, mobile, "EXT-1")
 		_, err := f.uc.FindForLogin(ctx, mobile)
 		require.ErrorIs(t, err, biz.ErrNotFound, "only an external account has this login name")
 
@@ -166,7 +168,7 @@ func TestFindForLoginInternalOnly(t *testing.T) {
 		assert.Equal(t, "EXT-1", external.Code)
 		assert.Empty(t, external.PasswordHash)
 
-		created := f.create(t, 1, mobile)
+		created := f.create(t, base, 1, mobile)
 		got, err := f.uc.FindForLogin(ctx, mobile)
 		require.NoError(t, err)
 		assert.Equal(t, created.ID, got.ID)
@@ -179,8 +181,8 @@ func TestFindDisabled(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		created := f.create(t, 1, mobile)
-		f.exec(t, "UPDATE tenant_account SET status = ? WHERE account_id = ?", biz.StatusDisabled, created.ID)
+		created := f.create(t, base, 1, mobile)
+		f.exec(t, base, "UPDATE tenant_account SET status = ? WHERE account_id = ?", biz.StatusDisabled, created.ID)
 
 		got, err := f.uc.FindForLogin(ctx, mobile)
 		require.NoError(t, err)
@@ -196,15 +198,15 @@ func TestFindDeleted(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		deleted := f.create(t, 1, mobile)
-		f.markDeleted(t, deleted.ID)
+		deleted := f.create(t, base, 1, mobile)
+		f.markDeleted(t, base, deleted.ID)
 
 		_, err := f.uc.FindForLogin(ctx, mobile)
 		require.ErrorIs(t, err, biz.ErrNotFound)
 		_, err = f.uc.GetAccount(ctx, deleted.ID)
 		require.ErrorIs(t, err, biz.ErrNotFound)
 
-		created := f.create(t, 1, mobile)
+		created := f.create(t, base, 1, mobile)
 		got, err := f.uc.FindForLogin(ctx, mobile)
 		require.NoError(t, err)
 		assert.Equal(t, created.ID, got.ID)
@@ -218,13 +220,13 @@ func TestListAccounts(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
 		ctx := mtenant.WithID(base, "1")
-		first := f.create(t, 1, "13800000001")
-		second := f.create(t, 1, "13800000002")
-		deleted := f.create(t, 1, "13800000003")
-		other := f.create(t, 2, "13800000004")
-		f.create(t, 1, "13800000005") // 没要它
-		f.markDeleted(t, deleted.ID)
-		f.exec(t, "UPDATE tenant_account SET status = ? WHERE account_id = ?", biz.StatusDisabled, second.ID)
+		first := f.create(t, base, 1, "13800000001")
+		second := f.create(t, base, 1, "13800000002")
+		deleted := f.create(t, base, 1, "13800000003")
+		other := f.create(t, base, 2, "13800000004")
+		f.create(t, base, 1, "13800000005") // 没要它
+		f.markDeleted(t, base, deleted.ID)
+		f.exec(t, base, "UPDATE tenant_account SET status = ? WHERE account_id = ?", biz.StatusDisabled, second.ID)
 
 		got, err := f.uc.ListAccounts(ctx, []uint64{second.ID, other.ID, deleted.ID, first.ID, other.ID + 1000, first.ID})
 		require.NoError(t, err)
@@ -246,7 +248,7 @@ func TestListAccounts(t *testing.T) {
 func TestFindUnknownTenant(t *testing.T) {
 	f := newFixture(t)
 	idbtest.Public(t, f.dbs, func(base context.Context) {
-		created := f.create(t, 1, mobile)
+		created := f.create(t, base, 1, mobile)
 		noTenant, notNumber := base, mtenant.WithID(base, "a")
 
 		_, err := f.uc.FindForLogin(noTenant, mobile)
