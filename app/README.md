@@ -892,6 +892,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 - **不加锁**：几个进程同时执行同一个库会互相冲突。在部署流程里单独执行一次，不要写进每个副本的启动命令。
 - 收到 SIGINT、SIGTERM 时，在两个迁移之间停下。
 - 新增独立连接后，可以只迁移该连接，执行 `migrate up --group tenant --conn tenant_6`。共享连接用 `Options.MigrationOptions` 传入 `mmigrate.WithDatabases`，再用 `--database` 选择库名。
+- 业务库登记在表里的项目，可以在 `Options.PrepareMigrations` 中按 `mmigrate.Filter` 读取目标并用 `a.DB.AddConn` 添加连接。命令在应用创建后、规划目标前调用它，此时还没执行模块的 `Boot`。预览和状态查询也走这里，回调只读，首次迁移时需处理登记表还不存在的情况。
 - `Options.Migrations` 为 `nil` 时在标准错误打印 `no migrations registered`，不读配置；没配 `database` 段时返回错误。
 - `--dry-run` 什么都不执行，也不建记录表：和 `migrate status` 一样只读数据库，在标准输出按执行顺序列出每个目标库上要执行的文件。没有要执行的迁移时和真的执行一样什么都不打印；数据库比代码新的目标库真的执行时会跳过，在标准错误提示 `would skip <目标库>: the database is ahead of the files (...)`。检查和出错跟真的执行一样：
 

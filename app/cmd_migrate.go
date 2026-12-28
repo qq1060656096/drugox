@@ -41,7 +41,7 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 			"the largest number in the files (LATEST) and the pending numbers. It only reads the databases."),
 		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return withMigrator(lctx, cmd, opts, func(m *mmigrate.Migrator) error {
+			return withMigrator(lctx, cmd, opts, f, func(m *mmigrate.Migrator) error {
 				statuses, err := m.Status(cmd.Context(), f)
 				if err != nil {
 					return err
@@ -76,7 +76,7 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			cmd.SetContext(ctx)
-			return withMigrator(lctx, cmd, opts, func(m *mmigrate.Migrator) error {
+			return withMigrator(lctx, cmd, opts, *f, func(m *mmigrate.Migrator) error {
 				if dryRun {
 					return previewMigrations(lctx, cmd, m, *f)
 				}
@@ -90,7 +90,7 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 
 // withMigrator 用 opts.Migrations 创建 Migrator 后调用 fn。App 只创建（见 newWithoutHandlers）不 Boot，结束后用 http.shutdown_timeout 调用 Shutdown。
 // 没有迁移时只提示，不读配置。提示和自己的错误信息用 lctx 翻译。
-func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, fn func(*mmigrate.Migrator) error) (err error) {
+func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filter mmigrate.Filter, fn func(*mmigrate.Migrator) error) (err error) {
 	if opts.Migrations == nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no migrations registered"))
 		return nil
@@ -106,6 +106,11 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, fn fu
 	}()
 	if a.DB == nil {
 		return errors.New(mlang.T(lctx, "app: migrate: the database section is not configured"))
+	}
+	if opts.PrepareMigrations != nil {
+		if err := opts.PrepareMigrations(cmd.Context(), a, filter); err != nil {
+			return err
+		}
 	}
 	options := append([]mmigrate.Option{mmigrate.WithLogger(a.Log.Channel("migrate"))}, opts.MigrationOptions...)
 	return fn(mmigrate.New(a.DB, opts.Migrations, options...))

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
 
@@ -193,4 +195,35 @@ func TestWriteMigrations(t *testing.T) {
 	assert.Equal(t, ""+
 		"TARGET                       DRIVER  VERSION  LATEST  PENDING\n"+
 		"business.cluster_1.tenant_2  mysql   000001   000003  000002, 000003\n", out.String())
+}
+
+// TestPrepareMigrations 验证独立命令按过滤条件发现新连接，预览只读，准备失败时终止迁移。
+func TestPrepareMigrations(t *testing.T) {
+	cfg, _ := writeConfig(t, baseConfig(t)+sqliteDatabase(t))
+	target := mdb.ConnConfig{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "new.db")}
+	opts := Options{ConfigFile: cfg, Migrations: migrations(map[string]string{
+		"business/000001_20261228_create_goods.goods.sqlite.sql": "CREATE TABLE goods (id INTEGER PRIMARY KEY);",
+	})}
+	calls := 0
+	opts.PrepareMigrations = func(ctx context.Context, a *App, f mmigrate.Filter) error {
+		calls++
+		require.NoError(t, ctx.Err())
+		require.Equal(t, mmigrate.Filter{Group: "business", Conn: "shop"}, f)
+		_, err := a.DB.AddConn(f.Group, f.Conn, target)
+		return err
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		out, _, err := executeOptions(t, testContext(t), opts, append([]string{"migrate", "--group", "business", "--conn", "shop"}, args...)...)
+		require.NoError(t, err)
+		return out
+	}
+	assert.Contains(t, run("up", "--dry-run"), "would apply 1 migration")
+	assert.Contains(t, run("status"), "business.shop")
+	run("up")
+	assert.Empty(t, run("up", "--dry-run"))
+	assert.Equal(t, 4, calls)
+	opts.PrepareMigrations = func(context.Context, *App, mmigrate.Filter) error { return assert.AnError }
+	_, _, err := executeOptions(t, testContext(t), opts, "migrate", "up")
+	require.ErrorIs(t, err, assert.AnError)
 }
