@@ -218,10 +218,10 @@ func TestLinks(t *testing.T) {
 	}
 }
 
-// paired 报告文档 name 是否必须有中英文两个版本：根目录的 README，以及教程 docs/tutorial、成长示例 docs/grow
+// paired 报告文档 name 是否必须有中英文两个版本：根目录和 mdb 的 README，以及教程 docs/tutorial、成长示例 docs/grow
 // 和 SaaS 教程 docs/saas 下的文档。其他文档只有中文版。
 func paired(name string) bool {
-	return name == "README.md" || name == "README.en.md" || strings.HasPrefix(name, "docs/tutorial/") ||
+	return name == "README.md" || name == "README.en.md" || name == "mdb/README.md" || name == "mdb/README.en.md" || strings.HasPrefix(name, "docs/tutorial/") ||
 		strings.HasPrefix(name, "docs/grow/") || strings.HasPrefix(name, "docs/saas/")
 }
 

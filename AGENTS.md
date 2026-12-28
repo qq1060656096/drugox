@@ -29,7 +29,7 @@
 
 ## 语言
 
-注释用中文；代码里的字符串用英文；文档用中文，根目录的 README、教程、成长示例和 SaaS 教程另有可以切换的英文版。
+注释用中文；代码里的字符串用英文；文档用中文，根目录和 mdb 的 README、教程、成长示例和 SaaS 教程另有可以切换的英文版。
 
 ### 用中文
 
@@ -69,7 +69,7 @@
 | API 参考 | doc 注释和 `example_test.go` | 在 pkg.go.dev 上看，不另写 |
 
 - 示例的运行步骤只写在 profile 的 `templates/profiles/<名字>/README.md.tmpl` 的“示例”一节里，生成后就是项目的 README。教程让读者照着它做，不抄一遍（`docs/saas/` 例外，见上表）。生成的项目有中英文两份 README，所以 `README.en.md.tmpl` 的“Example”一节同步改。
-- 文档用中文。只有根目录的 `README.md`、`docs/tutorial/`、`docs/grow/` 和 `docs/saas/` 下的文档另有英文版 `<名字>.en.md`，两份内容一一对应，改其中一份时同步改另一份：
+- 文档用中文。只有根目录的 `README.md`、`mdb/README.md`、`docs/tutorial/`、`docs/grow/` 和 `docs/saas/` 下的文档另有英文版 `<名字>.en.md`，两份内容一一对应，改其中一份时同步改另一份：
   - 标题下的第一行放切换链接：中文版写 `简体中文 | [English](<名字>.en.md)`，英文版写 `[简体中文](<名字>.md) | English`。
   - 英文版里，链接的文档有英文版时，链接到英文版。
 - `docs/README.md` 是首页：介绍、安装和全部文档的入口；加了教程的章节或新的包时，在这里加一行。根目录的 `README.md` 和它内容一样，只是链接按根目录写，多一行切换语言和一节许可证；改其中一份时，同步改另一份和 `README.en.md`。
