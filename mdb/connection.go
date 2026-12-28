@@ -41,9 +41,7 @@ func (o *options) open(k key, cfg ConnConfig) (*Connection, error) {
 	log := o.log.With("group", k.group, "connection", k.name)
 	opts := &gorm.Config{Logger: &poolLogger{sqlLogger(log), log}}
 	for _, fn := range o.hooks {
-		if fn != nil {
-			fn(opts)
-		}
+		fn(opts)
 	}
 	db, openErr := gorm.Open(d.Dialector(cfg.DSN), opts)
 	if db == nil {

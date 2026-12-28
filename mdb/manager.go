@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"slices"
 	"sync"
@@ -24,23 +23,6 @@ var (
 	ErrClosed = errors.New("mdb: manager closed")
 )
 
-type options struct {
-	log   *slog.Logger
-	hooks []func(*gorm.Config)
-}
-
-// Option 配置管理器打开连接池的方式。
-type Option func(*options)
-
-// WithLogger 指定 SQL 日志的接收者，默认使用 slog.Default。
-func WithLogger(l *slog.Logger) Option { return func(o *options) { o.log = l } }
-
-// WithGormConfig 在每次开池前依次修改独立的 GORM 配置。
-// 回调内不要对同一管理器调用 AddConn 或 Close。
-func WithGormConfig(fn func(*gorm.Config)) Option {
-	return func(o *options) { o.hooks = append(o.hooks, fn) }
-}
-
 // Manager 管理所有连接池，可以并发使用。用 New 创建，退出时调用 Close。
 type Manager struct {
 	opts     options
@@ -55,12 +37,9 @@ func New(cfg Config, opts ...Option) (*Manager, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	m := &Manager{conns: make(map[key]*Connection)}
-	for _, opt := range opts {
-		opt(&m.opts)
-	}
-	if m.opts.log == nil {
-		m.opts.log = slog.Default()
+	m := &Manager{
+		opts:  newOptions(opts...),
+		conns: make(map[key]*Connection),
 	}
 	for _, group := range slices.Sorted(maps.Keys(cfg)) {
 		for _, name := range slices.Sorted(maps.Keys(cfg[group])) {

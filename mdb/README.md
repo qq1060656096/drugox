@@ -167,16 +167,18 @@ return cluster.DB().WithContext(ctx).Connection(func(pinned *gorm.DB) error {
 
 ## 日志和 GORM 配置
 
+`Config` 定义每个连接的驱动、连接串和池参数。传给 `New` 的 `Option` 对整个管理器生效，启动时打开的池和后续用 `AddConn` 添加的池都使用这些选项。
+
 ```go
 m, err := mdb.New(cfg,
-    mdb.WithLogger(slog.Default()),
+    mdb.WithLogger(slog.Default().With("component", "mdb")),
     mdb.WithGormConfig(func(c *gorm.Config) {
         c.TranslateError = true
     }),
 )
 ```
 
-默认用 `slog.Default()` 记录错误和超过 200 毫秒的慢查询，忽略记录不存在的错误。日志包含 `group`、`connection`。调用 `Use` 时，只有切库语句和返回的会话会附加 `database`，其他会话的日志不受影响。
+`WithLogger` 多次设置时以最后一次为准。省略或最后传入 `nil` 时使用 `slog.Default()`。默认记录错误和超过 200 毫秒的慢查询，忽略记录不存在的错误。日志包含 `group`、`connection`。调用 `Use` 时，只有切库语句和返回的会话会附加 `database`，其他会话的日志不受影响。
 
 每次开池都会创建独立的 `gorm.Config`。多个 `WithGormConfig` 回调按传入顺序执行，忽略 nil。设置自定义 `Logger` 后，切库会保留它。回调中不要在同一管理器上调用 `AddConn` 或 `Close`。
 
@@ -243,7 +245,9 @@ DSN 例如 `user:password@tcp(localhost:3306)/shop?parseTime=true`。共享池�
 | --- | --- |
 | `Register(name, driver)` | 注册驱动，空名、nil 驱动或重名时 panic |
 | `cfg.Validate() error` | 检查配置，不连接数据库 |
-| `New(cfg, opts...) (*Manager, error)` | 创建管理器，支持 `WithLogger` 和 `WithGormConfig` |
+| `New(cfg, opts...) (*Manager, error)` | 创建管理器并按配置打开连接池 |
+| `WithLogger(l *slog.Logger) Option` | 指定 SQL 日志的接收者 |
+| `WithGormConfig(fn func(*gorm.Config)) Option` | 在每次开池前修改 GORM 配置 |
 | `m.Conn(group, name) (*Connection, error)` | 获取已有连接 |
 | `m.MustConn(group, name) *Connection` | 获取已有连接，失败时 panic |
 | `m.AddConn(group, name, cfg) (*Connection, error)` | 打开、登记并返回新连接 |
