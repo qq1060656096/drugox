@@ -5,7 +5,6 @@ package mdb
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -128,7 +127,13 @@ func (m *Manager) Ping(ctx context.Context) error {
 	if conns == nil {
 		return ErrClosed
 	}
-	return visit(conns, "ping", func(p *sql.DB) error { return p.PingContext(ctx) })
+	return visit(conns, "ping", func(db *gorm.DB) error {
+		pool, err := db.DB()
+		if err != nil {
+			return err
+		}
+		return pool.PingContext(ctx)
+	})
 }
 
 // Close 停止接收新连接并关闭所有池。多次调用返回第一次的结果。
@@ -140,15 +145,18 @@ func (m *Manager) Close() error {
 		conns := m.conns
 		m.conns = nil
 		m.mu.Unlock()
-		m.closeErr = visit(conns, "close", (*sql.DB).Close)
+		m.closeErr = visit(conns, "close", func(db *gorm.DB) error {
+			pool, err := db.DB()
+			return errors.Join(err, closePool(db, pool))
+		})
 	}
 	return m.closeErr
 }
 
-func visit(conns map[key]*Connection, op string, fn func(*sql.DB) error) error {
+func visit(conns map[key]*Connection, op string, fn func(*gorm.DB) error) error {
 	var errs []error
 	for k, c := range conns {
-		if err := fn(c.pool); err != nil {
+		if err := fn(c.db); err != nil {
 			errs = append(errs, fmt.Errorf("mdb: %s %s: %w", op, k, err))
 		}
 	}

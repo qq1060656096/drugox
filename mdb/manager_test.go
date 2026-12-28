@@ -200,6 +200,29 @@ func TestPingClose(t *testing.T) {
 	require.ErrorIs(t, err, mdb.ErrClosed)
 }
 
+// TestPoolLookupFailure 模拟开池后插件无法再解析连接池，检查报错和关闭行为。
+func TestPoolLookupFailure(t *testing.T) {
+	m, err := mdb.New(mdb.Config{"biz": {"a": memory(), "b": memory()}})
+	require.NoError(t, err)
+	a := m.MustConn("biz", "a")
+	first, second := pool(t, a), pool(t, m.MustConn("biz", "b"))
+	defer first.Close()
+	defer second.Close()
+	a.DB().Statement.ConnPool = brokenConnector{first}
+
+	err = m.Ping(t.Context())
+	require.ErrorIs(t, err, assert.AnError)
+	assert.ErrorContains(t, err, "ping biz.a")
+	require.NoError(t, first.Ping())
+
+	err = m.Close()
+	require.ErrorIs(t, err, assert.AnError)
+	assert.ErrorContains(t, err, "close biz.a")
+	assert.Same(t, err, m.Close())
+	assert.EqualError(t, first.Ping(), "sql: database is closed")
+	assert.EqualError(t, second.Ping(), "sql: database is closed")
+}
+
 func TestRegistrationDuringClose(t *testing.T) {
 	m := newManager(t, nil)
 	var wg sync.WaitGroup

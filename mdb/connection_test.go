@@ -194,7 +194,21 @@ func TestLogger(t *testing.T) {
 	buf.Reset()
 	require.Error(t, c.DB().Exec("SELECT * FROM nope").Error)
 	assert.NotContains(t, buf.String(), `"database"`)
+	buf.Reset()
+	require.Error(t, c.DB().Connection(func(pinned *gorm.DB) error {
+		_, err := c.Use(pinned, "missing")
+		return err
+	}))
+	assert.Contains(t, buf.String(), `"database":"missing"`)
+	assert.NotContains(t, buf.String(), `"database":"shop"`)
+
 	custom := logger.NewSlogLogger(out, logger.Config{LogLevel: logger.Error})
+	require.NoError(t, c.DB().Session(&gorm.Session{Logger: custom}).Connection(func(pinned *gorm.DB) error {
+		db, err := c.Use(pinned, "shop")
+		require.NoError(t, err)
+		require.Same(t, custom, db.Logger)
+		return nil
+	}))
 	m = newManager(t, mdb.Config{"biz": {"a": clusterConfig()}},
 		mdb.WithGormConfig(func(cfg *gorm.Config) { cfg.Logger = custom }),
 		mdb.WithGormConfig(nil),

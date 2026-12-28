@@ -15,14 +15,17 @@ import (
 // ErrInvalidConnection 表示切库需要来自本池的固定物理连接。
 var ErrInvalidConnection = errors.New("mdb: expected a pinned connection from this pool")
 
-// Connection 代表一个连接池，不记录当前库、请求或事务。
+// Connection 保存连接配置、驱动和 GORM 根句柄，不记录当前库、请求或事务。
 type Connection struct {
 	cfg    ConnConfig
 	driver Driver
 	db     *gorm.DB
-	pool   *sql.DB
-	log    *slog.Logger
-	sqlLog logger.Interface
+}
+
+// poolLogger 让切库会话能从默认日志器派生带库名的日志器。
+type poolLogger struct {
+	logger.Interface
+	base *slog.Logger
 }
 
 func sqlLogger(l *slog.Logger) logger.Interface {
@@ -36,8 +39,7 @@ func sqlLogger(l *slog.Logger) logger.Interface {
 func (o *options) open(k key, cfg ConnConfig) (*Connection, error) {
 	d := lookupDriver(cfg.Driver)
 	log := o.log.With("group", k.group, "connection", k.name)
-	sqlLog := sqlLogger(log)
-	opts := &gorm.Config{Logger: sqlLog}
+	opts := &gorm.Config{Logger: &poolLogger{sqlLogger(log), log}}
 	for _, fn := range o.hooks {
 		if fn != nil {
 			fn(opts)
@@ -49,14 +51,7 @@ func (o *options) open(k key, cfg ConnConfig) (*Connection, error) {
 	}
 	pool, poolErr := db.DB()
 	if err := cmp.Or(openErr, poolErr); err != nil {
-		// 插件可能在开池后失败，或让 GORM 无法从 Statement 取回原池。
-		if pool != nil {
-			return nil, errors.Join(err, pool.Close())
-		}
-		if closer, ok := db.ConnPool.(io.Closer); ok {
-			err = errors.Join(err, closer.Close())
-		}
-		return nil, err
+		return nil, errors.Join(err, closePool(db, pool))
 	}
 	pool.SetMaxOpenConns(cfg.MaxOpenConns)
 	if cfg.MaxIdleConns > 0 {
@@ -64,7 +59,18 @@ func (o *options) open(k key, cfg ConnConfig) (*Connection, error) {
 	}
 	pool.SetConnMaxLifetime(time.Duration(cfg.ConnMaxLifetime) * time.Second)
 	pool.SetConnMaxIdleTime(time.Duration(cfg.ConnMaxIdleTime) * time.Second)
-	return &Connection{cfg: cfg, driver: d, db: db, pool: pool, log: log, sqlLog: sqlLog}, nil
+	return &Connection{cfg: cfg, driver: d, db: db}, nil
+}
+
+func closePool(db *gorm.DB, pool *sql.DB) error {
+	if pool != nil {
+		return pool.Close()
+	}
+	// 插件可能让 GORM 无法从 Statement 取回池，尝试直接关闭配置中的池。
+	if closer, ok := db.ConnPool.(io.Closer); ok {
+		return closer.Close()
+	}
+	return nil
 }
 
 // DB 返回池上的原生 GORM 句柄，不占用物理连接。
@@ -102,8 +108,8 @@ func (c *Connection) Use(pinned *gorm.DB, name string) (*gorm.DB, error) {
 	db := pinned.Session(&gorm.Session{NewDB: true, Context: pinned.Statement.Context})
 	// 默认写事务会从 Config 恢复连接。只修改新会话，避免后续读写退回池中。
 	db.Config.ConnPool = raw
-	if pinned.Logger == c.sqlLog {
-		db.Logger = sqlLogger(c.log.With("database", name))
+	if l, ok := pinned.Logger.(*poolLogger); ok && l == c.db.Logger {
+		db.Logger = sqlLogger(l.base.With("database", name))
 	}
 	if err := db.Exec(stmt).Error; err != nil {
 		return nil, err

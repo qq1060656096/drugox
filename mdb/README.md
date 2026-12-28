@@ -11,7 +11,9 @@
 | 从已有连接派生配置 | `cluster.WithDatabase("shop_01")` | 只改写配置副本的 DSN |
 | 动态添加独立连接 | `m.AddConn("business", "shop_01", cfg)` | 立即开池并返回连接 |
 
-`Manager` 和 `Connection` 可并发复用。每个 `Manager` 有自己的连接表。两个连接即使使用相同的 DSN，也各有自己的池。
+`Manager` 和 `Connection` 可并发复用。同一管理器中，相同的分组名和连接名总是对应同一个 `Connection`。不同连接即使使用相同的 DSN，也各有自己的池。
+
+`Connection` 只保存连接配置、驱动和 GORM 根句柄。`conn.DB()` 返回这个共享句柄。需要查看连接池统计信息时，可用 `pool, err := conn.DB().DB()` 取得已有的 `*sql.DB`，检查错误后再调用 `pool.Stats()`。获取这两个句柄都不会占用物理连接。
 
 ## 快速开始
 
@@ -47,7 +49,7 @@ func main() {
 }
 ```
 
-实际应用在启动时创建管理器，停止接收请求并等待在途操作完成后再调用 `Close`。每次请求只取用已有连接。
+应用启动时创建管理器。请求结束时无需归还 `Connection`，也不要自行关闭底层池。应用退出时先停止接收新请求，等在途操作完成后再调用 `m.Close()`。
 
 ## 配置
 
@@ -174,7 +176,7 @@ m, err := mdb.New(cfg,
 )
 ```
 
-默认用 `slog.Default()` 记录错误和超过 200 毫秒的慢查询，忽略记录不存在的错误。日志包含 `group`、`connection`，切库语句和切库后会话的日志另含 `database`。
+默认用 `slog.Default()` 记录错误和超过 200 毫秒的慢查询，忽略记录不存在的错误。日志包含 `group`、`connection`。调用 `Use` 时，只有切库语句和返回的会话会附加 `database`，其他会话的日志不受影响。
 
 每次开池都会创建独立的 `gorm.Config`。多个 `WithGormConfig` 回调按传入顺序执行，忽略 nil。设置自定义 `Logger` 后，切库会保留它。回调中不要在同一管理器上调用 `AddConn` 或 `Close`。
 
@@ -223,6 +225,8 @@ DSN 例如 `user:password@tcp(localhost:3306)/shop?parseTime=true`。共享池�
 ## 错误处理
 
 用 `errors.Is` 判断哨兵错误。配置、驱动和 SQL 执行错误通过返回值交给调用方处理。
+
+`Ping` 和 `Close` 通过每个连接的 GORM 根句柄获取底层池。如果获取失败，管理器会继续处理其余连接，并在汇总错误中标明操作、分组名和连接名。`Close` 还会尝试直接关闭 GORM 配置中的连接池。
 
 | 错误 | 含义 |
 | --- | --- |
