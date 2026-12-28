@@ -41,7 +41,7 @@ func Module() app.Module {
 			if err != nil {
 				return err
 			}
-			svc = service.NewBookService(uc)
+			svc = service.NewBookService(uc, data.Tenancy)
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) { entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB))) },

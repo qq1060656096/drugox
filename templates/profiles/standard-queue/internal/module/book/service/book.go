@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/biz"
 )
 
@@ -69,7 +71,12 @@ func NewBookService(uc *biz.BookUsecase) *BookService {
 
 // RegisterBook 登记一本书，返回登记后的图书；ISBN 已登记时返回 *biz.DuplicateError，不覆盖原书。
 func (s *BookService) RegisterBook(ctx context.Context, in *RegisterBookInput) (*BookOutput, error) {
-	b, err := s.uc.RegisterBook(ctx, biz.RegisterBookParams{ISBN: in.ISBN, Title: in.Title, Copies: in.Copies})
+	var b *biz.Book
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		b, err = s.uc.RegisterBook(txCtx, biz.RegisterBookParams{ISBN: in.ISBN, Title: in.Title, Copies: in.Copies})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +86,12 @@ func (s *BookService) RegisterBook(ctx context.Context, in *RegisterBookInput) (
 
 // UpdateBook 修改书名和册数，返回修改后的图书。
 func (s *BookService) UpdateBook(ctx context.Context, in *UpdateBookInput) (*BookOutput, error) {
-	b, err := s.uc.UpdateBook(ctx, biz.UpdateBookParams{ID: in.ID, Title: in.Title, Copies: in.Copies})
+	var b *biz.Book
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		b, err = s.uc.UpdateBook(txCtx, biz.UpdateBookParams{ID: in.ID, Title: in.Title, Copies: in.Copies})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +101,9 @@ func (s *BookService) UpdateBook(ctx context.Context, in *UpdateBookInput) (*Boo
 
 // DeleteBook 删除图书 id。
 func (s *BookService) DeleteBook(ctx context.Context, id uint64) error {
-	return s.uc.DeleteBook(ctx, id)
+	return mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		return s.uc.DeleteBook(txCtx, id)
+	})
 }
 
 // GetBook 返回图书 id。

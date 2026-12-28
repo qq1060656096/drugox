@@ -83,6 +83,8 @@ var different = map[string][]string{
 	"internal/module/notice/entry/consumer.go":      {"tenant-db"},
 	"internal/module/notice/entry/consumer_test.go": {"tenant-db"},
 	"internal/module/notice/entry/http.go":          {"tenant-db"},
+	"internal/module/book/service/book.go":          {"tenant-db"},
+	"internal/module/book/service/book_test.go":     {"tenant-db"},
 	// 可借消息的 key 带租户 ID（service.Key 收 ctx），测试用 idb/idbtest，多一个两个馆互不影响的测试
 	"internal/module/notice/service/notice.go":      {"tenant-db"},
 	"internal/module/notice/service/notice_test.go": {"tenant-db"},
