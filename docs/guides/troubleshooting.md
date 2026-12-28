@@ -102,17 +102,17 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 几家租户合用一个业务库的项目（`drugox new --profile saas`）会遇到：没有业务库能收新租户。日志里是 `tenants: no configured business database accepts new tenants, use the command tenants database add or open`。
 
-执行 `tenants database list`，看每个库的 `configured`（在不在当前配置里）和收不收新租户：
+执行 `tenants database list`，看每个库的 `configured`（当前进程能否生成连接配置）和收不收新租户：
 
-- 列表是空的，或者少了某个库：没有登记，执行 `tenants database add <库名> --accept-new-tenant`。
+- 列表是空的，或者少了某个库：先[登记业务库并执行迁移](deploy.md#新租户的库)。
 - 库都登记了，但不收新租户：执行 `tenants database open <库名>`。
-- `configured` 是 `false`：这个库登记过，但现在不在配置的 `database.business` 里，把它写回配置。
+- `configured` 是 `false`：核对登记的主机、端口和 `tenants.business` 配置。
 
-列表看着都对、注册还是 503 时，多半是 `serve` 还没重启，用的是旧配置。
+列表和服务结果不一致时，核对两者使用的公共库和业务库配置是否一致。`configured` 不检查网络连通性。
 
 ### 登录后访问接口返回 500，日志里有 `idb: business database not configured`
 
-也是 `saas` 的项目：这家租户分到的业务库不在这个进程的配置里，代码里是 `idb.ErrDatabaseNotConfigured`，错误里带着库名。常见的原因是加业务库时先登记、后重启，或者有的实例没更新配置。把库写进 `database.business`，重启所有进程，数据不用改。加业务库的顺序见[部署和运维：新租户的库](deploy.md#新租户的库)。
+检查 `tenant.db_name` 能否匹配 `business_database.name`，并核对登记的主机、端口和 `tenants.business` 的配置。旧库升级后需要补齐地址，见[部署和运维：新租户的库](deploy.md#新租户的库)。
 
 ## 消息队列
 

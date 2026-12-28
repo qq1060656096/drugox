@@ -46,7 +46,7 @@ If port 13306 is taken, choose another one as described in `.env`.
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 
-Each business database has a direct connection under `database.business`. Set `DB_BUSINESS1_DSN` and `DB_BUSINESS2_DSN` in `.env`. To add a database or use a different instance, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
+Set `DB_BUSINESS_USER` and `DB_BUSINESS_PASSWORD` for all business databases. Use a dedicated account in production. For a new host, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
 
 ## Replace the secret
 
@@ -70,8 +70,11 @@ In `.env`, change `APP_ENV` to `prod` and `OAUTH_SIGNING_SECRET` to that output.
 The new databases are empty. The registered business databases and the apps you created are data in a database, they do not come with the code, so do that again:
 
 ```bash
-go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
-go run ./cmd/app tenants database add shop_biz_02 --accept-new-tenant
+go run ./cmd/app tenants database add shop_biz_01 --host 127.0.0.1 --port 13306
+go run ./cmd/app tenants database add shop_biz_02 --host 127.0.0.1 --port 13306
+go run ./cmd/app migrate up --group business
+go run ./cmd/app tenants database open shop_biz_01
+go run ./cmd/app tenants database open shop_biz_02
 go run ./cmd/app apps create customer --name Customers --paid
 go run ./cmd/app apps publish customer
 ```
@@ -125,7 +128,7 @@ Every deployment follows the same order:
 
 1. `migrate up`: run the migrations, once and from one place only;
 2. start or update every `serve`;
-3. on the first deployment, or after adding a business database, run `tenants database add`;
+3. When adding databases, register each one, migrate it and then open it for sign-up.
 4. on the first deployment, or after adding an app, run `apps create` and `apps publish`.
 
 To build an image, see [chapter 7 of the tutorial](../tutorial/07-ship.en.md); for health checks, graceful shutdown and the full steps to add a business database, see [deployment and operations](../guides/deploy.md) (in Chinese).

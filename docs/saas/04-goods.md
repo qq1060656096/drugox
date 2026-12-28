@@ -73,7 +73,7 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 商家之间的隔离分三步完成。
 
 - **登录**时，`oauth.RequireLogin` 使用 `app` 绑定的公共库。租户身份只取自 token。
-- **选库**在登录后进行。`idb.BusinessMiddleware(a.DB)` 按 `tenant.db_name` 绑定 `business` 分组中的同名连接。请求中的仓储共用这个连接池。
+- **选库**在登录后进行。`idb.BusinessMiddleware(a.DB, business)` 按 `tenant.db_name` 查登记表，首次访问时用登记的地址和 `tenants.business` 配置打开连接池。请求中的仓储共用这个连接池。
 - **选行**由仓储负责。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `idb.Business.DB(ctx)` 取业务库，`rows` 给查询加上租户条件。
 
 `GetGoods` 和 `DeleteGoods` 直接传 `ctx`。`UpdateGoods` 用 `idb.Business.Transaction` 把更新和读回放在同一个事务里。向下传递回调中的上下文，仓储就能取到该事务。连接池由应用在退出时统一关闭。

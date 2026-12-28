@@ -103,17 +103,15 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 几家租户合用一个业务库（`drugox new --profile saas`）的项目，租户自己注册，不用逐个开通。现有的业务库快满时加一个业务库，顺序不能换：
 
 1. 建库：SQLite 不用单独建；MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字自己定，如 `shop_biz_03`。具体语句在项目 `README.md` 的“加一个业务库”一节。
-2. 在 `database.business` 增加 `shop_biz_03` 连接。
-3. 运行 `app migrate up --group business --conn shop_biz_03`。
-4. 滚动重启所有常驻进程，让它们都认识新库。
-5. 登记：`app tenants database add shop_biz_03 --accept-new-tenant`。从这时起，新注册的租户才会分到它。
+2. 执行 `app tenants database add shop_biz_03 --host db3.example.com --port 3306`，先不收新租户。地址换成实际值，SQLite 省略这两个参数。
+3. 执行 `app migrate up --group business --conn shop_biz_03`，确认迁移成功。
+4. 执行 `app tenants database open shop_biz_03`，允许分配新租户。
 
-登记之前没有租户分到新库。第一次部署也要登记：执行 `migrate up` 后，对配置里的每个业务库执行一次第 5 步，否则注册返回 503。
+所有实例从公共库读取登记信息。使用相同的业务库凭据时，加库或加主机都不用重启。第一次部署先执行 `app migrate up --group default`，建好公共库的表，再登记业务库。
 
-一个实例的 CPU、磁盘或连接数不够时，把新的业务库建在另一个实例上。和上面不同的只有前两步，SQLite 没有实例，不适用：
+新项目在公共库迁移 `000004` 中一次建好 `business_database` 表。旧项目已经执行过的迁移不会重跑。如果缺少 `host` 和 `port` 列，请在原项目中新增迁移补齐缺失的列，再按各业务库的实际地址填值。SQLite 也需要这两列，值可留空。
 
-1. 建库：在新实例上执行第 1 步的语句。
-2. 新连接的 DSN 指向新实例上的库或 schema，先为各个进程提供对应的环境变量，再执行迁移。
+将业务库账号密码放入 `tenants.business`，移除对应的旧直连配置，部署新版程序。已有租户的 `tenant.db_name` 保持不变。原表里如果有 `connection_name`，新版不再读写该列。
 
 每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库。每个进程、每个连接都有自己的 `max_open_conns`，规划实例容量时要加总所有池的上限。见 [SaaS 教程](../saas/08-database.md)。
 

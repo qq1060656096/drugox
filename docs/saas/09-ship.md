@@ -46,7 +46,7 @@ make init
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来。覆盖不会删掉只有 SQLite 才有的文件，要自己删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，留着会编译不过。然后用 `git diff` 检查，把自己改过的配置补回去。SQLite 里已有的数据要自己导进 MySQL。
 
-`database.business` 下每个业务库有一个直连，`.env` 里的 `DB_BUSINESS1_DSN` 和 `DB_BUSINESS2_DSN` 分别指向两个库。要加库或使用另一个实例，见[第 8 章](08-database.md#用-mysql-时怎么写)。
+所有业务库共用 `DB_BUSINESS_USER` 和 `DB_BUSINESS_PASSWORD`，生产环境请使用专用账号。换到另一台主机扩库见[第 8 章](08-database.md#用-mysql-时怎么写)。
 
 ## 换掉密钥
 
@@ -70,8 +70,11 @@ openssl rand -base64 48
 新的库是空的。登记过的业务库、建过的应用都是库里的数据，不跟着代码走，要重新做一遍：
 
 ```bash
-go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
-go run ./cmd/app tenants database add shop_biz_02 --accept-new-tenant
+go run ./cmd/app tenants database add shop_biz_01 --host 127.0.0.1 --port 13306
+go run ./cmd/app tenants database add shop_biz_02 --host 127.0.0.1 --port 13306
+go run ./cmd/app migrate up --group business
+go run ./cmd/app tenants database open shop_biz_01
+go run ./cmd/app tenants database open shop_biz_02
 go run ./cmd/app apps create customer --name 客户管理 --paid
 go run ./cmd/app apps publish customer
 ```
@@ -125,7 +128,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 1. `migrate up`：执行迁移，只从一个地方执行一次；
 2. 启动或更新每个 `serve`；
-3. 第一次部署，或者加了业务库时，执行 `tenants database add`；
+3. 有新业务库时，先登记，再执行该库迁移，最后开放注册。
 4. 第一次部署，或者加了应用时，执行 `apps create`、`apps publish`。
 
 构建镜像见[教程第 7 章](../tutorial/07-ship.md)，健康检查、优雅关闭、加业务库的完整步骤见[部署和运维](../guides/deploy.md)。

@@ -42,7 +42,7 @@ if err != nil {
 Replace the two `r.Use` lines in `Routes` with this one. Log in first, check the shop’s subscription in the shared database, then select its business database. Requests that fail either check never open a business connection.
 
 ```go
-r.Use(requireLogin, requireApp, idb.BusinessMiddleware(a.DB))
+r.Use(requireLogin, requireApp, idb.BusinessMiddleware(a.DB, business))
 ```
 
 ```bash

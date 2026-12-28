@@ -100,7 +100,7 @@ Both `FindByID` and the read after `Update` call `find`. The last change protect
 
 ## The service sets the transaction boundary
 
-Import `"shop/internal/infra/idb"` in `internal/module/customer/service/customer.go`. Replace **only `UpdateCustomer`**. Build the parameters first. Pass `txCtx` to the use case so the write and the subsequent read see the same transaction. Return the output only after commit succeeds.
+In `internal/module/customer/service/customer.go`, replace the `mdb` import with `"shop/internal/infra/idb"`. The generated `UpdateCustomer` already uses a transaction. Switch it to `idb.Business.Transaction` and pass the callback’s `txCtx` to the use case. The update and read then share the tenant transaction. Return the result after the commit succeeds.
 
 ```go
 func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
@@ -133,6 +133,7 @@ func Module() app.Module {
 	// app expects <language>.toml directly under the root of Translations; the path is valid, so fs.Sub cannot fail
 	tr, _ := fs.Sub(translations, "translations")
 	var (
+		business     idb.BusinessConfig
 		svc          *service.CustomerService
 		requireLogin func(http.Handler) http.Handler
 	)
@@ -149,12 +150,15 @@ func Module() app.Module {
 				return err
 			}
 			requireLogin = mw
+			if err := a.Config.Decode("tenants.business", &business); err != nil {
+				return err
+			}
 			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
 			r.Use(requireLogin) // before the routes: every endpoint of this module requires a login
-			r.Use(idb.BusinessMiddleware(a.DB))
+			r.Use(idb.BusinessMiddleware(a.DB, business))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -172,10 +176,9 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 ## The tests: check that they are kept apart
 
-The service and HTTP tests use in-memory repositories. Under `internal/module/customer/`, make these two changes.
+In `service/customer_test.go` and `entry/http_test.go`, replace `"shop/internal/infra/idbtest"` with `"shop/internal/infra/idb/idbtest"`. The in-memory repository tests use `idbtest.MemoryBusiness` and `idbtest.MemoryBusinessMiddleware` in place of `idbtest.Memory` and `idbtest.MemoryMiddleware`.
 
-- In `service/customer_test.go`, import `"shop/internal/infra/idb/idbtest"` and change `ctx := t.Context()` to `ctx := idbtest.MemoryBusiness(t, t.Context())` in `TestUpdateGetDeleteCustomer` and `TestStorageErrors`. Only these two tests exercise the update transaction.
-- In `entry/http_test.go`, import `"shop/internal/infra/idb/idbtest"` and add `r.Use(idbtest.MemoryBusinessMiddleware(t))` after `r.Use(tr.Middleware)`.
+`TestUpdateCustomerRollback` uses a real repository. Remove the `mdb` import from `service/customer_test.go`. Replace the two lines that open and bind the default database with `dbs := idbtest.Open(t)`, `idbtest.Seed(t, dbs)` and `idbtest.Business(t, dbs, 1, func(ctx context.Context) {`. Keep the repository setup and assertions inside the callback. Close it with `})` before the final brace of the test.
 
 In `internal/module/customer/data/customer_test.go`, remove `"github.com/qq1060656096/drugox/mdb"` and add `"context"` to the imports. Replace `"shop/internal/infra/idbtest"` with the following import.
 

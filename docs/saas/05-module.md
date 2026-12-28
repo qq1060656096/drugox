@@ -99,7 +99,7 @@ func rows(db *gorm.DB) *gorm.DB {
 
 ## 服务层：控制事务边界
 
-在 `internal/module/customer/service/customer.go` 里导入 `"shop/internal/infra/idb"`，**只替换 `UpdateCustomer`**。先拼好参数，再把回调收到的 `txCtx` 传给用例。这样仓储里的更新和读回共用同一个事务，提交成功后才返回结果。
+在 `internal/module/customer/service/customer.go` 里把 `mdb` 的导入换成 `"shop/internal/infra/idb"`。生成的 `UpdateCustomer` 已经有事务，把它改成 `idb.Business.Transaction`。继续把回调的 `txCtx` 传给用例，让更新和读回共用租户业务库事务，提交成功后才返回结果。
 
 ```go
 func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
@@ -132,6 +132,7 @@ func Module() app.Module {
 	// app 要求 Translations 的根目录下直接是 <语言>.toml；目录名是合法路径，fs.Sub 不会出错
 	tr, _ := fs.Sub(translations, "translations")
 	var (
+		business     idb.BusinessConfig
 		svc          *service.CustomerService
 		requireLogin func(http.Handler) http.Handler
 	)
@@ -148,12 +149,15 @@ func Module() app.Module {
 				return err
 			}
 			requireLogin = mw
+			if err := a.Config.Decode("tenants.business", &business); err != nil {
+				return err
+			}
 			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
-			r.Use(idb.BusinessMiddleware(a.DB))
+			r.Use(idb.BusinessMiddleware(a.DB, business))
 			entry.NewHTTP(svc).Routes(r)
 		},
 	}
@@ -171,10 +175,9 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 ## 测试：检查真的隔开了
 
-服务和 HTTP 测试用内存仓储。在 `internal/module/customer/` 下改两处。
+在 `service/customer_test.go` 和 `entry/http_test.go` 把 `"shop/internal/infra/idbtest"` 换成 `"shop/internal/infra/idb/idbtest"`。使用内存仓储的测试把 `idbtest.Memory` 和 `idbtest.MemoryMiddleware` 分别改为 `idbtest.MemoryBusiness` 和 `idbtest.MemoryBusinessMiddleware`。
 
-- 在 `service/customer_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，把 `TestUpdateGetDeleteCustomer` 和 `TestStorageErrors` 里的 `ctx := t.Context()` 改成 `ctx := idbtest.MemoryBusiness(t, t.Context())`。只有这两个测试调用了开启事务的更新方法。
-- 在 `entry/http_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，在 `r.Use(tr.Middleware)` 后加一行 `r.Use(idbtest.MemoryBusinessMiddleware(t))`。
+`TestUpdateCustomerRollback` 用真实仓储。删掉 `service/customer_test.go` 的 `mdb` 导入。把测试开头创建并绑定默认库的两行换成 `dbs := idbtest.Open(t)`、`idbtest.Seed(t, dbs)` 和 `idbtest.Business(t, dbs, 1, func(ctx context.Context) {`。把创建仓储和检查回滚的代码留在回调里，在测试末尾的 `}` 前加一行 `})`。
 
 在 `internal/module/customer/data/customer_test.go` 的 import 里删掉 `"github.com/qq1060656096/drugox/mdb"`，加上 `"context"`，把 `"shop/internal/infra/idbtest"` 换成下面这一行。
 

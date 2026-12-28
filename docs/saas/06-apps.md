@@ -42,7 +42,7 @@ if err != nil {
 把 `Routes` 里的两行 `r.Use` 合成下面这一行。先登录确定租户，再到公共库检查是否开通应用，最后才选业务库。未登录或未开通的请求不会触发业务库选库。
 
 ```go
-r.Use(requireLogin, requireApp, idb.BusinessMiddleware(a.DB))
+r.Use(requireLogin, requireApp, idb.BusinessMiddleware(a.DB, business))
 ```
 
 ```bash
