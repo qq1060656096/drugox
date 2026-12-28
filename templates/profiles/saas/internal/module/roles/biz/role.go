@@ -36,6 +36,8 @@ const CodeAdmin = "admin"
 var (
 	// ErrNotFound 表示当前租户没有这个角色：可能不存在，也可能是别家的，两种不区分。RoleRepo 的实现找不到时返回它。
 	ErrNotFound = errors.New("roles: not found")
+	// ErrRoleWrite 表示角色写入失败，驱动无法确认是否为编码冲突。
+	ErrRoleWrite = errors.New("roles: write failed")
 	// ErrCodeTaken 表示编码已经被当前租户的别的角色用了。RoleRepo 的 Save、Update 返回它。
 	ErrCodeTaken = errors.New("roles: role code already taken")
 	// ErrNotEditable 表示角色不是自定义角色，不能改、不能删。
@@ -142,6 +144,8 @@ type RoleRepo interface {
 	SetAccountRoles(ctx context.Context, tenantID, accountID uint64, roleIDs []uint64, now time.Time) error
 	// RemoveAccount 清除指定账号的角色分配。
 	RemoveAccount(ctx context.Context, tenantID, accountID uint64) error
+	// CheckCode 检查当前租户的其他角色是否已占用编码。
+	CheckCode(ctx context.Context, code string, exceptID uint64) error
 	// Save 保存新角色 r，返回保存后的整个角色（填上 ID），不修改 r；编码被占时返回 ErrCodeTaken。
 	Save(ctx context.Context, r *Role) (*Role, error)
 	// Update 按 r.ID 替换编码、名字和 UpdatedAt，返回修改后的整个角色，不修改 r；编码被占时返回 ErrCodeTaken。
@@ -294,4 +298,12 @@ func (uc *RoleUsecase) SetAccountRoles(ctx context.Context, tenantID, accountID 
 // RemoveAccount 删除账号的全部角色分配。
 func (uc *RoleUsecase) RemoveAccount(ctx context.Context, tenantID, accountID uint64) error {
 	return uc.repo.RemoveAccount(ctx, tenantID, accountID)
+}
+
+// ResolveWriteError 在写入事务回滚后复查编码。无法确认冲突时保留原错误。
+func (uc *RoleUsecase) ResolveWriteError(ctx context.Context, err error, code string, exceptID uint64) error {
+	if errors.Is(err, ErrRoleWrite) && errors.Is(uc.repo.CheckCode(ctx, normalizeCode(code), exceptID), ErrCodeTaken) {
+		return ErrCodeTaken
+	}
+	return err
 }

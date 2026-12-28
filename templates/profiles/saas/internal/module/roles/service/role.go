@@ -97,7 +97,7 @@ func (s *RoleService) CreateRole(ctx context.Context, in *CreateRoleInput) (*Rol
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, s.uc.ResolveWriteError(ctx, err, in.Code, 0)
 	}
 	out := toRoleOutput(r)
 	return &out, nil
@@ -112,7 +112,7 @@ func (s *RoleService) UpdateRole(ctx context.Context, in *UpdateRoleInput) (*Rol
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, s.uc.ResolveWriteError(ctx, err, in.Code, in.ID)
 	}
 	out := toRoleOutput(r)
 	return &out, nil

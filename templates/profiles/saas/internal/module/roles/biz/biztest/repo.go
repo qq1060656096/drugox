@@ -214,3 +214,13 @@ func (r *Repo) RemoveAccount(_ context.Context, _, accountID uint64) error {
 	r.Assign(accountID)
 	return nil
 }
+
+// CheckCode 检查除 exceptID 外的角色是否已占用编码。
+func (r *Repo) CheckCode(_ context.Context, code string, exceptID uint64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.taken(code, exceptID) {
+		return biz.ErrCodeTaken
+	}
+	return nil
+}

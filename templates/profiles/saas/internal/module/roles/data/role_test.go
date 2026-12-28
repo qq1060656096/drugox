@@ -214,16 +214,20 @@ func TestWriteError(t *testing.T) {
 		ctx := mtenant.WithID(base, "1")
 		clerk := save(t, repo, ctx, "clerk", "店员")
 		failed := errors.New("duplicate key")
+		uc := biz.NewRoleUsecase(repo)
 		check := func(code string, exceptID uint64) error {
-			return idb.Public.Transaction(ctx, func(ctx context.Context) error {
-				db, err := idb.Public.DB(ctx)
+			err := idb.Public.Transaction(ctx, func(txCtx context.Context) error {
+				db, err := idb.Public.DB(txCtx)
 				require.NoError(t, err)
-				return writeError(db, failed, code, exceptID)
+				// 事务里能看到的临时角色，回滚后不能再导致冲突。
+				save(t, repo, txCtx, "sales", "销售")
+				return writeError(db, failed)
 			})
+			require.ErrorIs(t, err, failed)
+			require.ErrorIs(t, err, biz.ErrRoleWrite)
+			return uc.ResolveWriteError(ctx, err, code, exceptID)
 		}
-		db, err := idb.Public.DB(ctx)
-		require.NoError(t, err)
-		assert.ErrorIs(t, writeError(db, failed, "clerk", 0), biz.ErrCodeTaken, "outside a transaction")
+		assert.ErrorIs(t, uc.ResolveWriteError(ctx, failed, "clerk", 0), failed)
 		assert.ErrorIs(t, check("clerk", 0), biz.ErrCodeTaken)
 		assert.ErrorIs(t, check("clerk", clerk.ID), failed, "the code is its own")
 		assert.ErrorIs(t, check("sales", 0), failed)

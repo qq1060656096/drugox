@@ -87,7 +87,7 @@ func (r *roleRepo) Save(ctx context.Context, role *biz.Role) (*biz.Role, error) 
 	}
 	rec := toRecord(tenantID, role)
 	if err := db.Create(&rec).Error; err != nil { // 时间不是零值，gorm 不会再自动设置
-		return nil, fmt.Errorf("roles: create %q: %w", rec.Code, writeError(db, err, role.Code, 0))
+		return nil, fmt.Errorf("roles: create %q: %w", rec.Code, writeError(db, err))
 	}
 	return rec.toBiz(), nil
 }
@@ -108,7 +108,7 @@ func (r *roleRepo) Update(ctx context.Context, role *biz.Role) (*biz.Role, error
 		"updated_at": role.UpdatedAt,
 	}).Error
 	if err != nil {
-		return nil, fmt.Errorf("roles: update %d: %w", role.ID, writeError(db, err, role.Code, role.ID))
+		return nil, fmt.Errorf("roles: update %d: %w", role.ID, writeError(db, err))
 	}
 	// 读回整行，也用它判断角色是否存在：MySQL 默认只统计值真正变了的行
 	rec, err := find(db, role.ID)
@@ -119,14 +119,23 @@ func (r *roleRepo) Update(ctx context.Context, role *biz.Role) (*biz.Role, error
 }
 
 // writeError 优先识别驱动的唯一键错误。PostgreSQL 写失败后不能再在同一事务里查询。
-func writeError(db *gorm.DB, err error, code string, exceptID uint64) error {
+func writeError(db *gorm.DB, err error) error {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return biz.ErrCodeTaken
+	}
 	if tr, ok := db.Dialector.(gorm.ErrorTranslator); ok && errors.Is(tr.Translate(err), gorm.ErrDuplicatedKey) {
 		return biz.ErrCodeTaken
 	}
-	if errors.Is(checkCode(db, code, exceptID), biz.ErrCodeTaken) {
-		return biz.ErrCodeTaken
+	return fmt.Errorf("%w: %w", biz.ErrRoleWrite, err)
+}
+
+// CheckCode 在写入回滚后用原上下文复查当前租户的角色编码。
+func (r *roleRepo) CheckCode(ctx context.Context, code string, exceptID uint64) error {
+	db, err := idb.Public.DB(ctx)
+	if err != nil {
+		return err
 	}
-	return err
+	return checkCode(db, code, exceptID)
 }
 
 // checkCode 在 db 上查当前租户有没有 exceptID 以外的角色用了编码 code，用了返回 biz.ErrCodeTaken。

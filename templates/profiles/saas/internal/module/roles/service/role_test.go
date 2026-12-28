@@ -1,17 +1,17 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mvalid"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz/biztest"
 )
@@ -96,4 +96,45 @@ func TestErrors(t *testing.T) {
 		repo.FailOn = op
 		assert.ErrorIs(t, call(), biztest.ErrStorage, op)
 	}
+}
+
+// conflictingRepo 模拟另一个请求抢先写入同一编码，驱动没有识别出唯一键冲突。
+type conflictingRepo struct {
+	biz.RoleRepo
+	checked context.Context
+}
+
+// Save 模拟角色插入失败。
+func (*conflictingRepo) Save(context.Context, *biz.Role) (*biz.Role, error) {
+	return nil, biz.ErrRoleWrite
+}
+
+// Update 模拟角色更新失败。
+func (*conflictingRepo) Update(context.Context, *biz.Role) (*biz.Role, error) {
+	return nil, biz.ErrRoleWrite
+}
+
+// CheckCode 记录复查编码时使用的上下文。
+func (r *conflictingRepo) CheckCode(ctx context.Context, code string, exceptID uint64) error {
+	r.checked = ctx
+	return r.RoleRepo.CheckCode(ctx, code, exceptID)
+}
+
+// TestRecheckAfterRollback 检查创建、修改失败后都用原上下文复查规范化的编码。
+func TestRecheckAfterRollback(t *testing.T) {
+	ctx := idbtest.Memory(t, t.Context())
+	repo := &conflictingRepo{RoleRepo: biztest.NewRepo(
+		biz.Role{Type: biz.TypeCustom, Code: "sales"},
+		biz.Role{Type: biz.TypeCustom, Code: "clerk"},
+	)}
+	svc := NewRoleService(biz.NewRoleUsecase(repo))
+	out, err := svc.CreateRole(ctx, &CreateRoleInput{Code: " SALES ", Name: "Sales"})
+	require.ErrorIs(t, err, biz.ErrCodeTaken)
+	require.Nil(t, out)
+	assert.Same(t, ctx, repo.checked)
+	repo.checked = nil
+	out, err = svc.UpdateRole(ctx, &UpdateRoleInput{ID: 2, Code: " Sales ", Name: "Sales"})
+	require.ErrorIs(t, err, biz.ErrCodeTaken)
+	require.Nil(t, out)
+	assert.Same(t, ctx, repo.checked)
 }
