@@ -54,7 +54,7 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 请求带着 token
   → oauth.RequireLogin   检查签名，查租户和账号能不能用，记下当前租户是 1
   → entry                从地址里取出商品 ID
-  → service              用 iscope 声明要用业务库，idb 查到 1 号租户在 shop_biz_01
+  → service              用 idb.Business.WithDB 查到 1 号租户在 shop_biz_01
   → biz                  执行业务规则，向仓储传递 ctx
   → data                 从作用域取库，按 tenant_id = 1 AND goods_id = 1 选行
 ```
@@ -70,9 +70,10 @@ curl -s localhost:8080/goods -H "Authorization: Bearer $A" -H 'x-tenant-id: 3'
 
 商家之间的隔离分三步完成。
 
-- **登录**。`internal/module/goods/module.go` 的 `Routes` 先用 `iscope.Middleware(a.DB)` 把数据库管理器放入 context，再挂登录中间件。
-- **选库**。`service/goods.go` 用 `iscope.Business.Use` 按需借用业务库。`UpdateGoods` 用 `iscope.Business.Transaction` 把更新和读回放进同一个事务。服务把回调里的 `ctx` 交给 `biz`，再传到仓储。
-- **选行**。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `iscope.DB(ctx, iscope.Business)` 取业务库，`rows` 给查询加上租户条件。
+- **登录**。`internal/module/goods/module.go` 的 `Routes` 先用 `idb.Middleware(a.DB)` 把数据库管理器放入 context，再挂登录中间件。
+- **选库**。`service/goods.go` 里的 `GetGoods` 用 `idb.Business.WithDB(ctx)` 借库，成功后立即 `defer release()`。`DeleteGoods` 用 `idb.Business.Use` 在回调结束时归还连接。`UpdateGoods` 用 `idb.Business.Transaction` 把更新和读回放进同一个事务。三种写法都把得到的 `ctx` 交给 `biz`，再传到仓储。
+- **释放函数**。单库用 `release`。同时借公共库和业务库时，分别用 `releasePublic` 和 `releaseBusiness`。
+- **选行**。`data/data.go` 声明 `Tenancy = idb.TenantShards`。`data/goods.go` 用 `idb.Business.DB(ctx)` 取业务库，`rows` 给查询加上租户条件。
 
 ```go
 func rows(db *gorm.DB) *gorm.DB {

@@ -66,7 +66,7 @@ func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 
 - `record` 多了一列 `TenantID`，`Save` 时填上当前租户；
 - 多了 `rows`，别的读写都从它开始；
-- 仓储方法统一用 `iscope.DB(ctx, iscope.Business)` 取库，事务由服务控制。
+- 仓储方法统一用 `idb.Business.DB(ctx)` 取库，事务由服务控制。
 
 ```go
 package data
@@ -80,7 +80,6 @@ import (
 	"gorm.io/gorm"
 
 	"shop/internal/infra/idb"
-	"shop/internal/infra/iscope"
 	"shop/internal/module/customer/biz"
 )
 
@@ -144,7 +143,7 @@ func NewCustomerRepo() biz.CustomerRepo {
 
 // Save 给当前租户插入 p，返回保存后的整条记录。
 func (r *customerRepo) Save(ctx context.Context, p *biz.Customer) (*biz.Customer, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +163,7 @@ func (r *customerRepo) Save(ctx context.Context, p *biz.Customer) (*biz.Customer
 
 // Update 更新当前租户的客户 p.ID，返回更新后的整条记录，没有时返回 biz.ErrNotFound。
 func (r *customerRepo) Update(ctx context.Context, p *biz.Customer) (*biz.Customer, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +185,7 @@ func (r *customerRepo) Update(ctx context.Context, p *biz.Customer) (*biz.Custom
 
 // FindByID 返回当前租户的客户 id，没有时返回 biz.ErrNotFound。
 func (r *customerRepo) FindByID(ctx context.Context, id uint64) (*biz.Customer, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +198,7 @@ func (r *customerRepo) FindByID(ctx context.Context, id uint64) (*biz.Customer, 
 
 // List 按 ID 倒序返回当前租户第 page 页的 size 个客户，以及这家的客户总数。
 func (r *customerRepo) List(ctx context.Context, page, size int) ([]*biz.Customer, int64, error) {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -221,7 +220,7 @@ func (r *customerRepo) List(ctx context.Context, page, size int) ([]*biz.Custome
 
 // Delete 删除当前租户的客户 id，没有时返回 biz.ErrNotFound。
 func (r *customerRepo) Delete(ctx context.Context, id uint64) error {
-	db, err := iscope.DB(ctx, iscope.Business)
+	db, err := idb.Business.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -251,7 +250,7 @@ func find(db *gorm.DB, id uint64) (record, error) {
 
 ## 服务层：指定业务库和事务边界
 
-在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/iscope"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。有返回值时，在回调外声明结果变量，在回调里赋值并返回错误。把回调的 `ctx` 传给 usecase，等 `Use` 或 `Transaction` 成功后再使用结果。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
+在 `internal/module/customer/service/customer.go` 的 import 里加上 `"shop/internal/infra/idb"`。从 `type CustomerService struct` 到文件末尾换成下面的代码。`WithDB` 成功后立即 `defer release()`，把派生的 `ctx` 传给 usecase。删除用 `Use`，回调结束后自动归还连接。只有更新再读回的 `UpdateCustomer` 需要开启事务。`biz` 不用改。
 
 ```go
 type CustomerService struct {
@@ -265,12 +264,13 @@ func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
 
 // CreateCustomer 新建客户。
 func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
-	var p *biz.Customer
-	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
-		var err error
-		p, err = s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
-		return err
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	p, err := s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +281,7 @@ func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomer
 // UpdateCustomer 更新客户并在同一个事务里读回。
 func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
 	var p *biz.Customer
-	err := iscope.Business.Transaction(ctx, func(ctx context.Context) error {
+	err := idb.Business.Transaction(ctx, func(ctx context.Context) error {
 		var err error
 		p, err = s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
 		return err
@@ -295,19 +295,20 @@ func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomer
 
 // DeleteCustomer 删除客户。
 func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
-	return iscope.Business.Use(ctx, func(ctx context.Context) error {
+	return idb.Business.Use(ctx, func(ctx context.Context) error {
 		return s.uc.DeleteCustomer(ctx, id)
 	})
 }
 
 // GetCustomer 返回指定的客户。
 func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
-	var p *biz.Customer
-	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
-		var err error
-		p, err = s.uc.GetCustomer(ctx, id)
-		return err
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	p, err := s.uc.GetCustomer(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -317,12 +318,13 @@ func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*Customer
 
 // ListCustomer 返回一页客户。
 func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
-	var page *biz.CustomerPage
-	err := iscope.Business.Use(ctx, func(ctx context.Context) error {
-		var err error
-		page, err = s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
-		return err
-	})
+	ctx, release, err := idb.Business.WithDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	page, err := s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +366,7 @@ func Module() app.Module {
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(iscope.Middleware(a.DB))
+			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
 			entry.NewHTTP(svc).Routes(r)
 		},
@@ -372,7 +374,7 @@ func Module() app.Module {
 }
 ```
 
-文件开头的 import 加上 `net/http`、`shop/internal/infra/iscope` 和 `shop/internal/module/oauth`，去掉 `github.com/spf13/cobra`。
+文件开头的 import 加上 `net/http`、`shop/internal/infra/idb` 和 `shop/internal/module/oauth`，去掉 `github.com/spf13/cobra`。
 
 命令行里没有登录的人，不知道是哪一家，所以上面去掉了 `Commands`，它的文件也删掉。测试用的数据 `seed` 写在里面，先挪走：
 
@@ -385,14 +387,13 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 服务和 HTTP 测试用内存仓储。在 `internal/module/customer/` 下改两处。
 
-- 在 `service/customer_test.go` 导入 `"shop/internal/infra/iscope"`，把每个 `t.Context()` 换成 `iscope.WithMemoryRepositories(t.Context())`。
-- 在 `entry/http_test.go` 导入 `"shop/internal/infra/iscope/iscopetest"`，在 `r.Use(tr.Middleware)` 后加一行 `r.Use(iscopetest.MemoryMiddleware)`。
+- 在 `service/customer_test.go` 导入 `"shop/internal/infra/idb"`，把每个 `t.Context()` 换成 `idb.WithMemoryRepositories(t.Context())`。
+- 在 `entry/http_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，在 `r.Use(tr.Middleware)` 后加一行 `r.Use(idbtest.MemoryMiddleware)`。
 
-在 `internal/module/customer/data/customer_test.go` 的 import 里加上 `"context"`，把 `"shop/internal/infra/idbtest"` 换成下面两行。
+在 `internal/module/customer/data/customer_test.go` 的 import 里加上 `"context"`，把 `"shop/internal/infra/idbtest"` 换成下面这一行。
 
 ```go
 	"shop/internal/infra/idb/idbtest"
-	"shop/internal/infra/iscope/iscopetest"
 ```
 
 把 `TestRepo` 开头的三行（`_, db := ...` 到 `ctx := ...`）换成下面的代码。把后面的测试代码放在回调里，在 `TestRepo` 最后的 `}` 前面加一行 `})`。
@@ -401,7 +402,7 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	repo := NewCustomerRepo()
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 ```
 
 在文件最后加一个测试，每次换租户都重新建立作用域。
@@ -413,13 +414,13 @@ func TestTenantIsolation(t *testing.T) {
 	idbtest.Seed(t, dbs)
 	repo := NewCustomerRepo()
 	var id uint64
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		mine, err := repo.Save(ctx, newCustomer(t, biz.CreateCustomerParams{Name: "Alice"}))
 		require.NoError(t, err)
 		id = mine.ID
 	})
 	for _, tenant := range []uint64{2, 3} {
-		iscopetest.Business(t, dbs, tenant, func(ctx context.Context) {
+		idbtest.Business(t, dbs, tenant, func(ctx context.Context) {
 			_, err := repo.FindByID(ctx, id)
 			assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d reads", tenant)
 			_, err = repo.Update(ctx, &biz.Customer{ID: id, Name: "stolen", Status: biz.StatusActive})
@@ -430,7 +431,7 @@ func TestTenantIsolation(t *testing.T) {
 			assert.Zero(t, total, "tenant %d lists", tenant)
 		})
 	}
-	iscopetest.Business(t, dbs, 1, func(ctx context.Context) {
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
 		got, err := repo.FindByID(ctx, id)
 		require.NoError(t, err)
 		assert.Equal(t, "Alice", got.Name)

@@ -89,7 +89,7 @@ sqlite3 -header -column runtime/app.db "SELECT tenant_id, tenant_code, name, db_
 
 ## 注册时做了什么
 
-代码在 `internal/module/tenants/data/register.go` 的 `Register`，在公共库的一个事务里依次做：
+`internal/module/tenants/service/register.go` 里的 `register` 调用 `idb.Public.Transaction`，在公共库的同一个事务里完成以下步骤。
 
 1. 用掉验证码；
 2. 从收新商家的业务库里随机挑一个；

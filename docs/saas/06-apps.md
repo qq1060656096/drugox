@@ -56,7 +56,7 @@ func Module() app.Module {
 			return err
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(iscope.Middleware(a.DB))
+			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin, requireApp) // 先登录，才知道查哪一家开通了没有
 			entry.NewHTTP(svc).Routes(r)
 		},

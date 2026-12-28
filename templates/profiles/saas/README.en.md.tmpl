@@ -383,7 +383,7 @@ middleware of `apps.RequireApp` after the login middleware:
 requireLogin, err = oauth.RequireLogin(a)
 requireShop, err = apps.RequireApp(a, "shop") // shop is the app code
 // in Routes
-r.Use(iscope.Middleware(a.DB), requireLogin, requireShop)
+r.Use(idb.Middleware(a.DB), requireLogin, requireShop)
 ```
 
 When the tenant does not have the app, disabled it, let it expire, the platform disabled it, or an app it depends on is
@@ -537,7 +537,9 @@ command show.
 
 - The shared database is `database.default` in `config/config.yaml`, with its migrations in `migrations/default/`. The business databases are `database.business`: there are several with the same tables, and the migrations in `migrations/business/` are applied to each of them. One business database holds several tenants.
 - A tenant's business database is chosen at sign-up and kept in the column `db_name` of the table `tenant` in the shared database. On each request the authentication middleware takes the tenant from the token, and `internal/infra/idb` finds its business database.
-- HTTP routes install `iscope.Middleware(a.DB)` before authentication. Commands pass `iscope.WithManager(ctx, a.DB)` at execution time. Services call `iscope.Public.Use` or `iscope.Business.Use` on demand. Nested calls reuse the handle for the same database. `Transaction` replaces that handle for the duration of its callback. `biz` passes the callback’s `ctx` to the repositories, which retrieve the database with `iscope.DB(ctx, iscope.Public)` or `iscope.DB(ctx, iscope.Business)`. A call can use both databases, but only the selected one participates in the transaction.
+- HTTP routes install `idb.Middleware(a.DB)` before authentication. Commands pass `idb.WithManager(ctx, a.DB)` at execution time. Services call `idb.Public.Use` or `idb.Business.Use` on demand. Nested calls reuse the handle for the same database. `Transaction` replaces that handle for the duration of its callback. `biz` passes the callback’s `ctx` to the repositories, which retrieve the database with `idb.Public.DB(ctx)` or `idb.Business.DB(ctx)`. A call can use both databases, but only the selected one participates in the transaction.
+- For explicit borrowing, use `ctx, release, err := idb.Business.WithDB(ctx)` or `WithDBName(ctx, name)` with a trusted database name. After checking the error, call `defer release()`. Use `release` for a single database. When borrowing both databases, use `releasePublic` for the shared database and `releaseBusiness` for the business database. The middleware only supplies the manager. Each concurrent request must borrow separately.
+- Starting GORM’s `Transaction` or `Begin` on a bound handle lets repositories join the transaction through `DB(ctx)`. `WithTx(ctx, tx)` creates a context that expires when that transaction ends. Finish manual transactions before releasing the connection.
 - The shared database and each business database have their own `sequence` table. Start a transaction in the database that stores the record and pass the callback's `ctx` to `isequence.Next`. Return any write error so both the record and its counter roll back.
 - Tables with tenants have a `tenant_id` column in both kinds of database. `idb` only chooses the database and adds no conditions to queries: every read and write in the `data` package starts from `rows()`, which filters by `tenant_id`. Queries, joins and raw SQL you add later must start from it too, or they reach other shops' data.
 - There is no command yet to disable a tenant or set when it expires; change the table `tenant` in the shared database: `status` 2 is disabled, and `expires_at` is the expiry time (UTC). The tenant's next request is refused with 403.

@@ -89,7 +89,7 @@ sqlite3 -header -column runtime/app.db "SELECT tenant_id, tenant_code, name, db_
 
 ## What happens at sign-up
 
-The code is `Register` in `internal/module/tenants/data/register.go`. In one transaction on the shared database it:
+In `internal/module/tenants/service/register.go`, `register` calls `idb.Public.Transaction` to run these steps in one transaction on the shared database.
 
 1. uses up the verification code;
 2. picks one of the business databases that take new shops at random;

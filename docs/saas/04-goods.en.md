@@ -54,7 +54,7 @@ Take `GET /goods/1` of A:
 the request carries a token
   → oauth.RequireLogin   checks the signature, whether the tenant and the account may be used, and notes tenant 1
   → entry                takes the goods ID from the address
-  → service              asks iscope for the business database, which idb resolves to shop_biz_01
+  → service              uses idb.Business.WithDB to locate shop_biz_01 for tenant 1
   → biz                  applies the business rules and passes ctx to the repository
   → data                 uses the scoped database and filters by tenant_id = 1 AND goods_id = 1
 ```
@@ -70,9 +70,10 @@ A module has four layers. Those of `goods` are the four directories under `inter
 
 Three steps keep the shops apart.
 
-- **Login**. In `internal/module/goods/module.go`, `Routes` installs `iscope.Middleware(a.DB)` to pass the database manager through the context before the login middleware runs.
-- **Database selection**. In `service/goods.go`, `iscope.Business.Use` borrows the business database on demand. `UpdateGoods` uses `iscope.Business.Transaction` so the update and the subsequent read share a transaction. The service passes the callback context through `biz` to the repository.
-- **Row selection**. In `data/data.go`, `Tenancy = idb.TenantShards` describes how goods are partitioned. In `data/goods.go`, `iscope.DB(ctx, iscope.Business)` retrieves the business database and `rows` filters by tenant.
+- **Login**. In `internal/module/goods/module.go`, `Routes` installs `idb.Middleware(a.DB)` to pass the database manager through the context before the login middleware runs.
+- **Database selection**. In `service/goods.go`, `GetGoods` calls `idb.Business.WithDB(ctx)` and uses `defer release()` after a successful call. `DeleteGoods` borrows the database for an `idb.Business.Use` callback. `UpdateGoods` uses `idb.Business.Transaction` to update and read the row in one transaction. In each case, `biz` passes the resulting context to the repository.
+- **Release functions**. Use `release` for a single database. When borrowing both databases, use `releasePublic` for the shared database and `releaseBusiness` for the business database.
+- **Row selection**. In `data/data.go`, `Tenancy = idb.TenantShards` describes how goods are partitioned. In `data/goods.go`, `idb.Business.DB(ctx)` retrieves the business database and `rows` filters by tenant.
 
 ```go
 func rows(db *gorm.DB) *gorm.DB {

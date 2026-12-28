@@ -56,7 +56,7 @@ func Module() app.Module {
 			return err
 		},
 		Routes: func(r chi.Router, a *app.App) {
-			r.Use(iscope.Middleware(a.DB))
+			r.Use(idb.Middleware(a.DB))
 			r.Use(requireLogin, requireApp) // log in first: the check needs to know which shop it is
 			entry.NewHTTP(svc).Routes(r)
 		},

@@ -87,7 +87,7 @@ Only administrators can use these: employees, roles, and installing, disabling a
 What stops the employee is a middleware of the module `roles`. In `Routes` of `internal/module/employees/module.go` it comes after the login:
 
 ```go
-r.Use(iscope.Middleware(a.DB))
+r.Use(idb.Middleware(a.DB))
 r.Use(requireLogin) // before the routes are registered: every API of this module needs a login, and an administrator
 r.Use(requireAdmin)
 h.Routes(r)
