@@ -16,7 +16,7 @@ type Tenancy int
 
 const (
 	// NoTenant 不分租户：数据在共享业务库里。go tool drugox module new 生成的模块也不分租户，
-	// 但它们不经过本包（直接用 a.DB.MustDefault()），不声明 Tenancy。
+	// 但它们不经过本包（使用 mdb.Default），不声明 Tenancy。
 	NoTenant Tenancy = iota
 	// TenantRows 单库多租户：数据在共享业务库里，按表里的 tenant_id 列区分租户。
 	TenantRows
@@ -54,72 +54,88 @@ func (t Tenancy) CacheBin() string {
 	return "tenant"
 }
 
-// sharedConn 是共享业务库在 default 分组里的连接名。
-const sharedConn = "default"
+type tenantKey struct{}
 
-// DB 是经过本包读写的模块的业务库，模块在 Boot 里用 New(a.DB, data.Tenancy) 创建。
-type DB struct {
-	dbs     *mdb.Manager
-	tenancy Tenancy
-}
+const tenantDB mdb.Database = "tenant"
 
-// New 返回从 dbs 取业务库的 DB，模块里 dbs 是 a.DB，t 是模块的 Tenancy。
-func New(dbs *mdb.Manager, t Tenancy) *DB {
-	return &DB{dbs: dbs, tenancy: t}
-}
-
-// Tenancy 返回创建 d 时的 Tenancy。
-func (d *DB) Tenancy() Tenancy { return d.tenancy }
-
-// Use 在 ctx 对应的业务库上调用 fn，fn 返回的错误原样返回：NoTenant、TenantRows 是共享业务库，
-// TenantDBs 是 ctx 里的租户的库，租户 <id> 的库叫 tenant_<id>，在 tenant 分组里按顺序找：
-//
-//  1. 叫 tenant_<id> 的连接：每个租户一个连接，如每个租户一个 SQLite 文件；
-//  2. 登记了库 tenant_<id> 的连接（db_names），用 mdb.Manager.Use 切过去：一个数据库实例放多个租户库
-//     （PostgreSQL、Oracle 是 schema）。
-//
-// TenantDBs 在 ctx 里没有租户、租户 ID 不合 TenantID 的规则、两处都找不到时返回包装 ErrUnknownTenant 的错误，不调用 fn。
-// TenantRows 不检查 ctx 里的租户，由模块用 TenantID 取出后按 tenant_id 过滤。
-// 回调里只用 tx，不要把 tx 带出回调，不要在回调里再调用 Use，不要做慢操作；往下传 ctx 时用 tx.Statement.Context。
-func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
-	if d.tenancy != TenantDBs {
-		db, err := d.dbs.Conn(Group, sharedConn)
+// Bind 在入口根据租户选择连接。只有明确使用共享库的模块才绑定默认库。
+func (t Tenancy) Bind(ctx context.Context, dbs *mdb.Manager) (context.Context, error) {
+	if t != TenantDBs {
+		c, err := dbs.Default()
 		if err != nil {
-			return fmt.Errorf("idb: %w", err)
+			return nil, err
 		}
-		return fn(db.WithContext(ctx))
+		return mdb.Default.WithDB(ctx, c.DB()), nil
 	}
 	id, err := TenantID(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	name := prefix + id
-	if db, err := d.dbs.Conn(TenantGroup, name); err == nil {
-		return fn(db.WithContext(ctx))
-	} else if errors.Is(err, mdb.ErrGroupNotFound) {
-		return fmt.Errorf("idb: %w", err)
+	c, err := dbs.Conn(TenantGroup, prefix+id)
+	if errors.Is(err, mdb.ErrConnNotFound) {
+		return nil, fmt.Errorf("%w %q: %w", ErrUnknownTenant, id, err)
 	}
-	err = d.dbs.Use(ctx, TenantGroup, name, fn)
-	if errors.Is(err, mdb.ErrDatabaseNotFound) {
-		return fmt.Errorf("%w %q: %w", ErrUnknownTenant, id, err)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	return tenantDB.WithDB(context.WithValue(ctx, tenantKey{}, id), c.DB()), nil
 }
 
-// Each 对每个业务库调用一次 fn：TenantDBs 对每个租户（Tenants）调用一次，传入的 ctx 带着这个租户的 ID，
-// 一个租户失败不影响其他租户，所有错误合并返回，每条带着租户 ID；NoTenant、TenantRows 只有共享业务库，
-// 只调用一次，ctx 原样传入（TenantRows 在 fn 里处理的是所有租户的行）。
-func (d *DB) Each(ctx context.Context, fn func(ctx context.Context) error) error {
-	if d.tenancy != TenantDBs {
-		return fn(ctx)
+func (t Tenancy) role(ctx context.Context) (mdb.Database, error) {
+	if t != TenantDBs {
+		return mdb.Default, nil
 	}
-	ids, err := Tenants(d.dbs)
+	id, err := TenantID(ctx)
+	if err != nil {
+		return "", err
+	}
+	bound, ok := ctx.Value(tenantKey{}).(string)
+	if !ok {
+		return "", mdb.ErrDatabaseNotFound
+	}
+	if id != bound {
+		return "", fmt.Errorf("%w: tenant changed", ErrUnknownTenant)
+	}
+	return tenantDB, nil
+}
+
+// DB 校验租户后取得入口绑定的会话或当前事务。
+func (t Tenancy) DB(ctx context.Context) (*gorm.DB, error) {
+	d, err := t.role(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return d.DB(ctx)
+}
+
+// Transaction 在当前库上开启事务，回调向下传递子上下文。
+func (t Tenancy) Transaction(ctx context.Context, fn func(context.Context) error) error {
+	d, err := t.role(ctx)
+	if err != nil {
+		return err
+	}
+	return d.Transaction(ctx, fn)
+}
+
+// Each 为定时任务逐库绑定上下文。单个租户失败不影响其他租户。
+func (t Tenancy) Each(ctx context.Context, dbs *mdb.Manager, fn func(context.Context) error) error {
+	run := func(ctx context.Context) error {
+		child, err := t.Bind(ctx, dbs)
+		if err != nil {
+			return err
+		}
+		return fn(child)
+	}
+	if t != TenantDBs {
+		return run(ctx)
+	}
+	ids, err := Tenants(dbs)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, id := range ids {
-		if err := fn(mtenant.WithID(ctx, id)); err != nil {
+		if err := run(mtenant.WithID(ctx, id)); err != nil {
 			errs = append(errs, fmt.Errorf("tenant %s: %w", id, err))
 		}
 	}

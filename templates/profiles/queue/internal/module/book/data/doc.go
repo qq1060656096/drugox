@@ -1,18 +1,3 @@
-// Package data 是馆藏的数据层（对应 Kratos 的 data）：data.go 里是本模块仓储共用的 Data（数据库），
-// book.go 的 bookRepo 实现 biz.BookRepo，读写表 books。
-//
-// 仓储收发业务对象 biz.Book；表的一行 record 只在本包里用，toRecord、toBiz 只换形状，
-// 册数、可借册数这些值由 biz 算好（见 biz.NewBook），这里只填时间。要对着库里的数据才能判断的规则
-// （ISBN 查重、有册数借出时不能删、册数不能少于借出的）在这里的事务里判断。
-//
-// 表在应用的默认库里（config/config.yaml 的 database.default.default）。
-// 每次读写从 Data 的 db.WithContext(ctx) 开始，带上调用方的 ctx：请求取消、超时时查询跟着停下。
-// 几条语句要么都成功、要么都不做时放进一个事务：
-//
-//	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-//		// 回调里只用 tx 读写；返回错误或 panic 时回滚，否则提交
-//		return nil
-//	})
-//
-// 回调期间占着一个数据库连接，不要在里面做调用别的服务这样的慢操作。
+// Package data 实现本模块的仓储。读写时用 mdb.Default.DB(ctx) 取当前会话。
+// 多次读写需要一起提交时用 mdb.Default.Transaction，向下传回调收到的上下文。
 package data

@@ -236,7 +236,7 @@ func TestNewCapabilities(t *testing.T) {
 			name:     "mysql tenant databases",
 			args:     []string{"--db", "mysql", "--profile", "tenant-db"},
 			files:    []string{"docker/mysql/01-tenants.sql"},
-			contains: map[string]string{"config/config.yaml": "db_names: [tenant_a, tenant_b]", "docker/mysql/01-tenants.sql": "tenant_b", ".env.example": "DB_CLUSTER1_DSN"},
+			contains: map[string]string{"config/config.yaml": "tenant_a:", "docker/mysql/01-tenants.sql": "tenant_b", ".env.example": "DB_TENANT_A_DSN"},
 		},
 		{
 			name:     "memory cache",
@@ -377,7 +377,7 @@ func TestNewDatabases(t *testing.T) {
 			contains: map[string]string{
 				"docker/sqlserver/01-databases.sql": "IF DB_ID(N'tenant_b') IS NULL CREATE DATABASE [tenant_b];",
 				"docker-compose.yml":                "/docker/sqlserver/01-databases.sql",
-				".env.example":                      "DB_CLUSTER1_DSN=sqlserver://sa:Drugox_2026@127.0.0.1:11433?encrypt=disable",
+				".env.example":                      "DB_TENANT_A_DSN=sqlserver://sa:Drugox_2026@127.0.0.1:11433?database=tenant_a&encrypt=disable",
 				"README.md":                         "| 业务库 | SQL Server",
 			}},
 		{db: "oracle", driver: "cmd/app/driver_oracle.go", init: "docker/oracle/01-tenants.sql", cgo: true,
@@ -424,10 +424,7 @@ func TestNewDatabases(t *testing.T) {
 			}
 
 			config := readText(t, dir, "config/config.yaml")
-			conns := 3 // 业务库、租户库的连接、队列库
-			if tt.db == "sqlite" {
-				conns = 4 // SQLite 每个租户一个连接
-			}
+			conns := 4 // 默认库、两个租户库和队列库
 			assert.Equal(t, conns, strings.Count(config, "driver: "+tt.db), "business, tenant and queue use %s", tt.db)
 			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Makefile"), "CGO_ENABLED := 1"))
 			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Dockerfile"), "CGO_ENABLED=1"))
@@ -490,11 +487,11 @@ func TestNewProfiles(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(dir, "internal/module/product"), "the template module is not copied")
 			// 只有 tenant-db 分租户：模块每个租户一个库，经过 idb 选库；别的 profile 的模块直接用应用的默认库，整个项目不提租户
 			tenantDBs := ex.Name == "tenant-db"
-			bookData := "\nfunc NewData(db *gorm.DB) *Data {\n"
+			bookData := "mdb.Default.DB(ctx)"
 			if tenantDBs {
-				bookData = "\nconst Tenancy = idb.TenantDBs\n"
+				bookData = "Tenancy.DB(ctx)"
 			}
-			assert.Contains(t, readText(t, dir, "internal/module/book/data/data.go"), bookData)
+			assert.Contains(t, readText(t, dir, "internal/module/book/data/book.go"), bookData)
 			files := listFiles(t, dir)
 			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/db.go"), "idb")
 			assert.Equal(t, tenantDBs, slices.Contains(files, "internal/infra/idb/idbtest/idbtest.go"), "idb/idbtest")

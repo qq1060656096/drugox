@@ -6,7 +6,7 @@
 // 重复投递跳过已经通知的读者，部分读者失败时整条消息重试或进死信 notice.notifier.dlq，重试和重放死信只补发失败的读者。
 // 发件箱里没发出去的事件由任务 notice:relay（job run notice:relay）补发。
 //
-// 分层和命名照 Kratos：newNoticeService 里按 data.NewData、data.NewNoticeRepo、biz.NewNoticeUsecase、
+// 分层和命名照 Kratos：newNoticeService 里按 data.NewNoticeRepo、biz.NewNoticeUsecase、
 // service.NewNoticeService 组装。配置段 notice（config/config.yaml）见 service.Config。依赖 book、lending 模块。
 // 表在应用的默认库里（config/config.yaml 的 database.default.default），和 book、lending 的表同一个库：
 // 发件箱要和还书在同一个事务里写。表结构见项目迁移目录里模块是 notice 的迁移。
@@ -107,8 +107,10 @@ func newNoticeService(a *app.App) (*service.NoticeService, error) {
 	}
 	log := a.Log.Channel("notice")
 	// 表在应用的默认库里，即 config/config.yaml 的 database.default.default
-	d := data.NewData(a.DB.MustDefault())
-	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(d), cfg.Drill(), log)
+	if _, err := a.DB.Default(); err != nil {
+		return nil, err
+	}
+	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(), cfg.Drill(), log)
 	return service.NewNoticeService(uc, p, topicAvailable, cfg, log), nil
 }
 

@@ -74,31 +74,21 @@ database:
       dsn: "runtime/tenant_b.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1
 {{- else}}
-{{- if eq .DB "postgres"}}
-    # 每个连接是一个 PostgreSQL 库：db_names 是这个库里的 schema，每个租户一个。
-    # 新租户：在库里 CREATE SCHEMA tenant_<id>，写进 db_names，再执行 make init 建表。
-{{- else if eq .DB "oracle"}}
-    # 每个连接是一个 Oracle 库（PDB）：db_names 是 schema（用户），每个租户一个，名字按 Oracle 的规则转成大写。
-    # 新租户：CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS，写进 db_names，再执行 make init 建表。
-    # dsn 的用户要能在这些 schema 里建表、读写（开发环境用 system）。
-{{- else}}
-    # 每个连接是一个{{if eq .DB "sqlserver"}} SQL Server{{else}} MySQL{{end}} 实例：dsn 不带库名，db_names 是这个实例上的租户库。
-    # 新租户：在实例上建库，写进 db_names，再执行 make init 建表。
-{{- end}}
-    cluster_1:
+    # 每个租户一个连接，DSN 指向该租户的库或 schema。新增租户后执行 make init 建表。
+    tenant_a:
       driver: {{.DB}}
-{{- if eq .DB "postgres"}}
-      dsn: "${DB_CLUSTER1_DSN}" # 带库名，值在 .env 里
-{{- else if eq .DB "oracle"}}
-      dsn: "${DB_CLUSTER1_DSN}" # 值在 .env 里
-{{- else}}
-      dsn: "${DB_CLUSTER1_DSN}" # 不带库名，值在 .env 里
-{{- end}}
-      max_idle_conns: 50
-      max_open_conns: 50        # 这个连接上所有租户库共用的上限
+      dsn: "${DB_TENANT_A_DSN}"
+      max_idle_conns: 5
+      max_open_conns: 25
       conn_max_lifetime: 3600
       conn_max_idle_time: 600
-      db_names: [tenant_a, tenant_b]
+    tenant_b:
+      driver: {{.DB}}
+      dsn: "${DB_TENANT_B_DSN}"
+      max_idle_conns: 5
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
 {{- end}}
 {{- if eq .Queue "database"}}
   # 数据库队列的消息和消费进度，和业务库分开，业务模块不读写这里；迁移在 migrations/queue/。

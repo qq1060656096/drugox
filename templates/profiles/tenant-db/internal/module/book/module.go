@@ -1,7 +1,7 @@
 // Package book 是图书示例的馆藏模块：登记图书（ISBN 去掉空格和连字符后在馆内唯一，重复登记不覆盖原书）、
 // 查询、修改、删除，记录每本书的册数和可借册数。所有图书示例都用它。
 //
-// 分层和命名照 Kratos：data.NewData、data.NewBookRepo、biz.NewBookUsecase、service.NewBookService，
+// 分层和命名照 Kratos：data.NewBookRepo、biz.NewBookUsecase、service.NewBookService，
 // 在 NewUsecase 和 Boot 里按 data → biz → service 组装。
 // 入口：命令行 book add/get/list 登记和查询，HTTP /books 查询、修改和删除（见 entry 包）。
 // 借阅模块通过 stock 包在自己的事务里借出、还回一册。
@@ -44,9 +44,9 @@ func Module() app.Module {
 			svc = service.NewBookService(uc)
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
-		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			cmd := entry.Command(lctx, func() *service.BookService { return svc })
+		Routes: func(r chi.Router, a *app.App) { entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB))) },
+		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+			cmd := entry.Command(lctx, data.Tenancy.Command(a), func() *service.BookService { return svc })
 			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
@@ -59,6 +59,6 @@ func NewUsecase(a *app.App) (*biz.BookUsecase, error) {
 	if a.DB == nil {
 		return nil, errors.New("book: database must be configured (see config/config.yaml)")
 	}
-	d := data.NewData(idb.New(a.DB, data.Tenancy))
-	return biz.NewBookUsecase(data.NewBookRepo(d)), nil
+
+	return biz.NewBookUsecase(data.NewBookRepo()), nil
 }

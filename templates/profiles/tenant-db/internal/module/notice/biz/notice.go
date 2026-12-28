@@ -8,8 +8,6 @@ import (
 	"slices"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/qq1060656096/drugox/mvalid"
 
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/lending/event"
@@ -99,9 +97,9 @@ type NoticeRepo interface {
 	RecordSubscriptionFailure(ctx context.Context, id uint64, cause error) error
 	// ListNotifications 返回通知，readerID 不为 0 时只返回这位读者的，按 ID 排序。
 	ListNotifications(ctx context.Context, readerID uint64) ([]*Notification, error)
-	// AddOutbox 在还书的事务 tx 里把还书事件 ev 写进发件箱，和还书一起提交或回滚（见 event.Hook）。同一个事件只写一次。
+	// AddOutbox 在还书的事务里把还书事件 ev 写进发件箱，和还书一起提交或回滚（见 event.Hook）。同一个事件只写一次。
 	// 同时记下这时在等这本书的订阅里最大的 ID（OutboxEntry.LastSubscriptionID）。
-	AddOutbox(tx *gorm.DB, ev event.Return) error
+	AddOutbox(ctx context.Context, ev event.Return) error
 	// ListPendingOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
 	ListPendingOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error)
 	// ListRecentOutbox 返回发件箱里最近的 limit 条事件，已经发出的也算，按 ID 排序。
@@ -191,13 +189,13 @@ func (uc *NoticeUsecase) MarkOutboxFailed(ctx context.Context, id uint64, cause 
 	return uc.repo.MarkOutboxFailed(ctx, id, cause)
 }
 
-// RecordReturn 在还书的事务 tx 里处理还书 ev：书从没有可借变成可借时（BookBecameAvailable）把还书事件写进发件箱，
+// RecordReturn 在还书的事务里处理还书 ev：书从没有可借变成可借时（BookBecameAvailable）把还书事件写进发件箱，
 // 和还书一起提交或回滚；其他时候什么都不做。
-func (uc *NoticeUsecase) RecordReturn(tx *gorm.DB, ev event.Return) error {
+func (uc *NoticeUsecase) RecordReturn(ctx context.Context, ev event.Return) error {
 	if !BookBecameAvailable(ev) {
 		return nil
 	}
-	return uc.repo.AddOutbox(tx, ev)
+	return uc.repo.AddOutbox(ctx, ev)
 }
 
 // NotifySubscribers 处理可借事件 av：给还书时在等这本书的每位读者发提醒（模拟：记一条通知、写一行日志）。attempt 是

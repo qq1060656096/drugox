@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -67,15 +66,6 @@ func TenantMessage(ctx context.Context, err error) string {
 	return mlang.T(ctx, "Unknown tenant")
 }
 
-// Database 返回租户 id 的库名 tenant_<id>。id 不合 TenantID 的规则时返回同时包装 ErrUnknownTenant 和
-// mtenant.ErrInvalidID 的错误。只检查名字，不检查库是否存在。
-func Database(id string) (string, error) {
-	if !validTenantID(id) {
-		return "", fmt.Errorf("%w: %w %q", ErrUnknownTenant, mtenant.ErrInvalidID, id)
-	}
-	return prefix + id, nil
-}
-
 // validTenantID 判断 id 是否合项目的租户 ID 规则：只由小写字母、数字、下划线组成，库名 tenant_<id> 不超过 maxNameLen。
 func validTenantID(id string) bool {
 	if id == "" || len(prefix)+len(id) > maxNameLen {
@@ -91,27 +81,20 @@ func validTenantID(id string) bool {
 	return true
 }
 
-// Tenants 返回 dbs 里配置了租户库的租户 ID，按 ID 排序：tenant 分组里叫 tenant_<id> 的连接和登记的 tenant_<id> 库。
+// Tenants 返回 dbs 里配置了租户库的租户 ID，按 ID 排序：tenant 分组里叫 tenant_<id> 的连接。
 // 没配 tenant 分组时返回包装 mdb.ErrGroupNotFound 的错误。
 func Tenants(dbs *mdb.Manager) ([]string, error) {
-	targets, err := dbs.Targets(TenantGroup)
+	names, err := dbs.Conns(TenantGroup)
 	if err != nil {
 		return nil, fmt.Errorf("idb: %w", err)
 	}
 	var ids []string
-	for _, t := range targets {
-		name := t.Database
-		if name == "" {
-			name = t.Conn
-		}
-		if id, ok := strings.CutPrefix(name, prefix); ok {
-			if _, err := Database(id); err == nil {
-				ids = append(ids, id)
-			}
+	for _, name := range names {
+		if id, ok := strings.CutPrefix(name, prefix); ok && validTenantID(id) {
+			ids = append(ids, id)
 		}
 	}
-	slices.Sort(ids)
-	return slices.Compact(ids), nil
+	return ids, nil
 }
 
 // Flags 给 t 的模块的命令（通常是模块的根命令）加选择租户的参数，子命令都继承它：

@@ -25,7 +25,7 @@ import (
 //
 // 分租户时模块在 module.go 里用 idb.Flags 加上 --tenant-id <租户 ID>。svc 在执行命令时调用，那时应用已经 Boot。
 // 帮助文字用 lctx 翻译，和应用自带命令的帮助同一种语言；执行时的提示语用 cmd.Context() 翻译，按 lang.default_language。
-func Command(lctx context.Context, svc func() *service.BookService) *cobra.Command {
+func Command(lctx context.Context, commandContext func(*cobra.Command) (context.Context, error), svc func() *service.BookService) *cobra.Command {
 	cmd := &cobra.Command{Use: "book", Short: mlang.T(lctx, "Register and look up books")}
 
 	var in service.RegisterBookInput
@@ -34,7 +34,7 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 		Short: mlang.T(lctx, "Register a book and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -54,7 +54,7 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 		Short: mlang.T(lctx, "Print a book as JSON"),
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -77,7 +77,7 @@ func Command(lctx context.Context, svc func() *service.BookService) *cobra.Comma
 		Short: mlang.T(lctx, "Print a page of books as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}

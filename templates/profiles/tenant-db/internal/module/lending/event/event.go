@@ -29,8 +29,8 @@ type Return struct {
 
 // Hook 是还书的钩子。
 type Hook interface {
-	// Returned 在还书的事务 tx 里调用：只在 tx 上读写，和还书一起提交或回滚。返回错误时整个还书回滚。
-	Returned(ctx context.Context, tx *gorm.DB, ev Return) error
+	// Returned 在还书事务中调用，向下传递 ctx 即可参与该事务，和还书一起提交或回滚。返回错误时整个还书回滚。
+	Returned(ctx context.Context, ev Return) error
 	// Committed 在还书的事务提交之后调用，做提交后才能做的事（如发消息）。它的失败不影响还书，要自己记日志、能补做。
 	Committed(ctx context.Context, ev Return)
 }

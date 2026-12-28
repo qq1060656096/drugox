@@ -6,7 +6,7 @@
 // 重复投递跳过已经通知的读者，部分读者失败时整条消息重试或进死信 notice.notifier.dlq，重试和重放死信只补发失败的读者。
 // 发件箱里没发出去的事件由任务 notice:relay（job run notice:relay）补发，分租户时逐个馆处理。
 //
-// 分层和命名照 Kratos：newNoticeService 里按 data.NewData、data.NewNoticeRepo、biz.NewNoticeUsecase、
+// 分层和命名照 Kratos：newNoticeService 里按 data.NewNoticeRepo、biz.NewNoticeUsecase、
 // service.NewNoticeService 组装。配置段 notice（config/config.yaml）见 service.Config。依赖 book、lending 模块。
 package notice
 
@@ -57,9 +57,9 @@ func Module() app.Module {
 			svc, err = newNoticeService(a)
 			return err
 		},
-		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
-		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			cmd := entry.Command(lctx, func() *service.NoticeService { return svc })
+		Routes: func(r chi.Router, a *app.App) { entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB))) },
+		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+			cmd := entry.Command(lctx, data.Tenancy.Command(a), func() *service.NoticeService { return svc })
 			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},
@@ -68,7 +68,7 @@ func Module() app.Module {
 				Name:        "relay",
 				Description: "Send the return events left in the outbox to the queue, for every tenant",
 				Run: func(ctx context.Context) error {
-					return idb.New(a.DB, data.Tenancy).Each(ctx, func(ctx context.Context) error {
+					return data.Tenancy.Each(ctx, a.DB, func(ctx context.Context) error {
 						sent, err := svc.FlushOutbox(ctx)
 						a.Log.Channel("notice").InfoContext(ctx, "outbox relayed", "sent", sent)
 						return err
@@ -77,10 +77,10 @@ func Module() app.Module {
 			}}
 		},
 		// Consumers 在 Boot 之前调用，处理消息时应用已经 Boot，那时再取 svc
-		Consumers: func(*app.App) []app.Consumer {
+		Consumers: func(a *app.App) []app.Consumer {
 			c := entry.NewConsumer(func() *service.NoticeService { return svc })
 			return []app.Consumer{
-				{Connection: connection, GroupID: groupNotifier, Handler: c.BookAvailable},
+				{Connection: connection, GroupID: groupNotifier, Handler: data.Tenancy.Consumer(a.DB, c.BookAvailable)},
 			}
 		},
 	}
@@ -109,7 +109,7 @@ func newNoticeService(a *app.App) (*service.NoticeService, error) {
 		return nil, err
 	}
 	log := a.Log.Channel("notice")
-	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(data.NewData(idb.New(a.DB, data.Tenancy))), cfg.Drill(), log)
+	uc := biz.NewNoticeUsecase(data.NewNoticeRepo(), cfg.Drill(), log)
 	return service.NewNoticeService(uc, p, topicAvailable, cfg, log), nil
 }
 

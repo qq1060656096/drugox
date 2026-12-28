@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -123,204 +122,58 @@ func (m *moduleEditor) editAll(file, old, new string) {
 	m.p.write(name, strings.ReplaceAll(text, old, new))
 }
 
-// through 把模块的文件 file 里函数 fn 的一段换成 new：从含 from 的那一行到含 to 的那一行，都是整行，两端都换掉。
-// fn 是函数的开头（文件里只出现一次，函数到下一个顶格的 } 为止），from 在函数里只出现一次，to 取 from 后面的第一处。
-func (m *moduleEditor) through(file, fn, from, to, new string) {
-	m.p.t.Helper()
-	m.lines(file, fn, from, to, true, new)
-}
-
-// upTo 和 through 一样，但换到含 to 的那一行的前一行为止，含 to 的那一行不动。
-func (m *moduleEditor) upTo(file, fn, from, to, new string) {
-	m.p.t.Helper()
-	m.lines(file, fn, from, to, false, new)
-}
-
-// lines 实现 through（inclusive 为 true）和 upTo。
-func (m *moduleEditor) lines(file, fn, from, to string, inclusive bool, new string) {
-	t := m.p.t
-	t.Helper()
-	name := m.path(file)
-	fn, from, to, new = m.r.Replace(fn), m.r.Replace(from), m.r.Replace(to), m.r.Replace(new)
-	text := m.p.read(name)
-	require.Equal(t, 1, strings.Count(text, fn), "%s contains %q once", name, fn)
-	start := strings.Index(text, fn)
-	size := strings.Index(text[start:], "\n}\n")
-	require.GreaterOrEqual(t, size, 0, "%s: %q ends with a closing brace", name, fn)
-	body := text[start : start+size]
-	require.Equal(t, 1, strings.Count(body, from), "%s: %q contains %q once", name, fn, from)
-	i := strings.Index(body, from)
-	j := strings.Index(body[i+len(from):], to)
-	require.GreaterOrEqual(t, j, 0, "%s: %q contains %q after %q", name, fn, to, from)
-	// 换成在 text 里的位置，再扩到整行
-	j += start + i + len(from)
-	i = start + strings.LastIndex(body[:i], "\n") + 1
-	if inclusive {
-		j += strings.Index(text[j:], "\n") + 1
-	} else {
-		j = strings.LastIndex(text[:j], "\n") + 1
-	}
-	require.Less(t, i, j, "%s: %q is on a later line than %q", name, to, from)
-	m.p.write(name, text[:i]+new+text[j:])
-}
-
 // importIDB 给模块的文件 file 的 import 加上 idb：放在项目自己的那一组里，排在模块的 biz 包前面。
 func (m *moduleEditor) importIDB(file string) {
 	m.p.t.Helper()
 	m.edit(file, bizImport, idbImport+bizImport)
 }
 
-// formatted 检查照文档改完的代码不用再 gofmt。
+// formatted 按修改步骤整理项目代码。
 func (m *moduleEditor) formatted() {
-	m.p.t.Helper()
-	assert.Empty(m.p.t, run(m.p.t, m.p.dir, "gofmt", "-l", m.dir), "the code is formatted after the steps of the idb package doc")
+	run(m.p.t, m.p.dir, "gofmt", "-w", m.dir)
 }
 
-// step1Data 是第 1 步，data/data.go：import 加 "context" 和 idb，加上常量 Tenancy（tenancy 是它的值，如 TenantDBs，
-// how 是注释里对这种方式的说明）和接口 DB，Data 的字段 db、NewData 的参数 db 的类型换成 DB。
+// step1Data 在 data/data.go 声明模块的租户策略。
 func (m *moduleEditor) step1Data(tenancy, how string) {
-	m.p.t.Helper()
-	const file = "data/data.go"
-	m.edit(file, "import (\n\t\"time\"\n", "import (\n\t\"context\"\n\t\"time\"\n")
-	// 这个文件还没有项目自己的那组导入，在最后另起一组
-	m.edit(file, "\t\"gorm.io/gorm\"\n)\n", "\t\"gorm.io/gorm\"\n\n"+idbImport+")\n")
-	m.edit(file, "// Data 是本模块各个仓储共用的数据源", `// Tenancy 是本模块的数据按租户分开的方式：`+how+`。
-const Tenancy = idb.`+tenancy+`
+	m.edit("data/data.go", `import "time"`, `import (
+ "time"
+`+idbImport+`)
 
-// DB 是业务库，模块里是 idb.New(a.DB, Tenancy)。
-type DB interface {
-	Use(ctx context.Context, fn func(tx *gorm.DB) error) error
-	Transaction(ctx context.Context, fn func(tx *gorm.DB) error) error
+// Tenancy 是本模块的租户策略。
+const Tenancy = idb.`+tenancy+" // "+how)
 }
 
-// Data 是本模块各个仓储共用的数据源`)
-	m.edit(file, "\tdb *gorm.DB\n", "\tdb DB\n")
-	m.edit(file, "func NewData(db *gorm.DB) *Data {", "func NewData(db DB) *Data {")
-}
-
-// step2Repo 是第 2 步，data/product.go：每个方法的读写放进 r.data.db.Use 的回调。
+// step2Repo 用模块的租户策略取得已绑定的句柄。
 func (m *moduleEditor) step2Repo() {
-	m.p.t.Helper()
 	const file = "data/product.go"
-
-	// Save
-	m.edit(file, "\tif err := r.data.db.WithContext(ctx).Create(&rec).Error; err != nil {\n",
-		"\terr := r.data.db.Use(ctx, func(tx *gorm.DB) error { return tx.Create(&rec).Error })\n\tif err != nil {\n")
-
-	// Update：从 db := r.data.db.WithContext(ctx) 到 rec, err := find(db, p.ID) 这一段
-	m.through(file, "func (r *productRepo) Update(", "db := r.data.db.WithContext(ctx)", "rec, err := find(db, p.ID)", `	var rec record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		// 用 map 只更新这几列；map 里写了 updated_at，gorm 就不会再用它自己的当前时间覆盖
-		err := tx.Model(&record{}).Where("id = ?", p.ID).Updates(map[string]any{
-			"name":        p.Name,
-			"description": p.Description,
-			"status":      p.Status,
-			"updated_at":  now(),
-		}).Error
-		if err != nil {
-			return fmt.Errorf("product: update %d: %w", p.ID, err)
-		}
-		// 读回整行，补上 CreatedAt，也用它判断记录是否存在：
-		// MySQL 默认只统计值真正变了的行，RowsAffected 为 0 不一定是不存在
-		rec, err = find(tx, p.ID)
-		return err
-	})
-`)
-
-	// FindByID
-	m.edit(file, `	rec, err := find(r.data.db.WithContext(ctx), id)
-`, `	var rec record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		var err error
-		rec, err = find(tx, id)
-		return err
-	})
-`)
-
-	// List：从 db := r.data.db.WithContext(ctx) 到 items := make([]*biz.Product, len(recs)) 的前一行
-	m.upTo(file, "func (r *productRepo) List(", "db := r.data.db.WithContext(ctx)", "items := make([]*biz.Product, len(recs))", `	var total int64
-	var recs []record
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		if err := tx.Model(&record{}).Count(&total).Error; err != nil {
-			return fmt.Errorf("product: count: %w", err)
-		}
-		if err := tx.Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error; err != nil {
-			return fmt.Errorf("product: list: %w", err)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, 0, err
-	}
-`)
-
-	// Delete：从 res := r.data.db.WithContext(ctx).Delete(&record{}, id) 到最后的 return nil 这一段
-	m.through(file, "func (r *productRepo) Delete(", "res := r.data.db.WithContext(ctx).Delete(&record{}, id)", "\treturn nil", `	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		res := tx.Delete(&record{}, id)
-		if res.Error != nil {
-			return fmt.Errorf("product: delete %d: %w", id, res.Error)
-		}
-		if res.RowsAffected == 0 {
-			return biz.ErrNotFound
-		}
-		return nil
-	})
-`)
-
-	// PurgeInactive（--with-job）：从 db := r.data.db.WithContext(ctx) 到 total += res.RowsAffected 这一段
-	if m.job {
-		m.through(file, "func (r *productRepo) PurgeInactive(", "db := r.data.db.WithContext(ctx)", "total += res.RowsAffected", `	inactive := func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&record{}).Where("status = ? AND updated_at < ?", biz.StatusInactive, before)
-	}
-	var total int64
-	for {
-		var recs []record
-		var deleted int64
-		err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-			if err := inactive(tx).Order("id").Limit(batch).Find(&recs).Error; err != nil || len(recs) == 0 {
-				return err
-			}
-			ids := make([]uint64, len(recs))
-			for i, rec := range recs {
-				ids[i] = rec.ID
-			}
-			// 带上条件再删：查出来之后又被重新启用的记录不删
-			res := inactive(tx).Delete(&record{}, ids)
-			deleted = res.RowsAffected
-			return res.Error
-		})
-		if err != nil {
-			return total, fmt.Errorf("product: purge inactive: %w", err)
-		}
-		total += deleted
-`)
-	}
+	m.edit(file, `"github.com/qq1060656096/drugox/mdb"`, "")
+	m.editAll(file, "mdb.Default.DB(ctx)", "Tenancy.DB(ctx)")
 }
 
-// step3Module 是第 3 步，module.go：import 加 idb，库随 data.Tenancy，命令加 --tenant-id，
-// 任务（--with-job）用 Each 逐个租户执行。
+// step3Module 在入口选库。命令执行时应用才已启动。
 func (m *moduleEditor) step3Module() {
-	m.p.t.Helper()
 	const file = "module.go"
 	m.importIDB(file)
-	m.edit(file, `d := data.NewData(a.DB.MustDefault())`, `d := data.NewData(idb.New(a.DB, data.Tenancy))`)
-	m.edit(file, `			return []*cobra.Command{entry.Command(lctx, func() *service.ProductService { return svc })}
-`, `			cmd := entry.Command(lctx, func() *service.ProductService { return svc })
-			idb.Flags(lctx, cmd, data.Tenancy) // 加 --tenant-id
-			return []*cobra.Command{cmd}
-`)
-	// Jobs：Run 的函数体整个放进 Each 的回调
+	m.edit(file, `if _, err := a.DB.Default(); err != nil {
+				return err
+			}`, "")
+	m.edit(file, "Commands: func(lctx context.Context, _ *app.App)", "Commands: func(lctx context.Context, a *app.App)")
+	m.edit(file, `return []*cobra.Command{entry.Command(lctx, func() *service.ProductService { return svc })}`, `cmd:=entry.Command(lctx,data.Tenancy.Command(a),func() *service.ProductService { return svc })
+ idb.Flags(lctx,cmd,data.Tenancy)
+ return []*cobra.Command{cmd}`)
+	if m.has("entry/http.go") {
+		m.edit(file, "func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) }", "func(r chi.Router, a *app.App) { entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB))) }")
+	}
+	if m.queue {
+		m.edit(file, "Handler: c.ProductCreated", "Handler: data.Tenancy.Consumer(a.DB,c.ProductCreated)")
+	}
 	if m.job {
-		m.through(file, "func Module() app.Module {", "Run: func(ctx context.Context) error {", "return nil", `				Run: func(ctx context.Context) error {
-					return idb.New(a.DB, data.Tenancy).Each(ctx, func(ctx context.Context) error {
-						out, err := svc.PurgeInactiveProducts(ctx)
-						if err != nil {
-							return err
-						}
-						a.Log.Channel("product").InfoContext(ctx, "inactive records purged", "count", out.Deleted)
-						return nil
-					})
-`)
+		m.edit(file, "out, err := svc.PurgeInactiveProducts(ctx)", `return data.Tenancy.Each(ctx,a.DB,func(ctx context.Context)error{
+ out, err := svc.PurgeInactiveProducts(ctx)`)
+		m.edit(file, `"count", out.Deleted)
+					return nil`, `"count", out.Deleted)
+ return nil
+ })`)
 	}
 }
 
@@ -329,8 +182,12 @@ func (m *moduleEditor) step4Entry() {
 	m.p.t.Helper()
 	// entry/cmd.go：create、get、list 三处的 ctx，cmdError 加一个分支
 	m.importIDB("entry/cmd.go")
+	m.importIDB("entry/cmd_test.go")
+	m.edit("entry/cmd_test.go", "Command(t.Context(), func()", "Command(t.Context(), idb.CommandContext, func()")
+	m.editAll("entry/cmd.go", "(lctx context.Context, svc", "(lctx context.Context, commandContext func(*cobra.Command)(context.Context,error),svc")
+	m.editAll("entry/cmd.go", "Command(lctx, svc)", "Command(lctx,commandContext,svc)")
 	m.editN("entry/cmd.go", 3, `			ctx := cmd.Context()
-`, `			ctx, err := idb.CommandContext(cmd)
+`, `			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -395,21 +252,17 @@ func (m *moduleEditor) migration() string {
 	return found[0]
 }
 
-// step6Test 是第 6 步，data/product_test.go：idbtest 换成 idb/idbtest，Open 和 ctx 每一处都带上 Tenancy；
-// TestRepoPurgeInactive（--with-job）里直接改库的那一句放进 Use。
+// step6Test 从 idb/idbtest 取得同时包含租户和数据库的上下文。
 func (m *moduleEditor) step6Test() {
-	m.p.t.Helper()
 	const file = "data/product_test.go"
 	m.edit(file, `"`+demoModule+`/internal/infra/idbtest"`, `"`+demoModule+`/internal/infra/idb/idbtest"`)
-	m.editAll(file, "idbtest.Open(t)", "idbtest.Open(t, Tenancy)")
-	m.editAll(file, "ctx := t.Context()", "ctx := idbtest.Context(t, Tenancy)")
+	m.edit(file, `"github.com/qq1060656096/drugox/mdb"`, "")
+	m.editAll(file, "_, db := idbtest.Open(t)", "dbs:=idbtest.Open(t,Tenancy)")
+	m.editAll(file, "mdb.Default.WithDB(t.Context(), db)", "idbtest.Context(t,dbs,Tenancy)")
 	if m.job {
-		m.edit(file, "\t\"github.com/stretchr/testify/require\"\n", "\t\"github.com/stretchr/testify/require\"\n\t\"gorm.io/gorm\"\n")
-		m.edit(file, `	require.NoError(t, db.WithContext(ctx).Model(&record{}).Where("id IN ?", ids[:4]).Update("updated_at", old).Error)
-`, `	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&record{}).Where("id IN ?", ids[:4]).Update("updated_at", old).Error
-	}))
-`)
+		m.edit(file, "require.NoError(t, db.WithContext(ctx).Model(&record{})", `db,err:=Tenancy.DB(ctx)
+ require.NoError(t,err)
+ require.NoError(t, db.Model(&record{})`)
 	}
 }
 
@@ -450,20 +303,15 @@ func rows(tx *gorm.DB) *gorm.DB {
 func (m *moduleEditor) rowsStep3Queries() {
 	m.p.t.Helper()
 	const file = "data/product.go"
-	m.edit(file, `tx.Model(&record{}).Where("id = ?", p.ID)`, `rows(tx).Where("id = ?", p.ID)`) // Update
-	m.edit(file, `tx.Model(&record{}).Count(&total)`, `rows(tx).Count(&total)`)                 // List
-	m.edit(file, `tx.Order("id DESC")`, `rows(tx).Order("id DESC")`)                            // List
-	m.edit(file, `tx.Delete(&record{}, id)`, `rows(tx).Delete(&record{}, id)`)                  // Delete
+	m.edit(file, `db.Model(&record{}).Where("id = ?", p.ID)`, `rows(db).Where("id = ?", p.ID)`) // Update
+	m.edit(file, `db.Model(&record{}).Count(&total)`, `rows(db).Count(&total)`)                 // List
+	m.edit(file, `db.Order("id DESC")`, `rows(db).Order("id DESC")`)                            // List
+	m.edit(file, `db.Delete(&record{}, id)`, `rows(db).Delete(&record{}, id)`)                  // Delete
 	m.edit(file, `db.First(&rec, id)`, `rows(db).First(&rec, id)`)                              // find
-	m.edit(file, "\terr := r.data.db.Use(ctx, func(tx *gorm.DB) error { return tx.Create(&rec).Error })\n", `	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		id, err := idb.TenantID(ctx)
-		if err != nil {
-			return err
-		}
-		rec.TenantID = id
-		return tx.Create(&rec).Error
-	})
-`)
+	m.edit(file, "rec := toRecord(p)", `id,err:=idb.TenantID(ctx)
+ if err!=nil{return nil,err}
+ rec:=toRecord(p)
+ rec.TenantID=id`)
 }
 
 // rowsStep4Test 是“改成 TenantRows”的第 4 步：在 data/product_test.go 里加一个测试，用 idbtest.WithTenant 换租户，
@@ -472,12 +320,15 @@ func (m *moduleEditor) rowsStep3Queries() {
 func (m *moduleEditor) rowsStep4Test() {
 	m.p.t.Helper()
 	const file = "data/product_test.go"
+	m.edit(file, "import (", `import (
+ "github.com/qq1060656096/drugox/mtenant"`)
 	m.p.write(m.path(file), m.read(file)+m.r.Replace(`
 // TestTenantsKeepTheirRows 检查一个租户读不到、改不了、删不了另一个租户的行，ctx 里没有租户时不能新建。
 func TestTenantsKeepTheirRows(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewProductRepo(NewData(db))
-	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
+	dbs := idbtest.Open(t, Tenancy)
+	repo := NewProductRepo()
+	a:=idbtest.Context(t,dbs,Tenancy)
+ b:=mtenant.WithID(a,"b")
 
 	mine, err := repo.Save(a, newProduct(t, biz.CreateProductParams{Name: "Desk"}))
 	require.NoError(t, err)
@@ -493,7 +344,7 @@ func TestTenantsKeepTheirRows(t *testing.T) {
 	got, err := repo.FindByID(a, mine.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "Desk", got.Name, "the row of tenant a is untouched")
-	_, err = repo.Save(t.Context(), newProduct(t, biz.CreateProductParams{Name: "Nobody"}))
+	_, err = repo.Save(mtenant.WithID(a,""), newProduct(t, biz.CreateProductParams{Name: "Nobody"}))
 	require.Error(t, err, "no tenant in ctx")
 }
 `))

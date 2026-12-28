@@ -1,12 +1,12 @@
 package data
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb/idbtest"
@@ -24,9 +24,9 @@ func newBook(t *testing.T, isbn, title string, copies int) *biz.Book {
 
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db))
-	ctx := idbtest.Context(t, Tenancy)
+	db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo()
+	ctx := idbtest.Context(t, db, Tenancy)
 
 	first, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
@@ -55,14 +55,20 @@ func TestRegisterIsUnique(t *testing.T) {
 // TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减；
 // 借出、还回后详情和提交结果一致。
 func TestCopiesOnLoan(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db))
-	ctx := idbtest.Context(t, Tenancy)
+	db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo()
+	ctx := idbtest.Context(t, db, Tenancy)
 
 	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
 
-	require.NoError(t, db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
+	require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
+		tx, err := Tenancy.DB(ctx)
+		if err != nil {
+			return err
+		}
+		return stock.Take(tx, b.ID)
+	}))
 	got, err := repo.FindByID(ctx, b.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Available, "the detail shows the copy taken by another module")
@@ -78,16 +84,36 @@ func TestCopiesOnLoan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, grow.Available)
 	for range 2 {
-		require.NoError(t, db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
+		require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
+			tx, err := Tenancy.DB(ctx)
+			if err != nil {
+				return err
+			}
+			return stock.Take(tx, b.ID)
+		}))
 	}
 	_, err = repo.Update(ctx, &biz.Book{ID: b.ID, Title: "x", Copies: 2})
 	require.ErrorIs(t, err, biz.ErrOnLoan, "three copies are out")
 	for range 2 {
-		require.NoError(t, db.Transaction(ctx, func(tx *gorm.DB) error { _, err := stock.Restore(tx, b.ID); return err }))
+		require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
+			tx, err := Tenancy.DB(ctx)
+			if err != nil {
+				return err
+			}
+			_, err = stock.Restore(tx, b.ID)
+			return err
+		}))
 	}
 
 	var available int
-	require.NoError(t, db.Transaction(ctx, func(tx *gorm.DB) (err error) { available, err = stock.Restore(tx, b.ID); return err }))
+	require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) (err error) {
+		tx, err := Tenancy.DB(ctx)
+		if err != nil {
+			return err
+		}
+		available, err = stock.Restore(tx, b.ID)
+		return err
+	}))
 	assert.Equal(t, 3, available)
 	require.NoError(t, repo.Delete(ctx, b.ID))
 	_, err = repo.FindByID(ctx, b.ID)
@@ -96,15 +122,23 @@ func TestCopiesOnLoan(t *testing.T) {
 
 // TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
 func TestTakeLastCopy(t *testing.T) {
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db))
-	ctx := idbtest.Context(t, Tenancy)
+	db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo()
+	ctx := idbtest.Context(t, db, Tenancy)
 	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 1))
 	require.NoError(t, err)
 
 	errs := make(chan error, 2)
 	for range 2 {
-		go func() { errs <- db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }) }()
+		go func() {
+			errs <- Tenancy.Transaction(ctx, func(ctx context.Context) error {
+				tx, err := Tenancy.DB(ctx)
+				if err != nil {
+					return err
+				}
+				return stock.Take(tx, b.ID)
+			})
+		}()
 	}
 	var ok, unavailable int
 	for range 2 {
@@ -118,7 +152,13 @@ func TestTakeLastCopy(t *testing.T) {
 		}
 	}
 	assert.Equal(t, [2]int{1, 1}, [2]int{ok, unavailable})
-	require.ErrorIs(t, db.Transaction(ctx, func(tx *gorm.DB) error { return stock.Take(tx, 999) }), stock.ErrNotFound)
+	require.ErrorIs(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
+		tx, err := Tenancy.DB(ctx)
+		if err != nil {
+			return err
+		}
+		return stock.Take(tx, 999)
+	}), stock.ErrNotFound)
 }
 
 // TestTenantsKeepTheirBooks 在多库多租户时检查两个租户 ID 相同、书名不同的图书各自返回；
@@ -127,9 +167,9 @@ func TestTenantsKeepTheirBooks(t *testing.T) {
 	if Tenancy != idb.TenantDBs {
 		t.Skip("the module has no tenant databases")
 	}
-	_, db := idbtest.Open(t, Tenancy)
-	repo := NewBookRepo(NewData(db))
-	a, b := idbtest.WithTenant(t.Context(), "a"), idbtest.WithTenant(t.Context(), "b")
+	db := idbtest.Open(t, Tenancy)
+	repo := NewBookRepo()
+	a, b := idbtest.WithTenant(t, db, "a"), idbtest.WithTenant(t, db, "b")
 	ba, err := repo.Save(a, newBook(t, "9780132350884", "Book of A", 1))
 	require.NoError(t, err)
 	bb, err := repo.Save(b, newBook(t, "9780132350884", "Book of B", 1))

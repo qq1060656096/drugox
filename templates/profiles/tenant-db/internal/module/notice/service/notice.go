@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"gorm.io/gorm"
-
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mtenant"
 	"github.com/qq1060656096/drugox/mvalid"
@@ -238,8 +236,8 @@ func (s *NoticeService) ReturnHook() event.Hook { return returnHook{s} }
 
 type returnHook struct{ s *NoticeService }
 
-func (h returnHook) Returned(_ context.Context, tx *gorm.DB, ev event.Return) error {
-	return h.s.uc.RecordReturn(tx, ev)
+func (h returnHook) Returned(ctx context.Context, ev event.Return) error {
+	return h.s.uc.RecordReturn(ctx, ev)
 }
 
 func (h returnHook) Committed(ctx context.Context, ev event.Return) {

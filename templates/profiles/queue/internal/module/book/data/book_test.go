@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/module/book/biz"
 )
@@ -22,8 +24,8 @@ func newBook(t *testing.T, isbn, title string, copies int) *biz.Book {
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewBookRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	first, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
@@ -59,8 +61,8 @@ func lend(t *testing.T, db *gorm.DB, id uint64, delta int) {
 // TestCopiesOnLoan 检查有册数借出时不能删除，册数不能改得比借出的少，可借册数随册数增减。
 func TestCopiesOnLoan(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewBookRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)

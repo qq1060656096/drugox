@@ -7,7 +7,6 @@ import (
 
 	"github.com/qq1060656096/drugox/mlang"
 
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
 	bookentry "github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/book/entry"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/lending/service"
 )
@@ -20,7 +19,7 @@ import (
 //
 // 分租户时模块在 module.go 里用 idb.Flags 加上 --tenant-id <租户 ID>。借书、还书用 HTTP 接口。
 // 帮助文字用 lctx 翻译，见 book 的 Command。
-func Command(lctx context.Context, svc func() *service.LendingService) *cobra.Command {
+func Command(lctx context.Context, commandContext func(*cobra.Command) (context.Context, error), svc func() *service.LendingService) *cobra.Command {
 	cmd := &cobra.Command{Use: "lending", Short: mlang.T(lctx, "Manage readers and the lending policy")}
 
 	reader := &cobra.Command{Use: "reader", Short: mlang.T(lctx, "Manage readers")}
@@ -30,7 +29,7 @@ func Command(lctx context.Context, svc func() *service.LendingService) *cobra.Co
 		Short: mlang.T(lctx, "Register a reader and print it as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -50,7 +49,7 @@ func Command(lctx context.Context, svc func() *service.LendingService) *cobra.Co
 		Short: mlang.T(lctx, "Print the lending policy as JSON"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -67,7 +66,7 @@ func Command(lctx context.Context, svc func() *service.LendingService) *cobra.Co
 		Short: mlang.T(lctx, "Change the lending policy; existing loans keep their due dates"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}

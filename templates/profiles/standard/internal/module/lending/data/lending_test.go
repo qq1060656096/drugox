@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/infra/idbtest"
 	bookbiz "github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/biz"
 	bookdata "github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/data"
@@ -26,7 +28,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, opts Options) fixture {
 	_, db := idbtest.Open(t)
-	return fixture{db: db, books: bookdata.NewBookRepo(bookdata.NewData(db)), repo: NewLendingRepo(NewData(db), opts)}
+	return fixture{db: db, books: bookdata.NewBookRepo(), repo: NewLendingRepo(opts)}
 }
 
 // book 登记一本有 copies 册的书，返回 ID。书用工厂 bookbiz.NewBook 造：新书全部可借。
@@ -59,7 +61,7 @@ func (f fixture) available(t *testing.T, ctx context.Context, id uint64) int {
 // TestBorrowAndReturn 检查借书、还书改动库存和读者借阅数，应还时间按借期算，图书详情里是提交后的可借册数；重复还书报错。
 func TestBorrowAndReturn(t *testing.T) {
 	f := newFixture(t, Options{})
-	ctx := t.Context()
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book, reader := f.book(t, ctx, "9780132350884", 2), f.reader(t, ctx)
 	require.Equal(t, 2, f.available(t, ctx, book))
 
@@ -93,7 +95,7 @@ func TestBorrowAndReturn(t *testing.T) {
 // TestLoanLimit 检查读者借到上限后不能再借，修改规则后按新规则检查。
 func TestLoanLimit(t *testing.T) {
 	f := newFixture(t, Options{})
-	ctx := t.Context()
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	_, err := f.repo.SavePolicy(ctx, &biz.Policy{MaxLoans: 2, LoanDays: 15})
 	require.NoError(t, err)
 	book, reader := f.book(t, ctx, "9780132350884", 5), f.reader(t, ctx)
@@ -118,7 +120,7 @@ func TestLoanLimit(t *testing.T) {
 // TestBorrowLastCopy 检查多个读者同时借最后一册时只有一个成功，库存不会变成负数。
 func TestBorrowLastCopy(t *testing.T) {
 	f := newFixture(t, Options{})
-	ctx := t.Context()
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book := f.book(t, ctx, "9780132350884", 1)
 	readers := []uint64{f.reader(t, ctx), f.reader(t, ctx), f.reader(t, ctx), f.reader(t, ctx)}
 
@@ -147,7 +149,11 @@ type recordingHook struct {
 	committed []event.Return
 }
 
-func (h *recordingHook) Returned(_ context.Context, tx *gorm.DB, ev event.Return) error {
+func (h *recordingHook) Returned(ctx context.Context, ev event.Return) error {
+	tx, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return err
+	}
 	h.returned = append(h.returned, ev)
 	if err := tx.Exec("UPDATE readers SET name = 'hooked' WHERE id = ?", ev.ReaderID).Error; err != nil {
 		return err
@@ -163,7 +169,7 @@ func (h *recordingHook) Committed(_ context.Context, ev event.Return) {
 func TestReturnHooks(t *testing.T) {
 	h := &recordingHook{}
 	f := newFixture(t, Options{Hooks: []event.Hook{h}})
-	ctx := t.Context()
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book, reader := f.book(t, ctx, "9780132350884", 1), f.reader(t, ctx)
 	loan, err := f.repo.Borrow(ctx, reader, book)
 	require.NoError(t, err)
@@ -189,7 +195,7 @@ func TestReturnRollsBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := &recordingHook{}
 			f := newFixture(t, opts(h))
-			ctx := t.Context()
+			ctx := mdb.Default.WithDB(t.Context(), f.db)
 			book, reader := f.book(t, ctx, "9780132350884", 1), f.reader(t, ctx)
 			loan, err := f.repo.Borrow(ctx, reader, book)
 			require.NoError(t, err)

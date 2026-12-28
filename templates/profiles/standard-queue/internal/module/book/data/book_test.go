@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/stock"
@@ -24,8 +26,8 @@ func newBook(t *testing.T, isbn, title string, copies int) *biz.Book {
 // TestRegisterIsUnique 检查同一个 ISBN 只能登记一次，重复登记和重复导入都不覆盖原书。
 func TestRegisterIsUnique(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewBookRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	first, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
@@ -55,8 +57,8 @@ func TestRegisterIsUnique(t *testing.T) {
 // 借出、还回后详情和提交结果一致。
 func TestCopiesOnLoan(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewBookRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
@@ -96,8 +98,8 @@ func TestCopiesOnLoan(t *testing.T) {
 // TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
 func TestTakeLastCopy(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewBookRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewBookRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 1))
 	require.NoError(t, err)
 

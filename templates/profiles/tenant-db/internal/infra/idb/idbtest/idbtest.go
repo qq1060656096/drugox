@@ -42,28 +42,35 @@ func Config(tb testing.TB, tenancy idb.Tenancy) mdb.Config {
 	return mdb.Config{idb.TenantGroup: conns}
 }
 
-// Open 用 Config 建库、执行项目里 tenancy 的分组（tenancy.Group）的迁移，返回库管理器和模块用的业务库；
+// Open 用 Config 建库、执行项目里 tenancy 的分组（tenancy.Group）的迁移，返回库管理器；
 // 测试结束时关闭。
-func Open(tb testing.TB, tenancy idb.Tenancy) (*mdb.Manager, *idb.DB) {
+func Open(tb testing.TB, tenancy idb.Tenancy) *mdb.Manager {
 	tb.Helper()
 	dbs, err := mdb.New(Config(tb, tenancy))
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
 	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: tenancy.Group()}))
-	return dbs, idb.New(dbs, tenancy)
+	return dbs
 }
 
-// Context 返回 tenancy 的模块测试用的 ctx：分租户时带着第一个租户 a，NoTenant 不带租户。
-func Context(tb testing.TB, tenancy idb.Tenancy) context.Context {
-	if tenancy == idb.NoTenant {
-		return tb.Context()
+// Context 为模块测试绑定业务库，分租户时默认选择 a。
+func Context(tb testing.TB, dbs *mdb.Manager, tenancy idb.Tenancy) context.Context {
+	tb.Helper()
+	ctx := tb.Context()
+	if tenancy != idb.NoTenant {
+		ctx = mtenant.WithID(ctx, Tenants[0])
 	}
-	return WithTenant(tb.Context(), Tenants[0])
+	child, err := tenancy.Bind(ctx, dbs)
+	require.NoError(tb, err)
+	return child
 }
 
-// WithTenant 把租户 id 放进 ctx。
-func WithTenant(ctx context.Context, id string) context.Context {
-	return mtenant.WithID(ctx, id)
+// WithTenant 绑定指定租户的身份和业务库。
+func WithTenant(tb testing.TB, dbs *mdb.Manager, id string) context.Context {
+	tb.Helper()
+	ctx, err := idb.TenantDBs.Bind(mtenant.WithID(tb.Context(), id), dbs)
+	require.NoError(tb, err)
+	return ctx
 }
 
 // Cache 返回 tenancy 的模块测试用的进程内缓存，隔离范围和项目里的 bin（tenancy.CacheBin）一致：分租户时按租户隔离。

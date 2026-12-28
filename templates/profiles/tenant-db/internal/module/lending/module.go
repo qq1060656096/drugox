@@ -3,7 +3,7 @@
 // 借书在一个事务里检查读者的借阅上限、借出一册（book 模块的 stock 包）、写借阅记录，
 // 两个请求同时借最后一册时只有一个成功；还书在一个事务里写还书时间、还回一册、调用还书钩子。
 //
-// 分层和命名照 Kratos：Boot 里按 data.NewData、data.NewLendingRepo、biz.NewLendingUsecase、service.NewLendingService 组装。
+// 分层和命名照 Kratos：Boot 里按 data.NewLendingRepo、biz.NewLendingUsecase、service.NewLendingService 组装。
 // 配置段 lending（config/config.yaml）：fail_return 为 true 时还书在提交前失败，用来演练回滚。
 // 依赖 book 模块；还书钩子（如 notice.ReturnHook）通过 Module 的参数接上。
 package lending
@@ -64,13 +64,13 @@ func Module(hooks ...event.HookFactory) app.Module {
 				}
 				opts.Hooks = append(opts.Hooks, h)
 			}
-			d := data.NewData(idb.New(a.DB, data.Tenancy))
-			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(d, opts)))
+
+			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(opts)))
 			return nil
 		},
-		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },
-		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
-			cmd := entry.Command(lctx, func() *service.LendingService { return svc })
+		Routes: func(r chi.Router, a *app.App) { entry.NewHTTP(svc).Routes(r.With(data.Tenancy.Middleware(a.DB))) },
+		Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+			cmd := entry.Command(lctx, data.Tenancy.Command(a), func() *service.LendingService { return svc })
 			idb.Flags(lctx, cmd, data.Tenancy) // 分租户时加 --tenant-id
 			return []*cobra.Command{cmd}
 		},

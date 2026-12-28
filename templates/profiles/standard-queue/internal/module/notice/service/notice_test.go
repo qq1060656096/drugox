@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
@@ -39,15 +39,14 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 	return make([]mqueue.SendResult, len(msgs)), nil
 }
 
-// newNoticeService 在 db 上按 data → biz → service 组装 NoticeService，和模块的 newNoticeService 一样。
-func newNoticeService(db *gorm.DB, p Producer, cfg Config) (*NoticeService, biz.NoticeRepo) {
-	repo := data.NewNoticeRepo(data.NewData(db))
+// newNoticeService 按 data → biz → service 组装 NoticeService，和模块的 newNoticeService 一样。
+func newNoticeService(p Producer, cfg Config) (*NoticeService, biz.NoticeRepo) {
+	repo := data.NewNoticeRepo()
 	return NewNoticeService(biz.NewNoticeUsecase(repo, cfg.Drill(), nil), p, "notice.available", cfg, nil), repo
 }
 
 // library 是一个测试的馆：一本只有一册的书、三位读者，第三位读者借走了这本书，前两位订阅了它。
 type library struct {
-	db       *gorm.DB
 	producer *fakeProducer
 	svc      *NoticeService
 	repo     biz.NoticeRepo
@@ -58,16 +57,16 @@ type library struct {
 }
 
 // newLibrary 为可借提醒准备数据。cfg 是 notice 的配置，failReturn 是 lending 的演练开关。
-func newLibrary(t *testing.T, ctx context.Context, db *gorm.DB, cfg Config, failReturn bool) *library {
-	l := &library{db: db, producer: &fakeProducer{}}
-	l.svc, l.repo = newNoticeService(db, l.producer, cfg)
+func newLibrary(t *testing.T, ctx context.Context, cfg Config, failReturn bool) *library {
+	l := &library{producer: &fakeProducer{}}
+	l.svc, l.repo = newNoticeService(l.producer, cfg)
 	opts := lendingdata.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
-	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(lendingdata.NewData(db), opts))
+	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(opts))
 
 	// 书用工厂 bookbiz.NewBook 造：新书全部可借
 	nb, err := bookbiz.NewBook(ctx, bookbiz.RegisterBookParams{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
 	require.NoError(t, err)
-	b, err := bookdata.NewBookRepo(bookdata.NewData(db)).Save(ctx, nb)
+	b, err := bookdata.NewBookRepo().Save(ctx, nb)
 	require.NoError(t, err)
 	l.book = b.ID
 	for i := range l.readers {
@@ -131,8 +130,8 @@ func (l *library) notified(t *testing.T, ctx context.Context) [3]int {
 // TestNotifySubscribers 验证还书使可借册数从 0 变成 1 时，两位订阅者各收到一条通知，没订阅的第三人没有；重复投递不重复通知。
 func TestNotifySubscribers(t *testing.T) {
 	_, db := idbtest.Open(t)
-	ctx := t.Context()
-	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
 
 	_, err := l.lending.ReturnBook(ctx, l.loan)
 	require.NoError(t, err)
@@ -162,8 +161,8 @@ func TestNotifySubscribers(t *testing.T) {
 // 次数用完进死信后，改好配置重放（处理次数接着数）同样只补发失败的读者。
 func TestPartialFailure(t *testing.T) {
 	_, db := idbtest.Open(t)
-	ctx := t.Context()
-	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
 	failing := l.readers[1]
 	l.setDrill(biz.Drill{ReaderIDs: []uint64{failing}, Attempts: 2})
 
@@ -179,7 +178,8 @@ func TestPartialFailure(t *testing.T) {
 
 	// 一直失败：重试次数用完后进死信；关掉演练开关后重放（处理次数是死信上记的加 1）
 	_, db2 := idbtest.Open(t)
-	l2 := newLibrary(t, ctx, db2, Config{PublishAfterCommit: true, FailReaderIDs: []uint64{failing}}, false)
+	ctx = mdb.Default.WithDB(t.Context(), db2)
+	l2 := newLibrary(t, ctx, Config{PublishAfterCommit: true, FailReaderIDs: []uint64{failing}}, false)
 	_, err = l2.lending.ReturnBook(ctx, l2.loan)
 	require.NoError(t, err)
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -194,17 +194,18 @@ func TestPartialFailure(t *testing.T) {
 
 // TestOutbox 检查还书回滚时发件箱也回滚；不在提交后发送时事件留在发件箱，FlushOutbox 补发；队列故障时留在发件箱、记下原因。
 func TestOutbox(t *testing.T) {
-	ctx := t.Context()
 
 	_, db := idbtest.Open(t)
-	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, true)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, true)
 	_, err := l.lending.ReturnBook(ctx, l.loan)
 	require.ErrorIs(t, err, lendingbiz.ErrDrill)
 	assert.Empty(t, l.outbox(t, ctx), "the outbox rolls back with the return")
 	assert.Empty(t, l.producer.sent)
 
 	_, db = idbtest.Open(t)
-	l = newLibrary(t, ctx, db, Config{}, false)
+	ctx = mdb.Default.WithDB(t.Context(), db)
+	l = newLibrary(t, ctx, Config{}, false)
 	l.producer.fail = true
 	_, err = l.lending.ReturnBook(ctx, l.loan)
 	require.NoError(t, err)
@@ -232,8 +233,8 @@ func TestOutbox(t *testing.T) {
 // TestInvalidSubscription 检查订阅的输入不合法时返回 biz 的校验错误（校验的用例在 biz 的测试里），什么都不建。
 func TestInvalidSubscription(t *testing.T) {
 	_, db := idbtest.Open(t)
-	ctx := t.Context()
-	svc, _ := newNoticeService(db, &fakeProducer{}, Config{})
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	svc, _ := newNoticeService(&fakeProducer{}, Config{})
 	_, err := svc.CreateSubscription(ctx, &CreateSubscriptionInput{})
 	ve, ok := errors.AsType[*mvalid.Error](err)
 	require.True(t, ok, "%v", err)
@@ -246,8 +247,9 @@ func TestInvalidSubscription(t *testing.T) {
 // TestInvalidEvent 检查不合法的事件返回 *mvalid.Error，由 entry 转成直接进死信。
 func TestInvalidEvent(t *testing.T) {
 	_, db := idbtest.Open(t)
-	svc, _ := newNoticeService(db, &fakeProducer{}, Config{})
-	err := svc.HandleBookAvailable(t.Context(), &BookAvailableEvent{}, 1)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	svc, _ := newNoticeService(&fakeProducer{}, Config{})
+	err := svc.HandleBookAvailable(ctx, &BookAvailableEvent{}, 1)
 	ve, ok := errors.AsType[*mvalid.Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Len(t, ve.Fields, 3)
@@ -257,8 +259,8 @@ func TestInvalidEvent(t *testing.T) {
 // 不会谁都没通知却算处理成功；读者的订阅还在等，下一次还书时照常收到提醒。
 func TestEventWithoutLastSubscription(t *testing.T) {
 	_, db := idbtest.Open(t)
-	ctx := t.Context()
-	l := newLibrary(t, ctx, db, Config{}, false)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{}, false)
 
 	var ev BookAvailableEvent
 	require.NoError(t, json.Unmarshal(fmt.Appendf(nil, `{"event_id":"return:0","book_id":%d}`, l.book), &ev))
@@ -277,8 +279,8 @@ func TestEventWithoutLastSubscription(t *testing.T) {
 // 旧事件不能把它结束掉，否则下一次还书时这位读者收不到提醒。
 func TestReplayOldEvent(t *testing.T) {
 	_, db := idbtest.Open(t)
-	ctx := t.Context()
-	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
 	l.setDrill(biz.Drill{ReaderIDs: []uint64{l.readers[1]}})
 
 	// 第一次还书：读者 0 收到提醒，读者 1 一直失败，消息进死信
@@ -332,8 +334,8 @@ func TestReplayOldEvent(t *testing.T) {
 // 以前的记录都留着。
 func TestSubscribeOnce(t *testing.T) {
 	_, db := idbtest.Open(t)
-	ctx := t.Context()
-	l := newLibrary(t, ctx, db, Config{PublishAfterCommit: true}, false)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
 
 	const n = 8
 	outs, errs := make([]*CreateSubscriptionOutput, n), make([]error, n)

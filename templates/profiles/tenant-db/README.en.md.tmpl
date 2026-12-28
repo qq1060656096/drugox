@@ -170,10 +170,9 @@ assistant (Claude Code, Codex and so on) follow the guides in `docs/agent/` (in 
 reference module with `module new`, changes the target module after it, then deletes the reference. `AGENTS.md`
 lists the guides.
 
-Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewData` and `data.NewOrderRepo`
+Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewOrderRepo`
 → `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderInput`
-and return an `*OrderOutput`; validation and defaults live in `biz`, on parameter types such as `CreateOrderParams`. The data layer of a generated module uses the shared business database
-(`a.DB.MustDefault()`) that the module's `Boot` passes to `data.NewData`; the
+and return an `*OrderOutput`; validation and defaults live in `biz`, on parameter types such as `CreateOrderParams`. Repositories call `mdb.Default.DB(ctx)` to get the default database or current transaction; the
 book modules are split by tenant, so their data layer goes through `internal/infra/idb`, which chooses the database
 by tenant, see "Tenants" below. To change a table, add a migration with `go tool drugox migrate new <module> <name>`; never edit a
 migration that has been applied.
@@ -225,14 +224,14 @@ command show.
 ## Tenants
 
 - The shared business database is `database.default` in `config/config.yaml`, with its migrations in `migrations/default/`; the tenant databases are `database.tenant`, one database `tenant_<id>` per tenant, with their migrations in `migrations/tenant/`, applied to every tenant database.
-- The book modules of this project have a database per tenant: a module says so with the constant `Tenancy` in its `data` package (`idb.TenantDBs`), and its data layer goes through `internal/infra/idb`, which chooses the database by the tenant of the request. The modules that `module new` generates are not split by tenant: their tables are in the shared business database and they use `a.DB.MustDefault()` directly, not `idb`. To change one to a database per tenant or to tenants in one database (a `tenant_id` column in the table), change it by hand: the steps are in the section “把模块改成分租户” of the package documentation of `internal/infra/idb` (`go doc ./internal/infra/idb`).
+- The book modules of this project have a database per tenant: a module says so with the constant `Tenancy` in its `data` package (`idb.TenantDBs`), and its data layer goes through `internal/infra/idb`, which chooses the database by the tenant of the request. The modules that `module new` generates are not split by tenant: their tables are in the shared business database and they use `mdb.Default.DB(ctx)` directly, not `idb`. To change one to a database per tenant or to tenants in one database (a `tenant_id` column in the table), change it by hand: the steps are in the section “把模块改成分租户” of the package documentation of `internal/infra/idb` (`go doc ./internal/infra/idb`).
 - Modules with tenants choose the tenant with {{if .Has "serve"}}the `x-tenant-id` header in HTTP requests and `--tenant-id` in commands{{else}}`--tenant-id` in commands{{end}}. Without a tenant, with an invalid tenant ID or a tenant without a database, the operation is refused{{if .Has "serve"}} (HTTP 400){{end}}. Modules without tenants ignore it.
 - Tenant IDs may only use lowercase letters, digits and `_`, at most 56 characters: the rule is in `TenantID` of `internal/infra/idb`, so that the ID makes a database name `tenant_<id>`; when tenant IDs are integers, get them with `mtenant.IDInt64` there instead.
 - In a module with tenants in one database, every read and write starts from `rows()` in the `data` package, which filters by `tenant_id`; queries, joins and raw SQL you add later must start from it too, because `idb` only chooses the database and adds no conditions.
 {{- if .Has "serve"}}
 - The header is set by the client and only selects the tenant; **it is not authorization**: before routes with tenants go live, add an auth middleware that compares it with the signed-in user's tenant, answers 403 when they differ, and otherwise replaces it with the user's tenant using `mtenant.WithID`. See "Tenants your code determines" in the drugox mtenant documentation.
 {{- end}}
-- New tenant: {{if eq .DB "sqlite"}}add a connection `tenant_<id>` under `database.tenant` in `config/config.yaml`{{else if eq .DB "postgres"}}create the schema `tenant_<id>` in the database (`CREATE SCHEMA tenant_<id>`) and add it to `database.tenant.cluster_1.db_names`{{else if eq .DB "oracle"}}create the schema `tenant_<id>` (`CREATE USER tenant_<id> NO AUTHENTICATION QUOTA UNLIMITED ON USERS`) and add it to `database.tenant.cluster_1.db_names`{{else}}create the database `tenant_<id>` in {{.DBName}} and add it to `database.tenant.cluster_1.db_names`{{end}}, then run `make init` to create the tables. In production, migrate only the new database (`migrate up --group tenant {{if eq .DB "sqlite"}}--conn{{else}}--database{{end}} tenant_<id>`) and restart `serve`{{if ne .Queue "none"}} and the consumers{{end}}; see "A new tenant's database" in the drugox deployment guide.
+- To add a tenant, create its database or schema and add a `tenant_<id>` connection under `database.tenant` in `config/config.yaml`. Set its DSN to that database. For SQLite, specify a new file. Run `make init` and restart the application.
 - A module with tenants that needs a cache uses `cache.bins.tenant`, whose keys carry the tenant ID automatically{{if ne .Queue "none"}}; queue messages carry `x-tenant-id`, which is put back into the context when consuming and replaying{{end}}.
 {{- if ne .Queue "none"}}
 

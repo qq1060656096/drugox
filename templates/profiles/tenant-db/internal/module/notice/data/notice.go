@@ -77,18 +77,25 @@ func (rec outboxRecord) toBiz() *biz.OutboxEntry {
 
 // noticeRepo 是 biz.NoticeRepo 的实现。
 type noticeRepo struct {
-	data *Data
 }
 
-// NewNoticeRepo 返回在 data 的业务库上读写可借提醒的 biz.NoticeRepo。
-func NewNoticeRepo(data *Data) biz.NoticeRepo { return &noticeRepo{data: data} }
+// NewNoticeRepo 返回在当前业务库上读写可借提醒的 biz.NoticeRepo。
+func NewNoticeRepo() biz.NoticeRepo { return &noticeRepo{} }
 
 // SaveSubscription 让读者订阅一本书的可借提醒。读者已经在等这本书时返回原来的订阅，created 为 false。
 // 不先查再插：直接插入，已经有在等的订阅时被唯一索引 uk_subscriptions_waiting 挡住（什么都不做），
 // 所以同一位读者同时提交几次也只有一条。
 func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) (sub *biz.Subscription, created bool, err error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, false, err
+	}
 	readerID, bookID := s.ReaderID, s.BookID
-	err = r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err = Tenancy.Transaction(ctx, func(ctx context.Context) error {
+		tx, err := Tenancy.DB(ctx)
+		if err != nil {
+			return err
+		}
 		if ok, err := event.ReaderExists(tx, readerID); err != nil {
 			return err
 		} else if !ok {
@@ -111,9 +118,7 @@ func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) 
 		// 刚建的和原来就在等的都从库里读出来（没插入时 rec 里没有 ID），而且在事务提交之后读：MySQL 的事务从第一次
 		// 查询起看到的是那一刻的数据，别的请求刚提交的订阅挡住了这次插入，在这个事务里却读不到。
 		var waiting subscriptionRecord
-		err = r.data.db.Use(ctx, func(tx *gorm.DB) error {
-			return tx.Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID).First(&waiting).Error
-		})
+		err = db.Where("reader_id = ? AND book_id = ? AND closed_id = 0", readerID, bookID).First(&waiting).Error
 		sub = waiting.toBiz()
 	}
 	if err != nil {
@@ -127,15 +132,16 @@ func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) 
 
 // ListSubscriptions 返回订阅，bookID 不为 0 时只返回这本书的，按 ID 排序。
 func (r *noticeRepo) ListSubscriptions(ctx context.Context, bookID uint64) ([]*biz.Subscription, error) {
-	var recs []subscriptionRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		q := tx.Order("id")
-		if bookID != 0 {
-			q = q.Where("book_id = ?", bookID)
-		}
-		return q.Find(&recs).Error
-	})
+	db, err := Tenancy.DB(ctx)
 	if err != nil {
+		return nil, err
+	}
+	q := db.Order("id")
+	if bookID != 0 {
+		q = q.Where("book_id = ?", bookID)
+	}
+	var recs []subscriptionRecord
+	if err := q.Find(&recs).Error; err != nil {
 		return nil, fmt.Errorf("notice: list subscriptions: %w", err)
 	}
 	out := make([]*biz.Subscription, len(recs))
@@ -147,10 +153,12 @@ func (r *noticeRepo) ListSubscriptions(ctx context.Context, bookID uint64) ([]*b
 
 // ListWaitingSubscriptions 返回在等图书 bookID、ID 不超过 lastID 的订阅，按 ID 排序。
 func (r *noticeRepo) ListWaitingSubscriptions(ctx context.Context, bookID, lastID uint64) ([]*biz.Subscription, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var recs []subscriptionRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Where("book_id = ? AND status = ? AND id <= ?", bookID, biz.StatusWaiting, lastID).Order("id").Find(&recs).Error
-	})
+	err = db.Where("book_id = ? AND status = ? AND id <= ?", bookID, biz.StatusWaiting, lastID).Order("id").Find(&recs).Error
 	if err != nil {
 		return nil, fmt.Errorf("notice: list waiting subscriptions: %w", err)
 	}
@@ -165,7 +173,11 @@ func (r *noticeRepo) ListWaitingSubscriptions(ctx context.Context, bookID, lastI
 // 读者可以再订阅这本书）。
 // 这位读者已经有这个事件的通知时（重复投递、重放）不再记，sent 为 false。
 func (r *noticeRepo) SaveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (sent bool, err error) {
-	err = r.data.db.Transaction(ctx, func(tx *gorm.DB) error {
+	err = Tenancy.Transaction(ctx, func(ctx context.Context) error {
+		tx, err := Tenancy.DB(ctx)
+		if err != nil {
+			return err
+		}
 		t := now()
 		rec := notificationRecord{EventID: eventID, SubscriptionID: sub.ID, ReaderID: sub.ReaderID, BookID: sub.BookID, CreatedAt: t}
 		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}, {Name: "reader_id"}}, DoNothing: true}).Create(&rec)
@@ -184,23 +196,26 @@ func (r *noticeRepo) SaveNotification(ctx context.Context, sub *biz.Subscription
 
 // RecordSubscriptionFailure 记下发给订阅 id 失败一次和原因，订阅仍然在等，下次处理时补发。
 func (r *noticeRepo) RecordSubscriptionFailure(ctx context.Context, id uint64, cause error) error {
-	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&subscriptionRecord{}).Where("id = ?", id).
-			Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": truncate(cause.Error())}).Error
-	})
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return err
+	}
+	return db.Model(&subscriptionRecord{}).Where("id = ?", id).
+		Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": truncate(cause.Error())}).Error
 }
 
 // ListNotifications 返回通知，readerID 不为 0 时只返回这位读者的，按 ID 排序。
 func (r *noticeRepo) ListNotifications(ctx context.Context, readerID uint64) ([]*biz.Notification, error) {
-	var recs []notificationRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		q := tx.Order("id")
-		if readerID != 0 {
-			q = q.Where("reader_id = ?", readerID)
-		}
-		return q.Find(&recs).Error
-	})
+	db, err := Tenancy.DB(ctx)
 	if err != nil {
+		return nil, err
+	}
+	q := db.Order("id")
+	if readerID != 0 {
+		q = q.Where("reader_id = ?", readerID)
+	}
+	var recs []notificationRecord
+	if err := q.Find(&recs).Error; err != nil {
 		return nil, fmt.Errorf("notice: list notifications: %w", err)
 	}
 	out := make([]*biz.Notification, len(recs))
@@ -210,11 +225,15 @@ func (r *noticeRepo) ListNotifications(ctx context.Context, readerID uint64) ([]
 	return out, nil
 }
 
-// AddOutbox 在还书的事务 tx 里把还书事件写进发件箱，和还书一起提交或回滚。同一个事件只写一次。
+// AddOutbox 在还书的事务里把还书事件写进发件箱，和还书一起提交或回滚。同一个事件只写一次。
 // 同时记下这时在等这本书的订阅里最大的 ID：事件只通知到它为止，之后才来的订阅等下一次还书。
-func (r *noticeRepo) AddOutbox(tx *gorm.DB, ev event.Return) error {
+func (r *noticeRepo) AddOutbox(ctx context.Context, ev event.Return) error {
+	tx, err := Tenancy.DB(ctx)
+	if err != nil {
+		return err
+	}
 	var last uint64
-	err := tx.Model(&subscriptionRecord{}).Where("book_id = ? AND status = ?", ev.BookID, biz.StatusWaiting).
+	err = tx.Model(&subscriptionRecord{}).Where("book_id = ? AND status = ?", ev.BookID, biz.StatusWaiting).
 		Select("COALESCE(MAX(id), 0)").Scan(&last).Error
 	if err != nil {
 		return fmt.Errorf("notice: add to outbox: %w", err)
@@ -232,10 +251,12 @@ func EventID(loanID uint64) string { return "return:" + strconv.FormatUint(loanI
 
 // ListPendingOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
 func (r *noticeRepo) ListPendingOutbox(ctx context.Context, limit int) ([]*biz.OutboxEntry, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var recs []outboxRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Where("sent_at IS NULL").Order("id").Limit(limit).Find(&recs).Error
-	})
+	err = db.Where("sent_at IS NULL").Order("id").Limit(limit).Find(&recs).Error
 	if err != nil {
 		return nil, fmt.Errorf("notice: list outbox: %w", err)
 	}
@@ -248,10 +269,12 @@ func (r *noticeRepo) ListPendingOutbox(ctx context.Context, limit int) ([]*biz.O
 
 // ListRecentOutbox 返回发件箱里最近的 limit 条事件，已经发出的也算，按 ID 排序。
 func (r *noticeRepo) ListRecentOutbox(ctx context.Context, limit int) ([]*biz.OutboxEntry, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var recs []outboxRecord
-	err := r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Order("id DESC").Limit(limit).Find(&recs).Error
-	})
+	err = db.Order("id DESC").Limit(limit).Find(&recs).Error
 	if err != nil {
 		return nil, fmt.Errorf("notice: list outbox: %w", err)
 	}
@@ -264,17 +287,21 @@ func (r *noticeRepo) ListRecentOutbox(ctx context.Context, limit int) ([]*biz.Ou
 
 // MarkOutboxSent 把发件箱里的事件 id 标成已发送。
 func (r *noticeRepo) MarkOutboxSent(ctx context.Context, id uint64) error {
-	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&outboxRecord{}).Where("id = ?", id).Update("sent_at", now()).Error
-	})
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return err
+	}
+	return db.Model(&outboxRecord{}).Where("id = ?", id).Update("sent_at", now()).Error
 }
 
 // MarkOutboxFailed 记下发件箱里的事件 id 发送失败一次和原因。
 func (r *noticeRepo) MarkOutboxFailed(ctx context.Context, id uint64, cause error) error {
-	return r.data.db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Model(&outboxRecord{}).Where("id = ?", id).
-			Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": truncate(cause.Error())}).Error
-	})
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return err
+	}
+	return db.Model(&outboxRecord{}).Where("id = ?", id).
+		Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": truncate(cause.Error())}).Error
 }
 
 // truncate 把失败原因截到 maxErrorLen 字节以内，不截断 UTF-8 字符。

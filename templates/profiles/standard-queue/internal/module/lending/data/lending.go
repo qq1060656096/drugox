@@ -9,6 +9,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/stock"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/event"
@@ -63,19 +65,22 @@ func (policyRecord) TableName() string { return "lending_policies" }
 
 // lendingRepo 是 biz.LendingRepo 的实现。
 type lendingRepo struct {
-	data *Data
 	opts Options
 }
 
-// NewLendingRepo 返回在 data 的数据库上存取借阅的 biz.LendingRepo。
-func NewLendingRepo(data *Data, opts Options) biz.LendingRepo {
-	return &lendingRepo{data: data, opts: opts}
+// NewLendingRepo 返回在当前默认库上存取借阅的 biz.LendingRepo。
+func NewLendingRepo(opts Options) biz.LendingRepo {
+	return &lendingRepo{opts: opts}
 }
 
 // SaveReader 登记读者。
 func (r *lendingRepo) SaveReader(ctx context.Context, rd *biz.Reader) (*biz.Reader, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rec := readerRecord{Name: rd.Name, CreatedAt: now()}
-	if err := r.data.db.WithContext(ctx).Create(&rec).Error; err != nil {
+	if err := db.Create(&rec).Error; err != nil {
 		return nil, fmt.Errorf("lending: create reader: %w", err)
 	}
 	return rec.toBiz(), nil
@@ -83,8 +88,12 @@ func (r *lendingRepo) SaveReader(ctx context.Context, rd *biz.Reader) (*biz.Read
 
 // FindReaderByID 返回读者 id。
 func (r *lendingRepo) FindReaderByID(ctx context.Context, id uint64) (*biz.Reader, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var rec readerRecord
-	err := r.data.db.WithContext(ctx).First(&rec, id).Error
+	err = db.First(&rec, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrReaderNotFound
 	}
@@ -98,7 +107,11 @@ func (r *lendingRepo) FindReaderByID(ctx context.Context, id uint64) (*biz.Reade
 // 任何一步失败整个事务回滚。
 func (r *lendingRepo) Borrow(ctx context.Context, readerID, bookID uint64) (*biz.Loan, error) {
 	var loan loanRecord
-	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := mdb.Default.Transaction(ctx, func(ctx context.Context) error {
+		tx, err := mdb.Default.DB(ctx)
+		if err != nil {
+			return err
+		}
 		p, err := policy(tx)
 		if err != nil {
 			return err
@@ -142,7 +155,11 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, err
 		loan loanRecord
 		ev   event.Return
 	)
-	err := r.data.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := mdb.Default.Transaction(ctx, func(ctx context.Context) error {
+		tx, err := mdb.Default.DB(ctx)
+		if err != nil {
+			return err
+		}
 		if err := tx.First(&loan, loanID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 			return biz.ErrLoanNotFound
 		} else if err != nil {
@@ -166,7 +183,7 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, err
 		}
 		ev = event.Return{LoanID: loan.ID, ReaderID: loan.ReaderID, BookID: loan.BookID, Available: available, ReturnedAt: t}
 		for _, h := range r.opts.Hooks {
-			if err := h.Returned(ctx, tx, ev); err != nil {
+			if err := h.Returned(ctx, ev); err != nil {
 				return err
 			}
 		}
@@ -186,7 +203,11 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, err
 
 // ListLoans 返回读者的借阅记录。
 func (r *lendingRepo) ListLoans(ctx context.Context, readerID uint64, activeOnly bool) ([]*biz.Loan, error) {
-	q := r.data.db.WithContext(ctx).Where("reader_id = ?", readerID)
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	q := db.Where("reader_id = ?", readerID)
 	if activeOnly {
 		q = q.Where("returned_at IS NULL")
 	}
@@ -203,7 +224,11 @@ func (r *lendingRepo) ListLoans(ctx context.Context, readerID uint64, activeOnly
 
 // FindPolicy 返回借阅规则。
 func (r *lendingRepo) FindPolicy(ctx context.Context) (*biz.Policy, error) {
-	p, err := policy(r.data.db.WithContext(ctx))
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy(db)
 	if err != nil {
 		return nil, err
 	}
@@ -212,8 +237,12 @@ func (r *lendingRepo) FindPolicy(ctx context.Context) (*biz.Policy, error) {
 
 // SavePolicy 修改借阅规则（表里只有一行，ID 为 1）。
 func (r *lendingRepo) SavePolicy(ctx context.Context, p *biz.Policy) (*biz.Policy, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rec := policyRecord{ID: 1, MaxLoans: p.MaxLoans, LoanDays: p.LoanDays, UpdatedAt: now()}
-	err := r.data.db.WithContext(ctx).
+	err = db.
 		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(&rec).Error
 	if err != nil {
 		return nil, fmt.Errorf("lending: set policy: %w", err)

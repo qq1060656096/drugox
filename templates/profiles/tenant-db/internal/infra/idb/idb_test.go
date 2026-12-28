@@ -10,9 +10,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mcache"
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mtenant"
 
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
@@ -36,25 +36,27 @@ func TestTenancy(t *testing.T) {
 	assert.Equal(t, "Tenancy(9)", idb.Tenancy(9).String())
 }
 
-// mark 在 tx 的库里建表 marks 并写入一行 v，用来分辨 Use 用的是哪个库。
-func mark(t *testing.T, db *idb.DB, ctx context.Context, v string) {
+// mark 写入标记，用于检查选中的租户库。
+func mark(t *testing.T, db *mdb.Manager, d idb.Tenancy, ctx context.Context, v string) {
 	t.Helper()
-	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-		// 不用 IF NOT EXISTS：SQL Server、Oracle 不支持
-		if tx.Exec("SELECT v FROM marks WHERE 1 = 0").Error != nil {
-			if err := tx.Exec("CREATE TABLE marks (v VARCHAR(64))").Error; err != nil {
-				return err
-			}
-		}
-		return tx.Exec("INSERT INTO marks (v) VALUES (?)", v).Error
-	}))
+	ctx, err := d.Bind(ctx, db)
+	require.NoError(t, err)
+	tx, err := d.DB(ctx)
+	require.NoError(t, err)
+	if tx.Exec("SELECT v FROM marks WHERE 1 = 0").Error != nil {
+		require.NoError(t, tx.Exec("CREATE TABLE marks (v VARCHAR(64))").Error)
+	}
+	require.NoError(t, tx.Exec("INSERT INTO marks (v) VALUES (?)", v).Error)
 }
 
-// marks 返回 ctx 对应的库里表 marks 的所有值。
-func marks(t *testing.T, db *idb.DB, ctx context.Context) []string {
+func marks(t *testing.T, db *mdb.Manager, d idb.Tenancy, ctx context.Context) []string {
 	t.Helper()
+	ctx, err := d.Bind(ctx, db)
+	require.NoError(t, err)
+	tx, err := d.DB(ctx)
+	require.NoError(t, err)
 	var vs []string
-	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error { return tx.Raw("SELECT v FROM marks ORDER BY v").Scan(&vs).Error }))
+	require.NoError(t, tx.Raw("SELECT v FROM marks ORDER BY v").Scan(&vs).Error)
 	return vs
 }
 
@@ -62,14 +64,14 @@ func marks(t *testing.T, db *idb.DB, ctx context.Context) []string {
 func TestShared(t *testing.T) {
 	for _, tenancy := range []idb.Tenancy{idb.NoTenant, idb.TenantRows} {
 		t.Run(tenancy.String(), func(t *testing.T) {
-			_, db := idbtest.Open(t, tenancy)
-			assert.Equal(t, tenancy, db.Tenancy())
-			mark(t, db, t.Context(), "none")
-			mark(t, db, mtenant.WithID(t.Context(), "a"), "a")
-			assert.Equal(t, []string{"a", "none"}, marks(t, db, mtenant.WithID(t.Context(), "b")))
+			db := idbtest.Open(t, tenancy)
+
+			mark(t, db, tenancy, t.Context(), "none")
+			mark(t, db, tenancy, mtenant.WithID(t.Context(), "a"), "a")
+			assert.Equal(t, []string{"a", "none"}, marks(t, db, tenancy, mtenant.WithID(t.Context(), "b")))
 
 			calls := 0
-			require.NoError(t, db.Each(t.Context(), func(ctx context.Context) error {
+			require.NoError(t, tenancy.Each(t.Context(), db, func(ctx context.Context) error {
 				calls++
 				_, err := mtenant.ID(ctx)
 				assert.ErrorIs(t, err, mtenant.ErrNotFound, "the ctx is passed as it is")
@@ -82,28 +84,37 @@ func TestShared(t *testing.T) {
 
 // TestTenantDBs 检查每个租户用自己的库，认不出租户时不落到别的库，Each 对每个租户调用一次。
 func TestTenantDBs(t *testing.T) {
-	dbs, db := idbtest.Open(t, idb.TenantDBs)
+	tenancy := idb.TenantDBs
+	db := idbtest.Open(t, tenancy)
 	a := mtenant.WithID(t.Context(), "a")
 	b := mtenant.WithID(t.Context(), "b")
-	mark(t, db, a, "a")
-	mark(t, db, b, "b")
-	assert.Equal(t, []string{"a"}, marks(t, db, a))
-	assert.Equal(t, []string{"b"}, marks(t, db, b))
+	mark(t, db, tenancy, a, "a")
+	mark(t, db, tenancy, b, "b")
+	assert.Equal(t, []string{"a"}, marks(t, db, tenancy, a))
+	assert.Equal(t, []string{"b"}, marks(t, db, tenancy, b))
 
 	for name, ctx := range map[string]context.Context{
 		"no tenant":      t.Context(),
 		"unknown tenant": mtenant.WithID(t.Context(), "zzz"),
 		"invalid tenant": mtenant.WithID(t.Context(), "A-1"),
 	} {
-		err := db.Use(ctx, func(*gorm.DB) error { return nil })
+		_, err := tenancy.Bind(ctx, db)
 		assert.ErrorIs(t, err, idb.ErrUnknownTenant, name)
 	}
 
-	ids, err := idb.Tenants(dbs)
+	bound := idbtest.WithTenant(t, db, "a")
+	require.NoError(t, tenancy.Transaction(bound, func(ctx context.Context) error {
+		changed := mtenant.WithID(ctx, "b")
+		_, err := tenancy.DB(changed)
+		require.ErrorIs(t, err, idb.ErrUnknownTenant)
+		require.ErrorIs(t, tenancy.Transaction(changed, nil), idb.ErrUnknownTenant)
+		return nil
+	}))
+	ids, err := idb.Tenants(db)
 	require.NoError(t, err)
 	assert.Equal(t, idbtest.Tenants, ids)
 	var seen []string
-	err = db.Each(t.Context(), func(ctx context.Context) error {
+	err = tenancy.Each(t.Context(), db, func(ctx context.Context) error {
 		id, _ := mtenant.ID(ctx)
 		seen = append(seen, id)
 		if id == "a" {
@@ -118,10 +129,10 @@ func TestTenantDBs(t *testing.T) {
 
 // TestTenantsWithoutGroup 检查没配 tenant 分组时 Tenants 和 TenantDBs 的 Each 返回错误。
 func TestTenantsWithoutGroup(t *testing.T) {
-	dbs, _ := idbtest.Open(t, idb.NoTenant)
-	_, err := idb.Tenants(dbs)
+	db := idbtest.Open(t, idb.NoTenant)
+	_, err := idb.Tenants(db)
 	require.Error(t, err)
-	err = idb.New(dbs, idb.TenantDBs).Each(t.Context(), func(context.Context) error { return nil })
+	err = idb.TenantDBs.Each(t.Context(), db, func(context.Context) error { return nil })
 	require.Error(t, err)
 }
 
@@ -149,8 +160,8 @@ func TestTenantID(t *testing.T) {
 func TestTenantMessage(t *testing.T) {
 	_, missing := idb.TenantID(t.Context())
 	_, invalid := idb.TenantID(mtenant.WithID(t.Context(), "Shop"))
-	_, dbs := idbtest.Open(t, idb.TenantDBs)
-	unknown := dbs.Use(mtenant.WithID(t.Context(), "zzz"), func(*gorm.DB) error { return nil })
+	dbs := idbtest.Open(t, idb.TenantDBs)
+	_, unknown := idb.TenantDBs.Bind(mtenant.WithID(t.Context(), "zzz"), dbs)
 	tests := []struct {
 		name string
 		err  error
@@ -180,18 +191,6 @@ func TestCacheError(t *testing.T) {
 	other := errors.New("redis down")
 	assert.Equal(t, other, idb.CacheError(other))
 	assert.NoError(t, idb.CacheError(nil))
-}
-
-// TestDatabase 检查租户 ID 到库名的映射只接受小写字母、数字和下划线。
-func TestDatabase(t *testing.T) {
-	name, err := idb.Database("shop_1")
-	require.NoError(t, err)
-	assert.Equal(t, "tenant_shop_1", name)
-	for _, id := range []string{"", "A", "a-b", strings.Repeat("a", 57)} {
-		_, err := idb.Database(id)
-		assert.ErrorIs(t, err, idb.ErrUnknownTenant, id)
-		assert.ErrorIs(t, err, mtenant.ErrInvalidID, id)
-	}
 }
 
 // TestCommandContext 检查分租户的命令要用 --tenant-id 指定租户，NoTenant 的命令没有这个参数。

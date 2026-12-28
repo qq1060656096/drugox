@@ -7,7 +7,6 @@ import (
 
 	"github.com/qq1060656096/drugox/mlang"
 
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
 	bookentry "github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/book/entry"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/notice/service"
 )
@@ -20,7 +19,7 @@ import (
 //
 // 分租户时模块在 module.go 里用 idb.Flags 加上 --tenant-id <租户 ID>。
 // 帮助文字用 lctx 翻译，见 book 的 Command。
-func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Command {
+func Command(lctx context.Context, commandContext func(*cobra.Command) (context.Context, error), svc func() *service.NoticeService) *cobra.Command {
 	cmd := &cobra.Command{Use: "notice", Short: mlang.T(lctx, "Inspect book-available notices")}
 
 	var all bool
@@ -29,7 +28,7 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 		Short: mlang.T(lctx, "Print the return events not yet sent to the queue"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -49,7 +48,7 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 		Short: mlang.T(lctx, "Print subscriptions with their send status"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}
@@ -68,7 +67,7 @@ func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Com
 		Short: mlang.T(lctx, "Print the notices sent"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, err := idb.CommandContext(cmd)
+			ctx, err := commandContext(cmd)
 			if err != nil {
 				return err
 			}

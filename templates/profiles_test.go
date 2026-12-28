@@ -58,7 +58,7 @@ var different = map[string][]string{
 	"translations/zh-CN.toml": {"tenant-db"},
 	// 图书示例的模块在 tenant-db 里每个租户一个库（data 包的 Tenancy 是 idb.TenantDBs），下面是因此不同的文件；
 	// 没列出的（biz 的业务规则、service 的大部分、book/stock、lending/event、翻译等）和别的 profile 一字不差。
-	// 数据层通过 idb 读写：Data 收 idb 的库，仓储的读写放进 Use、Transaction 的回调，测试用 idb/idbtest 按租户建库
+	// 数据层通过 idb 读写：入口选库，仓储通过 Tenancy.DB(ctx) 取库，测试用 idb/idbtest 按租户建库
 	"internal/module/book/data/book.go":            {"tenant-db"},
 	"internal/module/book/data/book_test.go":       {"lite", "queue", "tenant-db"}, // lite、queue 见下面 book/stock 的说明
 	"internal/module/book/data/data.go":            {"tenant-db"},

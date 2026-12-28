@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mvalid"
 
@@ -34,7 +35,7 @@ func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message)
 
 // newBooks 在 db 上组装 book 模块的 BookUsecase，和 book.NewUsecase 一样。
 func newBooks(db *gorm.DB) *bookbiz.BookUsecase {
-	return bookbiz.NewBookUsecase(bookdata.NewBookRepo(bookdata.NewData(db)))
+	return bookbiz.NewBookUsecase(bookdata.NewBookRepo())
 }
 
 // TestImportScenario 用同一 ISBN 的两种写法和一个无效 ISBN 验证批量导入。
@@ -44,7 +45,7 @@ func TestImportScenario(t *testing.T) {
 	books := newBooks(db)
 	p := &fakeProducer{}
 	s := NewBookImportService(books, p, "book.import")
-	ctx := t.Context()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	out, err := s.ImportBooks(ctx, &ImportBooksInput{Books: []Item{
 		{ISBN: "978-0-13-235088-4", Title: "Clean Code"},
@@ -88,7 +89,7 @@ func TestImportFailures(t *testing.T) {
 	_, db := idbtest.Open(t)
 	p := &fakeProducer{err: errors.New("queue down")}
 	s := NewBookImportService(newBooks(db), p, "book.import")
-	ctx := t.Context()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	_, err := s.ImportBooks(ctx, &ImportBooksInput{})
 	require.Error(t, err)
