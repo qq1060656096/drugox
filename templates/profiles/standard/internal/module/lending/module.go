@@ -87,3 +87,8 @@ func loadConfig(a *app.App) (Config, error) {
 	}
 	return cfg, nil
 }
+
+// ReaderExists 供其他模块检查读者是否存在，沿用调用方上下文里的库和事务。
+func ReaderExists(ctx context.Context, id uint64) (bool, error) {
+	return data.ReaderExists(ctx, id)
+}

@@ -11,7 +11,6 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/book/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/book/stock"
 )
 
 // newBook 用工厂 biz.NewBook 造一本要保存的新书：新书全部可借。
@@ -63,11 +62,7 @@ func TestCopiesOnLoan(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
-		tx, err := Tenancy.DB(ctx)
-		if err != nil {
-			return err
-		}
-		return stock.Take(tx, b.ID)
+		return Take(ctx, b.ID)
 	}))
 	got, err := repo.FindByID(ctx, b.ID)
 	require.NoError(t, err)
@@ -85,33 +80,21 @@ func TestCopiesOnLoan(t *testing.T) {
 	assert.Equal(t, 2, grow.Available)
 	for range 2 {
 		require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
-			tx, err := Tenancy.DB(ctx)
-			if err != nil {
-				return err
-			}
-			return stock.Take(tx, b.ID)
+			return Take(ctx, b.ID)
 		}))
 	}
 	_, err = repo.Update(ctx, &biz.Book{ID: b.ID, Title: "x", Copies: 2})
 	require.ErrorIs(t, err, biz.ErrOnLoan, "three copies are out")
 	for range 2 {
 		require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
-			tx, err := Tenancy.DB(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = stock.Restore(tx, b.ID)
+			_, err := Restore(ctx, b.ID)
 			return err
 		}))
 	}
 
 	var available int
 	require.NoError(t, Tenancy.Transaction(ctx, func(ctx context.Context) (err error) {
-		tx, err := Tenancy.DB(ctx)
-		if err != nil {
-			return err
-		}
-		available, err = stock.Restore(tx, b.ID)
+		available, err = Restore(ctx, b.ID)
 		return err
 	}))
 	assert.Equal(t, 3, available)
@@ -120,7 +103,7 @@ func TestCopiesOnLoan(t *testing.T) {
 	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 
-// TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
+// TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 ErrStockUnavailable。
 func TestTakeLastCopy(t *testing.T) {
 	db := idbtest.Open(t, Tenancy)
 	repo := NewBookRepo()
@@ -132,11 +115,7 @@ func TestTakeLastCopy(t *testing.T) {
 	for range 2 {
 		go func() {
 			errs <- Tenancy.Transaction(ctx, func(ctx context.Context) error {
-				tx, err := Tenancy.DB(ctx)
-				if err != nil {
-					return err
-				}
-				return stock.Take(tx, b.ID)
+				return Take(ctx, b.ID)
 			})
 		}()
 	}
@@ -145,7 +124,7 @@ func TestTakeLastCopy(t *testing.T) {
 		switch err := <-errs; {
 		case err == nil:
 			ok++
-		case errors.Is(err, stock.ErrUnavailable):
+		case errors.Is(err, ErrStockUnavailable):
 			unavailable++
 		default:
 			t.Fatalf("unexpected error: %v", err)
@@ -153,12 +132,8 @@ func TestTakeLastCopy(t *testing.T) {
 	}
 	assert.Equal(t, [2]int{1, 1}, [2]int{ok, unavailable})
 	require.ErrorIs(t, Tenancy.Transaction(ctx, func(ctx context.Context) error {
-		tx, err := Tenancy.DB(ctx)
-		if err != nil {
-			return err
-		}
-		return stock.Take(tx, 999)
-	}), stock.ErrNotFound)
+		return Take(ctx, 999)
+	}), ErrStockNotFound)
 }
 
 // TestTenantsKeepTheirBooks 在多库多租户时检查两个租户 ID 相同、书名不同的图书各自返回；

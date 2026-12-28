@@ -22,6 +22,7 @@ type readerRecord struct {
 	CreatedAt   time.Time
 }
 
+// TableName 返回表名 readers。
 func (readerRecord) TableName() string { return "readers" }
 
 func (rec readerRecord) toBiz() *biz.Reader {
@@ -38,6 +39,7 @@ type loanRecord struct {
 	ReturnedAt *time.Time
 }
 
+// TableName 返回表名 loans。
 func (loanRecord) TableName() string { return "loans" }
 
 func (rec loanRecord) toBiz() *biz.Loan {
@@ -52,6 +54,7 @@ type policyRecord struct {
 	UpdatedAt time.Time
 }
 
+// TableName 返回表名 lending_policies。
 func (policyRecord) TableName() string { return "lending_policies" }
 
 // lendingRepo 是 biz.LendingRepo 的实现。
@@ -108,16 +111,16 @@ func (r *lendingRepo) Borrow(ctx context.Context, readerID, bookID uint64) (*biz
 		return nil, fmt.Errorf("lending: count loans of reader %d: %w", readerID, res.Error)
 	}
 	if res.RowsAffected == 0 {
-		var n int64
-		if err := db.Model(&readerRecord{}).Where("id = ?", readerID).Count(&n).Error; err != nil {
+		ok, err := ReaderExists(ctx, readerID)
+		if err != nil {
 			return nil, err
 		}
-		if n == 0 {
+		if !ok {
 			return nil, biz.ErrReaderNotFound
 		}
 		return nil, biz.ErrLimitReached
 	}
-	switch err := stock.Take(db, bookID); {
+	switch err := stock.Take(ctx, bookID); {
 	case errors.Is(err, stock.ErrNotFound):
 		return nil, biz.ErrBookNotFound
 	case errors.Is(err, stock.ErrUnavailable):
@@ -157,7 +160,7 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, int
 	if err := db.Exec("UPDATE readers SET active_loans = active_loans - 1 WHERE id = ? AND active_loans > 0", loan.ReaderID).Error; err != nil {
 		return nil, 0, err
 	}
-	available, err := stock.Restore(db, loan.BookID)
+	available, err := stock.Restore(ctx, loan.BookID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -220,4 +223,17 @@ func policy(db *gorm.DB) (biz.Policy, error) {
 		return biz.Policy{}, fmt.Errorf("lending: read policy (run make init): %w", err)
 	}
 	return biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil
+}
+
+// ReaderExists 报告当前库里是否有读者 id。
+func ReaderExists(ctx context.Context, id uint64) (bool, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return false, err
+	}
+	var n int64
+	if err := db.Model(&readerRecord{}).Where("id = ?", id).Count(&n).Error; err != nil {
+		return false, fmt.Errorf("lending: get reader %d: %w", id, err)
+	}
+	return n > 0, nil
 }

@@ -45,7 +45,7 @@
 
    更新 0 行有两种可能，书不存在，或者已经借完。`stock.Take` 会再查一次，分别返回 `ErrNotFound` 或 `ErrUnavailable`。只剩一册时，两个请求中只有一个能把库存减到 0。读者的借阅上限也在更新语句里检查。
 
-5. 看事务怎么跨模块。`Borrow` 把取到的 GORM 句柄交给 `internal/module/book/stock` 的 `stock.Take(db, bookID)`。扣库存的逻辑归 book 模块管。后面写借阅记录失败，库存也会回滚。
+5. 看事务怎么跨模块。`Borrow` 调用 `internal/module/book/stock` 的 `stock.Take(ctx, bookID)`。库存操作在 `book/data/stock.go` 里通过 `mdb.Default.DB(ctx)` 加入同一个事务。后面写借阅记录失败，库存也会回滚。
 
 6. 动手验证两个仓储能否一起回滚。把下面的测试追加到 `internal/module/lending/service/lending_test.go`。文件里已有所需的导入和辅助函数。`newFixture` 创建临时库，测试不会改动前面登记的馆藏。
 

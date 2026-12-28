@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -28,7 +29,7 @@ var layerFile = map[string]func(camel string) string{
 	"service": func(camel string) string { return "\ntype " + camel + "Service struct" },
 }
 
-// layerShared 是各层里不按名字分的文件：data.go 放各仓储共用的 Data，event.go 放发消息、处理消息的选项和方法。
+// layerShared 是各层里不按名字分的文件：data.go 放各仓储共用的辅助函数，event.go 放发消息、处理消息的选项和方法。
 var layerShared = map[string][]string{
 	"data":    {"data.go"},
 	"service": {"event.go"},
@@ -72,13 +73,26 @@ func TestModuleLayout(t *testing.T) {
 					checkFlat(t, project, path.Join(ModuleRoot, m.Name()), want)
 					return
 				}
+				// 对外提供的库存操作、事件和钩子也不能传递数据库句柄。
+				for _, pkg := range []string{"stock", "event"} {
+					files, err := fs.Glob(project, path.Join(ModuleRoot, m.Name(), pkg, "*.go"))
+					require.NoError(t, err)
+					for _, file := range files {
+						if strings.HasSuffix(file, "_test.go") {
+							continue
+						}
+						b, err := fs.ReadFile(project, file)
+						require.NoError(t, err)
+						checkDatabaseCalls(t, file, pkg, b)
+					}
+				}
 				for _, layer := range []string{"entry", "service", "biz", "data"} {
 					dir := path.Join(ModuleRoot, m.Name(), layer)
 					files, err := fs.ReadDir(project, dir)
-					if layer != "entry" && err != nil {
+					if (layer == "biz" || layer == "data") && errors.Is(err, fs.ErrNotExist) {
 						continue // 不是每个模块都有 biz、data（如只发消息的模块）
 					}
-					require.NoError(t, err, "every module has an entry package")
+					require.NoError(t, err, "read module layer %s", layer)
 					checkLayer(t, project, dir, layer, files)
 				}
 			})
@@ -130,7 +144,8 @@ func checkLayer(t *testing.T, project fs.FS, dir, layer string, files []fs.DirEn
 			assert.Regexp(t, entryFile, name, "%s: one file per kind of caller: http.go, cmd.go, consumer.go", dir)
 			continue
 		}
-		if slices.Contains(layerShared[layer], name) {
+		// book/stock 的对外函数由 book/data 实现，没有单独的用例或仓储构造函数。
+		if slices.Contains(layerShared[layer], name) || (dir == "internal/module/book/data" && name == "stock.go") {
 			continue
 		}
 		want := layerFile[layer](camel(strings.TrimSuffix(name, ".go")))
@@ -150,13 +165,36 @@ func camel(snake string) string {
 	return b.String()
 }
 
-// checkDatabaseCalls 检查模块的事务由 service 开启，只有 data 取数据库句柄。
+// checkDatabaseCalls 检查生产代码的依赖方向、事务入口、取库位置和消息方法的归属。
 func checkDatabaseCalls(t *testing.T, filename, layer string, src []byte) {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
 	require.NoError(t, err)
+	for _, imp := range f.Imports {
+		p := strings.Trim(imp.Path.Value, `"`)
+		switch {
+		case strings.HasPrefix(p, "gorm.io/"), strings.HasSuffix(p, "/mcache"):
+			assert.Equal(t, "data", layer, "%s: only data imports %s", filename, p)
+		case strings.Contains(p, "/internal/module/"):
+			switch path.Base(p) {
+			case "data":
+				assert.Equal(t, "stock", layer, "%s: %s cannot import %s", filename, layer, p)
+			case "entry", "service":
+				assert.Equal(t, "entry", layer, "%s imports %s", filename, p)
+			}
+		case strings.HasSuffix(p, "/infra/idb"), strings.HasSuffix(p, "/mdb"):
+			assert.NotEqual(t, "biz", layer, "%s imports %s", filename, p)
+		case p == "net/http", p == "github.com/go-chi/chi/v5", p == "github.com/spf13/cobra", strings.HasSuffix(p, "/mhttpx"):
+			assert.Equal(t, "entry", layer, "%s imports %s", filename, p)
+		}
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
+		if decl, ok := n.(*ast.FuncDecl); ok && layer == "service" && !strings.Contains(filename, "/bookimport/") && !strings.Contains(filename, "/bot/") {
+			if strings.HasPrefix(decl.Name.Name, "Handle") || decl.Name.Name == "FlushOutbox" || decl.Name.Name == "publishCreated" {
+				assert.Equal(t, "event.go", path.Base(filename), "%s: message methods belong in event.go", filename)
+			}
+		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true

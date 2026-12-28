@@ -71,12 +71,14 @@ entry → service → biz ← data
 
 | 层 | 放什么 | 不做什么 |
 | --- | --- | --- |
-| `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的 Input，按调用方的方式输出结果和错误 | 不写校验规则和业务规则，不直接调用 biz |
-| `service` | `XxxService` 按需开启事务，把 Input 转成 biz 的 Params 调用 usecase，再把返回的业务对象转成 Output；方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`，只要一个 ID 的方法直接收 id | 不校验，不填默认值；不知道是谁在调用，不引用 HTTP 和命令行的包 |
+| `entry` | 各种调用方的入口：`http.go`（HTTP 接口）、`cmd.go`（命令行）、`consumer.go`（消息消费者）；把输入转成 service 的 Input，按调用方的方式输出结果和错误 | 可引用业务错误和枚举，不调用用例或仓储，不写业务规则 |
+| `service` | `XxxService` 按需开启事务，把 Input 转成 biz 的 Params 调用 usecase，再把返回的业务对象转成 Output；方法如 `CreateOrder` 收 `*CreateOrderInput`、返回 `*OrderOutput`，只要一个 ID 的方法直接收 id | 不取库，不引用 data、GORM、HTTP 和命令行框架。业务校验交给 biz，消息格式可在 service 校验 |
 | `biz` | 业务对象（如 `Order`）和造它的工厂 `NewOrder`、各方法的参数（如 `CreateOrderParams`）、存取接口 `XxxRepo`、业务规则 `XxxUsecase`；校验、整理、默认值都在这里，usecase 的方法收 Params、返回业务对象 | 不依赖 HTTP 和数据库；业务对象不带标签 |
 | `data` | `XxxRepo` 的实现：方法收发业务对象，表的一行是私有的 `record`；用 `mdb.Default.DB(ctx)` 取当前会话或事务。模块要缓存时也只在这一层做，别的层和别的模块不知道有缓存。`tenant-db` 里分租户的模块通过 `idb` 读写，`saas` 自带模块用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库 | 不管理事务，只处理需要读库的判断（如查重）；`record` 不出现在别的层 |
 
-模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。一个模块调用另一个模块时只用对方导出的 usecase，见[教程第 2 章](tutorial/02-module.md)。
+模块的 `module.go` 只负责组装：`Boot` 里按 data → biz → service 创建，`Routes`、`Commands`、`Consumers` 把 entry 接上，`Jobs` 里的任务直接调用 service。跨模块通过导出的用例、专用接口（如 `book/stock`）或钩子协作，见[教程第 2 章](tutorial/02-module.md)。
+
+普通操作透传 `ctx`。多步写入要一起提交，或者更新后要读回本次写入结果时，`service` 调用对应库的 `Transaction`。回调中把 `txCtx` 传给用例和跨模块接口，每个 `data` 用同一角色的 `DB(ctx)` 取库。失败时回滚，复查冲突用外层上下文。事务内直接读库，需要发消息或清除缓存时等最外层事务提交成功。见[跨模块事务](tutorial/04-transactions.md)。
 
 ## 配置
 
@@ -131,7 +133,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 
 当前租户放在 ctx 里，一路往下传：
 
-1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；分租户的模块的命令用 `--tenant-id`（`idb.Flags` 加的参数）；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：`tenant-db` 的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：项目的鉴权中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
+1. **进来**：HTTP 请求由配置的 `tenant` 段挂的租户中间件识别（[mtenant](../mtenant/README.md)），默认看请求头 `x-tenant-id`；分租户的模块的命令用 `--tenant-id`（`idb.Flags` 加的参数）；消息处理时由 mqueue 从消息的 `x-tenant-id` header 放回 ctx。框架只检查租户 ID 的格式，ID 还要满足什么由项目定：`tenant-db` 的项目写在 `idb.TenantID` 里。请求里的租户只是客户端选的，不是访问授权：示例未实现用户鉴权，上线前要加中间件核对登录用户所属的租户，不一致时返回 403，见 [mtenant：业务自己确定的租户](../mtenant/README.md#业务自己确定的租户)。
 2. **经过**：`module.go` 把 `data.Tenancy` 传给服务构造函数。`service` 用 `s.tenancy.Transaction` 开启事务，`biz` 把回调收到的 `ctx` 传下去。普通操作传原来的 `ctx`。entry 把认不出租户的错误 `idb.ErrUnknownTenant` 转成自己的输出（HTTP 400、命令行的错误）。
 3. **落库**：分租户的模块的 data 层通过 `idb` 读写，`idb` 按 `Tenancy` 选库：`TenantRows` 用共享业务库；`TenantDBs` 在入口绑定 `tenant.tenant_<租户 ID>`，仓储用 `Tenancy.DB(ctx)` 取库。`idb` 只选库，不给查询加条件：`TenantRows` 的过滤由模块自己做，照 `idb` 包文档改出来的仓储，读写都从 `data` 包的 `rows()` 开始，它加上 `tenant_id = 当前租户`，新建记录时填上 `tenant_id`。自己加的查询、Join、原生 SQL 也要从 `rows()` 开始，否则会读写到别的租户的行；审查单库多租户的模块时，重点看有没有不经过 `rows()` 的读写。分租户的模块在 ctx 里没有租户、租户 ID 不合法或这个租户没有库时，返回 `idb.ErrUnknownTenant`：HTTP 返回 400，消息处理不再重试。
 4. **缓存和日志**：分租户的模块要用缓存时用按租户隔离的缓存 bin `tenant`，key 里自动带上租户 ID；识别出租户后，这次请求的日志（包括访问日志）和处理消息时的日志都带着 `x-tenant-id`。

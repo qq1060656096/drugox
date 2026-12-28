@@ -13,6 +13,7 @@ import (
 	"github.com/qq1060656096/drugox/mdb"
 
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/stock"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/event"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/biz"
 )
@@ -34,6 +35,7 @@ type subscriptionRecord struct {
 	NotifiedAt *time.Time
 }
 
+// TableName 返回表名 subscriptions。
 func (subscriptionRecord) TableName() string { return "subscriptions" }
 
 func (rec subscriptionRecord) toBiz() *biz.Subscription {
@@ -52,6 +54,7 @@ type notificationRecord struct {
 	CreatedAt      time.Time
 }
 
+// TableName 返回表名 notifications。
 func (notificationRecord) TableName() string { return "notifications" }
 
 func (rec notificationRecord) toBiz() *biz.Notification {
@@ -70,6 +73,7 @@ type outboxRecord struct {
 	LastError          string
 }
 
+// TableName 返回表名 notice_outbox。
 func (outboxRecord) TableName() string { return "notice_outbox" }
 
 func (rec outboxRecord) toBiz() *biz.OutboxEntry {
@@ -93,12 +97,12 @@ func (r *noticeRepo) SaveSubscription(ctx context.Context, s *biz.Subscription) 
 		return nil, false, err
 	}
 	readerID, bookID := s.ReaderID, s.BookID
-	if ok, err := event.ReaderExists(db, readerID); err != nil {
+	if ok, err := lending.ReaderExists(ctx, readerID); err != nil {
 		return nil, false, fmt.Errorf("notice: subscribe: %w", err)
 	} else if !ok {
 		return nil, false, biz.ErrReaderNotFound
 	}
-	if _, err := stock.Available(db, bookID); errors.Is(err, stock.ErrNotFound) {
+	if _, err := stock.Available(ctx, bookID); errors.Is(err, stock.ErrNotFound) {
 		return nil, false, biz.ErrBookNotFound
 	} else if err != nil {
 		return nil, false, fmt.Errorf("notice: subscribe: %w", err)

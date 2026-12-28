@@ -45,7 +45,7 @@ Every time a reader borrows or returns a book, several tables change together, a
 
    Updating zero rows can mean the book is missing or all its copies are on loan. `stock.Take` checks which happened and returns `ErrNotFound` or `ErrUnavailable`. For an existing book with one copy left, only one of two competing updates can decrement the stock. Lending also checks the reader’s limit in the update.
 
-5. Follow the transaction across modules. `Borrow` passes the GORM handle to `stock.Take(db, bookID)` in `internal/module/book/stock`. The book module owns the stock update. If lending fails to save the loan, the stock change rolls back too.
+5. Follow the transaction across modules. `Borrow` calls `stock.Take(ctx, bookID)` in `internal/module/book/stock`. The stock operation in `book/data/stock.go` calls `mdb.Default.DB(ctx)` to join the same transaction. If lending fails to save the loan, the stock change rolls back too.
 
 6. Try a rollback across two repositories. Append this test to `internal/module/lending/service/lending_test.go`. It uses the file’s existing imports and helpers. `newFixture` creates a temporary database, so the test leaves your library data intact.
 

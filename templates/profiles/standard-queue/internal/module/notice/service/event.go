@@ -1,0 +1,105 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+
+	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mqueue"
+	"github.com/qq1060656096/drugox/mvalid"
+
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/event"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/biz"
+)
+
+// Producer 是发送消息用的生产者，正式运行时是 *mqueue.Producer。
+type Producer interface {
+	Send(ctx context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error)
+}
+
+// FlushOutbox 把发件箱里还没发的事件按顺序发到队列，返回发出的条数，一次最多 100 条（biz.NoticeUsecase.ListOutbox
+// 返回的条数）。一条发送失败时记下原因、停止，留到下次。
+// 同一个事件可能被发出多次（如服务和任务 notice:relay 同时发送），消费者按 (event_id, reader_id) 去重。
+func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
+	entries, err := s.uc.ListOutbox(ctx, biz.ListOutboxParams{})
+	if err != nil {
+		return 0, err
+	}
+	for i, e := range entries {
+		value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID, LastSubscriptionID: &e.LastSubscriptionID})
+		if err != nil {
+			return i, err
+		}
+		if _, err := s.producer.Send(ctx, s.topic, mqueue.Message{Key: Key(e.BookID), Value: value}); err != nil {
+			if merr := s.uc.MarkOutboxFailed(ctx, e.ID, err); merr != nil {
+				s.log.ErrorContext(ctx, "record outbox failure failed", "event_id", e.EventID, "error", merr)
+			}
+			return i, fmt.Errorf("notice: send %s: %w", e.EventID, err)
+		}
+		if err := s.uc.MarkOutboxSent(ctx, e.ID); err != nil {
+			return i, fmt.Errorf("notice: mark %s sent: %w", e.EventID, err)
+		}
+	}
+	return len(entries), nil
+}
+
+// Key 返回图书 bookID 的可借消息的 key（book:<id>）：同一本书的事件在同一个分区里按顺序处理。
+func Key(bookID uint64) string { return "book:" + strconv.FormatUint(bookID, 10) }
+
+// BookAvailableEvent 是可借事件：FlushOutbox 把发件箱里的事件以 JSON 发到队列，本模块的消费组处理它。
+// json 标签名也是校验错误里的字段名。
+type BookAvailableEvent struct {
+	// EventID 是事件 ID，通知读者时按 (event_id, reader_id) 去重。
+	EventID string `json:"event_id" validate:"required"`
+	// BookID 是变成可借的图书。
+	BookID uint64 `json:"book_id" validate:"required"`
+	// LastSubscriptionID 是还书时在等这本书的订阅里最大的 ID，没人在等时是 0：只通知 ID 不超过它的订阅，
+	// 事件重试、重放死信时不会碰还书之后才来的订阅。用指针分清 0 和没有这一项：没有时不知道该通知谁，
+	// 当成 0 会谁都不通知却算处理成功，所以返回错误，让消息进死信。
+	LastSubscriptionID *uint64 `json:"last_subscription_id" validate:"required"`
+}
+
+// HandleBookAvailable 处理一条可借事件（biz.NoticeUsecase.NotifySubscribers）：给还书时在等这本书的每位读者发提醒。
+// attempt 是这条消息第几次处理（mqueue.TopicMessage 的 Attempt），演练开关按它模拟失败。消费者（entry.Consumer）
+// 把消息解码后调用它。事件不合法时返回 *mvalid.Error，由 entry 转成直接进死信；有读者发送失败时返回错误，
+// 由队列重试或进死信，重试和重放死信时只补发失败的读者。
+func (s *NoticeService) HandleBookAvailable(ctx context.Context, ev *BookAvailableEvent, attempt int) error {
+	if err := mvalid.Validate(ctx, ev); err != nil {
+		return err
+	}
+	return s.uc.NotifySubscribers(ctx, &biz.Available{EventID: ev.EventID, BookID: ev.BookID, LastSubscriptionID: *ev.LastSubscriptionID}, attempt, s.saveNotification)
+}
+
+// saveNotification 按读者分别提交，某位读者失败时保留其他读者已经收到的通知。
+func (s *NoticeService) saveNotification(ctx context.Context, sub *biz.Subscription, eventID string) (bool, error) {
+	var sent bool
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		sent, err = s.uc.SaveNotification(txCtx, sub, eventID)
+		return err
+	})
+	return sent && err == nil, err
+}
+
+// ReturnHook 返回接到 lending 模块的还书钩子：可借册数从 0 变成 1 时，在还书的事务里把事件写进发件箱
+// （biz.NoticeUsecase.RecordReturn）；提交后按 PublishAfterCommit 立刻发送，发送失败时留在发件箱里，由任务 notice:relay 补发。
+func (s *NoticeService) ReturnHook() event.Hook { return returnHook{s} }
+
+type returnHook struct{ s *NoticeService }
+
+// Returned 在还书事务中记录待发送的通知。
+func (h returnHook) Returned(ctx context.Context, ev event.Return) error {
+	return h.s.uc.RecordReturn(ctx, ev)
+}
+
+// Committed 在还书提交成功后按配置尝试发送通知。
+func (h returnHook) Committed(ctx context.Context, ev event.Return) {
+	if !biz.BookBecameAvailable(ev) || !h.s.cfg.PublishAfterCommit {
+		return
+	}
+	if _, err := h.s.FlushOutbox(ctx); err != nil {
+		h.s.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", ev.LoanID, "error", err)
+	}
+}

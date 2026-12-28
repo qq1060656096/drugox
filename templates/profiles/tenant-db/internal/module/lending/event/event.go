@@ -1,14 +1,11 @@
-// Package event 是 lending 模块给其他模块用的部分：还书事件和钩子，以及读者查询。
+// Package event 是 lending 模块给其他模块用的部分：还书事件和钩子。
 // 其他模块（如 notice）实现 Hook，在还书的事务里写自己的表，和还书一起提交或回滚；
 // 在 cmd/app/main.go 里通过 lending.Module 的参数接上。表 readers、loans 归 lending 模块管，其他模块不要直接读写。
 package event
 
 import (
 	"context"
-	"fmt"
 	"time"
-
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/app"
 )
@@ -37,12 +34,3 @@ type Hook interface {
 
 // HookFactory 用应用创建钩子，lending 模块在 Boot 里调用，这时其他模块还没有 Boot，只能用 a 的组件。
 type HookFactory func(a *app.App) (Hook, error)
-
-// ReaderExists 在 tx 上报告读者 id 是否存在。
-func ReaderExists(tx *gorm.DB, id uint64) (bool, error) {
-	var n int64
-	if err := tx.Table("readers").Where("id = ?", id).Count(&n).Error; err != nil {
-		return false, fmt.Errorf("lending: get reader %d: %w", id, err)
-	}
-	return n > 0, nil
-}

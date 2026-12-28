@@ -57,8 +57,9 @@ var different = map[string][]string{
 	// 模块以外的界面文字：tenant-db 有 idb 的租户提示语，别处还没有，是空文件
 	"translations/zh-CN.toml": {"tenant-db"},
 	// 图书示例的模块在 tenant-db 里每个租户一个库（data 包的 Tenancy 是 idb.TenantDBs），下面是因此不同的文件；
-	// 没列出的（biz 的业务规则、service 的大部分、book/stock、lending/event、翻译等）和别的 profile 一字不差。
+	// 没列出的（biz 的业务规则、service 的大部分、book/stock 对外接口、lending/event、翻译等）和别的 profile 一字不差。
 	// 入口选库，service 按模块的 Tenancy 开启事务，仓储通过 Tenancy.DB(ctx) 取库，测试用 idb/idbtest 按租户建库
+	"internal/module/book/data/stock.go":      {"tenant-db"},
 	"internal/module/book/data/book.go":       {"tenant-db"},
 	"internal/module/book/data/book_test.go":  {"lite", "queue", "tenant-db"}, // lite、queue 见下面 book/stock 的说明
 	"internal/module/book/data/data.go":       {"tenant-db"},
@@ -87,6 +88,7 @@ var different = map[string][]string{
 	"internal/module/book/service/book_test.go":       {"tenant-db"},
 	"internal/module/lending/service/lending.go":      {"tenant-db"},
 	"internal/module/lending/service/lending_test.go": {"tenant-db"},
+	"internal/module/notice/service/event.go":         {"tenant-db"},
 	"internal/module/notice/service/notice.go":        {"tenant-db"},
 	"internal/module/notice/service/notice_test.go":   {"tenant-db"},
 	// 只有注释不同：包文档里 service 会返回的错误多一个 idb.ErrUnknownTenant；借阅规则“每个馆（租户）一份”
@@ -117,7 +119,8 @@ var only = map[string][]string{
 	"internal/infra/isequence/": {"saas"},
 	// book 模块给借阅模块用的库存操作：没有借阅模块的 lite、queue 不带。它们的 book 因此有两处不同（见 different）：
 	// 包文档不提 stock，数据层的测试直接改可借册数来模拟借出、还回
-	"internal/module/book/stock/": {"standard", "standard-queue", "tenant-db"},
+	"internal/module/book/data/stock.go": {"standard", "standard-queue", "tenant-db"},
+	"internal/module/book/stock/":        {"standard", "standard-queue", "tenant-db"},
 	// wecom-bot 的两个基础库（执行 agent CLI、企业微信长连接的客户端）和给 CLI 看的示例资料
 	"internal/infra/iagent/": {"wecom-bot"},
 	"internal/infra/iwecom/": {"wecom-bot"},

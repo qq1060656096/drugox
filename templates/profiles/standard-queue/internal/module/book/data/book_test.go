@@ -1,18 +1,17 @@
 package data
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/stock"
 )
 
 // newBook 用工厂 biz.NewBook 造一本要保存的新书：新书全部可借。
@@ -63,7 +62,7 @@ func TestCopiesOnLoan(t *testing.T) {
 	b, err := repo.Save(ctx, newBook(t, "9780132350884", "Clean Code", 2))
 	require.NoError(t, err)
 
-	require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
+	require.NoError(t, mdb.Default.Transaction(ctx, func(ctx context.Context) error { return Take(ctx, b.ID) }))
 	got, err := repo.FindByID(ctx, b.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Available, "the detail shows the copy taken by another module")
@@ -79,23 +78,23 @@ func TestCopiesOnLoan(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, grow.Available)
 	for range 2 {
-		require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) }))
+		require.NoError(t, mdb.Default.Transaction(ctx, func(ctx context.Context) error { return Take(ctx, b.ID) }))
 	}
 	_, err = repo.Update(ctx, &biz.Book{ID: b.ID, Title: "x", Copies: 2})
 	require.ErrorIs(t, err, biz.ErrOnLoan, "three copies are out")
 	for range 2 {
-		require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { _, err := stock.Restore(tx, b.ID); return err }))
+		require.NoError(t, mdb.Default.Transaction(ctx, func(ctx context.Context) error { _, err := Restore(ctx, b.ID); return err }))
 	}
 
 	var available int
-	require.NoError(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) { available, err = stock.Restore(tx, b.ID); return err }))
+	require.NoError(t, mdb.Default.Transaction(ctx, func(ctx context.Context) (err error) { available, err = Restore(ctx, b.ID); return err }))
 	assert.Equal(t, 3, available)
 	require.NoError(t, repo.Delete(ctx, b.ID))
 	_, err = repo.FindByID(ctx, b.ID)
 	require.ErrorIs(t, err, biz.ErrNotFound)
 }
 
-// TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 stock.ErrUnavailable。
+// TestTakeLastCopy 检查两个事务同时借最后一册时只有一个成功，没有可借的返回 ErrStockUnavailable。
 func TestTakeLastCopy(t *testing.T) {
 	_, db := idbtest.Open(t)
 	repo := NewBookRepo()
@@ -106,7 +105,7 @@ func TestTakeLastCopy(t *testing.T) {
 	errs := make(chan error, 2)
 	for range 2 {
 		go func() {
-			errs <- db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, b.ID) })
+			errs <- mdb.Default.Transaction(ctx, func(ctx context.Context) error { return Take(ctx, b.ID) })
 		}()
 	}
 	var ok, unavailable int
@@ -114,12 +113,12 @@ func TestTakeLastCopy(t *testing.T) {
 		switch err := <-errs; {
 		case err == nil:
 			ok++
-		case errors.Is(err, stock.ErrUnavailable):
+		case errors.Is(err, ErrStockUnavailable):
 			unavailable++
 		default:
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
 	assert.Equal(t, [2]int{1, 1}, [2]int{ok, unavailable})
-	require.ErrorIs(t, db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return stock.Take(tx, 999) }), stock.ErrNotFound)
+	require.ErrorIs(t, mdb.Default.Transaction(ctx, func(ctx context.Context) error { return Take(ctx, 999) }), ErrStockNotFound)
 }
