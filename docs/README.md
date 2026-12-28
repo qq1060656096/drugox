@@ -55,7 +55,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 | [app](../app/README.md) | 应用内核：注册模块，安排启动和关闭顺序，自带命令（`serve`、`migrate`、`queue`、`job` 等） |
 | [mconfig](../mconfig/README.md) | 加载配置文件和环境变量 |
 | [mlog](../mlog/README.md) | 基于 slog 按通道记录日志，一条日志写到多个输出 |
-| [mdb](../mdb/README.md) | 按分组和连接管理数据库连接池，多个租户库可以共用连接池 |
+| [mdb](../mdb/README.md) | 按分组名和连接名管理连接池，通过上下文传递数据库会话和事务，支持多个租户库共用连接池 |
 | [mmigrate](../mmigrate/README.md) | 按数据库分组执行 SQL 迁移 |
 | [mredis](../mredis/README.md) | 按名字管理 Redis 客户端，单机或集群 |
 | [mcache](../mcache/README.md) | 按 bin 管理缓存，可以按租户隔离 |

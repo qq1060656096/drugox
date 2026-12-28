@@ -91,3 +91,39 @@ func ExampleConnection_Use() {
 		panic(err)
 	}
 }
+
+// 同一个仓储方法可以参与事务，也可以直接使用入口绑定的默认库。
+func ExampleDatabase_Transaction() {
+	m, err := mdb.New(mdb.Config{"default": {"default": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}}})
+	if err != nil {
+		panic(err)
+	}
+	defer m.Close()
+	root := m.MustDefault().DB()
+	if err := root.Exec("CREATE TABLE orders (id INTEGER)").Error; err != nil {
+		panic(err)
+	}
+	ctx := mdb.Default.WithDB(context.Background(), root)
+	save := func(ctx context.Context, id int) error {
+		db, err := mdb.Default.DB(ctx)
+		if err != nil {
+			return err
+		}
+		return db.Exec("INSERT INTO orders VALUES (?)", id).Error
+	}
+	err = mdb.Default.Transaction(ctx, func(tx context.Context) error {
+		if err := save(tx, 1); err != nil {
+			return err
+		}
+		return save(tx, 2)
+	})
+	if err != nil {
+		panic(err)
+	}
+	var count int64
+	if err := root.Table("orders").Count(&count).Error; err != nil {
+		panic(err)
+	}
+	fmt.Println(count)
+	// Output: 2
+}

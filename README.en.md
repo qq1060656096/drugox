@@ -4,7 +4,7 @@
 
 drugox is a framework and scaffolding tool for modular Go backend services. When you generate a project, you choose the business database, cache, message queue, and whether it is multi-tenant. The default combination needs no external services. You write the business logic in modules and register them explicitly in the application entry point. The framework loads configuration, starts the modules, and releases resources on shutdown.
 
-Apart from this README and the tutorial, the documentation is in Chinese.
+English versions are available for this README, the tutorials, the step-by-step examples, and the [mdb reference](mdb/README.en.md). Most other documentation is in Chinese.
 
 ## Installation
 
@@ -59,7 +59,7 @@ The README in each package directory explains how to use the package. For functi
 | [app](app/README.md) | The application kernel: registers modules, orders startup and shutdown, and has built-in commands (`serve`, `migrate`, `queue`, `job` and more) |
 | [mconfig](mconfig/README.md) | Loads configuration files and environment variables |
 | [mlog](mlog/README.md) | Logs by channel on top of slog; one entry can go to several outputs |
-| [mdb](mdb/README.md) | Manages database connection pools by group and connection; several tenant databases can share a pool |
+| [mdb](mdb/README.en.md) | Manages pools by group and connection name, passes database sessions and transactions through context, and supports shared pools across tenant databases |
 | [mmigrate](mmigrate/README.md) | Runs SQL migrations per database group |
 | [mredis](mredis/README.md) | Manages Redis clients by name, standalone or cluster |
 | [mcache](mcache/README.md) | Manages caches by bin, optionally isolated per tenant |
@@ -79,7 +79,7 @@ The README in each package directory explains how to use the package. For functi
 ## Design
 
 - [Architecture overview](docs/architecture.md): how the parts fit together, how a module is layered, and how the tenant travels from the request to the database.
-- What each component deliberately does not do: [app](app/README.md#不做的事), [mdb](mdb/README.md#不做的事), [mcache](mcache/README.md#不做的事), [mqueue](mqueue/README.md#不做的事), [mjob](mjob/README.md#不做的事), [mhttpx](mhttpx/README.md#不做的事), [mlang](mlang/README.md#不做的事), [mlog](mlog/README.md#不做的事), [mredis](mredis/README.md#不做的事), [mtenant](mtenant/README.md#不做的事).
+- Each component describes its scope and limitations in its README. See [app](app/README.md#不做的事), [mdb](mdb/README.en.md#scope-and-limitations), [mcache](mcache/README.md#不做的事), [mqueue](mqueue/README.md#不做的事), [mjob](mjob/README.md#不做的事), [mhttpx](mhttpx/README.md#不做的事), [mlang](mlang/README.md#不做的事), [mlog](mlog/README.md#不做的事), [mredis](mredis/README.md#不做的事), [mtenant](mtenant/README.md#不做的事).
 
 ## Contributing
 

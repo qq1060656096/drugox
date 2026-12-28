@@ -1,5 +1,6 @@
 // Package mdb 按分组名和连接名管理 GORM 连接池。
-// 通过 Manager.Conn 取得连接，通过 Connection.DB 使用原生 GORM 查询和事务。
+// 通过 Manager.Default 或 Manager.Conn 取得连接，用 Connection.DB 访问 GORM。
+// 用 Database 在上下文中传递会话和事务，默认角色为 Default。
 // 共享池切库时，在 GORM 的 Connection 回调内调用 Connection.Use。
 package mdb
 
@@ -15,6 +16,8 @@ import (
 )
 
 var (
+	// ErrGroupNotFound 表示该分组没有已登记的连接。
+	ErrGroupNotFound = errors.New("mdb: group not found")
 	// ErrConnNotFound 表示指定的分组和连接名没有对应连接。
 	ErrConnNotFound = errors.New("mdb: connection not found")
 	// ErrConnExists 表示该分组已存在同名连接。
@@ -49,6 +52,47 @@ func New(cfg Config, opts ...Option) (*Manager, error) {
 		}
 	}
 	return m, nil
+}
+
+// Default 取得 default 分组下名为 default 的连接。
+func (m *Manager) Default() (*Connection, error) {
+	return m.Conn("default", "default")
+}
+
+// MustDefault 取得默认连接，失败时 panic，适用于启动装配。
+func (m *Manager) MustDefault() *Connection {
+	return m.MustConn("default", "default")
+}
+
+// Groups 按名称列出当前有连接的分组。
+func (m *Manager) Groups() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	groups := map[string]struct{}{}
+	for k := range m.conns {
+		groups[k.group] = struct{}{}
+	}
+	return slices.Sorted(maps.Keys(groups))
+}
+
+// Conns 按名称列出分组中已登记的连接。
+func (m *Manager) Conns(group string) ([]string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.conns == nil {
+		return nil, ErrClosed
+	}
+	var names []string
+	for k := range m.conns {
+		if k.group == group {
+			names = append(names, k.name)
+		}
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrGroupNotFound, group)
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // Conn 获取已打开的连接，同一分组和连接名总是返回同一个对象。
