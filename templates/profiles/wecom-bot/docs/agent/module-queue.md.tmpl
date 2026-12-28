@@ -46,7 +46,7 @@ go tool drugox module consumer add order --connection main --topic <topic> --gro
 它在目标模块里加上 `entry/consumer.go` 的方法、`service/event.go` 的消息类型和 `Handle<事件>`、`module.go` 的注册、两个测试，以及 `config/config.yaml` 里的 topic、消费组和死信；已有的代码不变。先加 `--dry-run` 看会改哪些文件。加完后：
 
 - 照一条实际的消息改 `service/event.go` 里消息类型的字段，尤其是 `id` 是数字还是字符串：类型不对时每条消息都解码失败。
-- 收到消息后要做的事写在 `Handle<事件>` 里：校验和业务规则放在 `biz`，这里只调用 usecase；再试也不会成功的错误用 `ErrRejected` 包一层。
+- `service` 的 `Handle<事件>` 校验消息格式，调用用例处理业务。业务校验和规则放在 `biz`。多步写入需要原子提交时由 `service` 开启事务，向下传回调的上下文。再试也不会成功的消息用 `ErrRejected` 包一层。
 - `biz` 里有再试也不会成功的错误（如 `biz.ErrNotFound`）时，加进 `entry/consumer.go` 的 `consumeError`，和 `ErrRejected` 一样返回 `mqueue.Permanent`。
 - 输出里说没能自动注册时，把它打印的常量和 `Consumers` 加进 `module.go`，其中 `svc` 是 `Boot` 里创建的那个 service。
 - 报错说名字已经有了时，模块已经处理这个 topic，或者这个名字另有用处：不要改名绕过去，先看已有的处理函数，再和用户确认。

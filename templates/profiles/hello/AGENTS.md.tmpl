@@ -30,10 +30,14 @@
 3. 模块要配置时，在 `config/config.yaml` 加一个和模块同名的顶层段，在模块的 `Boot` 里用 `a.Config.Decode("<名字>", &cfg)` 解码。顶层段只能是 drugox 的核心段和已注册的模块名，拼错会启动失败。要让 `config check` 也查到它，把读配置、检查配置写成一个函数，`Boot` 和 `app.Module` 的 `CheckConfig` 都用它。
 4. 写测试，处理器用 `httptest` 测，照 `internal/module/hello/handler_test.go`。
 
-## 约定
+## 必须遵守的边界
+
+`hello` 是扁平的 HTTP 模块，处理器直接放在模块目录。没有数据库或业务事务，无需创建空的 `entry`、`service`、`biz`、`data` 目录。只在处理器做协议转换和简单输入检查。需要独立业务规则时再提取用例。
+
+## 默认写法
 
 - 处理器写成 `func(w http.ResponseWriter, r *http.Request) error`，用 `mhttpx.Handle` 包装后注册路由，成功时用 `mhttpx.WriteJSON` 写响应。
 - 错误直接 `return`，响应是 RFC 9457 的 problem JSON：`mhttpx.BadRequest`、`mhttpx.NotFound`、`mhttpx.Conflict` 等返回对应的状态码；`mvalid.Validate(ctx, v)` 按 `validate` 标签校验，失败时响应 422 和字段错误列表；其他错误响应 500，详情只写日志。
 - 面向用户的文字用 `mlang.T` 翻译，英文原文必须是字符串字面量，占位符和数据的写法照 `internal/module/hello/handler.go`。改了以后 `make lang`，再在 `internal/module/<模块>/translations/zh-CN.toml` 里填写译文。
 - 日志用 `a.Log.Channel("<模块名>")` 取 logger，记录时用 `InfoContext(ctx, ...)` 这类带 ctx 的方法，日志会带上 request_id。
-- 代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。
+- 代码注释用中文，导出标识符的注释以名字开头；错误信息用英文、小写开头、不带句号。测试名、断言说明和日志用英文。

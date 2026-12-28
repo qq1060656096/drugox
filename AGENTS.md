@@ -2,30 +2,44 @@
 
 ## profile 和模块样板
 
-- `templates/profiles/<名字>/` 每个目录是一个 profile：一份完整的项目，`drugox new --profile <名字>` 整个复制。drugox 只提供这几种起点，业务怎么做由项目自己决定，所以 profile 之间的不同直接写在各自的目录里，不写成模板条件（模板里只有数据库、缓存、队列和自带命令的条件），也不加生成器参数。
-- 公共的文件每个 profile 各有一份（`internal/infra/idbtest`、`Makefile.tmpl`、同一个模块的代码等），改一处时所有 profile 一起改，`templates/module/` 里有的也一起改。`templates` 包的 `TestProfilesInSync` 检查同一个路径的文件在各处一字不差；故意要不同的文件写进 `templates/profiles_test.go` 的 `different`，只有部分 profile 有的文件写进 `only`，两份名单的键以 `/` 结尾时是整个目录。
-- 多租户只在 `tenant-db` 和 `saas` 里，两个是不同的做法。它们都有按租户选库的 `internal/infra/idb` 和模块 `data` 包的 `Tenancy`，包名一样，代码各写各的，改一份时不用跟着改另一份：
-  - `tenant-db`：每个租户一个库，租户由请求头或 `--tenant-id` 指定。命令的 `--tenant-id`、配置的 `tenant` 段和缓存 bin `tenant` 只有它有。
-  - `saas`：一个公共库加几个结构一样的业务库，一个业务库放好几家租户，表里用 `tenant_id` 分开。租户只从登录后的 token 来。`idb.Public` 复用应用入口绑定的 `mdb.Default`，读写业务库的路由在登录后挂 `idb.BusinessMiddleware`。普通操作直接传 `ctx`，`service` 用对应库的 `Transaction` 并向下传回调的子上下文，仓储用 `DB(ctx)` 取当前句柄。原生 GORM 事务通过 `WithDB(ctx, tx)` 显式绑定。它不是图书示例，模块是 `verification`、`account`、`tenants`、`oauth`、`roles`、`employees`、`apps`、`goods`。
-- 别的 profile 和模块样板的模块不分租户，`product` 和别的 profile 里的图书模块不受上面两种做法影响；`module new` 在 `tenant-db`、`saas` 的项目里生成的模块也不分租户。不分租户的模块由 `app` 在入口绑定默认库，仓储用 `mdb.Default.DB(ctx)`，`service` 用 `mdb.Default.Transaction` 开启事务，测试用 `internal/infra/idbtest` 连库。`hello` 没有数据库、缓存和队列，公共文件里它自己写死的那几份（`Makefile.tmpl`、`go.mod.tmpl` 等）也列在 `different` 里。
-- 所有模块的业务事务都由 `service` 开启。`biz` 原样传递上下文，`data` 只调用对应库的 `DB(ctx)` 取当前句柄。普通操作传原上下文，事务内传回调的子上下文。`tenant-db` 由 `module.go` 把 `data.Tenancy` 传给服务构造函数，服务用 `s.tenancy.Transaction` 开启事务。
-- `templates/module/` 是 `drugox module new` 的样板，样板模块是 `internal/module/product`。
-- 模块样板和示例模块都直接读库，不用缓存。缓存是模块 `data` 包自己的事：要缓存时仓储自己读、自己在修改和删除后删 key，别的层和别的模块不知道有缓存，给别的模块用的包（如 `book/stock`）不带缓存的函数。`book/stock` 是给借阅模块用的，没有借阅模块的 `lite`、`queue` 不带它。项目的 `cache` 配置、`--cache` 和 `idbtest.Cache` 留给要缓存的模块用。
-- profile 里的图书示例模块（book、bookimport、lending、notice）和模块样板 product 用同样的文件组织，`templates` 包的 `TestModuleLayout` 检查这一点（`wecom-bot` 的 bot 也一样；`hello` 的 hello 模块只有一个处理器，不分 `entry`、`service`、`biz`、`data`，是测试里 `flatModules` 列出的例外）：
-  - `entry`、`service`、`biz`、`data` 每个包的包文档只写在 `doc.go`。
-  - `entry` 每种调用方一个文件：`http.go`、`cmd.go`、`consumer.go`，多个资源时如 `<资源>_http.go`。
-  - `biz`、`data`、`service` 按名字分文件：`XxxUsecase`、`XxxRepo`（`NewXxxRepo`）、`XxxService` 放在 `xxx.go`（蛇形，如 `order_item.go`）；`data/data.go` 放各仓储共用的辅助函数，`tenant-db` 的模块还放 `Tenancy`。在 `saas` 中，这个文件放 `Tenancy` 和共用的租户过滤方法。`service/event.go` 放发消息、处理消息的选项和方法。
-- 示例模块和模块样板三层的类型也按同一个约定写，照下表；校验、整理、默认值都在 `biz`，`service` 负责开启事务、把 Input 拼成 Params 调用 usecase、把结果转成 Output、提交后发消息（消息的类型和对消息的校验留在 `service`）。`service` 的一个方法只调一个 usecase 方法；要做几件事时怎么办，见 `templates/profiles/empty/AGENTS.md.tmpl` 的“先校验再做事”：
+### 仓库维护
 
-  | 层 | 方法收 | 方法返回 | 类型怎么叫 |
-  | --- | --- | --- | --- |
-  | `service` | Input | Output | `<方法名>Input`、`<资源>Output`；只要一个 ID 的方法直接收 id，不建 Input |
-  | `biz` | Params | 业务对象 | `<方法名>Params`（带 `validate` 和 `json` 标签）、`<资源>`（如 `Book`，不加后缀、不带标签），新的业务对象用工厂 `New<资源>` 造 |
-  | `data` | 业务对象 | 业务对象 | 表的一行是私有的 `record`，只在 `data` 里用 |
+- `templates/profiles/<名字>/` 是 `drugox new --profile <名字>` 整体复制的独立项目。各自的业务差异直接写在各目录，不加生成器参数或 profile 条件。模板条件只按数据库、缓存、队列和自带命令取舍。命令提示要同时检查项目配置与发布程序启用的命令。
+- `templates/module/internal/module/product` 是 `drugox module new` 的样板。改公共文件、分层写法或生成代码时同步更新所有相关 profile、模块样板、测试、项目说明和教程。每个项目的 `AGENTS.md` 必须能独立使用，公共边界和默认写法与本文件一致。
+- `templates` 的 `TestProfilesInSync` 要求同一路径的公共文件一致。内容有意不同的列入 `templates/profiles_test.go` 的 `different`，只有部分项目使用的列入 `only`。以 `/` 结尾表示整个目录。`TestModuleLayout` 检查文件组织和模块分层。修改生成规则要验证生成后的项目，包含增量添加资源和裁剪命令的场景。
+- drugox 组件包以 `m` 开头（`app` 除外）。项目自己的基础库放在 `internal/infra/`，包名以 `i` 开头，例如 `idbtest`、`idb`、`iauth`、`iagent`。业务模块不带前缀。
 
-  `bookimport` 没有自己的 `biz`，批次大小的校验留在它的 `service` 里；`bot` 没有自己的表，也只有 `entry` 和 `service`。
-- 改样板的文件组织或写法时，示例模块一起改；新加示例模块照样板写。
-- 包名的前缀：drugox 的组件包以 `m` 开头（`app` 除外）；生成的项目里，自己的基础库放在 `internal/infra/`，包名以 `i` 开头（i 表示 infra，如 `idbtest`，`tenant-db`、`saas` 还有 `idb`，`saas` 另有 `iauth`、`icontact`、`isequence`，`wecom-bot` 有 `iagent`、`iwecom`）；业务模块不带前缀。
+### 必须遵守的边界
+
+| 层 | 职责 | 边界 |
+| --- | --- | --- |
+| `entry` | 解析请求、参数和消息，调用 `service`，把结果和错误映射为协议响应 | 可引用 `biz` 的错误和枚举常量，不直接调用用例或仓储 |
+| `service` | 组装 Input 和 Params、编排用例、开启业务事务、转换 Output、处理消息 | 不取 DB，不引用 `data`、GORM 或 HTTP、命令行框架，不重复业务校验 |
+| `biz` | 定义业务对象、用例、仓储接口和业务错误，负责整理、校验、默认值和业务规则 | 向仓储透传 `ctx`，不依赖其他层、数据库、缓存或传输协议 |
+| `data` | 实现仓储，取当前库，执行 SQL，把私有的 `record` 与业务对象互转 | 不管理事务，不保存请求的句柄，不向其他层或模块传 `*gorm.DB` |
+
+- **事务只由 `service` 开启，只有 `data` 取 DB。** 这条约束针对业务模块。应用入口负责绑定库，`module.go` 的 `Boot` 负责组装，基础库实现选库与事务机制，测试可直接绑定临时库。
+- 普通操作传 `ctx`。多次写入必须一起成功、更新后要读回本次结果、跨仓储或模块的同库原子操作，用对应库的 `Transaction`。回调内只向下传 `txCtx`，各仓储用同一角色的 `DB(ctx)` 并检查错误。不能回退到其他库，也不能把事务上下文带出回调。单条独立 SQL 无需另开业务事务。
+- 事务失败要返回错误，不能返回未提交的成功结果。用唯一索引保证唯一性。能识别的冲突直接映射为业务错误，需要复查时等事务回滚后用外层上下文查。消息和外部调用安排在提交后，需要可靠投递时在事务内写发件箱。
+- 模块只操作自己负责的表。跨模块通过公开的业务接口协作，传上下文和业务参数。一个库的事务不能保证另一个库一起回滚。
+- 示例和模块样板默认直接读库。需要缓存时由 `data` 维护，事务内直接读库，不往共享缓存写入未提交的数据。更新、删除后在最外层事务成功提交后再清除对应的 key。
+
+### 默认写法
+
+- `service` 方法通常收 `*<方法名>Input`、返回 `*<资源>Output`，只需要一个 ID 时直接收 ID。默认调用一个用例。同一业务规则涉及多个步骤时优先合成一个用例。跨模块协作、分阶段提交、发件箱等可以编排多个用例。
+- **先校验再做事**。`biz` 用 `<方法名>Params` 接收输入，需要校验和映射错误字段时加 `validate` 和 `json` 标签，字段名与 Input 一致。内部参数可省略无用标签。多步骤操作在产生副作用前复用 `biz` 的校验方法。消息结构与消息格式校验在 `service`。
+- 业务对象按资源命名，不带传输、校验或存储标签。创建有业务规则的对象用 `NewXxx`。简单内部对象、更新用的局部对象和测试数据可直接构造。业务时间由用例确定或由调用方传入，同一操作需要一致的时间时复用 `now`。数据库生成的 ID 和单纯记录写入时间的字段可由仓储填充。
+- 分层包的包文档只写在 `doc.go`。`entry` 每种调用方一个文件，如 `http.go`、`cmd.go`、`consumer.go`，多资源可加资源名前缀。`XxxUsecase`、`NewXxxRepo`、`XxxService` 分别放在 `biz`、`data`、`service` 的同名蛇形文件中。仓储共用的辅助函数放在 `data/data.go`。有业务层的模块把消息类型、生产和消费方法放在 `service/event.go`。
+- 轻量模块可以只保留 `entry` 和 `service`，消息处理和必要的格式、批次校验可放在对应服务文件。增加持久化或独立的业务规则时再补齐分层。测试与代码同包或相邻，按源文件或测试主题命名。
+
+### 各 profile 的适用范围
+
+- `empty` 是空项目，`lite` 是图书单模块。它们和普通模块都使用应用绑定的 `mdb.Default`。`service` 用 `mdb.Default.Transaction`，`data` 用 `mdb.Default.DB(ctx)`，测试用 `internal/infra/idbtest`。即使项目分租户，`module new` 生成的模块默认也不分租户。
+- `standard`、`standard-queue` 和 `tenant-db` 有借阅模块，才有 `book/stock` 及其数据层实现。后两者另有 `notice`。`queue` 的 `bookimport` 没有自己的 `biz`，批次校验在 `service`，图书规则由 `book` 负责。
+- `tenant-db` 每个租户一个库，入口通过请求头或 `--tenant-id` 选库，示例未实现用户鉴权。配置段 `tenant` 和缓存 bin `tenant` 仅此项目使用。模块注入 `data.Tenancy`，`service` 用 `s.tenancy.Transaction`，`data` 用 `Tenancy.DB(ctx)`。
+- `saas` 有 `verification`、`account`、`tenants`、`oauth`、`roles`、`employees`、`apps`、`goods`。公共库和业务库分别使用 `idb.Public`、`idb.Business` 的 `Transaction` 和 `DB(ctx)`。已登录的 HTTP 请求只信 token 中的租户。注册、登录、平台命令和后台任务按可信流程确定身份。平台全局数据不加租户条件，租户数据即使已经选库也必须按 `tenant_id` 隔离。
+- 两种多租户项目各自实现 `internal/infra/idb` 和 `data.Tenancy`，不要求互相同步选库逻辑。具体约定见各自的 `AGENTS.md.tmpl`。
+- `wecom-bot` 的 `bot` 只有 `entry`、`service`。`hello` 没有数据库、缓存或队列，只有扁平的 `hello` 模块，例外列在 `flatModules`。
 
 ## 语言
 
@@ -34,12 +48,12 @@
 ### 用中文
 
 - 代码注释：Go 注释（包括 `doc.go` 包文档和测试文件里的注释），以及配置和构建文件里的注释（`*.yaml`、`*.toml`、`Makefile`、`Dockerfile`、`.env.example`、`.gitignore` 等）。`templates/` 下的 profile 和模块样板也一样。
-- 导出的标识符都要有以名字开头的注释，如 `// Config 是……`。
+- 导出的标识符用以名字开头的中文注释，如 `// Config 是……`。一组紧密相关的常量可共用组注释。
 
 ### 用英文
 
 - 测试名（`t.Run` 的子测试名）和断言说明。
-- 错误信息、日志、命令行输出和帮助文本，包括 Makefile 里 `make help` 显示的 `## 目标: 说明`。错误信息小写开头、不带句号。
+- 错误信息、日志、命令行输出和帮助文本，包括 Makefile 里 `make help` 显示的 `## 目标: 说明`。错误信息小写开头、不带句号，原样引用的标识符和专名保留大小写。
 - 提交信息，沿用 Conventional Commits，如 `feat(mdb): ...`、`docs(mcache): ...`。
 
 ### 保持原语言

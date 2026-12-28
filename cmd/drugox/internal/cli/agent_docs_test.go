@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +52,10 @@ func TestNewAgentDocs(t *testing.T) {
 			queue := map[bool]string{false: "none", true: "database"}[tt.hasQueue]
 			dir := newProject(t, tt.args...)
 			agents := readText(t, dir, "AGENTS.md")
+			canConsume := slices.Contains(tt.docs, "module-queue.md")
+			for _, option := range []string{"--with-queue", "--consume"} {
+				assert.Equal(t, canConsume, strings.Contains(agents, option), "guidance for %s", option)
+			}
 			indexed := docLink.FindAllStringSubmatch(agents, -1)
 			var listed []string
 			for _, m := range indexed {
@@ -90,6 +95,49 @@ func TestNewAgentDocs(t *testing.T) {
 					}
 					assert.True(t, strings.Contains(makefile, "\n"+m[1]+":"), "make target %q in %s", m[1], name)
 				}
+			}
+		})
+	}
+}
+
+// TestProfileAgentDocs 检查项目实际生成的说明，避免把通用启动方式套在特殊项目上。
+func TestProfileAgentDocs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		queue bool
+		want  []string
+	}{
+		{"empty", false, []string{"当前没有示例模块"}},
+		{"lite", false, []string{"单模块"}},
+		{"queue", true, []string{"bookimport", "make consumer"}},
+		{"standard", false, []string{"book/stock"}},
+		{"standard-queue", true, []string{"lending.ReaderExists", "make consumer"}},
+		{"tenant-db", true, []string{"s.tenancy.Transaction", "Tenancy.DB(ctx)", "未实现用户鉴权"}},
+		{"saas", false, []string{"idb.Public.Transaction", "idb.Business.DB(ctx)", "apps grant", "TenantShards"}},
+		{"wecom-bot", true, []string{"cp .env.example .env", "bot ask", "bot run", "make consumer"}},
+		{"hello", false, []string{"扁平", "handler.go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newProject(t, "--profile", tc.name)
+			agents := readText(t, dir, "AGENTS.md")
+			for _, part := range tc.want {
+				assert.Contains(t, agents, part)
+			}
+			assert.Equal(t, tc.queue, strings.Contains(agents, "--with-queue"))
+			assert.Equal(t, tc.queue, strings.Contains(agents, "--consume"))
+			if tc.name == "hello" {
+				assert.NotContains(t, agents, "mdb.Default")
+				return
+			}
+			assert.Contains(t, agents, "事务只由 `service` 开启")
+			assert.Contains(t, agents, "只有 `data` 取 DB")
+			if !tc.queue {
+				assert.Contains(t, agents, "go tool drugox queue add database")
+			}
+			if tc.name == "wecom-bot" {
+				_, start, ok := strings.Cut(agents, "## 开发与验证")
+				require.True(t, ok)
+				assert.NotContains(t, start, "make run")
 			}
 		})
 	}

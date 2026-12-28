@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io/fs"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,11 +45,11 @@ var different = map[string][]string{
 	"Makefile.tmpl":        {"hello"},
 	"go.mod.tmpl":          {"hello"},
 	"cmd/app/main_test.go": {"hello"},
-	// tenant-db 的租户库、saas 的业务库：环境变量（saas 还有签名密钥）、给 AI 的说明、开发环境的服务和建库脚本；
+	// tenant-db 的租户库、saas 的业务库：环境变量（saas 还有签名密钥）、开发环境的服务和建库脚本；
 	// hello 的环境变量只有 APP_ENV、HTTP_ADDR，给 AI 的说明讲怎么照 hello 模块手写；
 	// wecom-bot 的环境变量多了机器人的 BotID、Secret
 	".env.example.tmpl":                      {"hello", "tenant-db", "saas", "wecom-bot"},
-	"AGENTS.md.tmpl":                         {"hello", "tenant-db", "saas"},
+	"AGENTS.md.tmpl":                         allProfiles, // 各项目的示例和启动步骤不同，共同约定另由 TestAgentRules 检查
 	"docker-compose.yml.tmpl":                {"tenant-db", "saas"},
 	"docker/sqlserver/01-databases.sql.tmpl": {"tenant-db", "saas"},
 	// 两个 profile 的 idb 同名，选库的办法不同，各写各的：tenant-db 按请求里的租户 ID 找库 tenant_<id>，
@@ -368,5 +369,29 @@ func TestProfilesHaveNoBusinessConditions(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+	}
+}
+
+// TestAgentRules 检查每个有数据库的项目单独生成后，仍保留根目录的完整分层约定。
+func TestAgentRules(t *testing.T) {
+	rules := func(b []byte) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(string(b), "### 必须遵守的边界\n")
+		require.True(t, ok)
+		body, defaults, ok := strings.Cut(rest, "\n### 默认写法\n")
+		require.True(t, ok)
+		defaults, _, ok = strings.Cut(defaults, "\n### ")
+		require.True(t, ok)
+		return body + defaults
+	}
+	root, err := os.ReadFile("../AGENTS.md")
+	require.NoError(t, err)
+	want := rules(root)
+	for _, name := range except("hello") {
+		t.Run(name, func(t *testing.T) {
+			b, err := fs.ReadFile(Profile(name), "AGENTS.md.tmpl")
+			require.NoError(t, err)
+			assert.Equal(t, want, rules(b))
+		})
 	}
 }
