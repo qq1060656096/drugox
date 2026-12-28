@@ -1,6 +1,9 @@
 package templates
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"maps"
 	"path"
@@ -122,6 +125,7 @@ func checkLayer(t *testing.T, project fs.FS, dir, layer string, files []fs.DirEn
 		if name == "doc.go" || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
+		checkDatabaseCalls(t, path.Join(dir, name), layer, b)
 		if layer == "entry" {
 			assert.Regexp(t, entryFile, name, "%s: one file per kind of caller: http.go, cmd.go, consumer.go", dir)
 			continue
@@ -144,4 +148,29 @@ func camel(snake string) string {
 		}
 	}
 	return b.String()
+}
+
+// checkDatabaseCalls 检查模块的事务由 service 开启，只有 data 取数据库句柄。
+func checkDatabaseCalls(t *testing.T, filename, layer string, src []byte) {
+	t.Helper()
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
+	require.NoError(t, err)
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch sel.Sel.Name {
+		case "Transaction", "Begin", "BeginTx", "Commit", "Rollback":
+			assert.Equal(t, "service", layer, "%s: only service manages transactions", fset.Position(sel.Pos()))
+		case "DB":
+			assert.Equal(t, "data", layer, "%s: only data obtains a database handle", fset.Position(sel.Pos()))
+		}
+		return true
+	})
 }
