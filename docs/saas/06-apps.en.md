@@ -28,47 +28,26 @@ go run ./cmd/app apps publish customer
 
 ## Add the check to the API
 
-In `internal/module/customer/module.go`, replace `Module` once more with the one below. Compared with the last chapter, `Requires` has `apps` too, `Boot` gets a middleware from `apps.RequireApp`, and `Routes` puts it after the login:
+In `internal/module/customer/module.go`, import `"shop/internal/module/apps"`. Add `requireApp func(http.Handler) http.Handler` next to `requireLogin`. Change `Requires` to `[]string{"oauth", "apps"}`.
+
+In `Boot`, add this block immediately after `requireLogin = mw`. It reuses the existing `err`.
 
 ```go
-// Module returns the customer module, registered in the Modules of app.Options in cmd/app/main.go.
-func Module() app.Module {
-	// app expects <language>.toml directly under the root of Translations; the path is valid, so fs.Sub cannot fail
-	tr, _ := fs.Sub(translations, "translations")
-	var (
-		svc          *service.CustomerService
-		requireLogin func(http.Handler) http.Handler
-		requireApp   func(http.Handler) http.Handler
-	)
-	return app.Module{
-		Name:         "customer",
-		Requires:     []string{"oauth", "apps"}, // registered before this module in main.go
-		Translations: tr,
-		Boot: func(_ context.Context, a *app.App) (err error) {
-			if a.DB == nil {
-				return errors.New("customer: database must be configured (see config/config.yaml)")
-			}
-			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
-			if requireLogin, err = oauth.RequireLogin(a); err != nil {
-				return err
-			}
-			requireApp, err = apps.RequireApp(a, "customer") // customer is the code of the app
-			return err
-		},
-		Routes: func(r chi.Router, a *app.App) {
-			r.Use(requireLogin, requireApp) // log in first: the check needs to know which shop it is
-			r.Use(idb.BusinessMiddleware(a.DB))
-			entry.NewHTTP(svc).Routes(r)
-		},
-	}
+requireApp, err = apps.RequireApp(a, "customer")
+if err != nil {
+    return err
 }
 ```
 
-Add `shop/internal/module/apps` to the imports at the top of the file.
+Replace the two `r.Use` lines in `Routes` with this one. Log in first, check the shop’s subscription in the shared database, then select its business database. Requests that fail either check never open a business connection.
 
-The login check identifies the tenant. The app check verifies access in the shared database. Only then does the route select the business database. The `apps` module tests the access checks. Run the following command to verify the build.
+```go
+r.Use(requireLogin, requireApp, idb.BusinessMiddleware(a.DB))
+```
 
 ```bash
+gofmt -w internal/module/customer/module.go
+go test ./internal/module/customer/...
 go build ./...
 ```
 

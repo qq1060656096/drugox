@@ -33,7 +33,7 @@ Restart the service in terminal 1.
 
 ## Let new shops in
 
-Close `shop_biz_02` and register the new database:
+Stop assigning new tenants to `shop_biz_02`, then register the new database. Existing shops keep using `shop_biz_02`.
 
 ```bash
 go run ./cmd/app tenants database close shop_biz_02
@@ -79,7 +79,9 @@ The DSN in `.env` includes the database name. Change the address and credentials
 DB_BUSINESS3_DSN=root:drugox@tcp(127.0.0.1:13306)/shop_biz_03?parseTime=true&loc=UTC&charset=utf8mb4
 ```
 
-Run `make init`, restart every service instance and register the database as above.
+Run `make init` to create the tables. Choose one of the following ways to register `shop_biz_03`. Register it only once.
+
+**For a direct connection**, keep this configuration on every instance, restart them all and run `go run ./cmd/app tenants database add shop_biz_03 --accept-new-tenant`. Skip this command if you plan to derive the connection.
 
 **Deriving a connection** is another option for a database that already has all its tables. Keep the direct entry in the migration configuration. In the service configuration, replace the new direct entry with a source under `database.cluster`. A direct entry of the same name takes priority. The source must have access to the new database.
 

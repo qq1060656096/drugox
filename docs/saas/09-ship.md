@@ -102,7 +102,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 # {"items":[{"id":1,"name":"王小明",...}],"total":1,"page":1,"size":20}
 ```
 
-token 不存在哪个实例里，有同一个密钥就能检查，所以实例可以随便加。
+两个实例用同一把密钥校验访问令牌，并从同一个公共库读取租户、账号和应用开通状态。客户数据也要指向同一组业务库。
 
 ## 上线前要补的
 

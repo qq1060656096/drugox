@@ -102,7 +102,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 # {"items":[{"id":1,"name":"Alice",...}],"total":1,"page":1,"size":20}
 ```
 
-No instance stores the token: whoever has the same secret can check it, so you can add as many instances as you like.
+Both instances verify access tokens with the same key and read tenant, account and subscription status from the same shared database. Both must also route customer data to the same business databases.
 
 ## What to add before going live
 

@@ -33,7 +33,7 @@ make init
 
 ## 让新商家进来
 
-关上 `shop_biz_02`，登记新库：
+先让 `shop_biz_02` 停止接收新租户，再登记新库。原有商家继续读写 `shop_biz_02`。
 
 ```bash
 go run ./cmd/app tenants database close shop_biz_02
@@ -79,7 +79,9 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 DB_BUSINESS3_DSN=root:drugox@tcp(127.0.0.1:13306)/shop_biz_03?parseTime=true&loc=UTC&charset=utf8mb4
 ```
 
-接下来照上面的步骤执行 `make init`，重启所有服务实例，再登记业务库。
+先执行 `make init` 建表。接着从直连和派生两种方式里选一种，`shop_biz_03` 只登记一次。
+
+**直连**时，所有服务实例保留上面的配置，重启后执行 `go run ./cmd/app tenants database add shop_biz_03 --accept-new-tenant`。选择派生方式时跳过这条命令。
 
 **从已有连接派生**适用于已建好表的业务库。迁移配置中保留直连，服务配置中把新增的直连换成 `database.cluster` 下的来源连接。同名直连优先。来源连接的账号要能访问新库。
 

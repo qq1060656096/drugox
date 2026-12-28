@@ -28,47 +28,26 @@ go run ./cmd/app apps publish customer
 
 ## 给接口加上检查
 
-`internal/module/customer/module.go` 里，把 `Module` 再整个换成下面的。和上一章的比，`Requires` 多了 `apps`，`Boot` 里用 `apps.RequireApp` 取一个中间件，`Routes` 里把它挂在登录后面：
+在 `internal/module/customer/module.go` 中导入 `"shop/internal/module/apps"`。在 `requireLogin` 变量旁加一行 `requireApp func(http.Handler) http.Handler`，把 `Requires` 改成 `[]string{"oauth", "apps"}`。
+
+在 `Boot` 的 `requireLogin = mw` 后面加上这段，复用前面声明的 `err`。
 
 ```go
-// Module 返回 customer 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
-func Module() app.Module {
-	// app 要求 Translations 的根目录下直接是 <语言>.toml；目录名是合法路径，fs.Sub 不会出错
-	tr, _ := fs.Sub(translations, "translations")
-	var (
-		svc          *service.CustomerService
-		requireLogin func(http.Handler) http.Handler
-		requireApp   func(http.Handler) http.Handler
-	)
-	return app.Module{
-		Name:         "customer",
-		Requires:     []string{"oauth", "apps"}, // 这些模块在 main.go 里要注册在前面
-		Translations: tr,
-		Boot: func(_ context.Context, a *app.App) (err error) {
-			if a.DB == nil {
-				return errors.New("customer: database must be configured (see config/config.yaml)")
-			}
-			svc = service.NewCustomerService(biz.NewCustomerUsecase(data.NewCustomerRepo()))
-			if requireLogin, err = oauth.RequireLogin(a); err != nil {
-				return err
-			}
-			requireApp, err = apps.RequireApp(a, "customer") // customer 是应用的编码
-			return err
-		},
-		Routes: func(r chi.Router, a *app.App) {
-			r.Use(requireLogin, requireApp) // 先登录，才知道查哪一家开通了没有
-			r.Use(idb.BusinessMiddleware(a.DB))
-			entry.NewHTTP(svc).Routes(r)
-		},
-	}
+requireApp, err = apps.RequireApp(a, "customer")
+if err != nil {
+    return err
 }
 ```
 
-文件开头的 import 加上 `shop/internal/module/apps`。
+把 `Routes` 里的两行 `r.Use` 合成下面这一行。先登录确定租户，再到公共库检查是否开通应用，最后才选业务库。未登录或未开通的请求不会触发业务库选库。
 
-先登录确定租户，再到公共库查这家有没有开通应用，通过后才选业务库。开通检查的测试在 `apps` 模块里，这里确认能编译就行。
+```go
+r.Use(requireLogin, requireApp, idb.BusinessMiddleware(a.DB))
+```
 
 ```bash
+gofmt -w internal/module/customer/module.go
+go test ./internal/module/customer/...
 go build ./...
 ```
 

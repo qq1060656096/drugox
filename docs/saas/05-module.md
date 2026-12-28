@@ -18,7 +18,7 @@ drugox module new customer
 
 ## 表：放进业务库
 
-删掉生成的公共库迁移，在业务库的分组里新建一个：
+本章刚生成的公共库迁移还没执行，可以删除它，在业务库分组里新建迁移。已经执行过的迁移要保留。
 
 ```bash
 rm migrations/default/*.customer.sqlite.sql
@@ -62,67 +62,20 @@ const Tenancy = idb.TenantShards
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
 ```
 
-`internal/module/customer/data/customer.go` 也整个换成下面的。和生成的比，只有三点不同：
+在 `internal/module/customer/data/customer.go` 中保留生成的仓储、构造函数和字段转换。把 `mdb` 的导入换成 `"shop/internal/infra/idb"`，把 5 处 `mdb.Default.DB(ctx)` 都换成 `idb.Business.DB(ctx)`。同步更新 `data/doc.go` 和 `NewCustomerRepo` 上方关于默认库的注释。
 
-- `record` 多了一列 `TenantID`，`Save` 时填上当前租户；
-- 多了 `rows`，别的读写都从它开始；
-- 仓储方法统一用 `idb.Business.DB(ctx)` 取库，事务由服务控制。
+在 `record` 的 `ID` 后加一行 `TenantID uint64`。在 `Save` 的 `rec := toRecord(p)` 之后插入下面几行。租户 ID 从登录后的上下文读取，HTTP 入参里不开放这个字段。
 
 ```go
-package data
-
-import (
-	"context"
-	"errors"
-	"fmt"
-	"time"
-
-	"gorm.io/gorm"
-
-	"shop/internal/infra/idb"
-	"shop/internal/module/customer/biz"
-)
-
-// record 是表 customers 的一行。不直接用 biz.Customer：表结构和领域对象可以各自变化。
-type record struct {
-	ID          uint64
-	TenantID    uint64
-	Name        string
-	Description string
-	Status      string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+rec.TenantID, err = idb.TenantID(ctx)
+if err != nil {
+    return nil, err
 }
+```
 
-// TableName 返回表名 customers，告诉 gorm 不要按结构体名推断。
-func (record) TableName() string { return "customers" }
+在同一个文件中加上 `rows`。取不到租户时让查询失败。每条 SQL 都从 `rows(db)` 开始，分页查询的总数和列表要分别加条件。
 
-// toBiz 把 record 转成 biz.Customer。
-func (rec record) toBiz() *biz.Customer {
-	return &biz.Customer{
-		ID:          rec.ID,
-		Name:        rec.Name,
-		Description: rec.Description,
-		Status:      rec.Status,
-		CreatedAt:   rec.CreatedAt,
-		UpdatedAt:   rec.UpdatedAt,
-	}
-}
-
-// toRecord 把 biz.Customer 转成 record。
-func toRecord(p *biz.Customer) record {
-	return record{
-		ID:          p.ID,
-		Name:        p.Name,
-		Description: p.Description,
-		Status:      p.Status,
-		CreatedAt:   p.CreatedAt,
-		UpdatedAt:   p.UpdatedAt,
-	}
-}
-
-// rows 返回当前租户在表 customers 里的行，除了新建，本模块的读写都从它开始。
-// 取不到租户时查询带着错误，不会执行。
+```go
 func rows(db *gorm.DB) *gorm.DB {
 	q := db.Model(&record{})
 	id, err := idb.TenantID(db.Statement.Context)
@@ -132,193 +85,46 @@ func rows(db *gorm.DB) *gorm.DB {
 	}
 	return q.Where("tenant_id = ?", id)
 }
-
-// customerRepo 是 biz.CustomerRepo 的实现：读写当前租户所在的业务库的表 customers。
-type customerRepo struct{}
-
-// NewCustomerRepo 返回在当前租户的业务库上存取的 biz.CustomerRepo。
-func NewCustomerRepo() biz.CustomerRepo {
-	return &customerRepo{}
-}
-
-// Save 给当前租户插入 p，返回保存后的整条记录。
-func (r *customerRepo) Save(ctx context.Context, p *biz.Customer) (*biz.Customer, error) {
-	db, err := idb.Business.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rec := toRecord(p)
-	rec.CreatedAt = now()
-	rec.UpdatedAt = rec.CreatedAt
-	tenantID, err := idb.TenantID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rec.TenantID = tenantID
-	if err := db.Create(&rec).Error; err != nil {
-		return nil, fmt.Errorf("customer: create: %w", err)
-	}
-	return rec.toBiz(), nil
-}
-
-// Update 更新当前租户的客户 p.ID，返回更新后的整条记录，没有时返回 biz.ErrNotFound。
-func (r *customerRepo) Update(ctx context.Context, p *biz.Customer) (*biz.Customer, error) {
-	db, err := idb.Business.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	err = rows(db).Where("id = ?", p.ID).Updates(map[string]any{
-		"name":        p.Name,
-		"description": p.Description,
-		"status":      p.Status,
-		"updated_at":  now(),
-	}).Error
-	if err != nil {
-		return nil, fmt.Errorf("customer: update %d: %w", p.ID, err)
-	}
-	rec, err := find(db, p.ID) // 读回整行，也用它判断记录是否存在
-	if err != nil {
-		return nil, err
-	}
-	return rec.toBiz(), nil
-}
-
-// FindByID 返回当前租户的客户 id，没有时返回 biz.ErrNotFound。
-func (r *customerRepo) FindByID(ctx context.Context, id uint64) (*biz.Customer, error) {
-	db, err := idb.Business.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-	rec, err := find(db, id)
-	if err != nil {
-		return nil, err
-	}
-	return rec.toBiz(), nil
-}
-
-// List 按 ID 倒序返回当前租户第 page 页的 size 个客户，以及这家的客户总数。
-func (r *customerRepo) List(ctx context.Context, page, size int) ([]*biz.Customer, int64, error) {
-	db, err := idb.Business.DB(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
-	var total int64
-	var recs []record
-	if err := rows(db).Count(&total).Error; err != nil {
-		return nil, 0, fmt.Errorf("customer: count: %w", err)
-	}
-	err = rows(db).Order("id DESC").Offset((page - 1) * size).Limit(size).Find(&recs).Error
-	if err != nil {
-		return nil, 0, fmt.Errorf("customer: list: %w", err)
-	}
-	items := make([]*biz.Customer, len(recs))
-	for i, rec := range recs {
-		items[i] = rec.toBiz()
-	}
-	return items, total, nil
-}
-
-// Delete 删除当前租户的客户 id，没有时返回 biz.ErrNotFound。
-func (r *customerRepo) Delete(ctx context.Context, id uint64) error {
-	db, err := idb.Business.DB(ctx)
-	if err != nil {
-		return err
-	}
-	res := rows(db).Where("id = ?", id).Delete(&record{})
-	if res.Error != nil {
-		return fmt.Errorf("customer: delete %d: %w", id, res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return biz.ErrNotFound
-	}
-	return nil
-}
-
-// find 在 db 上读当前租户的客户 id，没有时返回 biz.ErrNotFound。
-func find(db *gorm.DB, id uint64) (record, error) {
-	var rec record
-	err := rows(db).Where("id = ?", id).First(&rec).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return record{}, biz.ErrNotFound
-	}
-	if err != nil {
-		return record{}, fmt.Errorf("customer: get %d: %w", id, err)
-	}
-	return rec, nil
-}
 ```
+
+| 位置 | 原代码 | 改为 |
+| --- | --- | --- |
+| `Update` | `db.Model(&record{}).Where(` | `rows(db).Where(` |
+| `List` | `db.Model(&record{}).Count(` | `rows(db).Count(` |
+| `List` | `db.Order(` | `rows(db).Order(` |
+| `Delete` | `db.Delete(&record{}, id)` | `rows(db).Where("id = ?", id).Delete(&record{})` |
+| `find` | `db.First(&rec, id)` | `rows(db).Where("id = ?", id).First(&rec)` |
+
+`FindByID` 和 `Update` 更新后的读回都调用 `find`，最后一处修改同时保护这两条路径。
 
 ## 服务层：控制事务边界
 
-在 `internal/module/customer/service/customer.go` 里导入 `"shop/internal/infra/idb"`，从 `type CustomerService struct` 到文件末尾换成下面的代码。普通操作直接传 `ctx`。只有更新后要读回同一行的 `UpdateCustomer` 需要事务。`biz` 不用改。
+在 `internal/module/customer/service/customer.go` 里导入 `"shop/internal/infra/idb"`，**只替换 `UpdateCustomer`**。先拼好参数，再把回调收到的 `txCtx` 传给用例。这样仓储里的更新和读回共用同一个事务，提交成功后才返回结果。
 
 ```go
-type CustomerService struct {
-	uc *biz.CustomerUsecase
-}
-
-// NewCustomerService 创建客户服务。
-func NewCustomerService(uc *biz.CustomerUsecase) *CustomerService {
-	return &CustomerService{uc: uc}
-}
-
-// CreateCustomer 新建客户。
-func (s *CustomerService) CreateCustomer(ctx context.Context, in *CreateCustomerInput) (*CustomerOutput, error) {
-	p, err := s.uc.CreateCustomer(ctx, biz.CreateCustomerParams{Name: in.Name, Description: in.Description, Status: in.Status})
-	if err != nil {
-		return nil, err
-	}
-	out := toCustomerOutput(p)
-	return &out, nil
-}
-
-// UpdateCustomer 更新客户并在同一个事务里读回。
 func (s *CustomerService) UpdateCustomer(ctx context.Context, in *UpdateCustomerInput) (*CustomerOutput, error) {
-	var p *biz.Customer
-	err := idb.Business.Transaction(ctx, func(ctx context.Context) error {
-		var err error
-		p, err = s.uc.UpdateCustomer(ctx, biz.UpdateCustomerParams{ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status})
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := toCustomerOutput(p)
-	return &out, nil
-}
-
-// DeleteCustomer 删除客户。
-func (s *CustomerService) DeleteCustomer(ctx context.Context, id uint64) error {
-	return s.uc.DeleteCustomer(ctx, id)
-}
-
-// GetCustomer 返回指定的客户。
-func (s *CustomerService) GetCustomer(ctx context.Context, id uint64) (*CustomerOutput, error) {
-	p, err := s.uc.GetCustomer(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	out := toCustomerOutput(p)
-	return &out, nil
-}
-
-// ListCustomer 返回一页客户。
-func (s *CustomerService) ListCustomer(ctx context.Context, in *ListCustomerInput) (*ListCustomerOutput, error) {
-	page, err := s.uc.ListCustomer(ctx, biz.ListCustomerParams{Page: in.Page, Size: in.Size})
-	if err != nil {
-		return nil, err
-	}
-	out := &ListCustomerOutput{Items: make([]CustomerOutput, 0, len(page.Items)), Total: page.Total, Page: page.Page, Size: page.Size}
-	for _, p := range page.Items {
-		out.Items = append(out.Items, toCustomerOutput(p))
-	}
-	return out, nil
+    params := biz.UpdateCustomerParams{
+        ID: in.ID, Name: in.Name, Description: in.Description, Status: in.Status,
+    }
+    var p *biz.Customer
+    err := idb.Business.Transaction(ctx, func(txCtx context.Context) error {
+        var err error
+        p, err = s.uc.UpdateCustomer(txCtx, params)
+        return err
+    })
+    if err != nil {
+        return nil, err
+    }
+    out := toCustomerOutput(p)
+    return &out, nil
 }
 ```
 
+其他服务方法和 `biz` 保持原样，继续把请求的 `ctx` 传给仓储。
+
 ## 登录：不登录进不来
 
-把 `internal/module/customer/module.go` 里的 `Module` 整个换成下面的代码。它依赖 `oauth` 模块，在 `Boot` 中取登录中间件。`Routes` 先绑定公共库，登录后再绑定业务库。
+把 `internal/module/customer/module.go` 里的 `Module` 整个换成下面的代码。它依赖 `oauth` 模块，在 `Boot` 中取登录中间件。`app` 已在入口绑定公共库。路由先验证登录，再按登录身份绑定业务库。
 
 ```go
 // Module 返回 customer 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
@@ -367,7 +173,7 @@ rm internal/module/customer/entry/cmd.go internal/module/customer/entry/cmd_test
 
 服务和 HTTP 测试用内存仓储。在 `internal/module/customer/` 下改两处。
 
-- 在 `service/customer_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，把每个 `t.Context()` 换成 `idbtest.MemoryBusiness(t, t.Context())`。
+- 在 `service/customer_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，把 `TestUpdateGetDeleteCustomer` 和 `TestStorageErrors` 里的 `ctx := t.Context()` 改成 `ctx := idbtest.MemoryBusiness(t, t.Context())`。只有这两个测试调用了开启事务的更新方法。
 - 在 `entry/http_test.go` 导入 `"shop/internal/infra/idb/idbtest"`，在 `r.Use(tr.Middleware)` 后加一行 `r.Use(idbtest.MemoryBusinessMiddleware(t))`。
 
 在 `internal/module/customer/data/customer_test.go` 的 import 里删掉 `"github.com/qq1060656096/drugox/mdb"`，加上 `"context"`，把 `"shop/internal/infra/idbtest"` 换成下面这一行。
@@ -422,6 +228,7 @@ func TestTenantIsolation(t *testing.T) {
 跑测试，再给每个业务库建表：
 
 ```bash
+gofmt -w internal/module/customer
 go test ./internal/module/customer/...
 make init
 ```
@@ -433,6 +240,10 @@ make init
 ```bash
 curl -s localhost:8080/customers -H "Authorization: Bearer $A" --json '{"name":"王小明","description":"常买钢笔"}'
 # {"id":1,"name":"王小明","description":"常买钢笔","status":"active",...}
+curl -s -X PUT localhost:8080/customers/1 -H "Authorization: Bearer $B" --json '{"name":"Bob"}'
+# {...,"status":404,...}
+curl -s localhost:8080/customers/1 -H "Authorization: Bearer $A"
+# {"id":1,"name":"王小明",...}
 curl -s localhost:8080/customers -H "Authorization: Bearer $B"
 # {"items":[],"total":0,"page":1,"size":20}
 curl -s localhost:8080/customers
