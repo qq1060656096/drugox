@@ -25,7 +25,7 @@ func TestBusinessConnection(t *testing.T) {
 	pool, err := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").DB().DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(2)
-	ctx, err = idb.WithBusiness(ctx, dbs)
+	ctx, err = idb.WithBusiness(ctx, dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 	require.Zero(t, pool.Stats().InUse)
 	db, err := idb.Business.DB(ctx)

@@ -42,8 +42,8 @@ var (
 
 // newDatabaseUsecase 返回配置里有 shop_biz_01、shop_biz_02 的 DatabaseUsecase，时钟停在 clockTime。
 func newDatabaseUsecase(repo DatabaseRepo) *DatabaseUsecase {
-	uc := NewDatabaseUsecase(repo, func(name, source string) bool {
-		return (name == "shop_biz_01" || name == "shop_biz_02") && source == ""
+	uc := NewDatabaseUsecase(repo, func(name, host string, port int) bool {
+		return (name == "shop_biz_01" || name == "shop_biz_02") && host == "" && port == 0
 	})
 	uc.clock = func() time.Time { return clockTime }
 	return uc

@@ -171,7 +171,7 @@ func TestHTTPTenants(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	h := newTestRouter(t, func(next http.Handler) http.Handler {
-		return idbtest.Middleware(dbs)(idb.BusinessMiddleware(dbs)(next))
+		return idbtest.Middleware(dbs)(idb.BusinessMiddleware(dbs, idb.BusinessConfig{})(next))
 	}, data.NewGoodsRepo())
 	owner := idbtest.Context(t, 1)
 

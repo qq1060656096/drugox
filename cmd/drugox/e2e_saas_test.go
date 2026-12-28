@@ -62,7 +62,7 @@ func (sh *shop) auth(header ...string) []string {
 // goodsURL 返回商家自己的那个商品的地址。
 func (sh *shop) goodsURL(url string) string { return url + "/goods/" + itoa(sh.goods.ID) }
 
-// TestE2ESaaS 验证三个商家互相看不到：A、B 在业务库 shop_biz_01，C 在 shop_biz_02，从注册、登录开始管自己的商品；
+// TestE2ESaaS 验证三个商家互相看不到：A、B 在业务库 shop_biz_01，C 在 shop_biz_03，从注册、登录开始管自己的商品；
 // 再验证开通应用、员工和角色、续期和退出、租户停用和到期、同一个手机号不能注册两次。
 func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
@@ -93,13 +93,15 @@ func TestE2ESaaS(t *testing.T) {
 	a.registered(t, s.url, code)
 	b.registered(t, s.url, sendCode(t, s, b.mobile))
 	p.app("tenants", "database", "close", "shop_biz_01")
-	p.app("tenants", "database", "add", "shop_biz_02")
-	p.app("tenants", "database", "open", "shop_biz_02")
+	// 服务启动后登记一个配置里没有的新库，独立的迁移进程按登记表找到它。
+	p.app("tenants", "database", "add", "shop_biz_03")
+	p.app("migrate", "up", "--group", "business", "--conn", "shop_biz_03")
+	p.app("tenants", "database", "open", "shop_biz_03")
 	c.registered(t, s.url, sendCode(t, s, c.mobile))
 	assert.Equal(t, []string{"GS000001", "GS000002", "GS000003"}, []string{a.code, b.code, c.code})
 	databases := []businessDatabase{
 		{Name: "shop_biz_01", Configured: true, AcceptNewTenant: false, TenantCount: 2},
-		{Name: "shop_biz_02", Configured: true, AcceptNewTenant: true, TenantCount: 1},
+		{Name: "shop_biz_03", Configured: true, AcceptNewTenant: true, TenantCount: 1},
 	}
 	assert.Equal(t, databases, decode[list[businessDatabase]](t, p.app("tenants", "database", "list")).Items)
 
@@ -150,7 +152,7 @@ func TestE2ESaaS(t *testing.T) {
 	// 不经过应用，直接数两个业务库文件里的行
 	appDB := p.openDB("runtime/app.db")
 	assert.Equal(t, map[uint64]int{tenantID(t, appDB, a): 1, tenantID(t, appDB, b): 1}, countGoods(t, p.openDB("runtime/shop_biz_01.db")))
-	assert.Equal(t, map[uint64]int{tenantID(t, appDB, c): 1}, countGoods(t, p.openDB("runtime/shop_biz_02.db")))
+	assert.Equal(t, map[uint64]int{tenantID(t, appDB, c): 1}, countGoods(t, p.openDB("runtime/shop_biz_03.db")))
 
 	// 没登录的进不来；租户只认 token 里的，请求头写别家的不算
 	expect(t, http.StatusUnauthorized, http.MethodGet, s.url+"/goods", nil)

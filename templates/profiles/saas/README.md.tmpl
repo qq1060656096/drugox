@@ -1,3 +1,5 @@
+{{- $port := 13306 -}}
+{{- if eq .DB "postgres"}}{{$port = 15432}}{{else if eq .DB "oracle"}}{{$port = 11521}}{{else if eq .DB "sqlserver"}}{{$port = 11433}}{{end -}}
 # {{.Name}}
 
 简体中文 | [English](README.en.md)
@@ -6,7 +8,7 @@
 
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
-| 数据库 | {{.DBName}}，一个公共库和两个结构一样的业务库 | 公共库是{{if eq .DB "sqlite"}} `runtime/app.db`，业务库是 `runtime/shop_biz_01.db`、`runtime/shop_biz_02.db`{{else}} `.env` 里的 `DB_DSN`；业务库是{{if .TenantSchemas}} schema{{end}} `shop_biz_01`、`shop_biz_02`，用 `.env` 里的 `DB_BUSINESS1_DSN` 和 `DB_BUSINESS2_DSN` 连接{{end}} |
+| 数据库 | {{.DBName}}，一个公共库和两个结构一样的业务库 | 公共库是{{if eq .DB "sqlite"}} `runtime/app.db`，业务库是 `runtime/shop_biz_01.db`、`runtime/shop_biz_02.db`{{else}} `.env` 里的 `DB_DSN`；业务库是{{if .TenantSchemas}} schema{{end}} `shop_biz_01`、`shop_biz_02`，共用 `.env` 里的 `DB_BUSINESS_USER` 和 `DB_BUSINESS_PASSWORD`{{end}} |
 | 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default`{{if eq .Cache "none"}}：先执行 `go tool drugox cache add memory`（多个实例共享时写 `redis`）{{end}} |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时执行 `go tool drugox queue add database`（或 `kafka`）{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
@@ -71,18 +73,13 @@ curl -s localhost:8080/healthz
 
 ### 登记业务库
 
-`make init` 只在两个业务库里建好了表。库要登记过、并且收新租户，注册时才会分到它；一个都没有时注册返回 503。
+先登记两个库，执行迁移建表，最后让第一个库接收新租户。没有可分配的库时，注册返回 503。{{if ne .DB "sqlite"}}如果改过 Docker 映射端口，请把下面的地址和端口换成实际值。{{end}}
 
 ```bash
-go run ./cmd/app tenants database add shop_biz_01 --accept-new-tenant
-# {
-#   "name": "shop_biz_01",
-#   "configured": true,
-#   "accept_new_tenant": true,
-#   "tenant_count": 0
-# }
-go run ./cmd/app tenants database add shop_biz_02
-# 不加 --accept-new-tenant 时只登记，先不收新租户："accept_new_tenant": false
+go run ./cmd/app tenants database add shop_biz_01{{if ne .DB "sqlite"}} --host 127.0.0.1 --port {{$port}}{{end}}
+go run ./cmd/app tenants database add shop_biz_02{{if ne .DB "sqlite"}} --host 127.0.0.1 --port {{$port}}{{end}}
+go run{{.Tags}} ./cmd/app migrate up --group business
+go run ./cmd/app tenants database open shop_biz_01
 ```
 
 注册时从收新租户的业务库里随机挑一个。这里每次只开一个，就知道商家分到了哪个库。
@@ -130,13 +127,17 @@ go run ./cmd/app tenants database list
 # {
 #   "items": [
 #     {
-#       "name": "shop_biz_01",
+#       "name": "shop_biz_01",{{if ne .DB "sqlite"}}
+#       "host": "127.0.0.1",
+#       "port": {{$port}},{{end}}
 #       "configured": true,
 #       "accept_new_tenant": false,
 #       "tenant_count": 2
 #     },
 #     {
-#       "name": "shop_biz_02",
+#       "name": "shop_biz_02",{{if ne .DB "sqlite"}}
+#       "host": "127.0.0.1",
+#       "port": {{$port}},{{end}}
 #       "configured": true,
 #       "accept_new_tenant": true,
 #       "tenant_count": 1
@@ -365,7 +366,7 @@ curl -s localhost:8080/tenant/installed-apps -H "Authorization: Bearer $B"
 requireLogin, err = oauth.RequireLogin(a)
 requireShop, err = apps.RequireApp(a, "shop") // shop 是应用的编码
 // Routes 里
-r.Use(requireLogin, requireShop, idb.BusinessMiddleware(a.DB))
+r.Use(requireLogin, requireShop, idb.BusinessMiddleware(a.DB, business))
 ```
 
 没开通、租户停用了它、到期、平台停用、它依赖的应用不能用时，接口返回 403，业务错误码分别是 `APP_NOT_INSTALLED`、
@@ -498,9 +499,9 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 ## 租户
 
-- 公共库是 `config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`；业务库是 `database.business`，有好几个，结构都一样，迁移在 `migrations/business/`，对每个业务库各执行一遍。一个业务库里放好几家租户。
+- 公共库是 `config/config.yaml` 的 `database.default`，迁移在 `migrations/default/`；业务库登记在公共库的 `business_database` 表里，结构都一样，迁移在 `migrations/business/`，对每个业务库各执行一遍。一个业务库里放好几家租户。
 - 租户在哪个业务库，注册时定下来，记在公共库的表 `tenant` 的 `db_name` 列。每个请求由鉴权中间件从 token 里取出租户，`internal/infra/idb` 再按它找到业务库。
-- `app` 在 HTTP、命令、任务和消费者入口自动绑定公共库。登录后，访问业务库的路由再挂 `idb.BusinessMiddleware(a.DB)`。其他入口先核实租户身份，再调用 `idb.WithBusiness(ctx, a.DB)` 并检查错误。
+- `app` 在 HTTP、命令、任务和消费者入口自动绑定公共库。在 `Boot` 中用 `a.Config.Decode("tenants.business", &business)` 读取 `idb.BusinessConfig` 并检查错误。登录后，访问业务库的路由再挂 `idb.BusinessMiddleware(a.DB, business)`。其他入口先核实租户身份，再调用 `idb.WithBusiness(ctx, a.DB, business)` 并检查错误。
 - 普通操作从服务到用例直接传 `ctx`。仓储用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库。各请求共享根句柄，绑定时不占用物理连接，应用退出时统一关闭连接池。
 - 多步写入用 `idb.Public.Transaction` 或 `idb.Business.Transaction`，向下传回调的子上下文。用 GORM 原生事务时，在回调中用 `txCtx := idb.Business.WithDB(ctx, tx)` 显式绑定事务。父上下文和另一个库不受影响。事务只在回调中使用。
 - 发号时传入事务回调的上下文和保存记录的库，例如 `isequence.Next(ctx, idb.Public, 0, name, now)`。写入失败时返回错误，记录和号段计数一起回滚。
@@ -518,27 +519,19 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 ### 加一个业务库
 
-现有的业务库快满了，就加一个，新注册的租户分到新库里。以 `shop_biz_03` 为例，**顺序不能换**：
+{{if eq .DB "sqlite"}}SQLite 在迁移时自动在 `tenants.business.directory` 目录里创建文件。{{else}}在目标实例上执行 {{if eq .DB "postgres"}}`CREATE SCHEMA shop_biz_03`{{else if eq .DB "oracle"}}`CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`{{else if eq .DB "mysql"}}`CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`{{else}}`CREATE DATABASE shop_biz_03`{{end}}，给 `tenants.business` 配置的账号授权。把下面的主机和端口换成所有服务实例都能访问的地址。{{end}}
 
-1. 建库：{{if eq .DB "sqlite"}}SQLite 不用单独建，执行迁移时自动建出文件。{{else if eq .DB "postgres"}}在 `DB_BUSINESS1_DSN` 连的库里执行 `CREATE SCHEMA shop_biz_03`。{{else if eq .DB "oracle"}}在 `DB_BUSINESS1_DSN` 连的库里执行 `CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`。{{else if eq .DB "mysql"}}在 `DB_BUSINESS1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`。{{else}}在 `DB_BUSINESS1_DSN` 连的实例上执行 `CREATE DATABASE shop_biz_03`。{{end}}
-2. 在 `config/config.yaml` 的 `database.business` 下照 `shop_biz_02` 新增 `shop_biz_03`，{{if eq .DB "sqlite"}}把 `dsn` 中的文件名改为 `shop_biz_03.db`{{else}}将连接串变量改为 `DB_BUSINESS3_DSN`。在 `.env` 中填入直连目标实例上新{{if .TenantSchemas}} schema{{else}}库{{end}}的连接串{{end}}。
-3. 执行 `make init` 建表。只迁新库时执行 `go run ./cmd/app migrate up --group business --conn shop_biz_03`。
-4. 重启全部进程，让它们都认识新库。`make run` 看到配置改了会自己重启。
-5. 登记：`go run ./cmd/app tenants database add shop_biz_03 --accept-new-tenant`。从这时起，新注册的租户才会分到它。
+先登记，迁移成功后才开放注册。全程不用重启服务。
 
-先登记、后重启的话，租户可能已经分到新库，而没重启的进程不认识它，这家的请求会返回 500，日志里有 `idb: business database not configured` 和库名。
+```bash
+go run ./cmd/app tenants database add shop_biz_03{{if ne .DB "sqlite"}} --host 127.0.0.1 --port {{$port}}{{end}}
+go run{{.Tags}} ./cmd/app migrate up --group business --conn shop_biz_03
+go run ./cmd/app tenants database open shop_biz_03
+```
 
-老库不想再放新租户时执行 `go run ./cmd/app tenants database close shop_biz_01`。已有的租户留在原来的库里，项目不带把租户搬到另一个库的工具。
-{{- if ne .DB "sqlite"}}
+不同主机上的业务库也要使用不同库名。公共库的登记表存 `name`、`host` 和 `port`，SQLite 只用库名。每个进程第一次访问时按配置创建连接池。仅允许可信运维人员修改登记信息，账号密码只放在配置中。
 
-#### 从已有连接派生业务库
-
-`business` 分组内库名唯一，每个库有独立的连接池，可以容纳多家租户。已配置的同名直连优先，同一个库名只选一种来源。
-
-已建好表的库还可以从已有连接派生。把来源配置为 `database.cluster.cluster_1`，登记时执行 `go run ./cmd/app tenants database add shop_biz_03 --connection cluster_1 --accept-new-tenant`。公共库的 `business_database.connection_name` 只保存来源名。每个进程第一次访问时通过 `WithDatabase` 派生连接串，用 `AddConn` 注册连接池。
-
-先建库并执行迁移，再登记。迁移进程看不到 HTTP 进程按需创建的连接池，迁移配置中仍要列出每个目标库的直连。
-{{- end}}
+老库不想再放新租户时执行 `go run ./cmd/app tenants database close shop_biz_01`。已有租户继续使用原库。
 {{- if ne .Queue "none"}}
 
 ## 消息队列

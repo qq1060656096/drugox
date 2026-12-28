@@ -65,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 		log:    new(bytes.Buffer),
 	}
 	f.codes = verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(), f.sender, verificationbiz.WithClock(f.clock.Now))
-	repo := data.NewRegisterRepo(data.Configured(f.dbs))
+	repo := data.NewRegisterRepo(data.Configured(f.dbs, idb.BusinessConfig{}))
 	uc := biz.NewRegisterUsecase(repo, "Asia/Shanghai", biz.WithClock(f.clock.Now))
 	r := chi.NewRouter()
 	r.Use(idbtest.Middleware(f.dbs), tr.Middleware, mhttpx.ErrorLog(slog.New(slog.NewJSONHandler(f.log, nil))))

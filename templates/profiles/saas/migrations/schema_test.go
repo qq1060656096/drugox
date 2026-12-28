@@ -119,7 +119,7 @@ func TestTables(t *testing.T) {
 			"created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"status": 1, "is_test": 0}},
 		{shared, "business_database", "name", row{
-			"name": "shop_biz_01", "connection_name": "cluster_1", "created_at": now, "updated_at": now.Add(time.Second),
+			"name": "shop_biz_01", "host": "db.example.com", "port": int64(3306), "created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"accept_new_tenant": 0}},
 		{shared, "tenant_refresh_token", "token_hash", row{
 			"token_hash": hash, "tenant_id": int64(7), "account_id": int64(9), "chain_id": "01JFVZ3N8Q4R5S6T7V8W9X0Y1Z",

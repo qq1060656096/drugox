@@ -138,7 +138,7 @@ func TestUnknownTenant(t *testing.T) {
 		"not in the table": idbtest.Context(t, 99),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := idb.WithBusiness(idb.Public.WithDB(ctx, dbs.MustDefault().DB()), dbs)
+			_, err := idb.WithBusiness(idb.Public.WithDB(ctx, dbs.MustDefault().DB()), dbs, idb.BusinessConfig{})
 			require.ErrorIs(t, err, idb.ErrUnknownTenant)
 		})
 	}

@@ -61,16 +61,9 @@ database:
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
 {{- end}}
-  # business 分组是业务库，结构都一样，每张表有 tenant_id；租户在哪个库记在公共库的 tenant.db_name。
-  # 一个业务库里放好几家租户。迁移在 migrations/business/，对每个业务库各执行一遍。
-  #
-  # 每个业务库一个池。新增直连库时，先按库名配置并执行迁移，再重启所有进程并登记。
-{{- if ne .DB "sqlite"}}
-  # 已经建好表的库也可用 tenants database add <库名> --connection <来源连接名> 登记。
-  # 来源连接放在 database.cluster 下，独立于需要执行迁移的 business 分组。
-{{- end}}
-  business:
 {{- if eq .DB "sqlite"}}
+  # SQLite 示例预先建两个文件，其他业务库在登记后按 tenants.business.directory 和库名打开。
+  business:
     shop_biz_01:
       driver: sqlite
       dsn: "runtime/shop_biz_01.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
@@ -79,21 +72,6 @@ database:
       driver: sqlite
       dsn: "runtime/shop_biz_02.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1
-{{- else}}
-    shop_biz_01:
-      driver: {{.DB}}
-      dsn: "${DB_BUSINESS1_DSN}"
-      max_idle_conns: 5
-      max_open_conns: 25
-      conn_max_lifetime: 3600
-      conn_max_idle_time: 600
-    shop_biz_02:
-      driver: {{.DB}}
-      dsn: "${DB_BUSINESS2_DSN}"
-      max_idle_conns: 5
-      max_open_conns: 25
-      conn_max_lifetime: 3600
-      conn_max_idle_time: 600
 {{- end}}
 {{- if eq .Queue "database"}}
   # 数据库队列的消息和消费进度，和公共库、业务库分开，业务模块不读写这里；迁移在 migrations/queue/。
@@ -167,6 +145,30 @@ verification:
 # 租户（tenants 模块）
 tenants:
   default_time_zone: Asia/Shanghai  # 注册时没填时区的租户用它；写地区名，不能写 Local
+  # 业务库各自有一个连接池。先用 tenants database add 登记库名和地址，再执行迁移、开放注册。
+  # 账号密码由所有业务库共用，存放在 .env 或部署环境中。扩库时无需重启服务。
+  business:
+    driver: {{.DB}}
+{{- if eq .DB "sqlite"}}
+    directory: runtime
+{{- else}}
+    username: "${DB_BUSINESS_USER}"
+    password: "${DB_BUSINESS_PASSWORD}"
+    max_idle_conns: 5
+    max_open_conns: 25
+    conn_max_lifetime: 3600
+    conn_max_idle_time: 600
+{{- if eq .DB "mysql"}}
+    options: "charset=utf8mb4&timeout=5s"
+{{- else if eq .DB "postgres"}}
+    database: "{{.Lib}}"      # 每个业务库是这个数据库里的一个 schema
+    options: "sslmode=disable"
+{{- else if eq .DB "sqlserver"}}
+    options: "encrypt=disable"
+{{- else if eq .DB "oracle"}}
+    database: "FREEPDB1"      # 服务名，每个业务库是一个 schema
+{{- end}}
+{{- end}}
 
 # 登录（oauth 模块）
 oauth:

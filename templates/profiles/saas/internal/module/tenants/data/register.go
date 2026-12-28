@@ -15,13 +15,13 @@ import (
 
 // registerRepo 是 biz.RegisterRepo 的实现：往表 tenant 插一行，业务库从表 business_database 里挑。
 type registerRepo struct {
-	configured func(name, source string) bool
+	configured func(name, host string, port int) bool
 	pick       func(n int) int // 从 n 个里挑一个，返回下标，测试会换掉它
 }
 
 // NewRegisterRepo 返回在公共库上注册租户的 biz.RegisterRepo。
-// configured 根据连接名检查能否为租户选用这个库。
-func NewRegisterRepo(configured func(name, source string) bool) biz.RegisterRepo {
+// configured 根据库名和地址检查能否为租户选用这个库。
+func NewRegisterRepo(configured func(name, host string, port int) bool) biz.RegisterRepo {
 	return &registerRepo{configured: configured, pick: rand.IntN}
 }
 
@@ -67,12 +67,12 @@ func (r *registerRepo) Create(ctx context.Context, reg *biz.Registration) (*biz.
 // pickDatabase 只在可用且接收新租户的登记记录中随机选择。
 func (r *registerRepo) pickDatabase(db *gorm.DB) (string, error) {
 	var entries []databaseRecord
-	if err := db.Select("name", "connection_name").Where("accept_new_tenant = ?", flag(true)).Order("name").Find(&entries).Error; err != nil {
+	if err := db.Select("name", "host", "port").Where("accept_new_tenant = ?", flag(true)).Order("name").Find(&entries).Error; err != nil {
 		return "", fmt.Errorf("tenants: find databases that accept new tenants: %w", err)
 	}
 	var open []string
 	for _, d := range entries {
-		if r.configured(d.Name, d.ConnectionName) {
+		if r.configured(d.Name, d.Host, d.Port) {
 			open = append(open, d.Name)
 		}
 	}

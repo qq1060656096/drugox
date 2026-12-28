@@ -17,7 +17,7 @@ var (
 	ErrDatabaseNotFound = errors.New("tenants: business database not registered")
 )
 
-// DatabaseNotConfiguredError 表示既没有直连配置，也无法从指定来源派生连接。
+// DatabaseNotConfiguredError 表示无法根据业务库地址和配置建立连接。
 type DatabaseNotConfiguredError struct{ Name string }
 
 // Error 返回未配置的业务库名。
@@ -29,11 +29,13 @@ func (e *DatabaseNotConfiguredError) Error() string {
 type Database struct {
 	// Name 是业务库在 business 分组内唯一的名字，与 tenant.db_name 对应。
 	Name string
-	// ConnectionName 是派生连接时使用的来源，留空表示直连。
-	ConnectionName string
+	// Host 是主机名或 IP 地址，SQLite 留空。
+	Host string
+	// Port 是 TCP 端口，SQLite 为零。
+	Port int
 	// AcceptNewTenant 表示收不收新租户：注册时只从收的库里挑。它不影响已经在这个库里的租户。
 	AcceptNewTenant bool
-	// Configured 表示直连或来源连接是否可用，缺少配置时不会分给新租户。由 DatabaseUsecase 填，不存。
+	// Configured 表示能否根据登记信息生成连接配置，缺少配置时不会分给新租户。由 DatabaseUsecase 填，不存。
 	Configured bool
 	// TenantCount 是已经分到这个库的租户有几家，停用的、到期的也算。由 DatabaseRepo 数出来，不存。
 	TenantCount int64
@@ -58,8 +60,10 @@ type DatabaseRepo interface {
 type AddDatabaseParams struct {
 	// Name 是库名，去掉首尾空白后必填，最长 64 个字符。
 	Name string `json:"name" validate:"required,max=64"`
-	// ConnectionName 是可选的来源连接名。
-	ConnectionName string `json:"connection_name" validate:"max=64"`
+	// Host 和 Port 必须同时填写或同时省略。
+	Host string `json:"host" validate:"required_with=Port,omitempty,max=253,ip|hostname_rfc1123"`
+	// Port 是业务库的 TCP 端口。
+	Port int `json:"port" validate:"required_with=Host,omitempty,min=1,max=65535"`
 	// AcceptNewTenant 表示登记后收不收新租户。
 	AcceptNewTenant bool `json:"accept_new_tenant"`
 }
@@ -73,26 +77,26 @@ type SetAcceptNewTenantParams struct {
 }
 
 // NewDatabase 按 p 造一个要登记的业务库：库名去掉首尾空白，登记时间是 now。库名必填、最长 64 个字符，
-// 不合法时返回 *mvalid.Error，提示语用 ctx 里的语言翻译。不检查它在不在配置里。
+// 不合法时返回 *mvalid.Error，提示语用 ctx 里的语言翻译。不检查连接配置。
 func NewDatabase(ctx context.Context, p AddDatabaseParams, now time.Time) (*Database, error) {
 	p.Name = strings.TrimSpace(p.Name)
-	p.ConnectionName = strings.TrimSpace(p.ConnectionName)
+	p.Host = strings.TrimSpace(p.Host)
 	if err := mvalid.Validate(ctx, p); err != nil {
 		return nil, err
 	}
-	return &Database{Name: p.Name, ConnectionName: p.ConnectionName, AcceptNewTenant: p.AcceptNewTenant, CreatedAt: now, UpdatedAt: now}, nil
+	return &Database{Name: p.Name, Host: p.Host, Port: p.Port, AcceptNewTenant: p.AcceptNewTenant, CreatedAt: now, UpdatedAt: now}, nil
 }
 
-// DatabaseUsecase 是登记业务库的业务规则：配置里有的库才能登记，登记过的库可以开、关收新租户。
-// 它不建数据库：建库、写配置、跑迁移是部署的步骤，做完了再登记。
+// DatabaseUsecase 是登记业务库的业务规则：能生成连接配置的库才能登记，登记过的库可以开、关收新租户。
+// 它不建数据库：先建库，再登记并执行迁移，最后开放注册。
 type DatabaseUsecase struct {
 	repo       DatabaseRepo
-	configured func(name, source string) bool
+	configured func(name, host string, port int) bool
 	clock      func() time.Time // 取现在时刻，测试会换掉它
 }
 
-// NewDatabaseUsecase 创建 DatabaseUsecase。configured 检查直连或来源连接是否可用。
-func NewDatabaseUsecase(repo DatabaseRepo, configured func(name, source string) bool) *DatabaseUsecase {
+// NewDatabaseUsecase 创建 DatabaseUsecase。configured 检查能否生成业务库连接配置。
+func NewDatabaseUsecase(repo DatabaseRepo, configured func(name, host string, port int) bool) *DatabaseUsecase {
 	return &DatabaseUsecase{repo: repo, configured: configured, clock: time.Now}
 }
 
@@ -101,14 +105,14 @@ func (uc *DatabaseUsecase) now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
-// AddDatabase 登记一个业务库，返回登记后的。参数不合法时返回 *mvalid.Error；不在配置里时返回
+// AddDatabase 登记一个业务库，返回登记后的。参数不合法时返回 *mvalid.Error；无法生成连接配置时返回
 // *DatabaseNotConfiguredError；登记过时返回 ErrDatabaseExists，不改原来的，要改收不收新租户用 SetAcceptNewTenant。
 func (uc *DatabaseUsecase) AddDatabase(ctx context.Context, p AddDatabaseParams) (*Database, error) {
 	d, err := NewDatabase(ctx, p, uc.now())
 	if err != nil {
 		return nil, err
 	}
-	if !uc.configured(d.Name, d.ConnectionName) {
+	if !uc.configured(d.Name, d.Host, d.Port) {
 		return nil, &DatabaseNotConfiguredError{Name: d.Name}
 	}
 	if d, err = uc.repo.Save(ctx, d); err != nil {
@@ -121,7 +125,7 @@ func (uc *DatabaseUsecase) AddDatabase(ctx context.Context, p AddDatabaseParams)
 // SetAcceptNewTenant 改一个登记过的业务库收不收新租户，返回修改后的；没登记过时返回 ErrDatabaseNotFound，
 // 参数不合法时返回 *mvalid.Error。已经在这个库里的租户不受影响。
 //
-// 不在配置里的库也能改，好让从配置里拿掉的库关得上；返回的 Configured 是 false。
+// 地址或凭据缺失时也可以关闭新租户分配；返回的 Configured 是 false。
 func (uc *DatabaseUsecase) SetAcceptNewTenant(ctx context.Context, p SetAcceptNewTenantParams) (*Database, error) {
 	p.Name = strings.TrimSpace(p.Name)
 	if err := mvalid.Validate(ctx, p); err != nil {
@@ -131,7 +135,7 @@ func (uc *DatabaseUsecase) SetAcceptNewTenant(ctx context.Context, p SetAcceptNe
 	if err != nil {
 		return nil, err
 	}
-	d.Configured = uc.configured(d.Name, d.ConnectionName)
+	d.Configured = uc.configured(d.Name, d.Host, d.Port)
 	return d, nil
 }
 
@@ -142,7 +146,7 @@ func (uc *DatabaseUsecase) ListDatabase(ctx context.Context) ([]*Database, error
 		return nil, err
 	}
 	for _, d := range items {
-		d.Configured = uc.configured(d.Name, d.ConnectionName)
+		d.Configured = uc.configured(d.Name, d.Host, d.Port)
 	}
 	return items, nil
 }

@@ -41,7 +41,7 @@ func TenantID(ctx context.Context) (uint64, error) {
 }
 
 // WithBusiness 从公共库读取租户的分库结果，绑定对应的业务库。只在鉴权后调用。
-func WithBusiness(ctx context.Context, dbs *mdb.Manager) (context.Context, error) {
+func WithBusiness(ctx context.Context, dbs *mdb.Manager, cfg BusinessConfig) (context.Context, error) {
 	id, err := TenantID(ctx)
 	if err != nil {
 		return nil, err
@@ -50,8 +50,11 @@ func WithBusiness(ctx context.Context, dbs *mdb.Manager) (context.Context, error
 	if err != nil {
 		return nil, err
 	}
-	var route struct{ DBName, ConnectionName string }
-	err = public.Raw(`SELECT t.db_name, d.connection_name FROM tenant t
+	var route struct {
+		DBName, Name, Host string
+		Port               int
+	}
+	err = public.Raw(`SELECT t.db_name, d.name, d.host, d.port FROM tenant t
  LEFT JOIN business_database d ON d.name = t.db_name WHERE t.tenant_id = ?`, id).Scan(&route).Error
 	if err != nil {
 		return nil, fmt.Errorf("idb: route tenant %d: %w", id, err)
@@ -59,33 +62,13 @@ func WithBusiness(ctx context.Context, dbs *mdb.Manager) (context.Context, error
 	if route.DBName == "" {
 		return nil, fmt.Errorf("%w: %d", ErrUnknownTenant, id)
 	}
-	c, err := businessConn(dbs, route.DBName, route.ConnectionName)
+	// 缺少登记时只能使用旧项目中显式配置的连接，不能按任意库名新建文件或连接。
+	if route.Name == "" {
+		cfg = BusinessConfig{}
+	}
+	c, err := cfg.businessConn(dbs, route.DBName, route.Host, route.Port)
 	if err != nil {
 		return nil, fmt.Errorf("idb: open business database %q: %w", route.DBName, err)
 	}
 	return Business.WithDB(ctx, c.DB()), nil
-}
-
-// businessConn 先找独立连接。登记了来源的库首次使用时从该来源派生，多个请求只会成功登记一次。
-func businessConn(dbs *mdb.Manager, name, source string) (*mdb.Connection, error) {
-	c, err := dbs.Conn(BusinessGroup, name)
-	if !errors.Is(err, mdb.ErrConnNotFound) {
-		return c, err
-	}
-	if source == "" {
-		return nil, ErrDatabaseNotConfigured
-	}
-	base, err := dbs.Conn("cluster", source)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrDatabaseNotConfigured, err)
-	}
-	cfg, err := base.WithDatabase(name)
-	if err != nil {
-		return nil, err
-	}
-	c, err = dbs.AddConn(BusinessGroup, name, cfg)
-	if errors.Is(err, mdb.ErrConnExists) {
-		return dbs.Conn(BusinessGroup, name)
-	}
-	return c, err
 }

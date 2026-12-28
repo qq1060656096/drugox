@@ -38,6 +38,7 @@ func Module() app.Module {
 	// app 要求 Translations 的根目录下直接是 <语言>.toml；目录名是合法路径，fs.Sub 不会出错
 	tr, _ := fs.Sub(translations, "translations")
 	var (
+		business     idb.BusinessConfig
 		h            *entry.HTTP
 		requireLogin func(http.Handler) http.Handler
 	)
@@ -54,6 +55,9 @@ func Module() app.Module {
 				return err
 			}
 			requireLogin = mw
+			if err := a.Config.Decode("tenants.business", &business); err != nil {
+				return err
+			}
 
 			uc := biz.NewGoodsUsecase(data.NewGoodsRepo())
 			h = entry.NewHTTP(service.NewGoodsService(uc))
@@ -61,7 +65,7 @@ func Module() app.Module {
 		},
 		Routes: func(r chi.Router, a *app.App) {
 			r.Use(requireLogin) // 写在注册路由前面，本模块的接口都要登录
-			r.Use(idb.BusinessMiddleware(a.DB))
+			r.Use(idb.BusinessMiddleware(a.DB, business))
 			h.Routes(r)
 		},
 	}

@@ -17,7 +17,6 @@ import (
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb/idbtest"
-	plain "github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/data"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/service"
@@ -38,7 +37,7 @@ func zhContext(t *testing.T) context.Context {
 func runCommand(t *testing.T, dbs *mdb.Manager, args ...string) (string, error) {
 	t.Helper()
 	repo := data.NewDatabaseRepo()
-	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, data.Configured(dbs)))
+	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, data.Configured(dbs, idb.BusinessConfig{Driver: "mysql", Username: "app", Password: "secret"})))
 	cmd := Command(t.Context(), func() *service.DatabaseService {
 		return svc
 	})
@@ -119,8 +118,8 @@ func TestDatabaseCommandErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"missing source", []string{"add", "shop_biz_99", "--connection", "missing"}, "未配置业务库 shop_biz_99"},
-		{"not configured", []string{"add", "shop_biz_99"}, "未配置业务库 shop_biz_99"},
+
+		{"not configured", []string{"add", "shop_biz_99"}, "无法配置业务库 shop_biz_99，请检查 --host、--port 和 tenants.business"},
 		{"already registered", []string{"add", "shop_biz_01", "--accept-new-tenant"}, "这个业务库已经登记过，要改收不收新租户用 open 或 close"},
 		{"open not registered", []string{"open", "shop_biz_02"}, "这个业务库没有登记过，先用 add 登记"},
 		{"close not registered", []string{"close", "shop_biz_02"}, "这个业务库没有登记过，先用 add 登记"},
@@ -138,22 +137,18 @@ func TestDatabaseCommandErrors(t *testing.T) {
 	assert.Equal(t, []service.DatabaseOutput{{Name: "shop_biz_01", Configured: true}}, list(t, dbs))
 }
 
-// TestDatabaseSource 检查登记来源时只保存连接名，登记和列表都不会开池。
-func TestDatabaseSource(t *testing.T) {
+// TestDatabaseAddress 验证只登记地址，列库和登记都不会打开连接池。
+func TestDatabaseAddress(t *testing.T) {
 	dbs := idbtest.Open(t)
-	cfg := plain.Conn(t, "source")
-	_, err := dbs.AddConn("cluster", "cluster_1", cfg)
-	require.NoError(t, err)
-	args := []string{"add", "shop_biz_03", "--connection", " cluster_1 ", "--accept-new-tenant"}
-	if cfg.Driver == "sqlite" {
-		_, err = runCommand(t, dbs, args...)
-		require.Error(t, err)
-		assert.Empty(t, list(t, dbs))
-		return
-	}
-	want := service.DatabaseOutput{Name: "shop_biz_03", ConnectionName: "cluster_1", Configured: true, AcceptNewTenant: true}
+	args := []string{"add", "shop_biz_03", "--host", " db.example.org ", "--port", "3307", "--accept-new-tenant"}
+	want := service.DatabaseOutput{Name: "shop_biz_03", Host: "db.example.org", Port: 3307, Configured: true, AcceptNewTenant: true}
 	assert.Equal(t, want, database(t, dbs, args...))
 	assert.Equal(t, []service.DatabaseOutput{want}, list(t, dbs))
-	_, err = dbs.Conn(idb.BusinessGroup, want.Name)
+	_, err := dbs.Conn(idb.BusinessGroup, want.Name)
 	assert.ErrorIs(t, err, mdb.ErrConnNotFound)
+	for _, flags := range [][]string{{"--host", "db"}, {"--port", "3306"}, {"--host", "db", "--port", "0"}, {"--host", "db", "--port", "65536"}, {"--host", "db:3306", "--port", "3306"}} {
+		_, err := runCommand(t, dbs, append([]string{"add", "bad"}, flags...)...)
+		require.Error(t, err, flags)
+	}
+	assert.Len(t, list(t, dbs), 1)
 }

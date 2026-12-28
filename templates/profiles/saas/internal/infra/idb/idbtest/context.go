@@ -25,7 +25,7 @@ func Public(t testing.TB, dbs *mdb.Manager, fn func(context.Context)) {
 func Business(t testing.TB, dbs *mdb.Manager, tenantID uint64, fn func(context.Context)) {
 	t.Helper()
 	ctx := idb.Public.WithDB(Context(t, tenantID), dbs.MustDefault().DB())
-	ctx, err := idb.WithBusiness(ctx, dbs)
+	ctx, err := idb.WithBusiness(ctx, dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 	fn(ctx)
 }

@@ -34,6 +34,7 @@ func options() app.Options {
 			apps.Module(),
 			goods.Module(),
 		},
-		Migrations: migrations.FS,
+		Migrations:        migrations.FS,
+		PrepareMigrations: tenants.PrepareMigrations,
 	}
 }

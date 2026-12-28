@@ -2,11 +2,16 @@ package idbtest_test
 
 import (
 	"context"
+	"net"
+	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -34,7 +39,7 @@ func insertGoods(ctx context.Context, tx *gorm.DB, name string) error {
 // addGoods 在 ctx 对应的业务库里插入一个商品 name。
 func addGoods(t *testing.T, dbs *mdb.Manager, ctx context.Context, name string) {
 	t.Helper()
-	ctx, err := idb.WithBusiness(public(ctx, dbs), dbs)
+	ctx, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 
 	db, err := idb.Business.DB(ctx)
@@ -45,7 +50,7 @@ func addGoods(t *testing.T, dbs *mdb.Manager, ctx context.Context, name string) 
 // goodsNames 返回 ctx 对应的业务库里所有商品的名字，不分租户。
 func goodsNames(t *testing.T, dbs *mdb.Manager, ctx context.Context) []string {
 	t.Helper()
-	ctx, err := idb.WithBusiness(public(ctx, dbs), dbs)
+	ctx, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 
 	db, err := idb.Business.DB(ctx)
@@ -66,7 +71,7 @@ func setDatabase(t *testing.T, dbs *mdb.Manager, id uint64, name any) {
 // routeError 检查选库失败时没有返回子上下文。
 func routeError(t *testing.T, dbs *mdb.Manager, ctx context.Context) error {
 	t.Helper()
-	child, err := idb.WithBusiness(public(ctx, dbs), dbs)
+	child, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 	require.Error(t, err)
 	assert.Nil(t, child)
 
@@ -164,7 +169,7 @@ func TestTransaction(t *testing.T) {
 
 	t.Run("business", func(t *testing.T) {
 		add := func(name string, result error) error {
-			child, err := idb.WithBusiness(public(ctx, dbs), dbs)
+			child, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 			require.NoError(t, err)
 			return idb.Business.Transaction(child, func(ctx context.Context) error {
 				tx, err := idb.Business.DB(ctx)
@@ -240,7 +245,7 @@ func TestSingleConnectionPerDatabase(t *testing.T) {
 	for i := range errs {
 		wg.Go(func() {
 			ctx := mtenant.WithID(timeout, strconv.Itoa(i%3+1))
-			child, err := idb.WithBusiness(public(ctx, dbs), dbs)
+			child, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 			if err != nil {
 				errs[i] = err
 				return
@@ -294,14 +299,43 @@ func public(ctx context.Context, dbs *mdb.Manager) context.Context {
 	return idb.Public.WithDB(ctx, dbs.MustDefault().DB())
 }
 
-// TestDerivedPools 用已建的两个真实库验证按登记表从同一来源派生独立连接池。
-func TestDerivedPools(t *testing.T) {
-	first := plain.Conn(t, "first")
-	if first.Driver == "sqlite" {
-		t.Skip("SQLite only supports direct connections")
+// businessAddress 把测试环境的连接串拆成登记表和配置各自需要的部分。
+func businessAddress(t *testing.T, first mdb.ConnConfig) (idb.BusinessConfig, string, int) {
+	t.Helper()
+	var host, rawPort string
+	cfg := idb.BusinessConfig{Driver: first.Driver}
+	switch first.Driver {
+	case "sqlite":
+		t.Skip("SQLite uses local files")
+	case "mysql":
+		base, err := mysql.ParseDSN(first.DSN)
+		require.NoError(t, err)
+		host, rawPort, err = net.SplitHostPort(base.Addr)
+		require.NoError(t, err)
+		cfg.Username, cfg.Password = base.User, base.Passwd
+	default:
+		// Oracle 测试库的连接串已由驱动改写，取创建测试库之前的 URL。
+		u, err := url.Parse(os.Getenv("IDB_TEST_" + strings.ToUpper(first.Driver) + "_DSN"))
+		if err != nil || u.Hostname() == "" || u.Port() == "" || u.User == nil {
+			t.Skip("requires a test URL with a host, port and credentials")
+		}
+		host, rawPort = u.Hostname(), u.Port()
+		cfg.Username = u.User.Username()
+		cfg.Password, _ = u.User.Password()
+		cfg.Database = strings.TrimPrefix(u.Path, "/")
+		cfg.Options = u.RawQuery
 	}
+	port, err := strconv.Atoi(rawPort)
+	require.NoError(t, err)
+	return cfg, host, port
+}
+
+// TestDynamicPools 用两个真实库检查同一套业务库凭据、不同库名的连接池及数据隔离。
+func TestDynamicPools(t *testing.T) {
+	first := plain.Conn(t, "first")
+	cfg, host, port := businessAddress(t, first)
 	one, two := currentDatabase(t, first), currentDatabase(t, plain.Conn(t, "second"))
-	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": plain.Conn(t, "default")}, "cluster": {"source": first}})
+	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": plain.Conn(t, "default")}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
 	migrate := mmigrate.New(dbs, migrations.FS)
@@ -309,11 +343,16 @@ func TestDerivedPools(t *testing.T) {
 	idbtest.Seed(t, dbs)
 	for _, name := range []string{one, two} {
 		now := time.Now().UTC()
-		require.NoError(t, dbs.MustDefault().DB().Exec("INSERT INTO business_database (name, connection_name, created_at, updated_at) VALUES (?, ?, ?, ?)", name, "source", now, now).Error)
+		require.NoError(t, dbs.MustDefault().DB().Exec("INSERT INTO business_database (name,host,port,created_at,updated_at) VALUES (?,?,?,?,?)", name, host, port, now, now).Error)
 	}
+	// 独立迁移进程只加载指定目标，服务仍可在首次请求中打开另一个库。
+	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, one))
+	names, err := dbs.Conns(idb.BusinessGroup)
+	require.NoError(t, err)
+	assert.Equal(t, []string{one}, names)
 	for n, name := range []string{one, one, two} {
 		setDatabase(t, dbs, uint64(n+1), name)
-		_, err := idb.WithBusiness(public(idbtest.Context(t, uint64(n+1)), dbs), dbs)
+		_, err := idb.WithBusiness(public(idbtest.Context(t, uint64(n+1)), dbs), dbs, cfg)
 		require.NoError(t, err)
 	}
 	require.NoError(t, migrate.Up(t.Context(), mmigrate.Filter{Group: idb.BusinessGroup}))

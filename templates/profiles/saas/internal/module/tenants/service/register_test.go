@@ -55,8 +55,8 @@ type registerTest struct {
 func newRegisterTest(t *testing.T) *registerTest {
 	t.Helper()
 	dbs, db := idbtest.Open(t)
-	cfg := func(name, source string) bool {
-		return (name == "shop_biz_01" || name == "shop_biz_02") && source == ""
+	cfg := func(name, host string, port int) bool {
+		return (name == "shop_biz_01" || name == "shop_biz_02") && host == "" && port == 0
 	}
 	d, err := biz.NewDatabase(t.Context(), biz.AddDatabaseParams{Name: "shop_biz_01", AcceptNewTenant: true}, at)
 	require.NoError(t, err)

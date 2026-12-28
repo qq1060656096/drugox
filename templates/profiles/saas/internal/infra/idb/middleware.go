@@ -8,10 +8,10 @@ import (
 )
 
 // BusinessMiddleware 只挂在访问业务库的路由上，放在登录鉴权之后。
-func BusinessMiddleware(dbs *mdb.Manager) func(http.Handler) http.Handler {
+func BusinessMiddleware(dbs *mdb.Manager, cfg BusinessConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, err := WithBusiness(r.Context(), dbs)
+			ctx, err := WithBusiness(r.Context(), dbs, cfg)
 			if err != nil {
 				mhttpx.WriteError(w, r, err)
 				return

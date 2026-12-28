@@ -21,8 +21,9 @@ CREATE TABLE tenant (
 
 CREATE TABLE business_database (
     business_database_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '业务库 ID',
-    name                 VARCHAR(64)     NOT NULL COMMENT '库名，和配置 database.business 里的一样',
-    connection_name      VARCHAR(64) NULL COMMENT '来源连接名，空值表示直连',
+    name                 VARCHAR(64)     NOT NULL COMMENT '业务库名，跨主机唯一',
+    host                 VARCHAR(253)    NULL COMMENT '业务库主机名或 IP 地址',
+    port                 INT UNSIGNED    NULL COMMENT '业务库 TCP 端口',
     accept_new_tenant    TINYINT         NOT NULL DEFAULT 0 COMMENT '1 收新租户，注册时从收的里面随机挑一个；0 不收',
     created_at           DATETIME(6)     NOT NULL COMMENT '创建时间（UTC），精确到微秒',
     updated_at           DATETIME(6)     NOT NULL COMMENT '最后修改时间（UTC），精确到微秒',

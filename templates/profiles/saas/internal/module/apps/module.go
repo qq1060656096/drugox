@@ -24,7 +24,7 @@
 //	},
 //	Routes: func(r chi.Router, a *app.App) {
 //		r.Use(requireLogin, requireShop)
-//		// 如需访问业务库，在这里挂 r.Use(idb.BusinessMiddleware(a.DB))。
+//		// 如需访问业务库，在这里挂 r.Use(idb.BusinessMiddleware(a.DB, business))。
 //		h.Routes(r)
 //	},
 //

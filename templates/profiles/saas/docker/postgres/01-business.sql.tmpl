@@ -1,7 +1,7 @@
 {{- if eq .DB "postgres" -}}
--- 开发环境的业务库（schema），和 config/config.yaml 里 database.business 的两个连接对应。
+-- 开发环境的业务库（schema），启动后用 tenants database add 登记。
 -- docker compose 的 postgres 容器第一次启动（数据卷为空）时在库 {{.Lib}} 里执行一次，之后不再执行。
--- 新增业务库：在库里照着 CREATE SCHEMA，其余步骤见 config/config.yaml 里 database.business 的说明。
+-- 新增业务库：在库里照着 CREATE SCHEMA，其余步骤见 README 的“加一个业务库”。
 CREATE SCHEMA IF NOT EXISTS shop_biz_01;
 CREATE SCHEMA IF NOT EXISTS shop_biz_02;
 {{end -}}

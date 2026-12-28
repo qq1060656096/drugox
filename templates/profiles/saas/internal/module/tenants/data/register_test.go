@@ -30,8 +30,8 @@ func newRegisterTest(t *testing.T) *registerTest {
 	ctx := idb.Public.WithDB(t.Context(), dbs.MustDefault().DB())
 	_, err := NewDatabaseRepo().Save(ctx, newDatabase(t, "shop_biz_01", true))
 	require.NoError(t, err)
-	configured := func(name, source string) bool {
-		return (name == "shop_biz_01" || name == "shop_biz_02") && source == ""
+	configured := func(name, host string, port int) bool {
+		return (name == "shop_biz_01" || name == "shop_biz_02") && host == "" && port == 0
 	}
 	return &registerTest{db: db, dbs: dbs, repo: NewRegisterRepo(configured).(*registerRepo)}
 }
@@ -90,4 +90,26 @@ func TestRegisterPickDatabase(t *testing.T) {
 	require.NoError(t, rt.db.Exec("UPDATE business_database SET accept_new_tenant = 0 WHERE name <> ?", "shop_biz_99").Error)
 	_, err = rt.create(t, "13800000099")
 	require.Equal(t, biz.ErrNoDatabase, err)
+}
+
+// TestRegisterDynamicDatabase 验证在现有进程中登记新地址后，注册会选中新库，但不会在公共库事务中打开业务库。
+func TestRegisterDynamicDatabase(t *testing.T) {
+	dbs, db := idbtest.Open(t)
+	cfg := idb.BusinessConfig{Driver: "mysql", Username: "shop", Password: "secret"}
+	rt := registerTest{db: db, dbs: dbs, repo: NewRegisterRepo(Configured(dbs, cfg)).(*registerRepo)}
+	const mobile = "13800000001"
+	_, err := rt.create(t, mobile)
+	require.ErrorIs(t, err, biz.ErrNoDatabase)
+	ctx := idb.Public.WithDB(t.Context(), db)
+	d, err := biz.NewDatabase(ctx, biz.AddDatabaseParams{Name: "shop_biz_03", Host: "db.example.org", Port: 3307, AcceptNewTenant: true}, at)
+	require.NoError(t, err)
+	_, err = NewDatabaseRepo().Save(ctx, d)
+	require.NoError(t, err)
+	tenant, err := rt.create(t, mobile)
+	require.NoError(t, err)
+	var name string
+	require.NoError(t, db.Raw("SELECT db_name FROM tenant WHERE tenant_id = ?", tenant.ID).Scan(&name).Error)
+	assert.Equal(t, d.Name, name)
+	_, err = dbs.Conn(idb.BusinessGroup, name)
+	assert.ErrorIs(t, err, mdb.ErrConnNotFound)
 }

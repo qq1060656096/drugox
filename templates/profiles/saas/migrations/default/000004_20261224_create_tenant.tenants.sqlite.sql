@@ -21,8 +21,9 @@ CREATE INDEX idx_db_name ON tenant (db_name);
 
 CREATE TABLE business_database (
     business_database_id INTEGER PRIMARY KEY AUTOINCREMENT, -- 业务库 ID
-    name                 TEXT     NOT NULL,                 -- 库名，和配置 database.business 里的一样，最长 64 个字符
-    connection_name      TEXT NULL,  -- 来源连接名，空值表示直连
+    name                 TEXT     NOT NULL,                 -- 业务库名，跨主机唯一，最长 64 个字符
+    host                 TEXT     NULL,                     -- 业务库主机名或 IP 地址
+    port                 INTEGER  NULL,                     -- 业务库 TCP 端口
     accept_new_tenant    INTEGER  NOT NULL DEFAULT 0,       -- 1 收新租户，注册时从收的里面随机挑一个；0 不收
     created_at           DATETIME NOT NULL,                 -- 创建时间（UTC）
     updated_at           DATETIME NOT NULL                  -- 最后修改时间（UTC）

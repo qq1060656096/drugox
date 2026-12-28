@@ -1,7 +1,7 @@
 {{- if eq .DB "sqlserver" -}}
--- 开发环境的库：公共库和业务库（和 config/config.yaml 里 database.business 的两个连接对应）。
+-- 开发环境的库：公共库和业务库（启动后用 tenants database add 登记）。
 -- docker compose 的 sqlserver 容器每次做健康检查时执行，已经有的库跳过。
--- 新增业务库：在下面照着加一行（下次健康检查时建库），其余步骤见 config/config.yaml 里 database.business 的说明。
+-- 新增业务库：在下面照着加一行（下次健康检查时建库），其余步骤见 README 的“加一个业务库”。
 IF DB_ID(N'{{.Lib}}') IS NULL CREATE DATABASE [{{.Lib}}];
 IF DB_ID(N'shop_biz_01') IS NULL CREATE DATABASE [shop_biz_01];
 IF DB_ID(N'shop_biz_02') IS NULL CREATE DATABASE [shop_biz_02];

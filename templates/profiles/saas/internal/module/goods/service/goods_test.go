@@ -109,7 +109,7 @@ func TestUpdateGoodsCommitFailure(t *testing.T) {
 	idbtest.Seed(t, dbs)
 	ctx, cancel := context.WithCancel(idb.Public.WithDB(idbtest.Context(t, 1), dbs.MustDefault().DB()))
 	defer cancel()
-	ctx, err := idb.WithBusiness(ctx, dbs)
+	ctx, err := idb.WithBusiness(ctx, dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 	svc := NewGoodsService(biz.NewGoodsUsecase(cancelUpdateRepo{cancel: cancel}))
 

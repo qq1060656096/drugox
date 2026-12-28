@@ -1,8 +1,11 @@
-["Business database {{.Name}} is not configured"]
-other = "未配置业务库 {{.Name}}"
+["Cannot configure business database {{.Name}}, check --host, --port and tenants.business"]
+other = "无法配置业务库 {{.Name}}，请检查 --host、--port 和 tenants.business"
 
-["derive the pool from this database.cluster connection"]
-other = "从 database.cluster 中指定的连接派生连接池"
+["database host name or IP address"]
+other = "数据库主机名或 IP 地址"
+
+["database TCP port (1-65535)"]
+other = "数据库 TCP 端口（1-65535）"
 
 ["Invalid mobile number"]
 other = "手机号格式不对"
@@ -19,8 +22,8 @@ other = "密码至少要 8 个字符"
 ["Print the registered business databases as JSON"]
 other = "打印登记过的业务库（JSON）"
 
-["Register a business database listed in the configuration"]
-other = "登记配置里的一个业务库"
+["Register a business database"]
+other = "登记一个业务库"
 
 ["Register business databases and choose which ones accept new tenants"]
 other = "登记业务库，决定哪些库收新租户"

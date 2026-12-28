@@ -295,7 +295,7 @@ func TestBusinessSequence(t *testing.T) {
 	dbs := tenantdbtest.Open(t)
 	tenantdbtest.Seed(t, dbs)
 	ctx := idb.Public.WithDB(tenantdbtest.Context(t, 1), dbs.MustDefault().DB())
-	ctx, err := idb.WithBusiness(ctx, dbs)
+	ctx, err := idb.WithBusiness(ctx, dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 	const name = "order_code"
 	rule := isequence.Rule{TenantID: 1, Name: name, Prefix: "P", PadWidth: 3}

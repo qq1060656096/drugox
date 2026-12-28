@@ -6,7 +6,7 @@
 //     验证码由 verification 模块验，账号由 account 模块建，所以要先注册那两个模块。
 //     注册服务直接调用角色和员工用例，组装时只引用这两个模块的 biz、data 包，避免模块循环依赖。
 //   - 查租户：别的模块用 NewUsecase 按编号、按 ID 查租户，再用 biz.Tenant 的 Usable 判断能不能用。
-//   - 登记业务库：命令 tenants database add/list/open/close，登记配置里的业务库，决定哪些库收新租户。
+//   - 登记业务库：命令 tenants database add/list/open/close，登记业务库地址，决定哪些库收新租户。
 //     一个收新租户的库都没有时，注册接口响应 503。
 //
 // 配置段 tenants（config/config.yaml）：default_time_zone 是注册时没填时区用的时区，见 Config。
@@ -25,7 +25,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/app"
+	"github.com/qq1060656096/drugox/mmigrate"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	accountdata "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/data"
 	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
@@ -57,6 +59,8 @@ var errNoDatabase = errors.New("tenants: database must be configured (see config
 type Config struct {
 	// DefaultTimeZone 是注册时没填时区用的时区，写地区名，不写时是 Asia/Shanghai；读不出来时启动失败。
 	DefaultTimeZone string `mapstructure:"default_time_zone"`
+	// Business 是所有业务库共用的连接配置。
+	Business idb.BusinessConfig `mapstructure:"business"`
 }
 
 // Module 返回 tenants 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
@@ -91,7 +95,7 @@ func Module() app.Module {
 				return err
 			}
 
-			configured := data.Configured(a.DB)
+			configured := data.Configured(a.DB, cfg.Business)
 			databases = service.NewDatabaseService(biz.NewDatabaseUsecase(data.NewDatabaseRepo(), configured))
 			repo := data.NewRegisterRepo(configured)
 			register = service.NewRegisterService(
@@ -133,5 +137,20 @@ func readConfig(a *app.App) (Config, error) {
 	if err := biz.CheckTimeZone(cfg.DefaultTimeZone); err != nil {
 		return Config{}, fmt.Errorf("tenants.default_time_zone: %w", err)
 	}
+	if err := cfg.Business.Validate(); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// PrepareMigrations 让独立的迁移进程也能找到已登记的业务库，包括暂时不接收新租户的库。
+func PrepareMigrations(ctx context.Context, a *app.App, filter mmigrate.Filter) error {
+	if filter.Group != "" && filter.Group != idb.BusinessGroup || filter.Database != "" {
+		return nil
+	}
+	cfg, err := readConfig(a)
+	if err != nil {
+		return err
+	}
+	return cfg.Business.LoadConnections(ctx, a.DB, filter.Conn)
 }

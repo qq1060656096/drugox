@@ -19,10 +19,8 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 )
 
-// routingDriver 只用于验证派生连接的生命周期。每次开池得到独立的内存库。
+// routingDriver 只用于验证切库会话的生命周期。每次开池得到独立的内存库。
 type routingDriver struct{ sqlite.Driver }
-
-func (routingDriver) DSNWithDatabase(string, string) (string, error) { return ":memory:", nil }
 
 // UseStatement 用连接级设置模拟切库，验证回调内始终使用同一个物理连接。
 func (routingDriver) UseStatement(string) (string, error) { return "PRAGMA cache_size = 42", nil }
@@ -32,7 +30,7 @@ func init() { mdb.Register("idb_test", routingDriver{}) }
 func memory(t *testing.T) *mdb.Manager {
 	t.Helper()
 	cfg := mdb.ConnConfig{Driver: "idb_test", DSN: ":memory:", MaxOpenConns: 1}
-	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": cfg}, "cluster": {"source": cfg}})
+	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": cfg}, "test": {"pinned": cfg}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
 	return dbs
@@ -117,20 +115,21 @@ func TestConcurrentFirstUse(t *testing.T) {
 	db := dbs.MustDefault().DB()
 	for _, stmt := range []string{
 		"CREATE TABLE tenant (tenant_id INTEGER, db_name TEXT)",
-		"CREATE TABLE business_database (name TEXT, connection_name TEXT)",
+		"CREATE TABLE business_database (name TEXT, host TEXT, port INTEGER)",
 		"INSERT INTO tenant VALUES (1, 'shop'), (2, 'shop'), (3, 'other')",
-		"INSERT INTO business_database VALUES ('shop', 'source'), ('other', 'missing')",
+		"INSERT INTO business_database VALUES ('shop', NULL, NULL), ('other', 'invalid', 0)",
 	} {
 		require.NoError(t, db.Exec(stmt).Error)
 	}
 	ctx := idb.Public.WithDB(t.Context(), db)
-	_, err := idb.WithBusiness(mtenant.WithID(ctx, "3"), dbs)
+	_, err := idb.WithBusiness(mtenant.WithID(ctx, "3"), dbs, idb.BusinessConfig{})
 	require.ErrorIs(t, err, idb.ErrDatabaseNotConfigured)
+	cfg := idb.BusinessConfig{Driver: "sqlite", Directory: t.TempDir()}
 	var wg sync.WaitGroup
 	var pools [16]gorm.ConnPool
 	for i := range pools {
 		wg.Go(func() {
-			child, err := idb.WithBusiness(mtenant.WithID(ctx, []string{"1", "2"}[i%2]), dbs)
+			child, err := idb.WithBusiness(mtenant.WithID(ctx, []string{"1", "2"}[i%2]), dbs, cfg)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -146,12 +145,12 @@ func TestConcurrentFirstUse(t *testing.T) {
 	for _, pool := range pools {
 		assert.Same(t, conn.DB().Statement.ConnPool, pool)
 	}
-	assert.NotSame(t, dbs.MustConn("cluster", "source").DB().Statement.ConnPool, pools[0])
+	assert.NotSame(t, dbs.MustConn("test", "pinned").DB().Statement.ConnPool, pools[0])
 }
 
 // TestPinnedSession 检查共享池切库后可以直接传递会话，也可以在会话上开启事务。
 func TestPinnedSession(t *testing.T) {
-	conn := memory(t).MustConn("cluster", "source")
+	conn := memory(t).MustConn("test", "pinned")
 	ctx, cancel := context.WithTimeout(mtenant.WithID(t.Context(), "1"), 5*time.Second)
 	defer cancel()
 	read := func(ctx context.Context) error {
