@@ -147,7 +147,7 @@ func (c *Client) serve(ctx context.Context, handle Handler) (subscribed bool, er
 	if err != nil {
 		return false, fmt.Errorf("iwecom: connect: %w", err)
 	}
-	defer ws.CloseNow()
+	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(1 << 20) // 库默认 32 KiB，长一点的消息会让它断开
 
 	subscribeID := rand.Text()
@@ -289,7 +289,7 @@ func Reply(ctx context.Context, responseURL, markdown string) error {
 		}
 		return fmt.Errorf("iwecom: reply: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var result struct {
 		ErrCode int    `json:"errcode"`
 		ErrMsg  string `json:"errmsg"`

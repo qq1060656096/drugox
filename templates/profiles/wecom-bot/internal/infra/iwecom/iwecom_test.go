@@ -33,7 +33,7 @@ func server(t *testing.T, serve func(ctx context.Context, ws *websocket.Conn)) *
 		if err != nil {
 			return
 		}
-		defer ws.CloseNow()
+		defer func() { _ = ws.CloseNow() }()
 		serve(r.Context(), ws)
 	}))
 	t.Cleanup(srv.Close)
