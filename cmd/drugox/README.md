@@ -117,7 +117,7 @@ drugox cache add memory
 | `AGENTS.md`、`README.md` | 讲缓存和启动步骤的几行 |
 | `.drugox.yaml` | `cache: none` 改成 `cache: memory` 或 `cache: redis` |
 
-它只让缓存能用，不改任何模块：生成的模块和示例模块都直接读库，哪个模块要缓存，就在它的 `data` 包里做：`Boot` 把 `a.Cache.Bin("default")` 也交给 `data.NewData`，仓储自己读缓存，并在修改和删除后删掉对应的 key；别的层和别的模块不知道有缓存。读写的写法见 [mcache](../../mcache/README.md)。
+它只让缓存能用，不改任何模块：生成的模块和示例模块都直接读库，哪个模块要缓存，就在它的 `data` 包里做：`Boot` 把 `a.Cache.Bin("default")` 交给需要缓存的仓储构造函数，仓储自己读缓存，并在修改和删除后删掉对应的 key；别的层和别的模块不知道有缓存。读写的写法见 [mcache](../../mcache/README.md)。
 
 改过的文件怎么处理和 `queue add` 一样（你的修改都留着，定不了位置的打印出来由你手工做，可以重复执行），见下一节；先看会改什么用 `--dry-run`。执行完照它打印的下一步做：`.env.example` 加了变量时把它们抄进 `.env`，用 Redis 时先 `make up`。
 
@@ -178,14 +178,14 @@ drugox module new order_item
 drugox module new order --with-queue --with-job
 ```
 
-`module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有 `NewData` 和仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有业务对象 `OrderItem`、`OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`。各层的类型：`service` 的方法收 Input、返回 Output，如 `CreateOrderItem(ctx, *CreateOrderItemInput) (*OrderItemOutput, error)`；usecase 的同名方法收 Params、返回业务对象，如 `CreateOrderItem(ctx, CreateOrderItemParams) (*OrderItem, error)`，校验和默认值在 `biz`；仓储收发业务对象。用参数在上面加功能，参数可以组合：
+`module new` 从样板 `product` 生成 `internal/module/<名字>/`：一张表，HTTP 增删改查和分页、命令行、校验、翻译和测试。各层的命名照 Kratos：以 `order_item` 为例，`data` 有仓储 `orderItemRepo`（`NewOrderItemRepo`，方法 `Save`、`Update`、`FindByID`、`List`、`Delete`），`biz` 有业务对象 `OrderItem`、`OrderItemRepo` 接口和 `OrderItemUsecase`，`service` 有 `OrderItemService`。各层的类型：`service` 的方法收 Input、返回 Output，如 `CreateOrderItem(ctx, *CreateOrderItemInput) (*OrderItemOutput, error)`；usecase 的同名方法收 Params、返回业务对象，如 `CreateOrderItem(ctx, CreateOrderItemParams) (*OrderItem, error)`，校验和默认值在 `biz`；仓储收发业务对象。用参数在上面加功能，参数可以组合：
 
 | 参数 | 中文名称 | 加上的功能 | 项目要有 |
 | --- | --- | --- | --- |
 | `--with-queue` | 消息队列 | 新建后把事件发到 topic `<名字>.created`（生产者），消费组 `<名字>.audit` 处理它（消费者），失败时重试，次数用完进死信 `<名字>.audit.dlq` | 消息队列（`--queue database` 或 `kafka`） |
 | `--with-job` | 后台任务 | 注册任务 `<名字>:purge_inactive`，用 `job run` 执行，每批 500 条删除停用超过 30 天的记录 | 无 |
 
-生成的模块不分租户：表在应用的默认库里（`database.default.default`），`Boot` 把 `a.DB.MustDefault()` 交给数据层，直接读写库，不用缓存；数据层的测试用项目的 `internal/infra/idbtest` 建临时库、执行迁移。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--profile tenant-db` 开始，要多个租户合用几个业务库、带注册登录的从 `--profile saas` 开始，只有它们带着按租户选库的 `internal/infra/idb`。在这两种项目里生成的模块也不分租户，表在共享业务库（`saas` 叫公共库）里，要分租户时手工改，步骤见[教程第 6 章](../../docs/tutorial/06-multitenancy.md)（`tenant-db`）、[从零做一个 SaaS 第 5 章](../../docs/saas/05-module.md)（`saas`）和项目 `internal/infra/idb` 的包文档。
+生成的模块不分租户：表在应用的默认库里（`database.default.default`），仓储通过 `mdb.Default.DB(ctx)` 取得当前句柄，直接读写库，不用缓存；数据层的测试用项目的 `internal/infra/idbtest` 建临时库、执行迁移。项目和模块都没有租户的参数：要每个租户一个库的项目从 `--profile tenant-db` 开始，要多个租户合用几个业务库、带注册登录的从 `--profile saas` 开始，只有它们带着按租户选库的 `internal/infra/idb`。在这两种项目里生成的模块也不分租户，表在共享业务库（`saas` 叫公共库）里，要分租户时手工改，步骤见[教程第 6 章](../../docs/tutorial/06-multitenancy.md)（`tenant-db`）、[从零做一个 SaaS 第 5 章](../../docs/saas/05-module.md)（`saas`）和项目 `internal/infra/idb` 的包文档。
 
 只要一个消费者时用 `--consume`，后面是要消费的 topic，如老系统写在已有 Kafka 里的，或者同一个项目里别的模块发的：
 
@@ -288,7 +288,7 @@ drugox module resource add order order_item --dry-run     # 什么都不改，�
 - **只加不改**：已有的代码、注释和迁移都留着，`cmd/app/main.go` 和 `config/config.yaml` 也不动。`module.go` 里只插入：`Routes` 的函数体、`Commands` 的列表原来写在一行时拆成几行，原有的内容不变。要新建的文件、要加的名字或者同名的迁移已经有了时（如同一个资源加第二次）报错，什么都不改。
 - **名字的规则**：模块可能已经用了的名字带上资源名，如 `ErrOrderItemNotFound`、`OrderItemStatusActive`、`OrderItemHTTP`、`OrderItemCommand`、`orderItemRecord`、`orderItemHTTPError`，所以新资源有自己的错误和处理错误的函数，不和模块原有的共用。和业务无关的工具（`parseID`、`queryInt`、`printJSON`、`decode` 等）模块已经有时用它的，不再加一份；还没有的 `service/imports_test.go`、各层的 `doc.go` 一起补上。错误信息的前缀是资源名，如 `order_item: not found`。
 - **`module.go` 接不上时**：`module.go` 不是通常的写法、定不了位置时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数），文件照样新建，`module.go` 不动，要加的几行打印出来，由你手工加；加之前新资源的命令和路由不能用。
-- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`、`account`、`apps`、`roles`、`employees`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `Data`、`NewData`、`now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
+- **加不了的模块**：报错并说明原因，什么都不改。分租户的模块（profile `tenant-db` 的模块、profile `saas` 的 `goods`、`account`、`apps`、`roles`、`employees`）；没有自己的表的模块（没有 `biz` 或 `data` 包，如 `module new --consume` 生成的）；不是 `module new` 生成的那种写法的模块（`data` 包没有 `now`，如 profile `saas` 别的模块，或者模块已有的共用工具和样板的参数、返回类型不一样）；迁移分在几个分组的模块；没有 `translations/zh-CN.toml` 的模块。图书示例的 `book`、`lending`、`notice`（`tenant-db` 的除外）可以加。项目没有数据库（profile `hello`）时不能用。
 - **资源名**：只能用小写字母、数字和下划线，不能和这个模块同名，也不能和项目里别的模块同名：命令名会重。
 - 加完后照打印的下一步做：`make init` 执行新的迁移，再改 `biz`、`data`、`service` 和迁移里的字段；提交前运行 `make check`。
 

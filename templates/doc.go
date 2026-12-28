@@ -64,8 +64,8 @@
 //
 // # 租户
 //
-// 样板和 tenant-db、saas 以外的 profile 的模块不分租户：Boot 把应用的默认库 a.DB.MustDefault()（配置里的
-// database.default.default）交给 data.NewData，仓储收 *gorm.DB，每次读写从 db.WithContext(ctx) 开始，
+// 样板和 tenant-db、saas 以外的 profile 的模块不分租户：app 将 database.default.default 绑定到 mdb.Default。
+// 仓储通过 mdb.Default.DB(ctx) 取得会话，事务用 mdb.Default.Transaction，
 // 数据层的测试用 internal/infra/idbtest 连库。
 //
 // tenant-db 的 internal/infra/idb（连同分租户的测试辅助 idb/idbtest）按请求里的租户选库：它的模块是多库多租户，在 data 包里用常量

@@ -26,7 +26,7 @@ go tool drugox module resource add order order_item
 | --- | --- |
 | `biz/order_item.go` | 业务对象 `OrderItem`、工厂 `NewOrderItem`、各方法的 Params、存取接口 `OrderItemRepo`、`OrderItemUsecase`、错误 `ErrOrderItemNotFound` |
 | `biz/biztest/order_item.go` | 测试用的内存仓储 `biztest.OrderItemRepo`、`biztest.NewOrderItemRepo` |
-| `data/order_item.go` | 表的行 `orderItemRecord`、仓储 `orderItemRepo` 和 `NewOrderItemRepo`；库用模块已有的 `Data` |
+| `data/order_item.go` | 表的行 `orderItemRecord`、仓储 `orderItemRepo` 和 `NewOrderItemRepo`；用 `mdb.Default.DB(ctx)` 取库 |
 | `service/order_item.go` | 各方法的 Input、`OrderItemOutput`、`OrderItemService` |
 {{if $serve}}| `entry/order_item_http.go` | `OrderItemHTTP`、`NewOrderItemHTTP`：路由 `/order_items` 的增删改查和分页 |
 {{end}}| `entry/order_item_cmd.go` | `OrderItemCommand`：命令 `order_item create`、`get`、`list` |
@@ -40,7 +40,7 @@ go tool drugox module resource add order order_item
 
 ```go
 var orderItemSvc *service.OrderItemService                                                      // Module 函数里，已有的 service 变量后面
-orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo(d)))   // Boot 最后的 return nil 前面，d 是模块已有的 Data
+orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo()))   // Boot 最后的 return nil 前面
 {{if $serve}}entry.NewOrderItemHTTP(orderItemSvc).Routes(r)                                                  // Routes 的函数体末尾
 {{end}}entry.OrderItemCommand(lctx, func() *service.OrderItemService { return orderItemSvc }),         // Commands 返回的列表末尾
 ```
@@ -59,7 +59,7 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
   | 测试 | 测试函数和辅助函数也带，如 `TestOrderItemRepo`、`TestOrderItemCommand`、`newOrderItemService`、`orderItemSeed` |
 
 - 业务上的名字各用各的：新资源有自己的错误、状态常量和处理错误的函数，不用模块已有的 `ErrNotFound`、{{if $serve}}`httpError`、{{end}}`cmdError`。
-- 只共用和业务无关的工具：`data` 的 `Data`、`NewData`、`now`，`entry` 的 {{if $serve}}`parseID`、`queryInt`、{{end}}`printJSON`，测试里的 `fieldErrors`、`biztest.ErrStorage` 等。模块已经有的用它的，没有的加在新文件里，名字不变。
+- 只共用和业务无关的工具：`data` 的 `now`，`entry` 的 {{if $serve}}`parseID`、`queryInt`、{{end}}`printJSON`，测试里的 `fieldErrors`、`biztest.ErrStorage` 等。模块已经有的用它的，没有的加在新文件里，名字不变。
 - 错误信息以资源名开头：`order_item: not found`、`order_item: create: ...`。
 
 ## `module.go` 要手工加时
@@ -67,7 +67,6 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
 `module.go` 不是通常的写法时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数），命令定不了加在哪：新文件和迁移照样生成，`module.go` 不动，改为打印原因和要加的代码。这时代码能编译，但新资源的命令{{if $serve}}和路由{{end}}还用不了。
 
 - 照打印的代码加，位置是上面“接进 `module.go`”的那几处。
-- 打印的 `Boot` 那一行自己调用了 `data.NewData(...)`：模块的 `Boot` 里已经有 `Data` 时用已有的那个，写成 `data.NewOrderItemRepo(d)`，不要再建一个。
 - 交给命令的是取 service 的函数，不是 service 本身：构造命令时模块还没有 `Boot`。
 - 加完后 `go build ./...`，再 `go run ./cmd/app order_item --help` 确认命令已经注册。
 
@@ -92,8 +91,7 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
 | --- | --- |
 | 文件、名字或迁移已经有了 | 模块已经有这个资源，或者这个名字另有用处：换一个资源名；只是迁移重名时用 `--plural` 换复数 |
 | 模块没有自己的表（没有 `biz`、`data` 的代码，如 `module new --consume` 生成的） | 没有可以接着加的地方：问用户，一般是用 `go tool drugox module new order_item` 另建一个模块 |
-| 模块不是 `module new` 生成的那种写法（`data` 包没有 `Data`、`NewData` 或 `now`） | 问用户：另建一个模块，还是照下面的“手工加”放进这个模块，移过来的代码照模块已有资源的写法改 |
-| 模块的 `data` 包自己选库（`Data` 里放的不是 `*gorm.DB`），报错让你 add the resource by hand | 照下面的“手工加” |
+| 模块不是 `module new` 生成的那种写法（`data` 包没有 `now`） | 问用户：另建一个模块，还是照下面的“手工加”放进这个模块，移过来的代码照模块已有资源的写法改 |
 | 模块已有的共用工具（如 `printJSON`）参数或返回类型和新代码要的不一样 | 照下面的“手工加”，移过来的代码改成调用模块已有的那份，不要改模块已有的 |
 | 模块的迁移分在几个分组 | 照下面的“手工加”，新表放哪个分组问用户 |
 | 模块没有 `translations/zh-CN.toml` | 照下面的“手工加”，把参照的 `translations/zh-CN.toml` 也移过来，并照参照的 `module.go` 接上 `Translations` |
@@ -123,7 +121,7 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
 3. 改名：照上面“名字”一节，不带资源名的包级名字都带上资源名（`record` → `orderItemRecord`、`Command` → `OrderItemCommand`、`ErrNotFound` → `ErrOrderItemNotFound` 等）；共用的工具目标已经有时删掉移过来的那份。以 `go build ./...`、`go vet ./...` 报的重复定义为准。
 4. 迁移：参照的迁移是 `migrations/default/<序号>_<日期>_create_order_items.order_item.<数据库>.sql`，把文件名里的模块段换成目标模块名（`...create_order_items.order.<数据库>.sql`）。目标模块的迁移不在 `default` 分组时，把文件移到那个分组，序号改成那个分组的下一个。如果已经有执行过的同名迁移，停下来问用户。
 5. 照上面“接进 `module.go`”的那几处改目标模块的 `module.go`。
-6. 目标模块的 `data` 包不是参照的写法时（如 `Data` 里放的不是 `*gorm.DB`）：移过来的 `data`、入口、测试和迁移照目标模块已有资源的写法改，项目的 `AGENTS.md` 里写了这个项目的模块怎么写。
+6. 目标模块的 `data` 包不是参照的写法时（如仓储需要访问其他数据库）：移过来的 `data`、入口、测试和迁移照目标模块已有资源的写法改，项目的 `AGENTS.md` 里写了这个项目的模块怎么写。
 7. 清理：迁移改名、代码移走之后，删掉 `internal/module/order_item`。公共步骤里的 grep 这次一定有输出（目标模块里的新代码就叫 `OrderItem`），改成确认目录已经删掉、`cmd/app/main.go` 里没有 `order_item`、`ls migrations/*/*.order_item.*.sql` 没有文件。
 
 ## 检查

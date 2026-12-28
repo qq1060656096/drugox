@@ -9,10 +9,10 @@
 //	         把 Input 转成 biz 的 Params 调用 ProductUsecase，把结果转成 Output；不校验，不知道是谁在调用
 //	biz      业务对象 Product 和造它的工厂 NewProduct、参数 CreateProductParams 等、存取接口 ProductRepo、
 //	         业务规则 ProductUsecase：校验、整理、默认值都在这里；不依赖 HTTP 和数据库
-//	data     Data（数据库）和 ProductRepo 的实现 productRepo：用 gorm 读写表 products，收发 biz.Product，
+//	data     ProductRepo 的实现 productRepo：用 gorm 读写表 products，收发 biz.Product，
 //	         表的一行 record 只在 data 里
 //
-// 各层的类型和构造函数照 Kratos 命名：NewData、NewProductRepo、NewProductUsecase、NewProductService。
+// 各层的类型和构造函数照 Kratos 命名：NewProductRepo、NewProductUsecase、NewProductService。
 // 本包只负责组装：Boot 里按 data → biz → service 创建，app.Module 的其他字段注册各个入口。
 // 表在应用的默认库里（config/config.yaml 的 database.default.default），表结构写在项目迁移目录里
 // 模块是 product 的迁移文件中，由应用的 migrate up 执行（make init）。
@@ -117,8 +117,10 @@ func Module() app.Module {
 			}
 			//drugox:end
 			// 表在应用的默认库里，即 config/config.yaml 的 database.default.default
-			d := data.NewData(a.DB.MustDefault())
-			uc := biz.NewProductUsecase(data.NewProductRepo(d))
+			if _, err := a.DB.Default(); err != nil {
+				return err
+			}
+			uc := biz.NewProductUsecase(data.NewProductRepo())
 			//drugox:if queue
 			svc = service.NewProductService(uc, service.WithEvents(p, topicCreated))
 			//drugox:else

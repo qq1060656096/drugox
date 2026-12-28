@@ -40,8 +40,7 @@ type resourceSites struct {
 	holder  ast.Stmt          // fn 里包含 lit 的最外层语句
 	lastVar ast.Stmt          // fn 里最后一条声明 service 变量的 var 语句，没有时为 nil
 
-	ret  ast.Stmt // Boot 最后的 return nil
-	data string   // Boot 里取 *data.Data 的表达式：已有的变量，或者 data.NewData(a.DB.MustDefault())
+	ret ast.Stmt // Boot 最后的 return nil
 
 	hasRoutes bool           // app.Module 有 Routes
 	routes    *ast.BlockStmt // Routes 的函数体
@@ -56,18 +55,15 @@ type resourceSites struct {
 // f 的名字要是相对项目根目录的路径（如 internal/module/order/module.go），模块自己的包按它认。
 func newResourceRegistration(f *goFile, n resourceNames, http bool) *resourceRegistration {
 	r := &resourceRegistration{http: http, typ: camel(n.singular), svc: lowerCamel(n.singular) + "Svc"}
-	// 这里不知道项目的 module 路径，模块的 service、data 包按导入路径的结尾认
-	var servicePath, dataPath string
+	// 这里不知道项目的 module 路径，模块的 service 包按导入路径的结尾认
+	var servicePath string
 	dir := path.Dir(f.name)
 	for _, p := range f.imports() {
-		switch {
-		case strings.HasSuffix(p, "/"+dir+"/service"):
+		if strings.HasSuffix(p, "/"+dir+"/service") {
 			servicePath = p
-		case strings.HasSuffix(p, "/"+dir+"/data"):
-			dataPath = p
 		}
 	}
-	r.sites, _ = r.find(f, servicePath, dataPath) // 定不了位置的原因留给 add 说
+	r.sites, _ = r.find(f, servicePath) // 定不了位置的原因留给 add 说
 	return r
 }
 
@@ -76,9 +72,9 @@ func (r *resourceRegistration) varLine() string {
 	return "var " + r.svc + " *service." + r.typ + "Service"
 }
 
-// bootLine 返回 Boot 里创建 service 的语句，data 是取 *data.Data 的表达式。
-func (r *resourceRegistration) bootLine(data string) string {
-	return fmt.Sprintf("%s = service.New%sService(biz.New%sUsecase(data.New%sRepo(%s)))", r.svc, r.typ, r.typ, r.typ, data)
+// bootLine 返回 Boot 里创建 service 的语句。
+func (r *resourceRegistration) bootLine() string {
+	return fmt.Sprintf("%s = service.New%sService(biz.New%sUsecase(data.New%sRepo()))", r.svc, r.typ, r.typ, r.typ)
 }
 
 // routeLine 返回 Routes 里注册路由的语句，router 是路由器的变量名。
@@ -103,10 +99,10 @@ func (r *resourceRegistration) commandsField() string {
 		"}"
 }
 
-// find 在 f 里找接线的几处，service、data 包的路径是 servicePath、dataPath（没导入时传空串）。
+// find 在 f 里找接线的几处，service 包的路径是 servicePath（没导入时传空串）。
 // 有定不了的位置时返回第一处的原因，其余读得出来的照样填上。
-func (r *resourceRegistration) find(f *goFile, servicePath, dataPath string) (*resourceSites, error) {
-	s := &resourceSites{data: "data.NewData(a.DB.MustDefault())", router: "r", lctx: "lctx"}
+func (r *resourceRegistration) find(f *goFile, servicePath string) (*resourceSites, error) {
+	s := &resourceSites{router: "r", lctx: "lctx"}
 	s.fn, s.lit = moduleLiteral(f)
 	if s.lit == nil {
 		return s, errors.New("there is not exactly one app.Module{...}")
@@ -132,7 +128,7 @@ func (r *resourceRegistration) find(f *goFile, servicePath, dataPath string) (*r
 		}
 	}
 
-	errs = append(errs, s.readBoot(f, dataPath))
+	errs = append(errs, s.readBoot())
 	if r.http {
 		errs = append(errs, s.readRoutes())
 	}
@@ -163,8 +159,8 @@ func declaresService(f *goFile, st ast.Stmt, servicePath string) bool {
 	return false
 }
 
-// readBoot 读 app.Module 的 Boot：最后的 return nil，和 *data.Data 从哪来。
-func (s *resourceSites) readBoot(f *goFile, dataPath string) error {
+// readBoot 读 app.Module 的 Boot：最后的 return nil。
+func (s *resourceSites) readBoot() error {
 	kv := keyValue(s.lit, "Boot")
 	if kv == nil {
 		return errors.New("app.Module has no Boot")
@@ -173,14 +169,6 @@ func (s *resourceSites) readBoot(f *goFile, dataPath string) error {
 	if !ok {
 		return errors.New("Boot is not a function literal")
 	}
-	a := paramName(fl.Type, 1)
-	if a != "" {
-		s.data = "data.NewData(" + a + ".DB.MustDefault())"
-	}
-	d := dataVariable(f, fl.Body, dataPath)
-	if d != "" {
-		s.data = d
-	}
 	if n := len(fl.Body.List); n > 0 {
 		if ret, ok := fl.Body.List[n-1].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
 			if id, ok := ret.Results[0].(*ast.Ident); ok && id.Name == "nil" {
@@ -188,41 +176,10 @@ func (s *resourceSites) readBoot(f *goFile, dataPath string) error {
 			}
 		}
 	}
-	switch {
-	case s.ret == nil:
+	if s.ret == nil {
 		return errors.New("Boot does not end with return nil")
-	case d == "" && a == "":
-		return errors.New("Boot has no variable that holds data.NewData(...), and its *app.App parameter has no name")
 	}
 	return nil
-}
-
-// dataVariable 返回函数体 body 最外层用 data 包（路径 dataPath）的 NewData 定义的变量的名字，
-// 如 d := data.NewData(db) 的 d；没有时返回空串。
-func dataVariable(f *goFile, body *ast.BlockStmt, dataPath string) string {
-	if dataPath == "" {
-		return ""
-	}
-	imports := f.imports()
-	for _, st := range body.List {
-		as, ok := st.(*ast.AssignStmt)
-		if !ok || as.Tok != token.DEFINE || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
-			continue
-		}
-		id, isIdent := as.Lhs[0].(*ast.Ident)
-		call, isCall := as.Rhs[0].(*ast.CallExpr)
-		if !isIdent || !isCall || id.Name == "_" {
-			continue
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "NewData" {
-			continue
-		}
-		if x, ok := sel.X.(*ast.Ident); ok && imports[x.Name] == dataPath {
-			return id.Name
-		}
-	}
-	return ""
 }
 
 // readRoutes 读 app.Module 的 Routes：函数体和路由器的变量名。没有 Routes 不算错，加的时候加整个字段。
@@ -316,7 +273,7 @@ func (r *resourceRegistration) lines() []string {
 	}
 	lines := []string{
 		where, r.varLine(),
-		"in Boot, before the final return nil:", r.bootLine(s.data),
+		"in Boot, before the final return nil:", r.bootLine(),
 	}
 	if r.http {
 		if s.hasRoutes {
@@ -338,7 +295,7 @@ func (r *resourceRegistration) lines() []string {
 func (r *resourceRegistration) add(e *goEditor, modulePath, dir string) error {
 	f := e.file
 	pkg := func(name string) string { return modulePath + "/" + path.Join(dir, name) }
-	s, err := r.find(f, pkg("service"), pkg("data"))
+	s, err := r.find(f, pkg("service"))
 	if err != nil {
 		return err
 	}
@@ -383,7 +340,7 @@ func (r *resourceRegistration) add(e *goEditor, modulePath, dir string) error {
 	// Boot：赋值放在最后的 return nil 前面
 	at := stmtStart(f, s.ret)
 	indent, _ := lineIndent(f, at)
-	e.insert(at, r.bootLine(s.data)+"\n"+indent)
+	e.insert(at, r.bootLine()+"\n"+indent)
 
 	// service 变量：接在已有的 service 变量后面，没有时放在 app.Module{...} 那条语句前面
 	if s.lastVar != nil {

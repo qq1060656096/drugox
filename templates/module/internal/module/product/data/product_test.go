@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/module/internal/infra/idbtest"
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 )
@@ -26,8 +28,8 @@ func newProduct(t *testing.T, p biz.CreateProductParams) *biz.Product {
 // TestRepo 在临时库上执行项目的实际迁移，验证表结构和仓储的增删改查、分页。
 func TestRepo(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewProductRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewProductRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	first, err := repo.Save(ctx, newProduct(t, biz.CreateProductParams{Name: "First", Description: "one", Status: biz.StatusActive}))
 	require.NoError(t, err)
@@ -68,8 +70,8 @@ func TestRepo(t *testing.T) {
 // TestRepoPurgeInactive 检查分批删除停用且最后修改时间早于 before 的记录。
 func TestRepoPurgeInactive(t *testing.T) {
 	_, db := idbtest.Open(t)
-	repo := NewProductRepo(NewData(db))
-	ctx := t.Context()
+	repo := NewProductRepo()
+	ctx := mdb.Default.WithDB(t.Context(), db)
 
 	old := now().Add(-48 * time.Hour)
 	var ids []uint64

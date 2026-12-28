@@ -107,7 +107,7 @@ func TestResourceRegistration(t *testing.T) {
 
 	const (
 		itemVar     = "var orderItemSvc *service.OrderItemService"
-		itemBoot    = "orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo(d)))"
+		itemBoot    = "orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo()))"
 		itemRoute   = "entry.NewOrderItemHTTP(orderItemSvc).Routes(r)"
 		itemCommand = "entry.OrderItemCommand(lctx, func() *service.OrderItemService { return orderItemSvc }),"
 	)
@@ -156,7 +156,7 @@ func TestResourceRegistration(t *testing.T) {
 			"\t"+itemVar+"\n"+
 			"\tvar orderRefundSvc *service.OrderRefundService\n")
 		assert.Contains(t, out, "\t\t\t"+itemBoot+"\n"+
-			"\t\t\torderRefundSvc = service.NewOrderRefundService(biz.NewOrderRefundUsecase(data.NewOrderRefundRepo(d)))\n"+
+			"\t\t\torderRefundSvc = service.NewOrderRefundService(biz.NewOrderRefundUsecase(data.NewOrderRefundRepo()))\n"+
 			"\t\t\treturn nil\n")
 		assert.Contains(t, out, "\t\t\tentry.NewHTTP(svc).Routes(r)\n"+
 			"\t\t\t"+itemRoute+"\n"+
@@ -185,12 +185,12 @@ func TestResourceRegistration(t *testing.T) {
 		}, reg.lines())
 	})
 
-	// Boot 里没有 data.NewData：Data 在 NewUsecase 里建，新资源自己建一个
+	// 已有模块在 NewUsecase 里装配，新增资源直接创建仓储
 	t.Run("lite book", func(t *testing.T) {
 		dir := newProject(t, "--profile", "lite")
 		src := readText(t, dir, "internal/module/book/module.go")
 		reg, out := mustRegisterResource(t, src, "book", "book_tag", true)
-		const boot = "bookTagSvc = service.NewBookTagService(biz.NewBookTagUsecase(data.NewBookTagRepo(data.NewData(a.DB.MustDefault()))))"
+		const boot = "bookTagSvc = service.NewBookTagService(biz.NewBookTagUsecase(data.NewBookTagRepo()))"
 		assert.Contains(t, out, "\tvar svc *service.BookService\n"+
 			"\tvar bookTagSvc *service.BookTagService\n")
 		assert.Contains(t, out, "\t\t\tsvc = service.NewBookService(uc)\n"+
@@ -210,7 +210,7 @@ func TestResourceRegistration(t *testing.T) {
 	t.Run("saas", func(t *testing.T) {
 		dir := newProject(t, "--profile", "saas")
 
-		// 自带模块没有共享的 Data，这里只测试接线。两个 service 写在 var 块里，新变量另起一条 var
+		// 这里只测试接线。两个 service 写在 var 块里，新变量另起一条 var
 		t.Run("tenants", func(t *testing.T) {
 			src := readText(t, dir, "internal/module/tenants/module.go")
 			_, out := mustRegisterResource(t, src, "tenants", "tenant_log", true)
@@ -218,16 +218,15 @@ func TestResourceRegistration(t *testing.T) {
 				"\t)\n"+
 				"\tvar tenantLogSvc *service.TenantLogService\n"+
 				"\treturn app.Module{\n")
-			assert.Contains(t, out, "\t\t\ttenantLogSvc = service.NewTenantLogService(biz.NewTenantLogUsecase(data.NewTenantLogRepo(data.NewData(a.DB.MustDefault()))))\n"+
+			assert.Contains(t, out, "\t\t\ttenantLogSvc = service.NewTenantLogService(biz.NewTenantLogUsecase(data.NewTenantLogRepo()))\n"+
 				"\t\t\treturn nil\n", "Boot has no shared data variable in this module")
 			assert.Contains(t, out, "\t\tRoutes: func(r chi.Router, a *app.App) {\n"+
-				"\t\t\tr.Use(idb.Middleware(a.DB))\n"+
 				"\t\t\tentry.NewHTTP(register).Routes(r)\n"+
 				"\t\t\tentry.NewTenantLogHTTP(tenantLogSvc).Routes(r)\n"+
 				"\t\t},\n")
 			assert.Contains(t, out, "\t\t\treturn []*cobra.Command{\n"+
-				"\t\t\t\tentry.Command(lctx, func(ctx context.Context) (context.Context, *service.DatabaseService) {\n"+
-				"\t\t\t\t\treturn idb.WithManager(ctx, a.DB), databases\n"+
+				"\t\t\t\tentry.Command(lctx, func() *service.DatabaseService {\n"+
+				"\t\t\t\t\treturn databases\n"+
 				"\t\t\t\t}),\n"+
 				"\t\t\t\tentry.TenantLogCommand(lctx, func() *service.TenantLogService { return tenantLogSvc }),\n"+
 				"\t\t\t}\n")
@@ -242,7 +241,7 @@ func TestResourceRegistration(t *testing.T) {
 			assert.Contains(t, out, "\t)\n"+
 				"\tvar goodsTagSvc *service.GoodsTagService\n"+
 				"\treturn app.Module{\n")
-			assert.Contains(t, out, "\t\t\tgoodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo(data.NewData(a.DB.MustDefault()))))\n"+
+			assert.Contains(t, out, "\t\t\tgoodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo()))\n"+
 				"\t\t\treturn nil\n")
 			assert.Contains(t, out, "\t\t\th.Routes(r)\n"+
 				"\t\t\tentry.NewGoodsTagHTTP(goodsTagSvc).Routes(r)\n"+
@@ -257,7 +256,7 @@ func TestResourceRegistration(t *testing.T) {
 				"in Module, before app.Module{...}:",
 				"var goodsTagSvc *service.GoodsTagService",
 				"in Boot, before the final return nil:",
-				"goodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo(data.NewData(a.DB.MustDefault()))))",
+				"goodsTagSvc = service.NewGoodsTagService(biz.NewGoodsTagUsecase(data.NewGoodsTagRepo()))",
 				"in Routes:",
 				"entry.NewGoodsTagHTTP(goodsTagSvc).Routes(r)",
 				"in app.Module{...}:",
@@ -269,7 +268,7 @@ func TestResourceRegistration(t *testing.T) {
 	})
 
 	t.Run("cannot place", func(t *testing.T) {
-		const fallbackBoot = "orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo(data.NewData(a.DB.MustDefault()))))"
+		const fallbackBoot = "orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo()))"
 		taken := strings.Replace(order, "var svc *service.OrderService", "var svc, orderItemSvc *service.OrderService", 1)
 		require.NotEqual(t, order, taken)
 		tests := []struct {

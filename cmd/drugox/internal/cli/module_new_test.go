@@ -56,8 +56,8 @@ func TestModuleNew(t *testing.T) {
 		assert.NotContains(t, text, "drugox:", f)
 	}
 	// 模块直接用应用的默认库和缓存 bin default，测试用项目的 idbtest 连库
-	assert.Contains(t, readText(t, module, "module.go"), "data.NewData(a.DB.MustDefault())")
-	assert.Contains(t, readText(t, module, "data/data.go"), "\nfunc NewData(db *gorm.DB) *Data {\n")
+	assert.Contains(t, readText(t, module, "module.go"), "a.DB.Default()")
+	assert.Contains(t, readText(t, module, "data/product.go"), "mdb.Default.DB(ctx)")
 	assert.Contains(t, readText(t, module, "data/product.go"), "\ntype productRepo struct {\n")
 	assert.Contains(t, readText(t, module, "data/product_test.go"), `"example.com/demo/internal/infra/idbtest"`)
 	for _, s := range []string{"mqueue", "mjob", "PurgeInactive", "tenant", "Tenan", "租户", `internal/infra/idb"`} {
@@ -163,7 +163,7 @@ func TestModuleNewVariants(t *testing.T) {
 		}, migrationFiles(t, dir, "default"))
 		assert.Equal(t, before, migrationFiles(t, dir, "tenant"), "the tenant databases keep only the profile's tables")
 		assert.Contains(t, out, "Created migration files:\n  migrations/default/000001_")
-		assert.Contains(t, readText(t, dir, "internal/module/product/module.go"), "data.NewData(a.DB.MustDefault())")
+		assert.Contains(t, readText(t, dir, "internal/module/product/module.go"), "a.DB.Default()")
 		assert.NotContains(t, out, "--tenant-id")
 	})
 	t.Run("without idb in the project", func(t *testing.T) {
@@ -749,7 +749,7 @@ func TestModuleNewFeatures(t *testing.T) {
 			assert.Equal(t, opts.Job, strings.Contains(main, "Jobs:"), "jobs")
 			assert.Equal(t, opts.Job, strings.Contains(readText(t, module, "biz/order.go"), "PurgeInactive"), "purge in biz")
 			// 表在应用的默认库里，没有 tenant_id 列
-			assert.Contains(t, main, "data.NewData(a.DB.MustDefault())")
+			assert.Contains(t, main, "a.DB.Default()")
 
 			migrations := migrationFiles(t, dir, "default")
 			require.Len(t, migrations, 1)

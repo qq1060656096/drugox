@@ -150,10 +150,9 @@ assistant (Claude Code, Codex and so on) follow the guides in `docs/agent/` (in 
 reference module with `module new`, changes the target module after it, then deletes the reference. `AGENTS.md`
 lists the guides.
 
-Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewData` and `data.NewOrderRepo`
+Modules are layered as `entry → service → biz ← data`, named as in Kratos: `data.NewOrderRepo`
 → `biz.NewOrderUsecase` → `service.NewOrderService`, whose methods such as `CreateOrder` take a `*CreateOrderInput`
-and return an `*OrderOutput`; validation and defaults live in `biz`, on parameter types such as `CreateOrderParams`. The data layer uses the business database
-(`a.DB.MustDefault()`) that the module's `Boot` passes to `data.NewData`.
+and return an `*OrderOutput`; validation and defaults live in `biz`, on parameter types such as `CreateOrderParams`. Repositories call `mdb.Default.DB(ctx)` to get the default database or current transaction.
 To change a table, add a migration with `go tool drugox migrate new <module> <name>`; never edit a
 migration that has been applied.
 {{- if and (ne .Queue "none") (.Has "queue")}}

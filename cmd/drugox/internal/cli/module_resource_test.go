@@ -470,9 +470,6 @@ func TestResourcePlanErrors(t *testing.T) {
 		{name: "module of the saas profile split by tenant", project: func(t *testing.T) string { return newProject(t, "--profile", "saas") },
 			opts: resourceAddOptions{Module: "goods", Resource: "goods_tag"}, target: errResourceMismatch,
 			wantErr: []string{"module goods keeps its data by tenant (see internal/module/goods/data/", "docs/agent/module-resource.md"}},
-		{name: "Data without a gorm.DB", setup: func(t *testing.T, dir string) {
-			replace(t, dir, module+"data/data.go", "\tdb *gorm.DB\n", "\tdb func() *gorm.DB\n")
-		}, target: errResourceMismatch, wantErr: []string{"keeps its data by tenant"}},
 		{name: "module without a table", project: func(t *testing.T) string {
 			dir := newProject(t, "--queue", "database")
 			_, err := moduleNew(t, dir, moduleNewOptions{Name: "receipt", Consume: "mall.order.confirm_due"}, "v0.1.0")
@@ -483,10 +480,9 @@ func TestResourcePlanErrors(t *testing.T) {
 		{name: "data package without now", setup: func(t *testing.T, dir string) {
 			replace(t, dir, module+"data/data.go", "func now() time.Time {", "func current() time.Time {")
 		}, target: errResourceMismatch, wantErr: []string{"internal/module/order/data does not declare now"}},
-		{name: "NewData with other parameters", setup: func(t *testing.T, dir string) {
-			replace(t, dir, module+"data/data.go", "func NewData(db *gorm.DB) *Data {", "func NewData(db *gorm.DB, _ bool) *Data {")
-		}, target: errResourceMismatch,
-			wantErr: []string{module + "data/data.go declares NewData as func(*gorm.DB, bool) (*Data)", "uses it as func(*gorm.DB) (*Data)"}},
+		{name: "now with other parameters", setup: func(t *testing.T, dir string) {
+			replace(t, dir, module+"data/data.go", "func now() time.Time {", "func now(_ bool) time.Time {")
+		}, target: errResourceMismatch, wantErr: []string{module + "data/data.go declares now as func(bool) (time.Time)", "uses it as func() (time.Time)"}},
 		{name: "shared helper with other parameters", setup: func(t *testing.T, dir string) {
 			replace(t, dir, module+"entry/cmd.go", "func printJSON(cmd *cobra.Command, v any) error {", "func printJSON(w io.Writer, v any) error {")
 		}, target: errResourceMismatch,
@@ -655,7 +651,7 @@ func TestResourceAdd(t *testing.T) {
 		assertGofmt(t, []byte(got))
 		for _, code := range []string{
 			"\tvar svc *service.OrderService\n\tvar orderItemSvc *service.OrderItemService\n",
-			"\t\t\torderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo(d)))\n\t\t\treturn nil\n",
+			"\t\t\torderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo()))\n\t\t\treturn nil\n",
 			"\t\t\tentry.NewOrderItemHTTP(orderItemSvc).Routes(r)\n",
 			"\t\t\t\tentry.OrderItemCommand(lctx, func() *service.OrderItemService { return orderItemSvc }),\n",
 		} {
@@ -773,7 +769,7 @@ func TestResourceAddManualRegistration(t *testing.T) {
 		"  in Module, after the service variables:\n" +
 		"    var orderItemSvc *service.OrderItemService\n" +
 		"  in Boot, before the final return nil:\n" +
-		"    orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo(data.NewData(a.DB.MustDefault()))))\n" +
+		"    orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo()))\n" +
 		"  in Routes:\n" +
 		"    entry.NewOrderItemHTTP(orderItemSvc).Routes(r)\n" +
 		"  in the list that Commands returns:\n" +

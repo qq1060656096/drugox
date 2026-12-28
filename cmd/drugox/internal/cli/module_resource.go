@@ -304,11 +304,11 @@ var resourceNoProse = []string{"HTTP", "Command", "Repo", "record", "find", "see
 
 // resourceShared 是样板里和业务无关的共用工具：包（相对模块目录）→ 名字。目标模块有就用它的，新文件里那份删掉；
 // 没有就留在样板声明它的那个文件对应的新文件里，名字不变。目标模块的那份要和样板的参数、返回类型一样，见 declShape。
-// data 的三个在样板的 data/data.go 里，新资源不带这个文件，目标模块必须已经有。
+// data 的 now在样板的 data/data.go 里，新资源不带这个文件，目标模块必须已经有。
 // TestNoTransportImports 检查的是整个 service 包，模块有一个就够：样板的 service/imports_test.go 里只有它，
 // 目标模块有它时这个文件删空了，就不加。
 var resourceShared = map[string][]string{
-	"data":        {"Data", "NewData", "now"},
+	"data":        {"now"},
 	"entry":       {"parseID", "queryInt", "printJSON", "decode", "serve", "zhContext"},
 	"biz":         {"fieldErrors"},
 	"biz/biztest": {"ErrStorage"},
@@ -516,7 +516,7 @@ func readResourceModule(root, dir string) (resourceModule, error) {
 	return m, nil
 }
 
-// check 检查模块 m 是能接着加资源 n 的样子：有 biz、data 两个包，data 里有不分租户的 Data、NewData 和 now，
+// check 检查模块 m 是能接着加资源 n 的样子：有 biz、data 两个包，data 里有共用的 now，
 // 模块已有的共用工具（resourceShared）和样板 sample（见 parseSamplePackages）里的参数、返回类型一样。
 // 不是时返回包装 errResourceMismatch 的错误。返回模块已有的共用工具：包 → 名字。
 func (m resourceModule) check(ctx context.Context, n resourceNames, sample map[string][]*goFile) (map[string][]string, error) {
@@ -531,7 +531,7 @@ func (m resourceModule) check(ctx context.Context, n resourceNames, sample map[s
 			return nil, mismatch(mlang.T(ctx, "module {{.Name}} has no table of its own: there is no Go code in {{.Dir}}; to add a table, generate a module with drugox module new {{.Resource}}", vars))
 		}
 	}
-	// 分租户的模块：data 包声明了 Tenancy，或者 Data 里放的不是 *gorm.DB（tenant-db、saas 的是按租户选库的 idb）。
+	// 分租户的模块：data 包声明了 Tenancy。
 	// 先看 Tenancy：分租户的模块 data 包的写法本来就和样板不一样，说它“不是 module new 的写法”没说到点上
 	data := m["data"]
 	byTenant := func(f *goFile) error {
@@ -547,10 +547,6 @@ func (m resourceModule) check(ctx context.Context, n resourceNames, sample map[s
 			return nil, mismatch(mlang.T(ctx, "module {{.Name}} is not laid out as drugox module new generates modules: {{.Dir}} does not declare {{.Decl}}, which the code of the new resource uses; to add a table, generate a module with drugox module new {{.Resource}}", vars))
 		}
 	}
-	if dataFile, dataDecl := data.find("Data", false); !holdsGormDB(dataFile, dataDecl) {
-		return nil, byTenant(dataFile)
-	}
-
 	have := map[string][]string{}
 	for _, pkg := range resourcePackages {
 		for _, name := range resourceShared[pkg] {
@@ -571,40 +567,6 @@ func (m resourceModule) check(ctx context.Context, n resourceNames, sample map[s
 		}
 	}
 	return have, nil
-}
-
-// holdsGormDB 报告声明 d（在文件 f 里）里的结构体 Data 是不是有字段 db *gorm.DB，也就是样板那样不分租户的 Data。
-func holdsGormDB(f *goFile, d ast.Decl) bool {
-	g, ok := d.(*ast.GenDecl)
-	if !ok {
-		return false
-	}
-	for _, spec := range g.Specs {
-		ts, ok := spec.(*ast.TypeSpec)
-		if !ok || ts.Name.Name != "Data" {
-			continue
-		}
-		st, ok := ts.Type.(*ast.StructType)
-		if !ok {
-			return false
-		}
-		for _, field := range st.Fields.List {
-			if !slices.ContainsFunc(field.Names, func(id *ast.Ident) bool { return id.Name == "db" }) {
-				continue
-			}
-			star, ok := field.Type.(*ast.StarExpr)
-			if !ok {
-				return false
-			}
-			sel, ok := star.X.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "DB" {
-				return false
-			}
-			x, ok := sel.X.(*ast.Ident)
-			return ok && f.imports()[x.Name] == "gorm.io/gorm"
-		}
-	}
-	return false
 }
 
 // declShape 返回包级声明 d（在文件 f 里）的样子，用来比较目标模块的共用工具和样板的是不是一样：函数是类型参数、

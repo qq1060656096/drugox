@@ -10,6 +10,8 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/module/internal/module/product/biz"
 )
 
@@ -52,20 +54,23 @@ func toRecord(p *biz.Product) record {
 
 // productRepo 是 biz.ProductRepo 的实现：用 gorm 读写表 products（表结构见项目迁移目录里模块是 product 的迁移）。
 type productRepo struct {
-	data *Data
 }
 
-// NewProductRepo 返回在 data 的数据库上存取的 biz.ProductRepo。
-func NewProductRepo(data *Data) biz.ProductRepo {
-	return &productRepo{data: data}
+// NewProductRepo 返回在当前默认库上存取的 biz.ProductRepo。
+func NewProductRepo() biz.ProductRepo {
+	return &productRepo{}
 }
 
 // Save 插入记录 p，返回保存后的整条记录（填上 ID、CreatedAt、UpdatedAt）。
 func (r *productRepo) Save(ctx context.Context, p *biz.Product) (*biz.Product, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rec := toRecord(p)
 	rec.CreatedAt = now()
 	rec.UpdatedAt = rec.CreatedAt // 时间不是零值时 gorm 不会再自动设置
-	if err := r.data.db.WithContext(ctx).Create(&rec).Error; err != nil {
+	if err := db.Create(&rec).Error; err != nil {
 		return nil, fmt.Errorf("product: create: %w", err)
 	}
 	return rec.toBiz(), nil
@@ -74,9 +79,12 @@ func (r *productRepo) Save(ctx context.Context, p *biz.Product) (*biz.Product, e
 // Update 按 p.ID 更新名称、描述和状态，并把修改时间设为当前时间；然后从库里读回整条记录返回。
 // 记录不存在时返回 biz.ErrNotFound。
 func (r *productRepo) Update(ctx context.Context, p *biz.Product) (*biz.Product, error) {
-	db := r.data.db.WithContext(ctx)
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	// 用 map 只更新这几列；map 里写了 updated_at，gorm 就不会再用它自己的当前时间覆盖
-	err := db.Model(&record{}).Where("id = ?", p.ID).Updates(map[string]any{
+	err = db.Model(&record{}).Where("id = ?", p.ID).Updates(map[string]any{
 		"name":        p.Name,
 		"description": p.Description,
 		"status":      p.Status,
@@ -96,7 +104,11 @@ func (r *productRepo) Update(ctx context.Context, p *biz.Product) (*biz.Product,
 
 // FindByID 返回 ID 为 id 的记录，不存在时返回 biz.ErrNotFound。
 func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, error) {
-	rec, err := find(r.data.db.WithContext(ctx), id)
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := find(db, id)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +117,10 @@ func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, er
 
 // List 按 ID 倒序（新的在前）返回第 page 页（从 1 开始）的 size 条记录，以及记录总数。
 func (r *productRepo) List(ctx context.Context, page, size int) ([]*biz.Product, int64, error) {
-	db := r.data.db.WithContext(ctx)
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	var total int64
 	if err := db.Model(&record{}).Count(&total).Error; err != nil {
 		return nil, 0, fmt.Errorf("product: count: %w", err)
@@ -123,7 +138,11 @@ func (r *productRepo) List(ctx context.Context, page, size int) ([]*biz.Product,
 
 // Delete 删除 ID 为 id 的记录，不存在时返回 biz.ErrNotFound。
 func (r *productRepo) Delete(ctx context.Context, id uint64) error {
-	res := r.data.db.WithContext(ctx).Delete(&record{}, id)
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return err
+	}
+	res := db.Delete(&record{}, id)
 	if res.Error != nil {
 		return fmt.Errorf("product: delete %d: %w", id, res.Error)
 	}
@@ -138,10 +157,13 @@ func (r *productRepo) Delete(ctx context.Context, id uint64) error {
 // PurgeInactive 删除状态是停用、最后修改时间早于 before 的记录，每批最多 batch 条：查出一批 ID，删掉，
 // 直到不满一批为止；返回删除的条数。
 func (r *productRepo) PurgeInactive(ctx context.Context, before time.Time, batch int) (int64, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return 0, err
+	}
 	// 表里的时间是 UTC（见 now），比较前把 before 也换成 UTC：SQLite 把时间按原时区存成文本、按文本比较，
 	// 不换的话东八区的 before 会比同一时刻的 UTC 时间大，没到期的记录也会被删
 	before = before.UTC()
-	db := r.data.db.WithContext(ctx)
 	inactive := func() *gorm.DB {
 		return db.Model(&record{}).Where("status = ? AND updated_at < ?", biz.StatusInactive, before)
 	}
