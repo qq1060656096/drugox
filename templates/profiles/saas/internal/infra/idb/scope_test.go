@@ -29,23 +29,25 @@ func TestMiddleware(t *testing.T) {
 			require.ErrorIs(t, err, idb.ErrScopeNotFound)
 		}
 		// 鉴权中间件查公共库，随后把租户 ID 交给服务。
-		require.NoError(t, idb.Public.Use(ctx, func(ctx context.Context) error {
-			_, err := idb.Public.DB(ctx)
-			return err
-		}))
+		public, releasePublic, err := idb.Public.WithDB(ctx)
+		require.NoError(t, err)
+		defer releasePublic()
+		_, err = idb.Public.DB(public)
+		require.NoError(t, err)
+		releasePublic()
 		ctx = mtenant.WithID(ctx, "3")
-		require.NoError(t, idb.Business.Use(ctx, func(ctx context.Context) error {
-			_, err := idb.Public.DB(ctx)
-			require.ErrorIs(t, err, idb.ErrScopeNotFound)
-			db, err := idb.Business.DB(ctx)
-			require.NoError(t, err)
-			pool, err := dbs.MustConn(idb.BusinessGroup, "shop_biz_02").DB()
-			require.NoError(t, err)
-			assert.Equal(t, 1, pool.Stats().InUse)
-			var n int64
-			require.NoError(t, db.Table("goods").Count(&n).Error)
-			return nil
-		}))
+		ctx, releaseBusiness, err := idb.Business.WithDB(ctx)
+		require.NoError(t, err)
+		defer releaseBusiness()
+		_, err = idb.Public.DB(ctx)
+		require.ErrorIs(t, err, idb.ErrScopeNotFound)
+		db, err := idb.Business.DB(ctx)
+		require.NoError(t, err)
+		pool, err := dbs.MustConn(idb.BusinessGroup, "shop_biz_02").DB()
+		require.NoError(t, err)
+		assert.Equal(t, 1, pool.Stats().InUse)
+		var n int64
+		require.NoError(t, db.Table("goods").Count(&n).Error)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	rec := httptest.NewRecorder()
@@ -53,7 +55,7 @@ func TestMiddleware(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 }
 
-// TestScopeLifetime 检查作用域只在回调内可用，不会把漏传的库当成默认库。
+// TestScopeLifetime 检查归还后上下文失效，不会把漏传的库当成默认库。
 func TestScopeLifetime(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
@@ -61,29 +63,32 @@ func TestScopeLifetime(t *testing.T) {
 	ctx := mtenant.WithID(base, "1")
 	_, err := idb.Public.DB(ctx)
 	require.ErrorIs(t, err, idb.ErrScopeNotFound)
-	var saved context.Context
-	require.NoError(t, idb.Business.Use(ctx, func(ctx context.Context) error {
-		saved = ctx
-		_, err := idb.Public.DB(ctx)
-		require.ErrorIs(t, err, idb.ErrScopeNotFound)
-		_, err = idb.Business.DB(mtenant.WithID(ctx, "2"))
-		require.ErrorIs(t, err, idb.ErrInvalidScope, "even tenants on the same shard must not share a scope")
-		require.ErrorIs(t, idb.Business.Use(mtenant.WithID(ctx, "2"), func(context.Context) error { return assert.AnError }), idb.ErrInvalidScope)
-		return nil
-	}))
-	require.ErrorIs(t, idb.Business.Use(saved, func(context.Context) error { return assert.AnError }), idb.ErrScopeNotFound)
+	saved, releaseBusiness, err := idb.Business.WithDB(ctx)
+	require.NoError(t, err)
+	defer releaseBusiness()
+	_, err = idb.Public.DB(saved)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	changed := mtenant.WithID(saved, "2")
+	_, err = idb.Business.DB(changed)
+	require.ErrorIs(t, err, idb.ErrInvalidScope, "even tenants on the same shard must not share a scope")
+	_, _, err = idb.Business.WithDB(changed)
+	require.ErrorIs(t, err, idb.ErrInvalidScope)
+	releaseBusiness()
+	_, _, err = idb.Business.WithDB(saved)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
 	_, err = idb.Business.DB(saved)
 	require.ErrorIs(t, err, idb.ErrScopeNotFound)
-	require.ErrorIs(t, idb.Business.Use(base, func(context.Context) error { return assert.AnError }), idb.ErrUnknownTenant)
-	require.NoError(t, idb.Public.Use(base, func(ctx context.Context) error {
-		// 登录查出租户后才有租户 ID，公共库本身不变。
-		db, err := idb.Public.DB(mtenant.WithID(ctx, "3"))
-		require.NoError(t, err)
-		id, err := idb.TenantID(db.Statement.Context)
-		require.NoError(t, err)
-		assert.EqualValues(t, 3, id)
-		return nil
-	}))
+	_, _, err = idb.Business.WithDB(base)
+	require.ErrorIs(t, err, idb.ErrUnknownTenant)
+	ctx, releasePublic, err := idb.Public.WithDB(base)
+	require.NoError(t, err)
+	defer releasePublic()
+	// 登录查出租户后才有租户 ID，公共库本身不变。
+	db, err := idb.Public.DB(mtenant.WithID(ctx, "3"))
+	require.NoError(t, err)
+	id, err := idb.TenantID(db.Statement.Context)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, id)
 }
 
 // TestTwoDatabases 检查两个库只有指定的一个参与事务，公共库只有一个连接时也能完成选库。
@@ -102,18 +107,20 @@ func TestTwoDatabases(t *testing.T) {
 			if name == idb.Business {
 				other = idb.Public
 			}
-			err := other.Use(ctx, func(ctx context.Context) error {
-				return name.Transaction(ctx, func(ctx context.Context) error {
-					public, err := idb.Public.DB(ctx)
-					require.NoError(t, err)
-					business, err := idb.Business.DB(ctx)
-					require.NoError(t, err)
-					require.NoError(t, public.Exec("UPDATE tenant SET name = ? WHERE tenant_id = ?", name, 1).Error)
-					now := time.Now().UTC()
-					require.NoError(t, business.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, name, now, now).Error)
-					return assert.AnError
-				})
+			bound, release, err := other.WithDB(ctx)
+			require.NoError(t, err)
+			defer release()
+			err = name.Transaction(bound, func(ctx context.Context) error {
+				public, err := idb.Public.DB(ctx)
+				require.NoError(t, err)
+				business, err := idb.Business.DB(ctx)
+				require.NoError(t, err)
+				require.NoError(t, public.Exec("UPDATE tenant SET name = ? WHERE tenant_id = ?", name, 1).Error)
+				now := time.Now().UTC()
+				require.NoError(t, business.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, name, now, now).Error)
+				return assert.AnError
 			})
+			release()
 			require.ErrorIs(t, err, assert.AnError)
 			var count int64
 			require.NoError(t, dbs.MustDefault().WithContext(ctx).Raw("SELECT COUNT(*) FROM tenant WHERE name = ?", name).Scan(&count).Error)
@@ -130,36 +137,38 @@ func TestNestedScope(t *testing.T) {
 	idbtest.Seed(t, dbs)
 	base := idb.WithManager(t.Context(), dbs)
 	ctx := mtenant.WithID(base, "1")
-	require.NoError(t, idb.Public.Use(ctx, func(outer context.Context) error {
-		var saved context.Context
-		fail := func(context.Context) error { return assert.AnError }
-		require.ErrorIs(t, idb.Business.Transaction(outer, fail), assert.AnError)
-		require.NoError(t, idb.Public.Transaction(outer, func(ctx context.Context) error {
-			saved = ctx
-			require.ErrorIs(t, idb.Public.Transaction(ctx, fail), idb.ErrInvalidScope)
-			require.ErrorIs(t, idb.Business.Transaction(ctx, fail), idb.ErrInvalidScope)
-			require.ErrorIs(t, idb.Business.Use(ctx, fail), idb.ErrInvalidScope, "must not wait for the public pool")
-			db, err := idb.Public.DB(ctx)
-			require.NoError(t, err)
-			return idb.Public.Use(ctx, func(inner context.Context) error {
-				tx, err := idb.Public.DB(inner)
-				require.NoError(t, err)
-				assert.Same(t, db.Statement.ConnPool, tx.Statement.ConnPool)
-				return tx.Exec("UPDATE tenant SET name = ? WHERE tenant_id = ?", "changed", 1).Error
-			})
-		}))
-		_, err := idb.Public.DB(saved)
-		require.ErrorIs(t, err, idb.ErrScopeNotFound)
-		db, err := idb.Public.DB(outer)
+	outer, release, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	var saved context.Context
+	fail := func(context.Context) error { return assert.AnError }
+	require.ErrorIs(t, idb.Business.Transaction(outer, fail), assert.AnError)
+	require.NoError(t, idb.Public.Transaction(outer, func(ctx context.Context) error {
+		saved = ctx
+		require.ErrorIs(t, idb.Public.Transaction(ctx, fail), idb.ErrInvalidScope)
+		require.ErrorIs(t, idb.Business.Transaction(ctx, fail), idb.ErrInvalidScope)
+		_, _, err := idb.Business.WithDB(ctx)
+		require.ErrorIs(t, err, idb.ErrInvalidScope, "must not wait for the public pool")
+		db, err := idb.Public.DB(ctx)
 		require.NoError(t, err)
-		var name string
-		require.NoError(t, db.Raw("SELECT name FROM tenant WHERE tenant_id = ?", 1).Scan(&name).Error)
-		assert.Equal(t, "changed", name)
-		return nil
+		inner, release, err := idb.Public.WithDB(ctx)
+		require.NoError(t, err)
+		defer release()
+		tx, err := idb.Public.DB(inner)
+		require.NoError(t, err)
+		assert.Same(t, db.Statement.ConnPool, tx.Statement.ConnPool)
+		return tx.Exec("UPDATE tenant SET name = ? WHERE tenant_id = ?", "changed", 1).Error
 	}))
+	_, err = idb.Public.DB(saved)
+	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	db, err := idb.Public.DB(outer)
+	require.NoError(t, err)
+	var name string
+	require.NoError(t, db.Raw("SELECT name FROM tenant WHERE tenant_id = ?", 1).Scan(&name).Error)
+	assert.Equal(t, "changed", name)
 }
 
-// TestScopePanic 检查回调发生 panic 时事务回滚，留在外面的 ctx 也取不到库。
+// TestScopePanic 检查回调发生 panic 时事务回滚、连接归还，留在外面的 ctx 也取不到库。
 func TestScopePanic(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
@@ -176,6 +185,9 @@ func TestScopePanic(t *testing.T) {
 	})
 	_, err := idb.Public.DB(saved)
 	require.ErrorIs(t, err, idb.ErrScopeNotFound)
+	pool, err := dbs.MustDefault().DB()
+	require.NoError(t, err)
+	require.Zero(t, pool.Stats().InUse)
 	var name string
 	require.NoError(t, dbs.MustDefault().Raw("SELECT name FROM tenant WHERE tenant_id = ?", 1).Scan(&name).Error)
 	assert.NotEqual(t, "unfinished", name)
@@ -187,12 +199,15 @@ func TestScopeErrors(t *testing.T) {
 		t.Fatal("callback should not run")
 		return nil
 	}
-	require.ErrorIs(t, idb.Public.Use(t.Context(), fail), idb.ErrManagerNotFound)
+	_, _, err := idb.Public.WithDB(t.Context())
+	require.ErrorIs(t, err, idb.ErrManagerNotFound)
 	require.ErrorIs(t, idb.Business.Transaction(t.Context(), fail), idb.ErrManagerNotFound)
-	require.ErrorIs(t, idb.Database("other").Use(t.Context(), fail), idb.ErrInvalidScope)
+	_, _, err = idb.Database("other").WithDB(t.Context())
+	require.ErrorIs(t, err, idb.ErrInvalidScope)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.ErrorIs(t, idb.Public.Use(ctx, fail), context.Canceled)
+	_, _, err = idb.Public.WithDB(ctx)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestReuse 检查业务库在嵌套调用中只选一次，事务结束后恢复外层句柄。
@@ -200,50 +215,52 @@ func TestReuse(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	ctx := idb.WithManager(idbtest.Context(t, 1), dbs)
-	require.NoError(t, idb.Business.Use(ctx, func(outer context.Context) error {
-		db, err := idb.Business.DB(outer)
+	outer, release, err := idb.Business.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	db, err := idb.Business.DB(outer)
+	require.NoError(t, err)
+	// 路由变更只对下一次借用生效。再次选库会错误地切到另一个库。
+	require.NoError(t, dbs.MustDefault().WithContext(outer).Exec("UPDATE tenant SET db_name = ? WHERE tenant_id = ?", "shop_biz_02", 1).Error)
+	inner, releaseInner, err := idb.Business.WithDB(outer)
+	require.NoError(t, err)
+	defer releaseInner()
+	again, err := idb.Business.DB(inner)
+	require.NoError(t, err)
+	assert.Same(t, db.Statement.ConnPool, again.Statement.ConnPool)
+	releaseInner()
+	require.NoError(t, idb.Business.Transaction(outer, func(txCtx context.Context) error {
+		tx, err := idb.Business.DB(txCtx)
 		require.NoError(t, err)
-		// 路由变更只对下一次借用生效。再次选库会错误地切到另一个库。
-		require.NoError(t, dbs.MustDefault().WithContext(outer).Exec("UPDATE tenant SET db_name = ? WHERE tenant_id = ?", "shop_biz_02", 1).Error)
-		require.NoError(t, idb.Business.Use(outer, func(inner context.Context) error {
-			again, err := idb.Business.DB(inner)
-			require.NoError(t, err)
-			assert.Same(t, db.Statement.ConnPool, again.Statement.ConnPool)
-			return nil
-		}))
-		require.NoError(t, idb.Business.Transaction(outer, func(txCtx context.Context) error {
-			tx, err := idb.Business.DB(txCtx)
-			require.NoError(t, err)
-			require.NotSame(t, db.Statement.ConnPool, tx.Statement.ConnPool)
-			return idb.Business.Use(txCtx, func(inner context.Context) error {
-				again, err := idb.Business.DB(inner)
-				require.NoError(t, err)
-				assert.Same(t, tx.Statement.ConnPool, again.Statement.ConnPool)
-				now := time.Now().UTC()
-				return again.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, "first", now, now).Error
-			})
-		}))
-		after, err := idb.Business.DB(outer)
+		require.NotSame(t, db.Statement.ConnPool, tx.Statement.ConnPool)
+		inner, release, err := idb.Business.WithDB(txCtx)
 		require.NoError(t, err)
-		assert.Same(t, db.Statement.ConnPool, after.Statement.ConnPool)
-		var n int64
-		require.NoError(t, after.Table("goods").Count(&n).Error)
-		assert.EqualValues(t, 1, n)
-		return nil
+		defer release()
+		again, err := idb.Business.DB(inner)
+		require.NoError(t, err)
+		assert.Same(t, tx.Statement.ConnPool, again.Statement.ConnPool)
+		now := time.Now().UTC()
+		return again.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, "first", now, now).Error
 	}))
+	after, err := idb.Business.DB(outer)
+	require.NoError(t, err)
+	assert.Same(t, db.Statement.ConnPool, after.Statement.ConnPool)
+	var n int64
+	require.NoError(t, after.Table("goods").Count(&n).Error)
+	assert.EqualValues(t, 1, n)
+	release()
 	// 租户路由虽然已经改变，事务仍然写入最初借到的库。
 	var count int64
 	require.NoError(t, dbs.MustConn(idb.BusinessGroup, "shop_biz_01").WithContext(ctx).
 		Table("goods").Where("name = ?", "first").Count(&count).Error)
 	assert.EqualValues(t, 1, count)
-	require.NoError(t, idb.Business.Use(ctx, func(ctx context.Context) error {
-		db, err := idb.Business.DB(ctx)
-		require.NoError(t, err)
-		var n int64
-		require.NoError(t, db.Table("goods").Count(&n).Error)
-		assert.Zero(t, n)
-		return nil
-	}))
+	ctx, release, err = idb.Business.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	db, err = idb.Business.DB(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Table("goods").Count(&n).Error)
+	assert.Zero(t, n)
 }
 
 // TestRecheck 检查发生写入冲突时，复查使用同一个库和已回滚的数据。
@@ -253,28 +270,29 @@ func TestRecheck(t *testing.T) {
 	base := idb.WithManager(t.Context(), dbs)
 	ctx := mtenant.WithID(base, "1")
 	var original, checked context.Context
-	err := idb.Public.Use(ctx, func(ctx context.Context) error {
-		return idb.Business.Transaction(ctx, func(ctx context.Context) error {
-			original = ctx
+	ctx, release, err := idb.Public.WithDB(ctx)
+	require.NoError(t, err)
+	defer release()
+	err = idb.Business.Transaction(ctx, func(ctx context.Context) error {
+		original = ctx
+		db, err := idb.Business.DB(ctx)
+		require.NoError(t, err)
+		now := time.Now().UTC()
+		require.NoError(t, db.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, "pending", now, now).Error)
+		return idb.Recheck(ctx, assert.AnError, func(ctx context.Context) error {
+			checked = ctx
+			_, err := idb.Public.DB(ctx)
+			require.NoError(t, err)
+			_, err = idb.Business.DB(original)
+			require.ErrorIs(t, err, idb.ErrScopeNotFound)
+			_, err = idb.Public.DB(original)
+			require.ErrorIs(t, err, idb.ErrScopeNotFound)
 			db, err := idb.Business.DB(ctx)
 			require.NoError(t, err)
-			now := time.Now().UTC()
-			require.NoError(t, db.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, "pending", now, now).Error)
-			return idb.Recheck(ctx, assert.AnError, func(ctx context.Context) error {
-				checked = ctx
-				_, err := idb.Public.DB(ctx)
-				require.NoError(t, err)
-				_, err = idb.Business.DB(original)
-				require.ErrorIs(t, err, idb.ErrScopeNotFound)
-				_, err = idb.Public.DB(original)
-				require.ErrorIs(t, err, idb.ErrScopeNotFound)
-				db, err := idb.Business.DB(ctx)
-				require.NoError(t, err)
-				var n int64
-				require.NoError(t, db.Raw("SELECT COUNT(*) FROM goods WHERE tenant_id = ? AND name = ?", 1, "pending").Scan(&n).Error)
-				assert.Zero(t, n)
-				return nil
-			})
+			var n int64
+			require.NoError(t, db.Raw("SELECT COUNT(*) FROM goods WHERE tenant_id = ? AND name = ?", 1, "pending").Scan(&n).Error)
+			assert.Zero(t, n)
+			return nil
 		})
 	})
 	require.ErrorIs(t, err, assert.AnError)
@@ -468,10 +486,11 @@ func TestReleaseOwnership(t *testing.T) {
 	business, err := dbs.MustConn(idb.BusinessGroup, "shop_biz_01").DB()
 	require.NoError(t, err)
 	require.PanicsWithValue(t, assert.AnError, func() {
-		_ = idb.Business.Use(ctx, func(ctx context.Context) error {
-			assert.Equal(t, 1, business.Stats().InUse)
-			panic(assert.AnError)
-		})
+		_, release, err := idb.Business.WithDB(ctx)
+		require.NoError(t, err)
+		defer release()
+		assert.Equal(t, 1, business.Stats().InUse)
+		panic(assert.AnError)
 	})
 	assert.Zero(t, business.Stats().InUse)
 }

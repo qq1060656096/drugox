@@ -35,7 +35,6 @@ func TestTenancy(t *testing.T) {
 	} {
 		assert.Equal(t, tc.name, tc.tenancy.String())
 		assert.Equal(t, tc.group, tc.tenancy.Group(), tc.name)
-		assert.Equal(t, tc.tenancy, idb.New(nil, tc.tenancy).Tenancy(), tc.name)
 	}
 	assert.Equal(t, "Tenancy(9)", idb.Tenancy(9).String())
 }
@@ -50,19 +49,27 @@ func insertGoods(ctx context.Context, tx *gorm.DB, name string) error {
 	return tx.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", id, name, now, now).Error
 }
 
-// addGoods 在 ctx 对应的业务库里插入一个商品 name，用来分辨 Use 用的是哪个库。
-func addGoods(t *testing.T, db *idb.DB, ctx context.Context, name string) {
+// addGoods 在 ctx 对应的业务库里插入一个商品 name。
+func addGoods(t *testing.T, dbs *mdb.Manager, ctx context.Context, name string) {
 	t.Helper()
-	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error { return insertGoods(ctx, tx, name) }))
+	ctx, release, err := idb.Business.WithDB(idb.WithManager(ctx, dbs))
+	require.NoError(t, err)
+	defer release()
+	db, err := idb.Business.DB(ctx)
+	require.NoError(t, err)
+	require.NoError(t, insertGoods(ctx, db, name))
 }
 
 // goodsNames 返回 ctx 对应的业务库里所有商品的名字，不分租户。
-func goodsNames(t *testing.T, db *idb.DB, ctx context.Context) []string {
+func goodsNames(t *testing.T, dbs *mdb.Manager, ctx context.Context) []string {
 	t.Helper()
+	ctx, release, err := idb.Business.WithDB(idb.WithManager(ctx, dbs))
+	require.NoError(t, err)
+	defer release()
+	db, err := idb.Business.DB(ctx)
+	require.NoError(t, err)
 	var names []string
-	require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-		return tx.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error
-	}))
+	require.NoError(t, db.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error)
 	return names
 }
 
@@ -74,36 +81,34 @@ func setDatabase(t *testing.T, dbs *mdb.Manager, id uint64, name any) {
 	require.EqualValues(t, 1, res.RowsAffected)
 }
 
-// useError 返回 TenantShards 的 Use 在 ctx 上的错误，并检查没有调用回调。
-func useError(t *testing.T, dbs *mdb.Manager, ctx context.Context) error {
+// borrowError 检查选库失败时没有返回绑定或释放函数。
+func borrowError(t *testing.T, dbs *mdb.Manager, ctx context.Context) error {
 	t.Helper()
-	called := false
-	err := idb.New(dbs, idb.TenantShards).Use(ctx, func(*gorm.DB) error {
-		called = true
-		return nil
-	})
-	assert.False(t, called, "fn is not called without a database")
+	child, release, err := idb.Business.WithDB(idb.WithManager(ctx, dbs))
+	require.Error(t, err)
+	assert.Nil(t, child)
+	assert.Nil(t, release)
 	return err
 }
 
-// TestShared 检查 NoTenant、TenantRows 都用公共库，不看 ctx 里的租户。
+// TestShared 检查借公共库时不看 ctx 里的租户。
 func TestShared(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	for _, tenancy := range []idb.Tenancy{idb.NoTenant, idb.TenantRows} {
-		t.Run(tenancy.String(), func(t *testing.T) {
-			db := idb.New(dbs, tenancy)
-			for name, ctx := range map[string]context.Context{
-				"no tenant":      t.Context(),
-				"tenant 3":       idbtest.Context(t, 3),
-				"unknown tenant": idbtest.Context(t, 99),
-			} {
-				var n int64
-				require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-					return tx.Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error
-				}), name)
-				assert.EqualValues(t, 3, n, name)
-			}
+	for name, ctx := range map[string]context.Context{
+		"no tenant":      t.Context(),
+		"tenant 3":       idbtest.Context(t, 3),
+		"unknown tenant": idbtest.Context(t, 99),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, release, err := idb.Public.WithDB(idb.WithManager(ctx, dbs))
+			require.NoError(t, err)
+			defer release()
+			db, err := idb.Public.DB(ctx)
+			require.NoError(t, err)
+			var n int64
+			require.NoError(t, db.Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error)
+			assert.EqualValues(t, 3, n)
 		})
 	}
 }
@@ -112,14 +117,13 @@ func TestShared(t *testing.T) {
 func TestShards(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
-	db := idb.New(dbs, idb.TenantShards)
-	addGoods(t, db, idbtest.Context(t, 1), "apple")
-	addGoods(t, db, idbtest.Context(t, 2), "banana")
-	addGoods(t, db, idbtest.Context(t, 3), "cherry")
+	addGoods(t, dbs, idbtest.Context(t, 1), "apple")
+	addGoods(t, dbs, idbtest.Context(t, 2), "banana")
+	addGoods(t, dbs, idbtest.Context(t, 3), "cherry")
 
-	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 1)))
-	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 2)))
-	assert.Equal(t, []string{"cherry"}, goodsNames(t, db, idbtest.Context(t, 3)))
+	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, dbs, idbtest.Context(t, 1)))
+	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, dbs, idbtest.Context(t, 2)))
+	assert.Equal(t, []string{"cherry"}, goodsNames(t, dbs, idbtest.Context(t, 3)))
 
 	// 直接看两个业务库的连接，确认行在 db_name 记的那个库里
 	for name, want := range map[string]int64{"shop_biz_01": 2, "shop_biz_02": 1} {
@@ -129,7 +133,7 @@ func TestShards(t *testing.T) {
 	}
 }
 
-// TestUnknownTenant 检查认不出租户的几种情形都返回 ErrUnknownTenant，不调用回调，也不和 ErrDatabaseNotConfigured 混在一起。
+// TestUnknownTenant 检查认不出租户的几种情形都返回 ErrUnknownTenant，也不和 ErrDatabaseNotConfigured 混在一起。
 func TestUnknownTenant(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
@@ -143,7 +147,7 @@ func TestUnknownTenant(t *testing.T) {
 		"database is empty": idbtest.Context(t, 2),
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := useError(t, dbs, ctx)
+			err := borrowError(t, dbs, ctx)
 			require.ErrorIs(t, err, idb.ErrUnknownTenant)
 			assert.NotErrorIs(t, err, idb.ErrDatabaseNotConfigured)
 		})
@@ -162,12 +166,12 @@ func TestDatabaseNotConfigured(t *testing.T) {
 		dbs := idbtest.Open(t)
 		idbtest.Seed(t, dbs)
 		setDatabase(t, dbs, 1, "shop_biz_99")
-		check(t, useError(t, dbs, idbtest.Context(t, 1)), "shop_biz_99")
+		check(t, borrowError(t, dbs, idbtest.Context(t, 1)), "shop_biz_99")
 	})
 	t.Run("missing group", func(t *testing.T) {
 		dbs, _ := plain.Open(t)
 		idbtest.Seed(t, dbs)
-		err := useError(t, dbs, idbtest.Context(t, 1))
+		err := borrowError(t, dbs, idbtest.Context(t, 1))
 		check(t, err, "shop_biz_01")
 		assert.ErrorIs(t, err, mdb.ErrGroupNotFound)
 	})
@@ -209,10 +213,13 @@ func TestTransaction(t *testing.T) {
 	idbtest.Seed(t, dbs)
 	ctx := idbtest.Context(t, 1)
 
-	t.Run("TenantShards", func(t *testing.T) {
-		db := idb.New(dbs, idb.TenantShards)
+	t.Run("business", func(t *testing.T) {
 		add := func(name string, result error) error {
-			return db.Transaction(ctx, func(tx *gorm.DB) error {
+			return idb.Business.Transaction(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
+				tx, err := idb.Business.DB(ctx)
+				if err != nil {
+					return err
+				}
 				if err := insertGoods(ctx, tx, name); err != nil {
 					return err
 				}
@@ -220,14 +227,19 @@ func TestTransaction(t *testing.T) {
 			})
 		}
 		require.Equal(t, assert.AnError, add("apple", assert.AnError))
-		assert.Empty(t, goodsNames(t, db, ctx), "rolled back")
+		assert.Empty(t, goodsNames(t, dbs, ctx), "rolled back")
 		require.NoError(t, add("banana", nil))
-		assert.Equal(t, []string{"banana"}, goodsNames(t, db, ctx), "committed")
+		assert.Equal(t, []string{"banana"}, goodsNames(t, dbs, ctx), "committed")
 	})
-	t.Run("TenantRows", func(t *testing.T) {
-		db := idb.New(dbs, idb.TenantRows)
+	t.Run("public", func(t *testing.T) {
+		pool, err := dbs.MustDefault().DB()
+		require.NoError(t, err)
 		rename := func(name string, result error) error {
-			return db.Transaction(ctx, func(tx *gorm.DB) error {
+			return idb.Public.Transaction(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
+				tx, err := idb.Public.DB(ctx)
+				if err != nil {
+					return err
+				}
 				if err := tx.Exec("UPDATE tenant SET name = ? WHERE tenant_id = ?", name, 1).Error; err != nil {
 					return err
 				}
@@ -236,14 +248,19 @@ func TestTransaction(t *testing.T) {
 		}
 		name := func() string {
 			var s string
-			require.NoError(t, db.Use(ctx, func(tx *gorm.DB) error {
-				return tx.Raw("SELECT name FROM tenant WHERE tenant_id = ?", 1).Scan(&s).Error
-			}))
+			ctx, release, err := idb.Public.WithDB(idb.WithManager(ctx, dbs))
+			require.NoError(t, err)
+			defer release()
+			db, err := idb.Public.DB(ctx)
+			require.NoError(t, err)
+			require.NoError(t, db.Raw("SELECT name FROM tenant WHERE tenant_id = ?", 1).Scan(&s).Error)
 			return s
 		}
 		require.Equal(t, assert.AnError, rename("changed", assert.AnError))
+		require.Zero(t, pool.Stats().InUse, "rollback releases the borrowed connection")
 		assert.Equal(t, "Shop 1", name(), "rolled back")
 		require.NoError(t, rename("changed", nil))
+		require.Zero(t, pool.Stats().InUse, "commit releases the borrowed connection")
 		assert.Equal(t, "changed", name(), "committed")
 	})
 }
@@ -262,13 +279,12 @@ func limitConns(t *testing.T, dbs *mdb.Manager) {
 	}
 }
 
-// TestUseWithOneConnection 检查每个库只有一个连接时，几个租户同时读写不会互相等待：
+// TestSingleConnectionPerDatabase 检查每个库只有一个连接时，几个租户同时读写不会互相等待：
 // 占着业务库的连接时公共库的连接是空的，说明查完租户就还回去了。
-func TestUseWithOneConnection(t *testing.T) {
+func TestSingleConnectionPerDatabase(t *testing.T) {
 	dbs := idbtest.Open(t)
 	idbtest.Seed(t, dbs)
 	limitConns(t, dbs)
-	shards, shared := idb.New(dbs, idb.TenantShards), idb.New(dbs, idb.NoTenant)
 
 	timeout, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -277,14 +293,25 @@ func TestUseWithOneConnection(t *testing.T) {
 	for i := range errs {
 		wg.Go(func() {
 			ctx := mtenant.WithID(timeout, strconv.Itoa(i%3+1))
-			errs[i] = shards.Transaction(ctx, func(tx *gorm.DB) error {
+			errs[i] = idb.Business.Transaction(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
+				tx, err := idb.Business.DB(ctx)
+				if err != nil {
+					return err
+				}
 				if err := insertGoods(ctx, tx, "goods "+strconv.Itoa(i)); err != nil {
 					return err
 				}
-				return shared.Use(ctx, func(tx *gorm.DB) error {
-					var n int64
-					return tx.Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error
-				})
+				ctx, release, err := idb.Public.WithDB(ctx)
+				if err != nil {
+					return err
+				}
+				defer release()
+				public, err := idb.Public.DB(ctx)
+				if err != nil {
+					return err
+				}
+				var n int64
+				return public.Raw("SELECT COUNT(*) FROM tenant").Scan(&n).Error
 			})
 		})
 	}
@@ -292,8 +319,8 @@ func TestUseWithOneConnection(t *testing.T) {
 	for i, err := range errs {
 		assert.NoError(t, err, "goroutine %d", i)
 	}
-	assert.Len(t, goodsNames(t, shards, idbtest.Context(t, 1)), 8)
-	assert.Len(t, goodsNames(t, shards, idbtest.Context(t, 3)), 4)
+	assert.Len(t, goodsNames(t, dbs, idbtest.Context(t, 1)), 8)
+	assert.Len(t, goodsNames(t, dbs, idbtest.Context(t, 3)), 4)
 }
 
 // currentDatabase 返回连接 cfg 连上后所在的库名（PostgreSQL、Oracle 是 schema 名）。
@@ -345,69 +372,77 @@ func TestSwitchDatabases(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, slices.Sorted(slices.Values([]string{one, two})), names)
 
-	db := idb.New(dbs, idb.TenantShards)
-	addGoods(t, db, idbtest.Context(t, 1), "apple")
-	addGoods(t, db, idbtest.Context(t, 3), "cherry")
-	addGoods(t, db, idbtest.Context(t, 2), "banana")
+	addGoods(t, dbs, idbtest.Context(t, 1), "apple")
+	addGoods(t, dbs, idbtest.Context(t, 3), "cherry")
+	addGoods(t, dbs, idbtest.Context(t, 2), "banana")
 	for range 2 {
-		assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 1)))
-		assert.Equal(t, []string{"cherry"}, goodsNames(t, db, idbtest.Context(t, 3)))
-		assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, db, idbtest.Context(t, 2)))
+		assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, dbs, idbtest.Context(t, 1)))
+		assert.Equal(t, []string{"cherry"}, goodsNames(t, dbs, idbtest.Context(t, 3)))
+		assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, dbs, idbtest.Context(t, 2)))
 	}
 
 	ctx := idbtest.Context(t, 3)
-	require.Equal(t, assert.AnError, db.Transaction(ctx, func(tx *gorm.DB) error {
+	require.Equal(t, assert.AnError, idb.Business.Transaction(idb.WithManager(ctx, dbs), func(ctx context.Context) error {
+		tx, err := idb.Business.DB(ctx)
+		if err != nil {
+			return err
+		}
 		if err := insertGoods(ctx, tx, "durian"); err != nil {
 			return err
 		}
 		return assert.AnError
 	}))
-	assert.Equal(t, []string{"cherry"}, goodsNames(t, db, ctx), "rolled back")
+	assert.Equal(t, []string{"cherry"}, goodsNames(t, dbs, ctx), "rolled back")
 
 	// service 通过 idb 借库，事务中的第二次读取要复用这条固定连接，不能退回连接池。
-	for _, id := range []uint64{1, 3, 2, 3} {
+	check := func(id uint64) {
+		t.Helper()
 		ctx, cancel := context.WithTimeout(idb.WithManager(idbtest.Context(t, id), dbs), 10*time.Second)
-		err := idb.Business.Use(ctx, func(outer context.Context) error {
-			before, err := idb.Business.DB(outer)
+		defer cancel()
+		outer, release, err := idb.Business.WithDB(ctx)
+		require.NoError(t, err)
+		defer release()
+		before, err := idb.Business.DB(outer)
+		require.NoError(t, err)
+		err = idb.Business.Transaction(outer, func(ctx context.Context) error {
+			tx, err := idb.Business.DB(ctx)
 			require.NoError(t, err)
-			err = idb.Business.Transaction(outer, func(ctx context.Context) error {
-				tx, err := idb.Business.DB(ctx)
-				require.NoError(t, err)
-				require.ErrorIs(t, dbs.Use(ctx, idb.BusinessGroup, one, func(*gorm.DB) error { return assert.AnError }), mdb.ErrNestedUse)
-				rule := isequence.Rule{TenantID: id, Name: "order_code", PadWidth: 3}
-				now := time.Now().UTC()
-				require.NoError(t, isequence.Define(ctx, rule, now))
-				code, err := isequence.Next(ctx, id, rule.Name, now)
-				require.NoError(t, err)
-				assert.Equal(t, "001", code)
-				require.NoError(t, insertGoods(ctx, tx, "rollback"))
-				return idb.Business.Use(ctx, func(ctx context.Context) error {
-					db, err := idb.Business.DB(ctx)
-					require.NoError(t, err)
-					var names []string
-					require.NoError(t, db.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error)
-					if id == 3 {
-						assert.Equal(t, []string{"cherry", "rollback"}, names)
-					} else {
-						assert.Equal(t, []string{"apple", "banana", "rollback"}, names)
-					}
-					return assert.AnError
-				})
-			})
-			after, getErr := idb.Business.DB(outer)
-			require.NoError(t, getErr)
-			assert.Same(t, before.Statement.ConnPool, after.Statement.ConnPool)
-			// 号段和商品必须随同一个事务回滚。
-			var count int64
-			require.NoError(t, after.Table("sequence").Where("tenant_id = ?", id).Count(&count).Error)
-			assert.Zero(t, count)
-			return err
+			require.ErrorIs(t, dbs.Use(ctx, idb.BusinessGroup, one, func(*gorm.DB) error { return assert.AnError }), mdb.ErrNestedUse)
+			rule := isequence.Rule{TenantID: id, Name: "order_code", PadWidth: 3}
+			now := time.Now().UTC()
+			require.NoError(t, isequence.Define(ctx, rule, now))
+			code, err := isequence.Next(ctx, id, rule.Name, now)
+			require.NoError(t, err)
+			assert.Equal(t, "001", code)
+			require.NoError(t, insertGoods(ctx, tx, "rollback"))
+			ctx, release, err := idb.Business.WithDB(ctx)
+			require.NoError(t, err)
+			defer release()
+			db, err := idb.Business.DB(ctx)
+			require.NoError(t, err)
+			var names []string
+			require.NoError(t, db.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error)
+			if id == 3 {
+				assert.Equal(t, []string{"cherry", "rollback"}, names)
+			} else {
+				assert.Equal(t, []string{"apple", "banana", "rollback"}, names)
+			}
+			return assert.AnError
 		})
-		cancel()
+		after, getErr := idb.Business.DB(outer)
+		require.NoError(t, getErr)
+		assert.Same(t, before.Statement.ConnPool, after.Statement.ConnPool)
+		// 号段和商品必须随同一个事务回滚。
+		var count int64
+		require.NoError(t, after.Table("sequence").Where("tenant_id = ?", id).Count(&count).Error)
+		assert.Zero(t, count)
 		require.ErrorIs(t, err, assert.AnError)
+	}
+	for _, id := range []uint64{1, 3, 2, 3} {
+		check(id)
 	}
 
 	// 登记了库的连接本身不是业务库：按连接名找到它会读写到上一次切到的库
 	setDatabase(t, dbs, 1, "cluster_1")
-	require.ErrorIs(t, useError(t, dbs, idbtest.Context(t, 1)), idb.ErrDatabaseNotConfigured)
+	require.ErrorIs(t, borrowError(t, dbs, idbtest.Context(t, 1)), idb.ErrDatabaseNotConfigured)
 }

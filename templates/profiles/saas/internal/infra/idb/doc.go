@@ -43,10 +43,7 @@
 // 直接选配置里的库，不查租户表，也不切换租户身份。库名只从可信配置取，不接受客户端指定的库名。
 // 两种方法都由借用方归还连接，请求结束不会代为释放。重复绑定同一库时复用原绑定，
 // 内层 release 不归还外层的连接。换库或换租户时从未绑定业务库的父上下文重新派生。
-// 循环里逐个处理租户时用 Business.Use(ctx, fn)，每轮结束归还本轮借的连接。
-//
-// Use 和 Transaction 只在回调期间借库，向下传回调收到的 ctx。单独调用 Public.Use 时，
-// 事务开始前通过连接池执行查询，不独占连接。需要固定公共库连接时先用 Public.WithDB。
+// 循环处理租户时，把每轮操作放到独立函数里，在函数内借库并 defer release()，每轮结束就归还连接。
 // 归还前关闭查询结果并结束事务。不要把绑定后的 ctx 或句柄交给其他协程，并发任务各自借库。
 //
 // # 事务
@@ -55,7 +52,7 @@
 //		return s.uc.DeleteGoods(tx, id)
 //	})
 //
-// Transaction 按需选库，回调返回错误或 panic 时回滚。外层已经绑定时，DB(ctx) 和 DB(tx)
+// Transaction 按需选库，回调返回错误或 panic 时回滚，事务结束后归还自己借的连接。外层已经绑定时，DB(ctx) 和 DB(tx)
 // 在回调期间都取到这个事务，结束后外层恢复普通会话，事务上下文不能再用。不要嵌套 Transaction。
 // 一个事务只管一个库。公共库事务里还要访问业务库时，在开启事务前先选好业务库。
 //
@@ -204,11 +201,7 @@
 //
 // CreateProduct 和 ListProduct 同样处理。UpdateProduct 要更新再读回，用 idb.Business.Transaction，
 // 在回调外声明结果变量，回调内赋值并返回错误，提交成功后再用结果。照 goods 的 UpdateGoods 写。
-// DeleteProduct 只返回错误，直接用 idb.Business.Use：
-//
-//	return idb.Business.Use(ctx, func(ctx context.Context) error {
-//	    return s.uc.DeleteProduct(ctx, id)
-//	})
+// DeleteProduct 和上面的 DeleteGoods 一样，用 WithDB 借库，成功后 defer release()。
 //
 // module.go 还要 import "net/http" 和 "<项目>/internal/module/oauth"。接口要登录才能用，租户由登录的中间件
 // 从 token 里取出来，所以依赖 oauth 模块，把
@@ -272,7 +265,7 @@
 // 启动要有队列，不能直接加进去。
 //
 // 第 7 步，带 --with-queue、--with-job 的模块才有。清理和消费消息时访问业务库，同样由 service
-// 用 idb.Business.Use 包住数据库操作，发消息放到回调返回后。批量清理时要控制每次调用的工作量，避免长时间占用连接。
+// 在独立函数里用 idb.Business.WithDB 借库并 defer release()，函数返回后再发消息。批量清理时要控制每次调用的工作量，避免长时间占用连接。
 //
 // entry/consumer.go：入口先用 idb.WithManager(ctx, a.DB) 传入管理器。import 加 idb。新建事件带着发送时的租户，消费者处理时 ctx 里是同一个租户。认不出租户的消息
 // 再试也不会成功，直接进死信，consumeError 里把

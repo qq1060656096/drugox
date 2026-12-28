@@ -89,7 +89,7 @@ func (d Database) DB(ctx context.Context) (*gorm.DB, error) {
 // WithDB 返回绑定了公共库或当前租户业务库的子上下文。成功后立即 defer release()。
 // 已经绑定时复用原连接和事务，内层 release 不归还外层资源。
 func (d Database) WithDB(ctx context.Context) (context.Context, func(), error) {
-	return d.borrow(ctx, nil, true)
+	return d.borrow(ctx, nil)
 }
 
 // WithDBName 按配置中的业务库名选库，不查租户表，不改变租户身份。只接受可信的库名。
@@ -98,10 +98,10 @@ func (d Database) WithDBName(ctx context.Context, name string) (context.Context,
 	if d != Business {
 		return nil, nil, ErrInvalidScope
 	}
-	return d.borrow(ctx, &name, true)
+	return d.borrow(ctx, &name)
 }
 
-func (d Database) borrow(ctx context.Context, name *string, pin bool) (context.Context, func(), error) {
+func (d Database) borrow(ctx context.Context, name *string) (context.Context, func(), error) {
 	b, err := d.lookup(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -139,17 +139,7 @@ func (d Database) borrow(ctx context.Context, name *string, pin bool) (context.C
 			return nil, nil, err
 		}
 	}
-	var db *gorm.DB
-	release := func() {}
-	if d == Public && !pin {
-		// 公共库不需要切库。普通回调在事务开始前不独占连接，单连接池也能处理其他调用。
-		db, err = dbs.Default()
-		if err == nil {
-			db = db.WithContext(ctx)
-		}
-	} else {
-		db, release, err = dbs.Borrow(ctx, target)
-	}
+	db, release, err := dbs.Borrow(ctx, target)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -158,14 +148,4 @@ func (d Database) borrow(ctx context.Context, name *string, pin bool) (context.C
 	b.ConnPool, b.release, b.db = db.Statement.ConnPool, release, db.WithContext(ctx)
 	b.db.Statement.ConnPool, b.db.Config.ConnPool = b, b
 	return ctx, b.close, nil
-}
-
-// Use 在回调内借库，只归还本次借用的连接。向下传递回调收到的 ctx。
-func (d Database) Use(ctx context.Context, fn func(context.Context) error) error {
-	ctx, release, err := d.borrow(ctx, nil, false)
-	if err != nil {
-		return err
-	}
-	defer release()
-	return fn(ctx)
 }

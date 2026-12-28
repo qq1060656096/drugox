@@ -69,30 +69,34 @@ func (d Database) Transaction(ctx context.Context, fn func(context.Context) erro
 	} else if !errors.Is(err, ErrScopeNotFound) {
 		return err
 	}
-	return d.Use(ctx, func(ctx context.Context) error {
-		if _, ok := ctx.Value(managerKey{}).(memoryRepositories); ok {
-			return fn(context.WithValue(ctx, transactionKey{}, d))
-		}
-		db, err := d.DB(ctx)
+	ctx, release, err := d.WithDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	if _, ok := ctx.Value(managerKey{}).(memoryRepositories); ok {
+		return fn(context.WithValue(ctx, transactionKey{}, d))
+	}
+	db, err := d.DB(ctx)
+	if err != nil {
+		return err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		txCtx, err := d.WithTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		err = db.Transaction(func(tx *gorm.DB) error {
-			txCtx, err := d.WithTx(ctx, tx)
-			if err != nil {
-				return err
-			}
-			// 外层已选库时，两种上下文都能拿到这个事务会话。
-			t := tx.Statement.ConnPool.(*transaction)
-			t.owner.mu.Lock()
-			t.db = t.db.WithContext(txCtx)
-			t.managed = true
-			t.owner.mu.Unlock()
-			return fn(txCtx)
-		})
-		if check, ok := errors.AsType[*recheck](err); ok {
-			return check.resolve(ctx, err)
-		}
-		return err
+		// 外层已选库时，两种上下文都能拿到这个事务会话。
+		t := tx.Statement.ConnPool.(*transaction)
+		t.owner.mu.Lock()
+		t.db = t.db.WithContext(txCtx)
+		t.managed = true
+		t.owner.mu.Unlock()
+		return fn(txCtx)
 	})
+	if check, ok := errors.AsType[*recheck](err); ok {
+		return check.resolve(ctx, err)
+	}
+	return err
 }
