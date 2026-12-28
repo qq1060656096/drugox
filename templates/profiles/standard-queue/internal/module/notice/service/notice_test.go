@@ -21,6 +21,7 @@ import (
 	lendingbiz "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/biz"
 	lendingdata "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/event"
+	lendingservice "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/service"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/data"
 )
@@ -50,7 +51,7 @@ type library struct {
 	producer *fakeProducer
 	svc      *NoticeService
 	repo     biz.NoticeRepo
-	lending  *lendingbiz.LendingUsecase
+	lending  *lendingservice.LendingService
 	book     uint64
 	readers  [3]uint64
 	loan     uint64
@@ -60,8 +61,8 @@ type library struct {
 func newLibrary(t *testing.T, ctx context.Context, cfg Config, failReturn bool) *library {
 	l := &library{producer: &fakeProducer{}}
 	l.svc, l.repo = newNoticeService(l.producer, cfg)
-	opts := lendingdata.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
-	l.lending = lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo(opts))
+	opts := lendingservice.Options{Hooks: []event.Hook{l.svc.ReturnHook()}, FailReturn: failReturn}
+	l.lending = lendingservice.NewLendingService(lendingbiz.NewLendingUsecase(lendingdata.NewLendingRepo()), opts)
 
 	// 书用工厂 bookbiz.NewBook 造：新书全部可借
 	nb, err := bookbiz.NewBook(ctx, bookbiz.RegisterBookParams{ISBN: "9780132350884", Title: "Clean Code", Copies: 1})
@@ -70,11 +71,11 @@ func newLibrary(t *testing.T, ctx context.Context, cfg Config, failReturn bool) 
 	require.NoError(t, err)
 	l.book = b.ID
 	for i := range l.readers {
-		r, err := l.lending.CreateReader(ctx, lendingbiz.CreateReaderParams{Name: "Reader"})
+		r, err := l.lending.CreateReader(ctx, &lendingservice.CreateReaderInput{Name: "Reader"})
 		require.NoError(t, err)
 		l.readers[i] = r.ID
 	}
-	loan, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[2], BookID: l.book})
+	loan, err := l.lending.BorrowBook(ctx, &lendingservice.BorrowBookInput{ReaderID: l.readers[2], BookID: l.book})
 	require.NoError(t, err)
 	l.loan = loan.ID
 	for _, r := range l.readers[:2] {
@@ -148,7 +149,7 @@ func TestNotifySubscribers(t *testing.T) {
 	}
 
 	// 书又被借走再还回：订阅已经结束，不再通知
-	loan, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[0], BookID: l.book})
+	loan, err := l.lending.BorrowBook(ctx, &lendingservice.BorrowBookInput{ReaderID: l.readers[0], BookID: l.book})
 	require.NoError(t, err)
 	_, err = l.lending.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
@@ -296,7 +297,7 @@ func TestReplayOldEvent(t *testing.T) {
 	assert.Equal(t, [3]int{1, 0, 0}, l.notified(t, ctx))
 
 	// 书又被借走，读者 0 再订阅：这是一条新的订阅，等的是下一次还书
-	loan, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[2], BookID: l.book})
+	loan, err := l.lending.BorrowBook(ctx, &lendingservice.BorrowBookInput{ReaderID: l.readers[2], BookID: l.book})
 	require.NoError(t, err)
 	again, err := l.svc.CreateSubscription(ctx, &CreateSubscriptionInput{ReaderID: l.readers[0], BookID: l.book})
 	require.NoError(t, err)
@@ -318,7 +319,7 @@ func TestReplayOldEvent(t *testing.T) {
 	assert.Equal(t, [3]int{2, 1, 0}, l.notified(t, ctx))
 
 	// 没人在等时还书：事件不通知任何人，之后才来的订阅不受它影响
-	loan, err = l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[2], BookID: l.book})
+	loan, err = l.lending.BorrowBook(ctx, &lendingservice.BorrowBookInput{ReaderID: l.readers[2], BookID: l.book})
 	require.NoError(t, err)
 	_, err = l.lending.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
@@ -363,7 +364,7 @@ func TestSubscribeOnce(t *testing.T) {
 		_, err := l.lending.ReturnBook(ctx, loan)
 		require.NoError(t, err)
 		require.NoError(t, l.deliver(ctx, round-1, 1))
-		borrowed, err := l.lending.BorrowBook(ctx, lendingbiz.BorrowBookParams{ReaderID: l.readers[1], BookID: l.book})
+		borrowed, err := l.lending.BorrowBook(ctx, &lendingservice.BorrowBookInput{ReaderID: l.readers[1], BookID: l.book})
 		require.NoError(t, err)
 		loan = borrowed.ID
 		for i, want := range []bool{true, false} {

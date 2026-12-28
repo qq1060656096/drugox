@@ -58,18 +58,17 @@ var different = map[string][]string{
 	"translations/zh-CN.toml": {"tenant-db"},
 	// 图书示例的模块在 tenant-db 里每个租户一个库（data 包的 Tenancy 是 idb.TenantDBs），下面是因此不同的文件；
 	// 没列出的（biz 的业务规则、service 的大部分、book/stock、lending/event、翻译等）和别的 profile 一字不差。
-	// 数据层通过 idb 读写：入口选库，仓储通过 Tenancy.DB(ctx) 取库，测试用 idb/idbtest 按租户建库
-	"internal/module/book/data/book.go":            {"tenant-db"},
-	"internal/module/book/data/book_test.go":       {"lite", "queue", "tenant-db"}, // lite、queue 见下面 book/stock 的说明
-	"internal/module/book/data/data.go":            {"tenant-db"},
-	"internal/module/book/data/doc.go":             {"tenant-db"},
-	"internal/module/lending/data/data.go":         {"tenant-db"},
-	"internal/module/lending/data/doc.go":          {"tenant-db"},
-	"internal/module/lending/data/lending.go":      {"tenant-db"},
-	"internal/module/lending/data/lending_test.go": {"tenant-db"},
-	"internal/module/notice/data/data.go":          {"tenant-db"},
-	"internal/module/notice/data/doc.go":           {"tenant-db"},
-	"internal/module/notice/data/notice.go":        {"tenant-db"},
+	// 入口选库，service 按模块的 Tenancy 开启事务，仓储通过 Tenancy.DB(ctx) 取库，测试用 idb/idbtest 按租户建库
+	"internal/module/book/data/book.go":       {"tenant-db"},
+	"internal/module/book/data/book_test.go":  {"lite", "queue", "tenant-db"}, // lite、queue 见下面 book/stock 的说明
+	"internal/module/book/data/data.go":       {"tenant-db"},
+	"internal/module/book/data/doc.go":        {"tenant-db"},
+	"internal/module/lending/data/data.go":    {"tenant-db"},
+	"internal/module/lending/data/doc.go":     {"tenant-db"},
+	"internal/module/lending/data/lending.go": {"tenant-db"},
+	"internal/module/notice/data/data.go":     {"tenant-db"},
+	"internal/module/notice/data/doc.go":      {"tenant-db"},
+	"internal/module/notice/data/notice.go":   {"tenant-db"},
 	// 组装：库随 Tenancy，命令加 --tenant-id，notice 的任务 relay 逐个租户库转发发件箱
 	"internal/module/book/module.go":    {"lite", "queue", "tenant-db"}, // lite、queue 的包文档不提 stock
 	"internal/module/lending/module.go": {"tenant-db"},
@@ -83,11 +82,13 @@ var different = map[string][]string{
 	"internal/module/notice/entry/consumer.go":      {"tenant-db"},
 	"internal/module/notice/entry/consumer_test.go": {"tenant-db"},
 	"internal/module/notice/entry/http.go":          {"tenant-db"},
-	"internal/module/book/service/book.go":          {"tenant-db"},
-	"internal/module/book/service/book_test.go":     {"tenant-db"},
-	// 可借消息的 key 带租户 ID（service.Key 收 ctx），测试用 idb/idbtest，多一个两个馆互不影响的测试
-	"internal/module/notice/service/notice.go":      {"tenant-db"},
-	"internal/module/notice/service/notice_test.go": {"tenant-db"},
+	// 服务构造函数接收模块的 Tenancy，测试用 idb/idbtest。可借消息的 key 带租户 ID。
+	"internal/module/book/service/book.go":            {"tenant-db"},
+	"internal/module/book/service/book_test.go":       {"tenant-db"},
+	"internal/module/lending/service/lending.go":      {"tenant-db"},
+	"internal/module/lending/service/lending_test.go": {"tenant-db"},
+	"internal/module/notice/service/notice.go":        {"tenant-db"},
+	"internal/module/notice/service/notice_test.go":   {"tenant-db"},
 	// 只有注释不同：包文档里 service 会返回的错误多一个 idb.ErrUnknownTenant；借阅规则“每个馆（租户）一份”
 	"internal/module/book/service/doc.go":    {"tenant-db"},
 	"internal/module/lending/biz/lending.go": {"tenant-db"},

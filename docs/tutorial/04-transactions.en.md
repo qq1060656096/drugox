@@ -30,12 +30,12 @@ Every time a reader borrows or returns a book, several tables change together, a
    - return the book; returning it again gets 409;
    - set `lending.fail_return` to `true` to rehearse a failed return: stock, the loan and the reader's loan count are all rolled back.
 
-3. Read the code: the borrow transaction. `Borrow` in `internal/module/lending/data/lending.go` does three steps inside `mdb.Default.Transaction(ctx, func(ctx context.Context) error { ... })`:
+3. Start with `BorrowBook` in `internal/module/lending/service/lending.go`. The service calls `mdb.Default.Transaction` and passes the callback’s `txCtx` to `s.uc.BorrowBook`. After validating the input, `biz` passes the same context to `Borrow` in `data/lending.go`. The repository calls `db, err := mdb.Default.DB(ctx)` to join the transaction and performs three steps.
    1. add 1 to the reader's loan count;
    2. take one copy;
    3. write a loan record.
 
-   When the callback returns an error, the whole transaction rolls back. `Return` works the same way.
+   An error from the callback rolls back all three steps. For returns, `ReturnBook` starts the transaction in `service`, calls `Returned` inside it and calls `Committed` with the original `ctx` only after a successful commit.
 
 4. Read the code: preventing over-lending. Instead of first checking whether a copy is available and then changing it, one conditional `UPDATE` does both:
 
@@ -45,9 +45,9 @@ Every time a reader borrows or returns a book, several tables change together, a
 
    Updating zero rows can mean the book is missing or all its copies are on loan. `stock.Take` checks which happened and returns `ErrNotFound` or `ErrUnavailable`. For an existing book with one copy left, only one of two competing updates can decrement the stock. Lending also checks the reader’s limit in the update.
 
-5. Follow the transaction across modules. `Borrow` gets `tx` from `mdb.Default.DB(ctx)` inside the transaction callback. It passes that GORM handle to `stock.Take(tx, bookID)` in `internal/module/book/stock`. The book module owns the stock update. If lending fails to save the loan, the stock change rolls back with it.
+5. Follow the transaction across modules. `Borrow` passes the GORM handle to `stock.Take(db, bookID)` in `internal/module/book/stock`. The book module owns the stock update. If lending fails to save the loan, the stock change rolls back too.
 
-6. Try a rollback across two repositories. Append this test to `internal/module/lending/data/lending_test.go`. It uses the file’s existing imports and helpers. `newFixture` creates a temporary database, so the test leaves your library data intact.
+6. Try a rollback across two repositories. Append this test to `internal/module/lending/service/lending_test.go`. It uses the file’s existing imports and helpers. `newFixture` creates a temporary database, so the test leaves your library data intact.
 
    ```go
    // TestRollbackAcrossRepositories 检查图书和读者记录是否一起回滚。
@@ -73,8 +73,8 @@ Every time a reader borrows or returns a book, several tables change together, a
    ```
 
    ```bash
-   gofmt -w internal/module/lending/data/lending_test.go
-   go test -count=1 -v ./internal/module/lending/data -run 'Test(RollbackAcrossRepositories|BorrowLastCopy|ReturnRollsBack)$'
+   gofmt -w internal/module/lending/service/lending_test.go
+   go test -count=1 -v ./internal/module/lending/service -run 'Test(RollbackAcrossRepositories|BorrowLastCopy|ReturnRollsBack)$'
    ```
 
    All three tests should pass. Inside the callback, pass `txCtx` to both repositories. Each calls `mdb.Default.DB(txCtx)` and joins the same transaction. Returning `stop` rolls back both records. Query with the original `ctx` after the callback. The application binds the default database at entry points, so only the standalone test needs `WithDB` here.
@@ -82,7 +82,7 @@ Every time a reader borrows or returns a book, several tables change together, a
 ## Expand your understanding
 
 - **When you need a cache**: the modules of the project read the database directly. When a query really needs a cache, first add one to the project with `drugox cache add memory` (or `redis`), then keep it inside that module's `data` package: read with `mcache.Remember`, and delete the key after the module's own updates and deletes commit. Do not cache columns that other modules change in their transactions (such as the available copies here); then no other module has to know about the cache. See [mcache: Remember](../../mcache/README.md#remember) (in Chinese); with several instances the cache must be Redis, see [Deployment: multiple instances](../guides/deploy.md#多实例) (in Chinese).
-- **Tenant databases** use a separate connection per tenant in Chapter 6. Bind the tenant before invoking `data.Tenancy.Transaction`. See [mdb](../../mdb/README.en.md#default-database-and-context).
+- **Tenant databases** use a separate connection per tenant in Chapter 6. The entry point binds the connection. The service calls `s.tenancy.Transaction` and the repository calls `Tenancy.DB(ctx)`. See [mdb](../../mdb/README.en.md#default-database-and-context).
 
 ## Related concepts
 

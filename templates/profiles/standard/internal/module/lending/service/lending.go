@@ -4,7 +4,10 @@ import (
 	"context"
 	"time"
 
+	"github.com/qq1060656096/drugox/mdb"
+
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/event"
 )
 
 // CreateReaderInput 是 CreateReader 的输入，由 biz.NewReader 整理和校验。
@@ -76,14 +79,23 @@ func toLoanOutput(l *biz.Loan) LoanOutput { return LoanOutput(*l) }
 // toPolicyOutput 把 biz.Policy 转成 PolicyOutput。两者字段相同，可以直接转换。
 func toPolicyOutput(p *biz.Policy) PolicyOutput { return PolicyOutput(*p) }
 
+// Options 是 NewLendingService 的可选项。
+type Options struct {
+	// Hooks 是还书钩子，按顺序调用。
+	Hooks []event.Hook
+	// FailReturn 打开时还书在调用完钩子、提交之前返回 biz.ErrDrill，演练回滚。
+	FailReturn bool
+}
+
 // LendingService 是借阅的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口使用。
 type LendingService struct {
-	uc *biz.LendingUsecase
+	uc   *biz.LendingUsecase
+	opts Options
 }
 
 // NewLendingService 创建 LendingService。
-func NewLendingService(uc *biz.LendingUsecase) *LendingService {
-	return &LendingService{uc: uc}
+func NewLendingService(uc *biz.LendingUsecase, opts Options) *LendingService {
+	return &LendingService{uc: uc, opts: opts}
 }
 
 // CreateReader 登记读者，返回登记后的读者。
@@ -108,7 +120,12 @@ func (s *LendingService) GetReader(ctx context.Context, id uint64) (*ReaderOutpu
 
 // BorrowBook 借书，返回借阅记录。
 func (s *LendingService) BorrowBook(ctx context.Context, in *BorrowBookInput) (*LoanOutput, error) {
-	l, err := s.uc.BorrowBook(ctx, biz.BorrowBookParams{ReaderID: in.ReaderID, BookID: in.BookID})
+	var l *biz.Loan
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		l, err = s.uc.BorrowBook(txCtx, biz.BorrowBookParams{ReaderID: in.ReaderID, BookID: in.BookID})
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +135,30 @@ func (s *LendingService) BorrowBook(ctx context.Context, in *BorrowBookInput) (*
 
 // ReturnBook 还借阅记录 loanID 借的书，返回还书后的借阅记录。
 func (s *LendingService) ReturnBook(ctx context.Context, loanID uint64) (*LoanOutput, error) {
-	l, err := s.uc.ReturnBook(ctx, loanID)
+	var l *biz.Loan
+	var ev event.Return
+	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+		loan, available, err := s.uc.ReturnBook(txCtx, loanID)
+		if err != nil {
+			return err
+		}
+		l = loan
+		ev = event.Return{LoanID: loan.ID, ReaderID: loan.ReaderID, BookID: loan.BookID, Available: available, ReturnedAt: *loan.ReturnedAt}
+		for _, h := range s.opts.Hooks {
+			if err := h.Returned(txCtx, ev); err != nil {
+				return err
+			}
+		}
+		if s.opts.FailReturn {
+			return biz.ErrDrill
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
+	}
+	for _, h := range s.opts.Hooks {
+		h.Committed(ctx, ev)
 	}
 	out := toLoanOutput(l)
 	return &out, nil

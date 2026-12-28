@@ -57,7 +57,7 @@ func Module(hooks ...event.HookFactory) app.Module {
 			if err != nil {
 				return err
 			}
-			opts := data.Options{FailReturn: cfg.FailReturn}
+			opts := service.Options{FailReturn: cfg.FailReturn}
 			for _, f := range hooks {
 				h, err := f(a)
 				if err != nil {
@@ -69,7 +69,7 @@ func Module(hooks ...event.HookFactory) app.Module {
 			if _, err := a.DB.Default(); err != nil {
 				return err
 			}
-			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo(opts)))
+			svc = service.NewLendingService(biz.NewLendingUsecase(data.NewLendingRepo()), opts)
 			return nil
 		},
 		Routes: func(r chi.Router, _ *app.App) { entry.NewHTTP(svc).Routes(r) },

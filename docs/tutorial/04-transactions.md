@@ -30,12 +30,12 @@
    - 还书，重复还书返回 409；
    - 把 `lending.fail_return` 改成 `true` 演练还书失败：库存、借阅记录和读者的借阅数一起回滚。
 
-3. 读代码：借书的事务。`internal/module/lending/data/lending.go` 的 `Borrow` 在 `mdb.Default.Transaction(ctx, func(ctx context.Context) error { ... })` 里做三步：
+3. 从 `internal/module/lending/service/lending.go` 的 `BorrowBook` 跟进一次借书。`service` 调用 `mdb.Default.Transaction`，把回调收到的 `txCtx` 传给 `s.uc.BorrowBook`。`biz` 校验参数后，把同一个上下文交给 `data/lending.go` 的 `Borrow`。仓储用 `db, err := mdb.Default.DB(ctx)` 取得当前事务，完成三步。
    1. 读者的借阅数加 1；
    2. 借出一册；
    3. 写一条借阅记录。
 
-   回调返回错误时，整个事务回滚。`Return` 也一样。
+   回调返回错误时，整个事务回滚。还书时，`ReturnBook` 也在 `service` 开启事务。它在事务内调用 `Returned` 钩子，提交成功后才用原来的 `ctx` 调用 `Committed`。
 
 4. 读代码：防止超借。不是先查有没有可借的册数再改，而是用一条带条件的 `UPDATE`：
 
@@ -45,9 +45,9 @@
 
    更新 0 行有两种可能，书不存在，或者已经借完。`stock.Take` 会再查一次，分别返回 `ErrNotFound` 或 `ErrUnavailable`。只剩一册时，两个请求中只有一个能把库存减到 0。读者的借阅上限也在更新语句里检查。
 
-5. 看事务怎么跨模块。`Borrow` 在事务回调里用 `mdb.Default.DB(ctx)` 取出 `tx`，再把这个 GORM 句柄交给 `internal/module/book/stock` 的 `stock.Take(tx, bookID)`。扣库存的逻辑归 book 模块管。后面写借阅记录失败，库存也会回滚。
+5. 看事务怎么跨模块。`Borrow` 把取到的 GORM 句柄交给 `internal/module/book/stock` 的 `stock.Take(db, bookID)`。扣库存的逻辑归 book 模块管。后面写借阅记录失败，库存也会回滚。
 
-6. 动手验证两个仓储能否一起回滚。把下面的测试追加到 `internal/module/lending/data/lending_test.go`。文件里已有所需的导入和辅助函数。`newFixture` 创建临时库，测试不会改动前面登记的馆藏。
+6. 动手验证两个仓储能否一起回滚。把下面的测试追加到 `internal/module/lending/service/lending_test.go`。文件里已有所需的导入和辅助函数。`newFixture` 创建临时库，测试不会改动前面登记的馆藏。
 
    ```go
    // TestRollbackAcrossRepositories 检查图书和读者记录是否一起回滚。
@@ -73,8 +73,8 @@
    ```
 
    ```bash
-   gofmt -w internal/module/lending/data/lending_test.go
-   go test -count=1 -v ./internal/module/lending/data -run 'Test(RollbackAcrossRepositories|BorrowLastCopy|ReturnRollsBack)$'
+   gofmt -w internal/module/lending/service/lending_test.go
+   go test -count=1 -v ./internal/module/lending/service -run 'Test(RollbackAcrossRepositories|BorrowLastCopy|ReturnRollsBack)$'
    ```
 
    三个测试都应该通过。回调内把 `txCtx` 传给两个仓储，它们各自调用 `mdb.Default.DB(txCtx)`，就能使用同一个事务。返回 `stop` 后，改用外层 `ctx` 查询，两条记录都应该查不到。应用入口已经绑定默认库，这里手动调用 `WithDB` 是因为测试直接调用仓储。
@@ -82,7 +82,7 @@
 ## 进一步了解
 
 - **要加缓存时**：项目里的模块都直接读库。某个查询确实要缓存时，先用 `drugox cache add memory`（或 `redis`）给项目加上缓存，再只在这个模块的 `data` 包里做：读的时候用 `mcache.Remember`，自己的修改、删除提交之后删掉对应的 key。别的模块会在它们的事务里改的列（如这里的可借册数）不要放进缓存，这样别的模块不用知道有缓存。用法见 [mcache：Remember](../../mcache/README.md#remember)；开多个实例时缓存要用 Redis，见[部署和运维：多实例](../guides/deploy.md#多实例)。
-- **按租户选库**时，第 6 章的项目在入口绑定租户专用连接，随后可用 `data.Tenancy.Transaction` 开启事务。见 [mdb](../../mdb/README.md#默认库和上下文)。
+- **按租户选库**时，第 6 章的项目在入口绑定租户专用连接。`service` 用 `s.tenancy.Transaction` 开启事务，仓储用 `Tenancy.DB(ctx)` 取库。见 [mdb](../../mdb/README.md#默认库和上下文)。
 
 ## 相关概念
 

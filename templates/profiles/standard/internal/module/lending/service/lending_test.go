@@ -1,4 +1,4 @@
-package data
+package service
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	bookbiz "github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/biz"
 	bookdata "github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/book/data"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/data"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/event"
 )
 
@@ -24,11 +25,14 @@ type fixture struct {
 	db    *gorm.DB
 	books bookbiz.BookRepo
 	repo  biz.LendingRepo
+	svc   *LendingService
 }
 
 func newFixture(t *testing.T, opts Options) fixture {
 	_, db := idbtest.Open(t)
-	return fixture{db: db, books: bookdata.NewBookRepo(), repo: NewLendingRepo(opts)}
+	repo := data.NewLendingRepo()
+	svc := NewLendingService(biz.NewLendingUsecase(repo), opts)
+	return fixture{db: db, books: bookdata.NewBookRepo(), repo: repo, svc: svc}
 }
 
 // book 登记一本有 copies 册的书，返回 ID。书用工厂 bookbiz.NewBook 造：新书全部可借。
@@ -65,7 +69,7 @@ func TestBorrowAndReturn(t *testing.T) {
 	book, reader := f.book(t, ctx, "9780132350884", 2), f.reader(t, ctx)
 	require.Equal(t, 2, f.available(t, ctx, book))
 
-	loan, err := f.repo.Borrow(ctx, reader, book)
+	loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.NoError(t, err)
 	assert.Equal(t, loan.BorrowedAt.AddDate(0, 0, 30), loan.DueAt, "the default policy lends for 30 days")
 	assert.Equal(t, 1, f.available(t, ctx, book), "the book detail shows the copy taken")
@@ -73,19 +77,19 @@ func TestBorrowAndReturn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.ActiveLoans)
 
-	returned, err := f.repo.Return(ctx, loan.ID)
+	returned, err := f.svc.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
 	require.NotNil(t, returned.ReturnedAt)
 	assert.Equal(t, 2, f.available(t, ctx, book))
-	_, err = f.repo.Return(ctx, loan.ID)
+	_, err = f.svc.ReturnBook(ctx, loan.ID)
 	require.ErrorIs(t, err, biz.ErrAlreadyReturned)
 	assert.Equal(t, 2, f.available(t, ctx, book), "returning twice does not add a copy")
-	_, err = f.repo.Return(ctx, 999)
+	_, err = f.svc.ReturnBook(ctx, 999)
 	require.ErrorIs(t, err, biz.ErrLoanNotFound)
 
-	_, err = f.repo.Borrow(ctx, 999, book)
+	_, err = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: 999, BookID: book})
 	require.ErrorIs(t, err, biz.ErrReaderNotFound)
-	_, err = f.repo.Borrow(ctx, reader, 999)
+	_, err = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: 999})
 	require.ErrorIs(t, err, biz.ErrBookNotFound)
 	r, err = f.repo.FindReaderByID(ctx, reader)
 	require.NoError(t, err)
@@ -100,16 +104,16 @@ func TestLoanLimit(t *testing.T) {
 	require.NoError(t, err)
 	book, reader := f.book(t, ctx, "9780132350884", 5), f.reader(t, ctx)
 	for range 2 {
-		_, err := f.repo.Borrow(ctx, reader, book)
+		_, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 		require.NoError(t, err)
 	}
-	_, err = f.repo.Borrow(ctx, reader, book)
+	_, err = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.ErrorIs(t, err, biz.ErrLimitReached)
 	assert.Equal(t, 3, f.available(t, ctx, book), "a refused borrow takes no copy")
 
 	_, err = f.repo.SavePolicy(ctx, &biz.Policy{MaxLoans: 3, LoanDays: 15})
 	require.NoError(t, err)
-	loan, err := f.repo.Borrow(ctx, reader, book)
+	loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.NoError(t, err)
 	assert.Equal(t, loan.BorrowedAt.AddDate(0, 0, 15), loan.DueAt)
 	loans, err := f.repo.ListLoans(ctx, reader, true)
@@ -127,7 +131,7 @@ func TestBorrowLastCopy(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make([]error, len(readers))
 	for i, r := range readers {
-		wg.Go(func() { _, errs[i] = f.repo.Borrow(ctx, r, book) })
+		wg.Go(func() { _, errs[i] = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: r, BookID: book}) })
 	}
 	wg.Wait()
 	var ok int
@@ -171,9 +175,9 @@ func TestReturnHooks(t *testing.T) {
 	f := newFixture(t, Options{Hooks: []event.Hook{h}})
 	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book, reader := f.book(t, ctx, "9780132350884", 1), f.reader(t, ctx)
-	loan, err := f.repo.Borrow(ctx, reader, book)
+	loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.NoError(t, err)
-	_, err = f.repo.Return(ctx, loan.ID)
+	_, err = f.svc.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
 	require.Len(t, h.returned, 1)
 	assert.Equal(t, 1, h.returned[0].Available, "the book became available")
@@ -197,11 +201,11 @@ func TestReturnRollsBack(t *testing.T) {
 			f := newFixture(t, opts(h))
 			ctx := mdb.Default.WithDB(t.Context(), f.db)
 			book, reader := f.book(t, ctx, "9780132350884", 1), f.reader(t, ctx)
-			loan, err := f.repo.Borrow(ctx, reader, book)
+			loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 			require.NoError(t, err)
 			require.Equal(t, 0, f.available(t, ctx, book))
 
-			_, err = f.repo.Return(ctx, loan.ID)
+			_, err = f.svc.ReturnBook(ctx, loan.ID)
 			require.Error(t, err)
 			assert.Equal(t, 0, f.available(t, ctx, book))
 			r, err := f.repo.FindReaderByID(ctx, reader)

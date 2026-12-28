@@ -60,8 +60,8 @@ type LendingRepo interface {
 	FindReaderByID(ctx context.Context, id uint64) (*Reader, error)
 	// Borrow 让读者借一本书：检查借阅上限、借出一册、写借阅记录，在一个事务里完成。
 	Borrow(ctx context.Context, readerID, bookID uint64) (*Loan, error)
-	// Return 还书：写还书时间、还回一册、调用还书钩子，在一个事务里完成；已经还过时返回 ErrAlreadyReturned。
-	Return(ctx context.Context, loanID uint64) (*Loan, error)
+	// Return 还书，返回借阅记录和归还后的可借册数。已经还过时返回 ErrAlreadyReturned。
+	Return(ctx context.Context, loanID uint64) (*Loan, int, error)
 	// ListLoans 返回读者的借阅记录，activeOnly 时只有没还的，按 ID 倒序。
 	ListLoans(ctx context.Context, readerID uint64, activeOnly bool) ([]*Loan, error)
 	// FindPolicy 返回借阅规则。
@@ -147,9 +147,8 @@ func (uc *LendingUsecase) BorrowBook(ctx context.Context, p BorrowBookParams) (*
 	return uc.repo.Borrow(ctx, p.ReaderID, p.BookID)
 }
 
-// ReturnBook 还借阅记录 loanID 借的书，返回还书后的借阅记录。记录不存在、已经还过时分别返回
-// ErrLoanNotFound、ErrAlreadyReturned；演练开关打开时返回 ErrDrill，什么都不改。
-func (uc *LendingUsecase) ReturnBook(ctx context.Context, loanID uint64) (*Loan, error) {
+// ReturnBook 还书，返回借阅记录和归还后的可借册数。记录不存在、已经还过时分别返回 ErrLoanNotFound、ErrAlreadyReturned。
+func (uc *LendingUsecase) ReturnBook(ctx context.Context, loanID uint64) (*Loan, int, error) {
 	return uc.repo.Return(ctx, loanID)
 }
 

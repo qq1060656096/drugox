@@ -2,7 +2,8 @@
 // 方法是动词加实体名，如 BorrowBook，收 *BorrowBookInput、返回 *LoanOutput；只需要一个 ID 的方法直接收 id，
 // 不需要参数的只收 ctx。
 //
-// 这一层只做转换：把输入拼成 biz 的参数（如 biz.BorrowBookParams），把业务对象 biz.Reader、biz.Loan、biz.Policy
+// 借书和还书由本层开启事务。还书时在事务内调用 Returned，提交成功后调用 Committed。
+// 本层把输入拼成 biz 的参数（如 biz.BorrowBookParams），把业务对象 biz.Reader、biz.Loan、biz.Policy
 // 转成 ReaderOutput、LoanOutput、PolicyOutput。校验、整理和默认值都在 biz 里。
 // 返回的错误：*mvalid.Error（输入不合法）、biz.ErrReaderNotFound、biz.ErrBookNotFound、biz.ErrLoanNotFound、
 // biz.ErrNoCopies、biz.ErrLimitReached、biz.ErrAlreadyReturned、biz.ErrDrill，其他错误原样返回。

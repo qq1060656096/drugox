@@ -1,4 +1,4 @@
-package data
+package service
 
 import (
 	"context"
@@ -8,27 +8,31 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb"
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/infra/idb/idbtest"
-	bookbiz "github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/book/biz"
-	bookdata "github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/book/data"
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/lending/biz"
-	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/lending/event"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/infra/idbtest"
+	bookbiz "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/biz"
+	bookdata "github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/book/data"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/biz"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/data"
+	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/lending/event"
 )
 
-// fixture 是一个测试的业务库、馆藏和借阅。
+// fixture 是一个测试的数据库、馆藏和借阅。
 type fixture struct {
-	db    *mdb.Manager
+	db    *gorm.DB
 	books bookbiz.BookRepo
 	repo  biz.LendingRepo
+	svc   *LendingService
 }
 
 func newFixture(t *testing.T, opts Options) fixture {
-	db := idbtest.Open(t, Tenancy)
-	return fixture{db: db, books: bookdata.NewBookRepo(), repo: NewLendingRepo(opts)}
+	_, db := idbtest.Open(t)
+	repo := data.NewLendingRepo()
+	svc := NewLendingService(biz.NewLendingUsecase(repo), opts)
+	return fixture{db: db, books: bookdata.NewBookRepo(), repo: repo, svc: svc}
 }
 
 // book 登记一本有 copies 册的书，返回 ID。书用工厂 bookbiz.NewBook 造：新书全部可借。
@@ -61,11 +65,11 @@ func (f fixture) available(t *testing.T, ctx context.Context, id uint64) int {
 // TestBorrowAndReturn 检查借书、还书改动库存和读者借阅数，应还时间按借期算，图书详情里是提交后的可借册数；重复还书报错。
 func TestBorrowAndReturn(t *testing.T) {
 	f := newFixture(t, Options{})
-	ctx := idbtest.Context(t, f.db, Tenancy)
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book, reader := f.book(t, ctx, "9780132350884", 2), f.reader(t, ctx)
 	require.Equal(t, 2, f.available(t, ctx, book))
 
-	loan, err := f.repo.Borrow(ctx, reader, book)
+	loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.NoError(t, err)
 	assert.Equal(t, loan.BorrowedAt.AddDate(0, 0, 30), loan.DueAt, "the default policy lends for 30 days")
 	assert.Equal(t, 1, f.available(t, ctx, book), "the book detail shows the copy taken")
@@ -73,19 +77,19 @@ func TestBorrowAndReturn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, r.ActiveLoans)
 
-	returned, err := f.repo.Return(ctx, loan.ID)
+	returned, err := f.svc.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
 	require.NotNil(t, returned.ReturnedAt)
 	assert.Equal(t, 2, f.available(t, ctx, book))
-	_, err = f.repo.Return(ctx, loan.ID)
+	_, err = f.svc.ReturnBook(ctx, loan.ID)
 	require.ErrorIs(t, err, biz.ErrAlreadyReturned)
 	assert.Equal(t, 2, f.available(t, ctx, book), "returning twice does not add a copy")
-	_, err = f.repo.Return(ctx, 999)
+	_, err = f.svc.ReturnBook(ctx, 999)
 	require.ErrorIs(t, err, biz.ErrLoanNotFound)
 
-	_, err = f.repo.Borrow(ctx, 999, book)
+	_, err = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: 999, BookID: book})
 	require.ErrorIs(t, err, biz.ErrReaderNotFound)
-	_, err = f.repo.Borrow(ctx, reader, 999)
+	_, err = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: 999})
 	require.ErrorIs(t, err, biz.ErrBookNotFound)
 	r, err = f.repo.FindReaderByID(ctx, reader)
 	require.NoError(t, err)
@@ -95,21 +99,21 @@ func TestBorrowAndReturn(t *testing.T) {
 // TestLoanLimit 检查读者借到上限后不能再借，修改规则后按新规则检查。
 func TestLoanLimit(t *testing.T) {
 	f := newFixture(t, Options{})
-	ctx := idbtest.Context(t, f.db, Tenancy)
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	_, err := f.repo.SavePolicy(ctx, &biz.Policy{MaxLoans: 2, LoanDays: 15})
 	require.NoError(t, err)
 	book, reader := f.book(t, ctx, "9780132350884", 5), f.reader(t, ctx)
 	for range 2 {
-		_, err := f.repo.Borrow(ctx, reader, book)
+		_, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 		require.NoError(t, err)
 	}
-	_, err = f.repo.Borrow(ctx, reader, book)
+	_, err = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.ErrorIs(t, err, biz.ErrLimitReached)
 	assert.Equal(t, 3, f.available(t, ctx, book), "a refused borrow takes no copy")
 
 	_, err = f.repo.SavePolicy(ctx, &biz.Policy{MaxLoans: 3, LoanDays: 15})
 	require.NoError(t, err)
-	loan, err := f.repo.Borrow(ctx, reader, book)
+	loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.NoError(t, err)
 	assert.Equal(t, loan.BorrowedAt.AddDate(0, 0, 15), loan.DueAt)
 	loans, err := f.repo.ListLoans(ctx, reader, true)
@@ -120,14 +124,14 @@ func TestLoanLimit(t *testing.T) {
 // TestBorrowLastCopy 检查多个读者同时借最后一册时只有一个成功，库存不会变成负数。
 func TestBorrowLastCopy(t *testing.T) {
 	f := newFixture(t, Options{})
-	ctx := idbtest.Context(t, f.db, Tenancy)
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book := f.book(t, ctx, "9780132350884", 1)
 	readers := []uint64{f.reader(t, ctx), f.reader(t, ctx), f.reader(t, ctx), f.reader(t, ctx)}
 
 	var wg sync.WaitGroup
 	errs := make([]error, len(readers))
 	for i, r := range readers {
-		wg.Go(func() { _, errs[i] = f.repo.Borrow(ctx, r, book) })
+		wg.Go(func() { _, errs[i] = f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: r, BookID: book}) })
 	}
 	wg.Wait()
 	var ok int
@@ -150,7 +154,7 @@ type recordingHook struct {
 }
 
 func (h *recordingHook) Returned(ctx context.Context, ev event.Return) error {
-	tx, err := Tenancy.DB(ctx)
+	tx, err := mdb.Default.DB(ctx)
 	if err != nil {
 		return err
 	}
@@ -169,11 +173,11 @@ func (h *recordingHook) Committed(_ context.Context, ev event.Return) {
 func TestReturnHooks(t *testing.T) {
 	h := &recordingHook{}
 	f := newFixture(t, Options{Hooks: []event.Hook{h}})
-	ctx := idbtest.Context(t, f.db, Tenancy)
+	ctx := mdb.Default.WithDB(t.Context(), f.db)
 	book, reader := f.book(t, ctx, "9780132350884", 1), f.reader(t, ctx)
-	loan, err := f.repo.Borrow(ctx, reader, book)
+	loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 	require.NoError(t, err)
-	_, err = f.repo.Return(ctx, loan.ID)
+	_, err = f.svc.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
 	require.Len(t, h.returned, 1)
 	assert.Equal(t, 1, h.returned[0].Available, "the book became available")
@@ -195,13 +199,13 @@ func TestReturnRollsBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := &recordingHook{}
 			f := newFixture(t, opts(h))
-			ctx := idbtest.Context(t, f.db, Tenancy)
+			ctx := mdb.Default.WithDB(t.Context(), f.db)
 			book, reader := f.book(t, ctx, "9780132350884", 1), f.reader(t, ctx)
-			loan, err := f.repo.Borrow(ctx, reader, book)
+			loan, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})
 			require.NoError(t, err)
 			require.Equal(t, 0, f.available(t, ctx, book))
 
-			_, err = f.repo.Return(ctx, loan.ID)
+			_, err = f.svc.ReturnBook(ctx, loan.ID)
 			require.Error(t, err)
 			assert.Equal(t, 0, f.available(t, ctx, book))
 			r, err := f.repo.FindReaderByID(ctx, reader)
@@ -212,34 +216,5 @@ func TestReturnRollsBack(t *testing.T) {
 			assert.Len(t, loans, 1, "the loan is still open")
 			assert.Empty(t, h.committed)
 		})
-	}
-}
-
-// TestTenantPolicies 在多租户项目里检查每个馆的借阅规则各自生效：a 每人 3 本、借期 15 天，b 每人 10 本、借期 30 天。
-func TestTenantPolicies(t *testing.T) {
-	if Tenancy != idb.TenantDBs {
-		t.Skip("the module has no tenant databases")
-	}
-	f := newFixture(t, Options{})
-	a, b := idbtest.WithTenant(t, f.db, "a"), idbtest.WithTenant(t, f.db, "b")
-	_, err := f.repo.SavePolicy(a, &biz.Policy{MaxLoans: 3, LoanDays: 15})
-	require.NoError(t, err)
-	_, err = f.repo.SavePolicy(b, &biz.Policy{MaxLoans: 10, LoanDays: 30})
-	require.NoError(t, err)
-	for ctx, want := range map[context.Context][2]int{a: {3, 15}, b: {4, 30}} {
-		book, reader := f.book(t, ctx, "9780132350884", 10), f.reader(t, ctx)
-		var last *biz.Loan
-		for range want[0] {
-			var err error
-			last, err = f.repo.Borrow(ctx, reader, book)
-			require.NoError(t, err)
-		}
-		assert.Equal(t, last.BorrowedAt.AddDate(0, 0, want[1]), last.DueAt)
-		_, err := f.repo.Borrow(ctx, reader, book)
-		if want[0] == 3 {
-			require.ErrorIs(t, err, biz.ErrLimitReached, "branch a lends 3 books per reader")
-		} else {
-			require.NoError(t, err, "branch b lends up to 10 books per reader")
-		}
 	}
 }
