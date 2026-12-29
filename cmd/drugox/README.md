@@ -150,7 +150,7 @@ drugox queue add database
 | 文件 | 加什么 |
 | --- | --- |
 | `config/config.yaml` | 文件末尾的 `queue:` 段（连接 `main`）；数据库队列还有 `database` 段里的 `queue` 分组 |
-| `migrations/queue/` | 队列的建表迁移，只有数据库队列有 |
+| `migrations/queue/` | 队列的建表迁移，只有数据库队列有；各项目的文件名一样，可以[共用一个队列库](../../mqueue/README.md#多个应用共用一个后端) |
 | `Makefile` | `init` 里建 topic、建消费组的两行，和 `consumer` 目标 |
 | `.env.example` | SQLite 以外的数据库队列有 `DB_QUEUE_DSN`；Kafka 有 `KAFKA_BOOTSTRAP_SERVERS` |
 | `docker-compose.yml` | 只有 Kafka：开发环境的 Kafka 服务 |

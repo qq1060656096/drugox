@@ -271,7 +271,8 @@ func TestNewCapabilities(t *testing.T) {
 	}
 
 	queue := newProject(t, "--queue", "database", "--db", "mysql")
-	assert.Equal(t, []string{"000001_" + today() + "_create_mqueue_tables.mqueue.mysql.sql"}, migrationFiles(t, queue, "queue"))
+	assert.Equal(t, []string{"000001_20261215_create_mqueue_tables.mqueue.mysql.sql"}, migrationFiles(t, queue, "queue"),
+		"the name does not depend on the day, so that projects can share a queue database")
 	assert.Empty(t, migrationFiles(t, newProject(t, "--queue", "kafka"), "queue"), "kafka keeps no tables")
 }
 
@@ -509,7 +510,7 @@ func TestNewDatabases(t *testing.T) {
 				assert.True(t, strings.HasSuffix(name, "."+tt.db+".sql"), name)
 			}
 			queue := migrationFiles(t, dir, "queue")
-			require.Equal(t, []string{"000001_" + today() + "_create_mqueue_tables.mqueue." + tt.db + ".sql"}, queue)
+			require.Equal(t, []string{"000001_20261215_create_mqueue_tables.mqueue." + tt.db + ".sql"}, queue)
 			schema, err := database.Schema(tt.db)
 			require.NoError(t, err)
 			assert.Equal(t, schema, readText(t, dir, "migrations/queue/"+queue[0]))

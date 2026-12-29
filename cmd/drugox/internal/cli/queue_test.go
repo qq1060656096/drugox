@@ -166,7 +166,7 @@ func TestQueueAddDryRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, projectFiles(t, dir), "nothing is changed")
 	assert.Contains(t, out, "Would add the database message queue to this project\n")
-	assert.Contains(t, out, "Would create files:\n  docs/agent/module-queue.md\n  migrations/queue/000001_"+today()+"_create_mqueue_tables.mqueue.sqlite.sql\n")
+	assert.Contains(t, out, "Would create files:\n  docs/agent/module-queue.md\n  migrations/queue/000001_20261215_create_mqueue_tables.mqueue.sqlite.sql\n")
 	assert.Contains(t, out, "Would change files:\n  AGENTS.md\n  Makefile\n")
 	assert.Contains(t, out, "  .drugox.yaml\n")
 	assert.NotContains(t, out, "Next steps:")

@@ -342,7 +342,8 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, pf profil
 		return err
 	}
 
-	// 迁移：每个分组照 profile 里的序号，只留项目数据库的文件，日期换成当天；queue 分组只有数据库队列的项目要
+	// 迁移：每个分组照 profile 里的序号，只留项目数据库的文件，日期换成当天。queue 分组只有数据库队列的项目要，
+	// 文件名不变：几个项目共用一个队列库时，后执行的要认得出先执行的那份
 	groups, err := fs.ReadDir(src, templates.MigrationsDir)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -360,8 +361,11 @@ func generateProject(dir string, src fs.FS, data projectData, s stack, pf profil
 			if err != nil {
 				return err
 			}
-			target := filepath.Join(dir, templates.MigrationsDir, g.Name(), migrationName(tm.version, now, tm.name, tm.module, tm.driver))
-			if err := writeFile(target, content, 0o644); err != nil {
+			name := migrationName(tm.version, now, tm.name, tm.module, tm.driver)
+			if g.Name() == templates.QueueGroup {
+				name = path.Base(tm.file)
+			}
+			if err := writeFile(filepath.Join(dir, templates.MigrationsDir, g.Name(), name), content, 0o644); err != nil {
 				return err
 			}
 		}

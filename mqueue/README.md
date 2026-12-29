@@ -315,6 +315,14 @@ topic 是别的系统建的、消息是别的系统写的，也照常消费：mq
 - **header**：同名的 header 只留最后一个。租户只从 `x-tenant-id` 取，别的系统用别的名字时，在处理函数里取出来，用 `mtenant.WithID` 放进 ctx。
 - **大消息**：发送的 1000 KiB 上限不管消费。超过 1 MiB 的消息要进死信时，把死信 topic 的 `max.message.bytes` 调得比原 topic 的稍大（死信多几个 header），否则写不进去，分区会停在这条上，调大后自动接着处理。
 
+## 多个应用共用一个后端
+
+几个项目可以共用一个队列库：`database` 段 `queue` 分组的 DSN 填同一个库，业务库照旧各用各的，每个项目都执行 `migrate up`、`queue topic create --all`、`queue consumer create --all`。建表的迁移各项目文件名和内容都一样，第一个执行的建表，后面的显示 `up to date`。有这几条限制：
+
+- **topic 和消费组的名字不能相同**。队列的表里没有应用名：topic 重名时两个应用读写的是同一个 topic，消费组也重名时一个应用发的消息会被另一个应用的消费者处理掉，不报错。用应用名做前缀，如 `shop.order.created`、`shop.order.inventory`，死信 topic 和死信消费组也一样；配置和代码里的名字（模块样板在 `module.go` 的常量）一起改。
+- **`migrations/queue/` 里的文件要一致**，不往里加自己的迁移：执行记录也是共用的，序号相同、文件名或内容不同时 `migrate up` 报 `applied migration does not match its file`。drugox 升级要改队列的表时，各项目加同一个文件。
+- 有意让一个应用收另一个应用的消息时，两边声明同一个 topic，`partitions`、`retention` 写一样，消费组各用各的。
+
 ## 命令行
 
 命令在 `app` 里，用了 mqueue 的应用都自带：

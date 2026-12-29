@@ -29,7 +29,7 @@
 //   - migrations/<分组>/ 下每个迁移有五种数据库各一份（.sqlite.sql、.mysql.sql、.postgres.sql、.sqlserver.sql、
 //     .oracle.sql），生成时只取项目数据库的那份，序号照旧，日期换成当天。模块的迁移在 DefaultGroup，
 //     tenant-db 的模块每个租户一个库，在 TenantGroup；saas 的公共库在 DefaultGroup，业务库在 BusinessGroup；
-//     QueueGroup 是数据库队列的表，只有用数据库队列的项目要。
+//     QueueGroup 是数据库队列的表，只有用数据库队列的项目要，文件名连日期都照旧，几个项目才能共用一个队列库。
 //   - drugox module new 只读 module/：复制 internal/module/product 并把 product 的各个词形换成新模块名，
 //     迁移接在项目里 DefaultGroup 的后面。模块目录里的 _templates/ 不复制，放要合并进项目配置的片段（模板）：
 //     topics.yaml、producers.yaml、consumers.yaml 是 queue 段里 main 连接的 topic、生产者和消费组，
