@@ -113,4 +113,74 @@ WHERE name = 'shop_biz_03';
 
 提交后，各服务进程在下一次选库时使用新地址，无需重启。并发选库时，如果查询期间同名池已换到另一个地址，服务会重新查表确认。已选库的请求和事务继续使用旧池，最后一个请求结束后旧池关闭。新池打开失败时本次请求报错，后续请求会重试，不会回到旧地址写入。确认所有实例都已切换、旧请求都已结束且数据同步完成后，再下线旧地址。
 
+## 把一家商家搬到另一个业务库
+
+一家商家的数据太多，想让它换一个库时，现在没有命令，要照这一节手工搬。先看清楚限制：
+
+- **搬的时候这家用不了**。没有只读状态，停用以后连查询都返回 403，也登录不了。别家不受影响。
+- **只能搬进编号不冲突的库**。每个业务库的商品、客户都从 1 开始编号，两个库都有数据时几乎一定会重复，复制时报 `Duplicate entry '1' for key 'goods.PRIMARY'`。最稳的是搬进一个刚建好、还没开放注册的库。几家要搬到一起时一次搬完：先搬的那家有了新数据，后搬的就会冲突。
+- **后台任务和消费者不看商家有没有停用**。它们会改这家的数据时，搬之前先停掉。
+
+下面在 MySQL 上把商家 A 从 `shop_biz_01` 搬到新建的 `shop_biz_04`。动手前先备份。
+
+1. 照[用 MySQL 时怎么写](#用-mysql-时怎么写)建库、授权，登记后执行迁移，先不要 `open`：
+
+   ```bash
+   go run ./cmd/app tenants database add shop_biz_04 --host 127.0.0.1 --port 13306
+   go run ./cmd/app migrate up --group business --conn shop_biz_04
+   ```
+
+2. 在公共库停用这家，再等已经进来的请求处理完：
+
+   ```sql
+   SELECT tenant_id, db_name FROM tenant WHERE tenant_code = 'GS000001';  -- 1，shop_biz_01
+   UPDATE tenant SET status = 2, updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = 1;
+   ```
+
+3. 复制这家的行，编号不变。业务库里有 `tenant_id` 列的表都要复制，发号表 `sequence` 也要，自己加的表不要漏：
+
+   ```sql
+   SELECT table_name FROM information_schema.columns WHERE table_schema = 'shop_biz_01' AND column_name = 'tenant_id';
+   INSERT INTO shop_biz_04.goods     SELECT * FROM shop_biz_01.goods     WHERE tenant_id = 1;
+   INSERT INTO shop_biz_04.customers SELECT * FROM shop_biz_01.customers WHERE tenant_id = 1;
+   INSERT INTO shop_biz_04.sequence  SELECT * FROM shop_biz_01.sequence  WHERE tenant_id = 1;
+   ```
+
+   两个库不在同一个实例上时，用 `mysqldump` 导出，再导入目标库：
+
+   ```bash
+   mysqldump -h <旧主机> -u <账号> -p --single-transaction --set-gtid-purged=OFF --no-tablespaces --no-create-info \
+     --where="tenant_id = 1" shop_biz_01 goods customers sequence > tenant1.sql
+   mysql -h <新主机> -u <账号> -p shop_biz_04 < tenant1.sql
+   ```
+
+   中途出错时，先把目标库里 `tenant_id = 1` 的行删掉，再重新复制。
+
+4. 核对。每张表在两个库里各查一遍，行数和最后修改时间都要一样：
+
+   ```sql
+   SELECT COUNT(*), MAX(updated_at) FROM shop_biz_01.goods WHERE tenant_id = 1;
+   SELECT COUNT(*), MAX(updated_at) FROM shop_biz_04.goods WHERE tenant_id = 1;
+   ```
+
+5. 在公共库改成新库，同时启用：
+
+   ```sql
+   UPDATE tenant SET db_name = 'shop_biz_04', status = 1, updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = 1;
+   ```
+
+   各个实例从下一次请求起用新库，不用重启。停用前发出的 token 没过期的还能用。
+
+6. 登录这家，查一遍商品和客户，再新建一条。都正常以后，删掉旧库里这家的行：
+
+   ```sql
+   DELETE FROM shop_biz_01.goods     WHERE tenant_id = 1;
+   DELETE FROM shop_biz_01.customers WHERE tenant_id = 1;
+   DELETE FROM shop_biz_01.sequence  WHERE tenant_id = 1;
+   ```
+
+第 5 步之前发现不对，把 `status` 改回 1 就回到原来的样子，旧库的数据没动过。第 5 步之后新数据已经写进新库，不能只把 `db_name` 改回去。
+
+别的数据库步骤一样，SQL 照各自的语法写。带着编号复制时，PostgreSQL 要另外调整自增序号，SQL Server 要先允许写编号，见[换数据库时怎么导数据](../grow/05-scale.md#用到真实的项目上)。
+
 下一章：[9. 上线](09-ship.md)

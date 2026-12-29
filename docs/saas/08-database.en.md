@@ -113,4 +113,74 @@ WHERE name = 'shop_biz_03';
 
 After commit, each service process picks up the new address on its next lookup without restarting. If a concurrent request switches the named pool to a different address during a lookup, the service reads the registry again. Requests and transactions that already selected the database finish on the old pool. It closes after the last user releases it. If the new pool fails to open, the request fails and later requests retry. Writes never fall back to the previous address. Keep the old endpoint available until every instance has switched, in-flight requests have finished and replication has caught up.
 
+## Moving a shop to another business database
+
+When one shop has too much data and should live in another database, there is no command for it yet, so you move it by hand as shown here. Know the limits first:
+
+- **The shop cannot be used during the move.** There is no read-only status: once it is disabled, even reads return 403 and nobody can sign in. Other shops are not affected.
+- **The target must not have the same IDs.** Goods and customers are numbered from 1 in every business database, so if both databases have data, some IDs almost certainly collide and the copy fails with `Duplicate entry '1' for key 'goods.PRIMARY'`. The safest target is a new database that is not open to registrations yet. To put several shops together, move them all at once: as soon as the first one has new data, the next one collides.
+- **Background jobs and consumers do not check whether a shop is disabled.** If they change data of this shop, stop them before you start.
+
+The example moves shop A from `shop_biz_01` to a new `shop_biz_04` on MySQL. Take a backup first.
+
+1. Create the database and grant access as in [What to write with MySQL](#what-to-write-with-mysql), register it and run the migrations, but do not `open` it yet:
+
+   ```bash
+   go run ./cmd/app tenants database add shop_biz_04 --host 127.0.0.1 --port 13306
+   go run ./cmd/app migrate up --group business --conn shop_biz_04
+   ```
+
+2. Disable the shop in the shared database, then wait for the requests already running to finish:
+
+   ```sql
+   SELECT tenant_id, db_name FROM tenant WHERE tenant_code = 'GS000001';  -- 1, shop_biz_01
+   UPDATE tenant SET status = 2, updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = 1;
+   ```
+
+3. Copy the rows of this shop and keep the IDs. Copy every table with a `tenant_id` column, including the `sequence` table and the tables you added yourself:
+
+   ```sql
+   SELECT table_name FROM information_schema.columns WHERE table_schema = 'shop_biz_01' AND column_name = 'tenant_id';
+   INSERT INTO shop_biz_04.goods     SELECT * FROM shop_biz_01.goods     WHERE tenant_id = 1;
+   INSERT INTO shop_biz_04.customers SELECT * FROM shop_biz_01.customers WHERE tenant_id = 1;
+   INSERT INTO shop_biz_04.sequence  SELECT * FROM shop_biz_01.sequence  WHERE tenant_id = 1;
+   ```
+
+   If the databases are on different instances, export with `mysqldump` and import into the target:
+
+   ```bash
+   mysqldump -h <old host> -u <account> -p --single-transaction --set-gtid-purged=OFF --no-tablespaces --no-create-info \
+     --where="tenant_id = 1" shop_biz_01 goods customers sequence > tenant1.sql
+   mysql -h <new host> -u <account> -p shop_biz_04 < tenant1.sql
+   ```
+
+   If it fails halfway, delete the rows with `tenant_id = 1` from the target and copy again.
+
+4. Compare. Query every table in both databases: the row count and the last update time have to be the same:
+
+   ```sql
+   SELECT COUNT(*), MAX(updated_at) FROM shop_biz_01.goods WHERE tenant_id = 1;
+   SELECT COUNT(*), MAX(updated_at) FROM shop_biz_04.goods WHERE tenant_id = 1;
+   ```
+
+5. In the shared database, point the shop to the new database and enable it:
+
+   ```sql
+   UPDATE tenant SET db_name = 'shop_biz_04', status = 1, updated_at = UTC_TIMESTAMP(6) WHERE tenant_id = 1;
+   ```
+
+   Every instance uses the new database from the next request on, without a restart. Tokens issued before the shop was disabled still work until they expire.
+
+6. Sign in to the shop, list its goods and customers and create a new one. When all of it works, delete the rows of this shop from the old database:
+
+   ```sql
+   DELETE FROM shop_biz_01.goods     WHERE tenant_id = 1;
+   DELETE FROM shop_biz_01.customers WHERE tenant_id = 1;
+   DELETE FROM shop_biz_01.sequence  WHERE tenant_id = 1;
+   ```
+
+If something looks wrong before step 5, set `status` back to 1 and everything is as it was: the old database has not been changed. After step 5 new data is already in the new database, so changing `db_name` back is not enough.
+
+The steps are the same on other databases, with the SQL written for that database. When rows are copied with their IDs, PostgreSQL needs its sequences reset and SQL Server has to be told to accept IDs, see [copying data when you change the database](../grow/05-scale.en.md#do-it-in-a-real-project).
+
 Next: [9. Go live](09-ship.en.md)

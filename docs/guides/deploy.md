@@ -143,7 +143,7 @@ app migrate status --group "$group"           # 一个库都没查到时也以�
 
 升级 SaaS 模板时，在 `database.business.default` 下按公共库的格式填写 `driver`、`dsn` 和连接池参数，移除旧的 `tenants.business`，保留 `tenants.default_time_zone`。网络数据库将默认库的地址、库名、账号、密码和驱动参数合并到 `.env` 中的 `DB_BUSINESS_DSN`。MySQL 使用 TCP DSN，PostgreSQL、SQL Server 和 Oracle 使用带端口的 URL，分别用 `search_path`、`database` 和 `alterSession` 指定业务库。SQLite 的 DSN 直接指向默认库的 `.db` 文件。在 `cmd/app/main.go` 的 `app.Options` 里设置 `PrepareConnections: idb.PrepareConnections`，并更新选库、注册和迁移读取的配置路径。同名库已经登记时以登记地址为准。移除对应的旧直连配置，执行 `app config check` 后部署新版程序。已有租户的 `tenant.db_name` 保持不变。原表里如果有 `connection_name`，新版不再读写该列。
 
-每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库。迁移同名库时，先安排数据同步，再[更换已有业务库的地址](../saas/08-database.md#更换已有业务库的地址)。除 SQLite 外，SaaS 模板默认每个进程的公共库池最多保留 50 条空闲连接，每个业务库池最多保留 25 条，空闲上限与打开上限相同。切换期间新旧池可能同时存在。每个进程、每个连接都有自己的 `max_open_conns`，加起来不能超过数据库的上限，算法和各数据库的默认上限见 [SaaS 教程：连接数怎么算](../saas/08-database.md#连接数怎么算)。
+每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库，要换库见[把一家商家搬到另一个业务库](../saas/08-database.md#把一家商家搬到另一个业务库)。迁移同名库时，先安排数据同步，再[更换已有业务库的地址](../saas/08-database.md#更换已有业务库的地址)。除 SQLite 外，SaaS 模板默认每个进程的公共库池最多保留 50 条空闲连接，每个业务库池最多保留 25 条，空闲上限与打开上限相同。切换期间新旧池可能同时存在。每个进程、每个连接都有自己的 `max_open_conns`，加起来不能超过数据库的上限，算法和各数据库的默认上限见 [SaaS 教程：连接数怎么算](../saas/08-database.md#连接数怎么算)。
 
 ## 日常运维
 
