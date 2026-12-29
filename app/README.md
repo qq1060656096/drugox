@@ -881,7 +881,7 @@ tenant.cluster_1.tenant_1  mysql   -        000001  000001
 | `DRIVER` | 目标库的方言，决定用哪个 `.<驱动>.sql` |
 | `VERSION` | 已执行到的序号，还没执行过写 `-` |
 | `LATEST` | 迁移文件里最大的序号 |
-| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files`；执行过的迁移和现在的文件对不上时写 `mismatch`，原因打到标准错误 |
+| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files`；执行过的迁移和现在的文件对不上，或者早先的记录表 `mmigrate_history` 里有没搬过来的记录时写 `mismatch`，原因打到标准错误 |
 
 `migrate up` 按顺序执行所有待执行的迁移，每执行完一个在 `migrate` 日志通道记一条；某个库没有要执行的迁移时记一条 `msg="mmigrate up to date"`，重复执行时也能看出已是最新：
 

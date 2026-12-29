@@ -77,6 +77,42 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 
 改了列名、主键这类变化，表里还没消费的消息不能直接带过去，按这个顺序做：停掉生产者（`serve` 和发消息的任务），等消费者把积压处理完（`queue consumer lag` 为 0），停掉消费者，执行新的迁移（删掉旧表、按新结构重建，或者改列名），再 `queue topic create --all`、`queue consumer create --all`，最后用新版本启动。
 
+## 在 0.3 和 0.4 之间回退
+
+0.3 把执行过的迁移记在 `mmigrate_history` 表里，0.4 换成了 `mmigrate_applied`。0.4 第一次执行 `migrate up` 时把旧表的记录搬一次，之后两张表各记各的，都不知道对方又执行了什么。所以换版本之前要先补齐记录，否则另一个版本执行过的迁移会再执行一遍：建表、加列会报错停下，`INSERT`、`UPDATE` 会悄悄改错数据。
+
+下面的 SQL 在每个目标库上各执行一次，`business` 换成 `migrations/` 下的分组名。两个分组共用一个库时（如业务库和队列库），`mmigrate_history` 里只有按名字排在前面的那个分组的记录，只补这个分组。
+
+**从 0.4 退回 0.3：**
+
+1. 停掉部署流程里的 `migrate up`，把 `go.mod` 和相应的代码换回 0.3。已经执行过的迁移文件不要跟着退，留在 `migrations/` 里，新的迁移才不会重用它们的序号。
+2. 把 0.4 期间执行过的迁移补进旧表：
+
+   ```sql
+   INSERT INTO mmigrate_history (version, module, name, applied_at)
+   SELECT version, module, name, applied_at FROM mmigrate_applied
+   WHERE group_name = 'business' AND version NOT IN (SELECT version FROM mmigrate_history);
+   ```
+
+3. 用 0.3 执行 `migrate status`，`PENDING` 里没有已经执行过的迁移，再执行 `migrate up`。
+
+库里没有 `mmigrate_history` 时（项目第一次执行迁移用的就是 0.4，或者已经把它删了），0.3 会当成一个迁移都没执行过，不要这样退。
+
+**退回 0.3 期间执行过迁移，再升级到 0.4：**
+
+1. 换成 0.4 后先执行 `migrate status`。旧表里有新表没有的记录时，`PENDING` 写 `mismatch`，标准错误里列出是哪几个迁移；`migrate up` 报 `mmigrate_history has records missing from mmigrate_applied`，这个库一个迁移都不执行。v0.4.0 没有这个检查，会直接重跑，升级到它之前就要做第 2 步。
+2. 把 0.3 期间执行过的迁移补进新表：
+
+   ```sql
+   INSERT INTO mmigrate_applied (group_name, version, module, name, applied_at)
+   SELECT 'business', version, module, name, applied_at FROM mmigrate_history
+   WHERE version NOT IN (SELECT version FROM mmigrate_applied WHERE group_name = 'business');
+   ```
+
+3. 再执行 `migrate status`，没有 `mismatch` 后执行 `migrate up`。还报同样的错误，说明退回期间有个新迁移用了 0.4 已经用掉的序号：把这个迁移文件改成分组里的下一个序号，在 `mmigrate_applied` 里按新序号补一条记录，再从 `mmigrate_history` 里删掉它的记录。
+
+确定不再退回 0.3 后，可以删掉 `mmigrate_history`。
+
 ## 升级全局的 drugox
 
 全局的 `drugox` 只用来创建新项目，新项目依赖它自己的版本：

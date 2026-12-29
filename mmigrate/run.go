@@ -1,7 +1,9 @@
 package mmigrate
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,7 +28,8 @@ type Status struct {
 	Pending []int
 	// PendingFiles 是 Pending 里每个序号在 Driver 上要执行的迁移文件名，和 Pending 一一对应。
 	PendingFiles []string
-	// Mismatch 是执行过的迁移和现在的文件对不上的第一处，包装 ErrMismatch，都对得上时是 nil。
+	// Mismatch 是执行过的迁移和现在的文件对不上的第一处，包装 ErrMismatch；早先的记录表里有没搬过来的记录时
+	// 包装 ErrLegacyRecords；都对得上时是 nil。
 	// 不为 nil 时 Up 在这个库上报同一个错误，Pending 里的一个都不会执行。
 	Mismatch error
 }
@@ -36,7 +39,8 @@ type Status struct {
 //
 // 不加锁：多个进程同时 Up 同一个库会互相冲突，只从一个地方执行迁移，如部署时单独跑一次。
 // 出错就停下并返回错误，不再处理后面的迁移和目标库；已执行完的迁移都已记进记录表，
-// 修好后重新 Up 会从失败的那个迁移接着执行。某个库执行过的迁移和现在的文件对不上时返回 ErrMismatch，这个库不动。
+// 修好后重新 Up 会从失败的那个迁移接着执行。某个库执行过的迁移和现在的文件对不上时返回 ErrMismatch，
+// 早先的记录表里有没搬过来的记录时返回 ErrLegacyRecords，这个库不动。
 func (m *Migrator) Up(ctx context.Context, f Filter) error {
 	tasks, err := m.plan(ctx, f)
 	if err != nil {
@@ -63,7 +67,11 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 	out := make([]Status, 0, len(tasks))
 	for _, tk := range tasks {
 		var rows []historyRow
+		var legacy error
 		err := m.pin(ctx, tk.target, func(tx *gorm.DB) error {
+			if legacy = checkLegacy(tx, tk.driver); legacy != nil && !errors.Is(legacy, ErrLegacyRecords) {
+				return legacy
+			}
 			var err error
 			rows, err = appliedRows(tx, tk.driver, tk.target.Group)
 			return err
@@ -73,7 +81,7 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 		}
 		version := appliedVersion(rows)
 		st := Status{Target: tk.target, Driver: tk.driver, Version: version, Latest: len(tk.steps)}
-		if err := checkApplied(rows, tk.steps); err != nil {
+		if err := cmp.Or(legacy, checkApplied(rows, tk.steps)); err != nil {
 			st.Mismatch = fmt.Errorf("mmigrate: %s: %w", tk, err)
 		}
 		for _, s := range tk.steps[min(version, len(tk.steps)):] {
@@ -97,6 +105,9 @@ func (m *Migrator) up(ctx context.Context, tk task) error {
 		if imported > 0 {
 			m.logger.InfoContext(ctx, "mmigrate imported the records of "+legacyTable,
 				"group", t.Group, "conn", t.Conn, "database", t.Database, "count", imported)
+		}
+		if err := checkLegacy(tx, tk.driver); err != nil {
+			return fmt.Errorf("mmigrate: up %s: %w", tk, err)
 		}
 		rows, err := appliedRows(tx, tk.driver, t.Group)
 		if err != nil {

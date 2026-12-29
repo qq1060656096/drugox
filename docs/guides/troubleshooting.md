@@ -89,6 +89,10 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 只有自己用的开发库也可以删掉重建，再执行 `make init`。其他情况见 [mmigrate：只能往前](../../mmigrate/README.md#只能往前)。
 
+### 迁移报 `mmigrate_history has records missing from mmigrate_applied`
+
+升级到 0.4 后又退回 0.3 执行过迁移，这些记录只在旧的记录表里。`migrate up` 停下，免得把它们再执行一遍。照[在 0.3 和 0.4 之间回退](upgrade.md#在-03-和-04-之间回退)补上记录再执行。
+
 ### SQLite 报 `database is locked`，接口偶尔返回 500
 
 几个进程（两个 `serve`，或者 `serve` 加消费者、命令行）同时写同一个 SQLite 文件，而事务是先查后写的，如图书示例登记时先查 ISBN 再插入：两个事务都读过之后，后写的那个不等待、直接失败。在 `config/config.yaml` 里业务库的连接串后面加 `&_txlock=immediate`，让事务一开始就排队拿写锁；新生成的项目已经带着它。原因见 [mdb：SQLite](../../mdb/README.md#sqlite)。写入多到排队超过 `_busy_timeout`（5 秒）时还是会报这个错，这时该换 MySQL 或 PostgreSQL 了。

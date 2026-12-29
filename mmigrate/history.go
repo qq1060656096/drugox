@@ -1,6 +1,7 @@
 package mmigrate
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,11 +15,15 @@ import (
 // 执行过的迁移不会再执行，照常往下走的话，改动会悄悄丢掉，所以 Up 遇到它就停下，这个库一个迁移都不执行。
 var ErrMismatch = errors.New("mmigrate: applied migration does not match its file")
 
+// ErrLegacyRecords 表示早先的记录表 mmigrate_history 里有 mmigrate_applied 没有的记录：升级后又退回早先的版本执行过迁移。
+// 照常往下走会把它们再执行一遍，所以 Up 遇到它就停下，这个库一个迁移都不执行。
+var ErrLegacyRecords = errors.New("mmigrate: " + legacyTable + " has records missing from " + historyTable)
+
 // historyTable 是记录表名，每个目标库一张，几个分组的目标是同一个库时共用。
 const historyTable = "mmigrate_applied"
 
-// legacyTable 是早先的记录表名：那张表不分组，一个库只能有一个分组的迁移。只在 importLegacy 和
-// appliedRows 里读，不再写。
+// legacyTable 是早先的记录表名：那张表不分组，一个库只能有一个分组的迁移。只在 importLegacy、
+// checkLegacy 和 appliedRows 里读，不再写。
 const legacyTable = "mmigrate_history"
 
 // historyRow 是记录表的一行：一个分组执行完的一个迁移。只插入，不更新。
@@ -102,6 +107,35 @@ func importLegacy(tx *gorm.DB, driver, group string) (int64, error) {
 	cols := q("version") + ", " + q("module") + ", " + q("name") + ", " + q("applied_at")
 	res := tx.Exec("INSERT INTO "+q(historyTable)+" ("+q("group_name")+", "+cols+") SELECT ?, "+cols+" FROM "+q(legacyTable), group)
 	return res.RowsAffected, res.Error
+}
+
+// checkLegacy 核对早先的记录表：记录都搬到记录表以后（importLegacy 只在记录表还是空的时候搬一次），早先的表里又有了
+// 新记录，说明退回早先的版本执行过迁移，返回列出这些记录的 ErrLegacyRecords。按序号、模块和名字比较，不看分组：
+// 早先的表不分组，两个分组共用一个库时分不清是谁的。没有早先的表、记录还没搬时返回 nil。
+func checkLegacy(tx *gorm.DB, driver string) error {
+	for _, table := range []string{historyTable, legacyTable} {
+		if ok, err := hasTable(tx, driver, table); err != nil || !ok {
+			return err
+		}
+	}
+	var applied, legacy []historyRow
+	if err := tx.Select("version", "module", "name").Find(&applied).Error; err != nil || len(applied) == 0 {
+		return err
+	}
+	if err := tx.Table(legacyTable).Select("version", "module", "name").Find(&legacy).Error; err != nil {
+		return err
+	}
+	legacy = slices.DeleteFunc(legacy, func(r historyRow) bool { return slices.Contains(applied, r) })
+	if len(legacy) == 0 {
+		return nil
+	}
+	slices.SortFunc(legacy, func(a, b historyRow) int { return cmp.Compare(a.Version, b.Version) })
+	missing := make([]string, len(legacy))
+	for i, r := range legacy {
+		missing[i] = fmt.Sprintf("%0*d %s of module %s", versionDigits, r.Version, r.Name, r.Module)
+	}
+	return fmt.Errorf("%w: %s; an older drugox applied them after the upgrade: add them to %s so they do not run twice, or delete them from %s to run them again",
+		ErrLegacyRecords, strings.Join(missing, ", "), historyTable, legacyTable)
 }
 
 // appliedRows 返回分组 group 在当前库的记录，不排序，没有时还没执行过。

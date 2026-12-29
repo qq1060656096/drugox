@@ -73,6 +73,7 @@ func runSuite(t *testing.T, b backend) {
 	t.Run("failure and rerun", func(t *testing.T) { testFailureAndRerun(t, b) })
 	t.Run("groups sharing a database", func(t *testing.T) { testSharedDatabase(t, b) })
 	t.Run("legacy history", func(t *testing.T) { testLegacyHistory(t, b) })
+	t.Run("legacy records after a rollback", func(t *testing.T) { testLegacyRollback(t, b) })
 	t.Run("applied migration mismatch", func(t *testing.T) { testMismatch(t, b) })
 }
 
@@ -545,6 +546,64 @@ func testLegacyHistory(t *testing.T, b backend) {
 	require.NoError(t, m.Up(ctx, Filter{}))
 	assert.Equal(t, 2, strings.Count(logs.String(), "mmigrate up to date"), logs)
 	assert.NotContains(t, logs.String(), "imported")
+}
+
+// testLegacyRollback 验证升级后又退回早先的版本、执行过迁移，再升级时：早先的记录表里多出来的记录让 Up 停下，
+// 迁移不会再执行一遍，Status 也看得出来；把记录补进 mmigrate_applied 后照常执行。
+func testLegacyRollback(t *testing.T, b backend) {
+	ctx := testContext(t)
+	mgr := sharedDatabase(t, b)
+	legacy := func(version int, name string) legacyRow {
+		return legacyRow{Version: version, Module: "shop", Name: name, AppliedAt: time.Now().UTC()}
+	}
+	a, c := legacy(1, "20261201_create_shared_a"), legacy(3, "20261203_create_shared_c")
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		require.NoError(t, tx.Exec("CREATE TABLE shared_a (id INTEGER)").Error)
+		require.NoError(t, tx.Migrator().CreateTable(&legacyRow{}))
+		require.NoError(t, tx.Create(&a).Error)
+	})
+	// 升级：搬了 000001，000002 由新版本执行，早先的表里没有它。再执行也不报错
+	m, _ := newMigrator(mgr, sharedMigrations(2))
+	require.NoError(t, m.Up(ctx, Filter{}))
+	require.NoError(t, m.Up(ctx, Filter{}))
+
+	// 退回早先的版本后执行了 000003，再升级
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		require.NoError(t, tx.Create(&c).Error)
+	})
+	const want = "000003 20261203_create_shared_c of module shop;"
+	m, logs := newMigrator(mgr, sharedMigrations(3))
+	err := m.Up(ctx, Filter{})
+	require.ErrorIs(t, err, ErrLegacyRecords)
+	assert.ErrorContains(t, err, "mmigrate: up "+b.driver+" default.default: ")
+	assert.ErrorContains(t, err, want)
+	assert.NotContains(t, err.Error(), "create_shared_a", "imported records are not reported")
+	assert.NotContains(t, logs.String(), "mmigrate applied")
+	assertTables(t, ctx, b, mgr, defaultTarget, nil, []string{"shared_c"})
+	statuses, err := m.Status(ctx, Filter{})
+	require.NoError(t, err)
+	require.Len(t, statuses, 2)
+	for _, st := range statuses { // 早先的表不分组，用这个库的分组都停下
+		require.ErrorIs(t, st.Mismatch, ErrLegacyRecords)
+		assert.ErrorContains(t, st.Mismatch, want)
+	}
+
+	// 补上记录：000003 不再执行
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		require.NoError(t, tx.Create(&historyRow{Group: "default", Version: c.Version, Module: c.Module, Name: c.Name, AppliedAt: c.AppliedAt}).Error)
+	})
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assert.NotContains(t, logs.String(), "mmigrate applied")
+	statuses, err = m.Status(ctx, Filter{Group: "default"})
+	require.NoError(t, err)
+	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 3, Latest: 3}}, statuses)
+
+	// 退回时迁移文件也一起退了、同一个序号换成了别的迁移：序号有记录，名字不同，也停下
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		other := legacy(2, "20261209_create_other")
+		require.NoError(t, tx.Create(&other).Error)
+	})
+	require.ErrorContains(t, m.Up(ctx, Filter{}), "000002 20261209_create_other of module shop;")
 }
 
 // testMismatch 验证执行过的迁移和现在的文件对不上时，Up 报错、一个迁移都不执行，Status 也看得出来：

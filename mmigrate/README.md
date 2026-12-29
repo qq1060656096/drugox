@@ -221,7 +221,8 @@ func TestMigrations(t *testing.T) {
 - 一个分组在一个库上执行到哪个序号，只看它的记录里最大的序号，比它大的迁移就是待执行的。
 - 两个分组的目标可以是同一个库，如业务库（`default`）和队列库（`queue`）配成同一个：它们共用这张表，各看各的记录，都从序号 1 开始。
 - 记录按分组名找：给分组改名（配置里的分组和迁移目录一起改）时，把记录表里的 `group_name` 也改成新名字，否则这个分组的迁移会被当成都没执行过。
-- 早先的版本把记录放在不分组的 `mmigrate_history` 里。库里有它、`mmigrate_applied` 还是空的时，第一次 `Up` 把它的记录记到当时执行的分组名下（日志里有一条 `mmigrate imported the records of mmigrate_history`），那张表留着不动，确认没问题后可以删；`Status` 在这之前按那张表算进度。`Up` 按分组名的顺序执行，所以两个分组共用一个库时记录归排在前面的分组，升级后第一次执行不要用 `--group` 只挑后面的分组。
+- 早先的版本（0.3 及以前）把记录放在不分组的 `mmigrate_history` 里。库里有它、`mmigrate_applied` 还是空的时，第一次 `Up` 把它的记录记到当时执行的分组名下（日志里有一条 `mmigrate imported the records of mmigrate_history`），那张表留着不动，确认没问题后可以删；`Status` 在这之前按那张表算进度。`Up` 按分组名的顺序执行，所以两个分组共用一个库时记录归排在前面的分组，升级后第一次执行不要用 `--group` 只挑后面的分组。
+- 记录只搬这一次。之后又退回早先的版本、执行过迁移时，那些记录只在 `mmigrate_history` 里：再升级后 `Up` 返回 `ErrLegacyRecords` 并列出它们，这个库一个迁移都不执行，免得再执行一遍；`Status` 把同样的错误放在 `Mismatch` 里。补记录的步骤见[升级 drugox：在 0.3 和 0.4 之间回退](../docs/guides/upgrade.md#在-03-和-04-之间回退)。
 - 最大序号比文件多，说明数据库比代码新（如滚动发布时还在运行的旧实例）：`Up` 跳过这个库并记一条 warn，不报错，文件里还有的那些照样核对；`Status` 返回的 `Version` 比 `Latest` 大。
 
 ## 执行过程
@@ -291,6 +292,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 | `ErrUnsupportedDriver` | 某个目标库的数据库，某个迁移不支持 |
 | `ErrNoTarget` | `Filter` 给了条件，却一个目标库都没选中 |
 | `ErrMismatch` | 某个目标库执行过的迁移和现在的文件对不上，见[只能往前](#只能往前) |
+| `ErrLegacyRecords` | 早先的记录表 `mmigrate_history` 里有 `mmigrate_applied` 没有的记录，见[记录表](#记录表) |
 
 用 `errors.Is` 判断。迁移执行失败时返回数据库驱动的错误，外面包一层数据库、目标库、序号、文件名和第几条语句。
 
@@ -308,7 +310,7 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 | `WithLogger(l)` | `New` 的选项，设置日志输出到的 logger，默认 `slog.Default()` |
 | `Filter` | 按分组、连接、库选择目标，字段为空表示不过滤 |
 | `(*Migrator).Up(ctx, f) error` | 执行所有还没执行的迁移 |
-| `(*Migrator).Status(ctx, f) ([]Status, error)` | 每个目标库执行到的序号、最大序号和待执行的序号，执行过的迁移和文件对不上时 `Mismatch` 不为 `nil` |
+| `(*Migrator).Status(ctx, f) ([]Status, error)` | 每个目标库执行到的序号、最大序号和待执行的序号，执行过的迁移和文件对不上、早先的记录表里有没搬过来的记录时 `Mismatch` 不为 `nil` |
 | `Status` | `Status` 返回的一项 |
 
 完整文档：
