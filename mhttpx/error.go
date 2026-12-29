@@ -1,6 +1,7 @@
 package mhttpx
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,10 +97,20 @@ func Handle(h HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx := r.Context()
-		errorLogger(ctx).ErrorContext(ctx, "http request failed after the response started",
+		level := slog.LevelError
+		if clientGone(ctx) { // 多半是客户端断开后写不出去
+			level = slog.LevelInfo
+		}
+		errorLogger(ctx).Log(ctx, level, "http request failed after the response started",
 			mlog.Err(err), slog.String("method", r.Method), slog.String("path", r.URL.Path))
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// clientGone 判断客户端是不是已经断开：net/http 在客户端断开时取消请求的 ctx。
+// Timeout 到期时 ctx.Err() 是 context.DeadlineExceeded，不算。
+func clientGone(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
 }
 
 // WriteJSON 把 v 编码成 JSON，以状态码 status 写出。
@@ -120,9 +131,11 @@ func WriteJSON(w http.ResponseWriter, status int, v any) error {
 //
 //   - *Error：用它的状态码、业务错误码和说明；
 //   - *mvalid.Error：422，errors 是字段错误列表；
+//   - context.DeadlineExceeded（如 Timeout 设的截止时间到了）：504，响应里不带任何错误信息；
 //   - 其他错误：500，响应里不带任何错误信息。
 //
-// 用 errors.As 判断，包装过的错误也可以。5xx 用 Error 级别记录 err，4xx 的 *Error 带内部原因时用 Debug 级别记录；
+// 用 errors.As、errors.Is 判断，包装过的错误也可以。5xx 用 Error 级别记录 err，4xx 的 *Error 带内部原因时用 Debug 级别记录；
+// 客户端已经断开，err 是由此产生的 context.Canceled 时没有人在等响应，只用 Info 级别记录。
 // logger 是 ErrorLog 放进请求 ctx 的，没有时用 slog.Default()。
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
@@ -142,10 +155,14 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &ve):
 		p.Status = http.StatusUnprocessableEntity
 		p.Errors, p.ErrorsTruncated = ve.Fields, ve.Truncated
+	case errors.Is(err, context.DeadlineExceeded):
+		p.Status = http.StatusGatewayTimeout
 	}
 
 	attrs := []any{mlog.Err(err), slog.String("method", r.Method), slog.String("path", r.URL.Path)}
 	switch {
+	case clientGone(ctx) && errors.Is(err, context.Canceled):
+		errorLogger(ctx).InfoContext(ctx, "http request failed", attrs...)
 	case p.Status >= 500:
 		errorLogger(ctx).ErrorContext(ctx, "http request failed", attrs...)
 	case he != nil && he.Err != nil:

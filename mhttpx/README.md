@@ -148,7 +148,7 @@ r.Get("/articles/{id}", mhttpx.Handle(func(w http.ResponseWriter, r *http.Reques
 ```
 
 - `Handle` 把 `HandlerFunc`（`func(w, r) error`）转成 `http.HandlerFunc`，返回的错误交给 `WriteError`。
-- 边查边写的响应（如导出文件）写到一半出错时也直接返回错误：状态码已经发出，没法换成错误响应，`Handle` 用 Error 级别记录错误，再用 `panic(http.ErrAbortHandler)` 中断连接。客户端得到连接错误（curl 的退出码是 18，内容很少、还没发出去时是 52），不会把没传完的内容当成完整的。
+- 边查边写的响应（如导出文件）写到一半出错时也直接返回错误：状态码已经发出，没法换成错误响应，`Handle` 用 Error 级别记录错误（客户端已经断开时是 Info），再用 `panic(http.ErrAbortHandler)` 中断连接。客户端得到连接错误（curl 的退出码是 18，内容很少、还没发出去时是 52），不会把没传完的内容当成完整的。
 - `WriteJSON` 只在 `v` 无法编码成 JSON 时返回错误，这时什么都还没写，直接返回给 `Handle` 会得到 500；写响应体的错误（通常是客户端断开）忽略。
 
 ### 返回错误
@@ -179,15 +179,17 @@ return mhttpx.NewError(http.StatusTooManyRequests, "rate_limited", mlang.T(ctx, 
 
 ### WriteError 的规则
 
-| 错误（用 `errors.As` 判断，包装过也可以） | 响应 |
+| 错误（用 `errors.As`、`errors.Is` 判断，包装过也可以） | 响应 |
 | --- | --- |
 | `*Error` | 它的 `Status`（不在 400~599 时按 500）、`Code`、`Detail` |
 | `*mvalid.Error` | 422，`errors` 是字段错误列表 |
+| `context.DeadlineExceeded`，如 [`Timeout`](#timeout) 设的截止时间到了 | 504，响应里不带任何错误信息 |
 | 其他 | 500，响应里不带任何错误信息 |
 
 日志用 [`ErrorLog`](#errorlog) 放进请求 ctx 的 logger 记录，没装 `ErrorLog` 时用 slog 的默认 logger。消息是 `http request failed`，字段有 `error`（`mlog.Err`）、`method`、`path`：
 
 - 5xx 记 Error 日志；
+- 客户端已经断开（请求的 ctx 已取消），错误是由此产生的 `context.Canceled` 时，没有人在等响应，只记 Info 日志；
 - 4xx 的 `*Error` 带了 `Err` 时记 Debug 日志，方便排查；其他 4xx 不记录。
 
 ```text
@@ -405,7 +407,7 @@ func requireLogin(next http.Handler) http.Handler {
 
 ### Timeout
 
-`Timeout(d)` 只给请求的 ctx 设置截止时间，不中断处理器，也不写响应。处理器调用数据库、Redis 等时要传 `r.Context()`，到时间后这些调用返回 `context.DeadlineExceeded`，处理器把错误返回即可。
+`Timeout(d)` 只给请求的 ctx 设置截止时间，不中断处理器，也不写响应。处理器调用数据库、Redis 等时要传 `r.Context()`，到时间后这些调用返回 `context.DeadlineExceeded`，处理器把错误返回即可，`WriteError` 写成 504。
 
 ## 健康检查
 

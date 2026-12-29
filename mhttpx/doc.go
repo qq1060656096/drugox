@@ -43,9 +43,9 @@
 //	}))
 //
 // WriteError 的规则：*Error 用它的状态码、业务错误码 Code 和说明 Detail；*mvalid.Error
-// 返回 422；其他错误返回 500，响应里不带错误信息。*Error 的 Err 是内部原因，只写日志。
+// 返回 422；context.DeadlineExceeded（请求超时）返回 504，其他错误返回 500，响应里不带错误信息。*Error 的 Err 是内部原因，只写日志。
 // 5xx 记 Error 日志，logger 用 ErrorLog 中间件放进请求的 ctx（如 ErrorLog(logger.Channel("http"))），
-// 没装时用 slog.Default()。
+// 没装时用 slog.Default()；客户端已经断开引起的 context.Canceled 只记 Info 日志。
 // Detail 给客户端看，调用方用 mlang.T 翻译；title 是翻译后的 HTTP 状态文本。
 //
 // # 错误格式

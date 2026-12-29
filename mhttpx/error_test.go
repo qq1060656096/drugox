@@ -2,6 +2,7 @@ package mhttpx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -89,6 +90,19 @@ func TestWriteError(t *testing.T) {
 			wantBody: `{"type":"about:blank","title":"Unprocessable Entity","status":422,"instance":"/articles","errors":[{"field":"name","rule":"required","message":"name is required"}],"errors_truncated":true}`,
 		},
 		{
+			name:     "deadline exceeded",
+			err:      fmt.Errorf("query: %w", context.DeadlineExceeded),
+			want:     Problem{Status: http.StatusGatewayTimeout, Title: "Gateway Timeout"},
+			wantBody: `{"type":"about:blank","title":"Gateway Timeout","status":504,"instance":"/articles"}`,
+			wantLog:  "ERROR",
+		},
+		{
+			name:    "canceled while the client is connected",
+			err:     fmt.Errorf("query: %w", context.Canceled),
+			want:    Problem{Status: http.StatusInternalServerError, Title: "Internal Server Error"},
+			wantLog: "ERROR",
+		},
+		{
 			name:     "unknown error",
 			err:      errors.New("dial tcp 10.0.0.1:3306: secret cause"),
 			want:     Problem{Status: http.StatusInternalServerError, Title: "Internal Server Error"},
@@ -124,6 +138,54 @@ func TestWriteError(t *testing.T) {
 			assert.NotEmpty(t, errAttr["type"])
 			assert.Equal(t, http.MethodPost, records[0]["method"])
 			assert.Equal(t, "/articles", records[0]["path"])
+		})
+	}
+}
+
+// TestClientGone 检查客户端断开（请求的 ctx 已取消）后的错误不记 ERROR；和断开无关的错误照常记。
+func TestClientGone(t *testing.T) {
+	tests := []struct {
+		name      string
+		h         HandlerFunc
+		wantLevel string
+		wantAbort bool
+	}{
+		{
+			name:      "canceled",
+			h:         func(_ http.ResponseWriter, r *http.Request) error { return fmt.Errorf("query: %w", r.Context().Err()) },
+			wantLevel: "INFO",
+		},
+		{
+			name:      "other error",
+			h:         func(http.ResponseWriter, *http.Request) error { return errors.New("disk full") },
+			wantLevel: "ERROR",
+		},
+		{
+			name: "write error after the response started",
+			h: func(w http.ResponseWriter, _ *http.Request) error {
+				w.WriteHeader(http.StatusOK)
+				return errors.New("write: broken pipe")
+			},
+			wantLevel: "INFO",
+			wantAbort: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := captureDefaultLog(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			serve := func() {
+				Handle(tt.h).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/articles", nil))
+			}
+			if tt.wantAbort {
+				assert.PanicsWithValue(t, http.ErrAbortHandler, serve)
+			} else {
+				serve()
+			}
+			records := logRecords(t, logs)
+			require.Len(t, records, 1)
+			assert.Equal(t, tt.wantLevel, records[0]["level"])
 		})
 	}
 }

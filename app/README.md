@@ -527,7 +527,7 @@ article: { ... }              # 模块自己的配置段，段名是模块名
 
 超时都不能为负。所有段里的时长都要带单位，如 `30s`、`5m`、`24h`；只写数字（`0` 除外）时报错，如 `http.read_timeout: mconfig: duration 30 has no unit, write it with one, such as 30s or 24h`。`database` 段例外：它的时长是整数，单位秒，见 [mdb](../mdb/README.md#配置)。
 
-`write_timeout` 到期时不会取消处理：处理器照常执行到底，写操作可能已经成功，但响应发不出去，客户端收到的是空响应，重试会再写一次。这种请求的访问日志是 WARN 级别，带 `write_timeout_exceeded=true`。所以把 `request_timeout` 设得比 `write_timeout` 小，如 `25s`：到时间先取消请求的 ctx，数据库等调用返回错误，处理器还来得及把错误响应发出去。单个请求确实要更久时，两个都调大。
+`write_timeout` 到期时不会取消处理：处理器照常执行到底，写操作可能已经成功，但响应发不出去，客户端收到的是空响应，重试会再写一次。这种请求的访问日志是 WARN 级别，带 `write_timeout_exceeded=true`。所以把 `request_timeout` 设得比 `write_timeout` 小，如 `25s`：到时间先取消请求的 ctx，数据库等调用返回错误，处理器还来得及把 504 发出去。单个请求确实要更久时，两个都调大。
 
 ### 校验
 
