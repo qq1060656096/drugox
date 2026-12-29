@@ -602,6 +602,8 @@ tenant:
 {"status":"fail","checks":{"database":"ok","redis":"dial tcp 127.0.0.1:6379: connect: connection refused"}}
 ```
 
+数据库只检查 `database` 段里、启动时打开的连接。运行中按需打开的库（如 `--profile saas` 的业务库）不检查：一个库出故障只影响用它的请求，不会让所有实例一起被摘掉。
+
 失败项的值是错误文本，可能含内部地址，两个地址都不要对公网开放。响应格式和超时见 [mhttpx](../mhttpx/README.md#健康检查)。
 
 ## 翻译

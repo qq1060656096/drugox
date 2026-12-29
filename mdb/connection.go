@@ -21,6 +21,7 @@ type Connection struct {
 	cfg      ConnConfig
 	driver   Driver
 	db       *gorm.DB
+	declared bool   // 由 New 按配置打开，Ping 只检查这些连接
 	fixed    bool   // 由 New 或 AddConn 显式登记，可在没有动态配置时使用
 	revision uint64 // 登记时的版本号，后续不变
 	users    int    // 受所属 Manager.mu 保护，包含正在检查该池的 Ping

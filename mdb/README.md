@@ -354,7 +354,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 ## 检查和关闭连接池
 
-`m.Ping(ctx)` 检查调用时已登记的所有池。查看某个池的使用情况时，调用 `pool, err := conn.DB().DB()`，检查错误后读取 `pool.Stats()`。其中 `InUse` 表示正在使用的连接数，`WaitCount` 表示累计等待连接的次数。
+`m.Ping(ctx)` 检查 `mdb.New` 按配置打开的池。运行中用 `AddConn`、`AcquireConn` 或 `ResolveConn` 打开的池不检查，它们的故障只影响用到它们的请求。查看某个池的使用情况时，调用 `pool, err := conn.DB().DB()`，检查错误后读取 `pool.Stats()`。其中 `InUse` 表示正在使用的连接数，`WaitCount` 表示累计等待连接的次数。
 
 应用退出时，先停止接收新请求，等待后台任务和在途请求结束，再调用 `m.Close()`。重复调用会返回第一次关闭的结果。业务代码不要自行关闭管理器持有的 `*sql.DB`。
 
@@ -438,7 +438,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 | `m.AddConn(ctx, group, name, cfg)` | `*Connection, error` | 打开并登记一个独立池 |
 | `m.AcquireConn(ctx, group, name, cfg)` | `*Connection, func(), error` | 按配置取池，使用完调用返回的释放函数 |
 | `m.ResolveConn(ctx, group, lookup)` | `*Connection, func(), error` | 按查询结果取池，并发切换导致配置冲突时重查，用完释放 |
-| `m.Ping(ctx)` | `error` | 检查所有池 |
+| `m.Ping(ctx)` | `error` | 检查按配置打开的池 |
 | `m.Close()` | `error` | 关闭所有池 |
 | `conn.DB()` | `*gorm.DB` | 获取共享的 GORM 根句柄 |
 | `conn.Use(pinned, name)` | `*gorm.DB, error` | 在固定连接上切库 |

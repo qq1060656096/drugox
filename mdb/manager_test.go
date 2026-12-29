@@ -178,13 +178,11 @@ func TestConcurrentRegistration(t *testing.T) {
 }
 
 func TestPingClose(t *testing.T) {
-	m := newManager(t, mdb.Config{"a": {"primary": memory()}})
-	first := m.MustConn("a", "primary")
-	second, err := m.AddConn(t.Context(), "b", "primary", memory())
-	require.NoError(t, err)
+	m := newManager(t, mdb.Config{"a": {"primary": memory()}, "b": {"primary": memory()}})
+	first, second := m.MustConn("a", "primary"), m.MustConn("b", "primary")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err = m.Ping(ctx)
+	err := m.Ping(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.ErrorContains(t, err, "a.primary")
 	assert.ErrorContains(t, err, "b.primary")
@@ -198,6 +196,24 @@ func TestPingClose(t *testing.T) {
 	require.ErrorIs(t, err, mdb.ErrClosed)
 	_, err = m.Conn("a", "primary")
 	require.ErrorIs(t, err, mdb.ErrClosed)
+}
+
+// TestPingConfiguredOnly 验证 Ping 只检查配置里的连接，运行中打开的池故障时不影响结果，动态替换后的池也不再检查。
+func TestPingConfiguredOnly(t *testing.T) {
+	m := newManager(t, mdb.Config{"business": {"b1": memory(), "b2": memory()}})
+	added, err := m.AddConn(t.Context(), "business", "b3", memory())
+	require.NoError(t, err)
+	require.NoError(t, pool(t, added).Close())
+	next := memory()
+	next.MaxIdleConns = 1
+	replaced, release, err := m.AcquireConn(t.Context(), "business", "b2", next)
+	require.NoError(t, err)
+	defer release()
+	require.NoError(t, pool(t, replaced).Close())
+	require.NoError(t, m.Ping(t.Context()))
+
+	require.NoError(t, pool(t, m.MustConn("business", "b1")).Close())
+	require.EqualError(t, m.Ping(t.Context()), "mdb: ping business.b1: sql: database is closed")
 }
 
 // TestPoolLookupFailure 模拟开池后插件无法再解析连接池，检查报错和关闭行为。

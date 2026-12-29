@@ -354,7 +354,7 @@ Keep the mapping from tenant to group, connection name, and database name in you
 
 ## Checking and closing pools
 
-`m.Ping(ctx)` checks all pools registered at the time of the call. To inspect one pool, call `pool, err := conn.DB().DB()`, check the error, then read `pool.Stats()`. The `InUse` field counts connections currently in use. The `WaitCount` field counts how many times callers have waited for a connection.
+`m.Ping(ctx)` checks the pools that `mdb.New` opened from the configuration. It skips pools opened at runtime with `AddConn`, `AcquireConn`, or `ResolveConn`: their failures affect only the requests that use them. To inspect one pool, call `pool, err := conn.DB().DB()`, check the error, then read `pool.Stats()`. The `InUse` field counts connections currently in use. The `WaitCount` field counts how many times callers have waited for a connection.
 
 At shutdown, stop accepting new requests and wait for background work and in-flight requests to finish. Then call `m.Close()`. Repeated calls return the result of the first call. Leave the underlying `*sql.DB` open for the manager to close.
 
@@ -438,7 +438,7 @@ Use checks such as `errors.Is(err, mdb.ErrConnNotFound)` to identify errors. Bot
 | `m.AddConn(ctx, group, name, cfg)` | `*Connection, error` | Open and register a dedicated pool |
 | `m.AcquireConn(ctx, group, name, cfg)` | `*Connection, func(), error` | Acquire a pool by configuration and release it after use |
 | `m.ResolveConn(ctx, group, lookup)` | `*Connection, func(), error` | Look up a pool, retry on a concurrent configuration change and release after use |
-| `m.Ping(ctx)` | `error` | Check all pools |
+| `m.Ping(ctx)` | `error` | Check the pools opened from the configuration |
 | `m.Close()` | `error` | Close all pools |
 | `conn.DB()` | `*gorm.DB` | Get the shared GORM root handle |
 | `conn.Use(pinned, name)` | `*gorm.DB, error` | Switch databases on a pinned connection |

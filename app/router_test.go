@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mhttpx"
 	"github.com/qq1060656096/drugox/mtenant"
 )
@@ -89,6 +90,27 @@ func TestRouterReadiness(t *testing.T) {
 	assert.Equal(t, "fail", body.Status)
 	assert.Equal(t, "ok", body.Checks["database"])
 	assert.Contains(t, body.Checks["redis"], "mredis: ping default")
+}
+
+// TestRouterReadinessOnDemandDatabase 验证运行中按需打开的库故障时实例仍然就绪，配置里的库故障时不就绪。
+func TestRouterReadinessOnDemandDatabase(t *testing.T) {
+	a := newTestApp(t, sqliteDatabase(t))
+	closePool := func(c *mdb.Connection) {
+		t.Helper()
+		pool, err := c.DB().DB()
+		require.NoError(t, err)
+		require.NoError(t, pool.Close())
+	}
+	shop, err := a.DB.AddConn(t.Context(), "business", "shop", mdb.ConnConfig{Driver: "sqlite", DSN: ":memory:"})
+	require.NoError(t, err)
+	closePool(shop)
+	rec := serve(a.Handler(), http.MethodGet, "/readyz", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	closePool(a.DB.MustConn("local", "default"))
+	rec = serve(a.Handler(), http.MethodGet, "/readyz", nil)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "ping local.default")
 }
 
 func TestRouterTenant(t *testing.T) {

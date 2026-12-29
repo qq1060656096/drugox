@@ -60,9 +60,11 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Manager, error) {
 	}
 	for _, group := range slices.Sorted(maps.Keys(cfg)) {
 		for _, name := range slices.Sorted(maps.Keys(cfg[group])) {
-			if _, err := m.AddConn(ctx, group, name, cfg[group][name]); err != nil {
+			c, err := m.AddConn(ctx, group, name, cfg[group][name])
+			if err != nil {
 				return nil, errors.Join(err, m.Close())
 			}
+			c.declared = true
 		}
 	}
 	return m, nil
@@ -359,18 +361,23 @@ func (m *Manager) closeRetired(k key, c *Connection) {
 	}
 }
 
-// Ping 检查调用时已登记的连接池，汇总所有错误。
+// Ping 检查 New 按配置打开的连接池，汇总所有错误。运行中用 AddConn、AcquireConn 或 ResolveConn 打开的池不检查：
+// 每个进程打开过哪些取决于收到的请求，把它们算进来，几个进程对同一个故障会给出不同的结果。
 func (m *Manager) Ping(ctx context.Context) error {
 	m.mu.Lock()
-	conns := maps.Clone(m.conns)
-	for k, c := range conns {
-		c.users++
-		defer m.release(k, c)
-	}
-	m.mu.Unlock()
-	if conns == nil {
+	if m.conns == nil {
+		m.mu.Unlock()
 		return ErrClosed
 	}
+	conns := make(map[key]*Connection)
+	for k, c := range m.conns {
+		if c.declared {
+			conns[k] = c
+			c.users++
+			defer m.release(k, c)
+		}
+	}
+	m.mu.Unlock()
 	return visit(conns, "ping", func(db *gorm.DB) error {
 		pool, err := db.DB()
 		if err != nil {

@@ -602,6 +602,8 @@ Each business database needs a unique name across all hosts. The shared registry
 By default, each process can keep up to 50 idle connections in its shared pool and 25 in each business pool. Include all processes and any old pools still in use during a switch when sizing the database connection limit.
 {{- end}}
 
+Business databases open on demand and do not affect `/readyz`. When one is unreachable, only requests from its tenants fail. Run `go run{{.Tags}} ./cmd/app migrate status --group business` to check every business database; the error names the one that cannot be reached. Add `--conn shop_biz_03` to check a single database.
+
 Run `go run ./cmd/app tenants database close shop_biz_01` to stop assigning new tenants to an old database. Existing tenants stay there.
 {{- if ne .Queue "none"}}
 

@@ -560,6 +560,8 @@ go run ./cmd/app tenants database open shop_biz_03
 每个进程的公共库池默认最多保留 50 条空闲连接，每个业务库池最多保留 25 条。规划数据库连接数时，计入所有进程和切换期间仍在使用的旧池。
 {{- end}}
 
+业务库都是按需打开的，不影响 `/readyz`：一个业务库连不上时，只有库里那些租户的请求失败，其他租户照常使用。执行 `go run{{.Tags}} ./cmd/app migrate status --group business` 检查全部业务库，连不上时报错并写明是哪个库，加 `--conn shop_biz_03` 只检查一个。
+
 老库不想再放新租户时执行 `go run ./cmd/app tenants database close shop_biz_01`。已有租户继续使用原库。
 {{- if ne .Queue "none"}}
 
