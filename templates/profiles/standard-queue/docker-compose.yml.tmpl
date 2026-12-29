@@ -2,6 +2,10 @@
 # 开发环境要用的服务：{{.Services}}。应用在宿主机上运行{{if .Has "serve"}}（make run）{{end}}，不放进 compose。
 # 第一次启动前 cp .env.example .env；make up 后台启动并等到服务就绪，make down 停止（数据卷保留）。
 
+# compose 的项目名，容器和数据卷的名字都以它开头：写成项目自己的名字，不随目录名变，也不和别的项目混在一起。
+# 改了它会换成新的空数据卷；同一台机器上要跑两份时，在 .env 里用 COMPOSE_PROJECT_NAME 另取一个，端口也要错开
+name: "{{.Name}}"
+
 services:
 {{- if eq .DB "mysql"}}
   mysql:

@@ -350,6 +350,24 @@ func TestNewCommands(t *testing.T) {
 	})
 }
 
+// TestNewComposeName 检查 docker-compose.yml 的项目名是 drugox new 的项目名，不随目录名变：
+// 不同项目的目录同名时容器和数据卷不会混在一起，改目录名也还用原来的数据卷。
+func TestNewComposeName(t *testing.T) {
+	for _, p := range []string{"empty", "saas", "tenant-db"} {
+		// 全是数字的名字在 YAML 里也要是字符串，否则 docker compose 报 name must be a string
+		for _, name := range []string{"shop", "2048"} {
+			t.Run(p+"/"+name, func(t *testing.T) {
+				dir := filepath.Join(t.TempDir(), "backend")
+				_, err := run(t, "v0.1.0", "new", dir, "--name", name, "--mod-path", "example.com/shop", "--no-tidy", "--profile", p, "--db", "mysql")
+				require.NoError(t, err)
+				cfg, err := readYAML(filepath.Join(dir, "docker-compose.yml"))
+				require.NoError(t, err)
+				assert.Equal(t, name, lookup(cfg, "name"))
+			})
+		}
+	}
+}
+
 // TestNewDatabases 对每种数据库生成带 tenant-db 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
 // 开发用的服务和迁移都是这种数据库的，再在项目里生成一个模块，迁移也是这种数据库的。
 func TestNewDatabases(t *testing.T) {
