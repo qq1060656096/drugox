@@ -339,6 +339,8 @@ topic 是别的系统建的、消息是别的系统写的，也照常消费：mq
 
 发送时 ctx 里的租户 ID（`mtenant.WithID`）随消息写进 `x-tenant-id` header，处理时放回处理函数的 ctx。处理函数的 ctx 里带日志字段 `group_id`、`topic`、`partition`、`offset`、`attempt`，有租户时还有 `x-tenant-id`，用这个 ctx 记的日志都带着它们。
 
+mqueue 不在日志里写消息的 key、内容和 header。用数据库做后端时，写入消息的那条 INSERT 带着它们，所以不进 SQL 日志，慢或失败时也不记，失败的原因看 `Publish` 返回的错误；队列的其他 SQL 照常记。
+
 mqueue 记的日志文字固定，可以用来配告警（`app` 里写进 `queue` 通道）：
 
 | 文字 | 级别 | 什么时候 |

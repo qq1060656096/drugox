@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/qq1060656096/drugox/mqueue"
 )
@@ -147,5 +148,7 @@ func insertRecords(tx *gorm.DB, d dialect, records []mqueue.Record, parts []int,
 		key := []byte(r.Key) // Go 将空字符串转成非 nil 的空切片，不会传入 NULL
 		args = append(args, r.Topic, parts[i], offsets[i], key, r.Value, headers[i], ts)
 	}
+	// 语句里带着消息的 key、内容和 header，可能是用户的隐私，不记 SQL 日志；失败时错误照样返回
+	tx = tx.Session(&gorm.Session{Logger: logger.Discard})
 	return tx.Exec(d.insert("mqueue_records", "topic, part, msg_offset, msg_key, msg_value, headers, ts", sb.String()), args...).Error
 }

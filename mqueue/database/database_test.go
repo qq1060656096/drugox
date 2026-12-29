@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"github.com/qq1060656096/drugox/internal/mqueuetest"
 	"github.com/qq1060656096/drugox/mdb"
@@ -371,6 +374,31 @@ func TestSendMissingTopic(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, sts[0].Exists, "sending does not create a topic")
 	})
+}
+
+// TestSendNotLogged 检查 SQL 日志里没有消息的 key、内容和 header，写入成功、失败都一样；失败时错误照样返回。
+func TestSendNotLogged(t *testing.T) {
+	var out strings.Builder
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1}, 0)
+	// 每条 SQL 都记
+	c.db = c.db.Session(&gorm.Session{Logger: logger.New(log.New(&out, "", 0), logger.Config{LogLevel: logger.Info})})
+	send := func() error {
+		return c.Send(t.Context(), "default", []mqueue.Record{{
+			Topic: "orders", Key: "private-key", Value: []byte("private-value"), Headers: []mqueue.Header{{Key: "private-header", Value: []byte("x")}},
+		}})
+	}
+	require.NoError(t, send())
+	got, err := c.Read(t.Context(), "orders", 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+
+	require.NoError(t, c.db.Exec("CREATE TRIGGER fail_insert BEFORE INSERT ON mqueue_records BEGIN SELECT RAISE(ABORT, 'disk problem'); END").Error)
+	require.ErrorContains(t, send(), "disk problem")
+	require.ErrorContains(t, c.SendDeadLetter(t.Context(), got), "disk problem")
+
+	assert.Contains(t, out.String(), "UPDATE mqueue_partitions", "other statements are logged")
+	assert.Contains(t, out.String(), "FROM mqueue_records")
+	assert.NotContains(t, out.String(), "private-")
 }
 
 func TestSendCanceled(t *testing.T) {
