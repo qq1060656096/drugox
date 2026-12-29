@@ -12,6 +12,7 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -40,7 +41,7 @@ type Driver struct{}
 var _ mdb.Driver = Driver{}
 
 // Dialector 用 gorm.io/driver/postgres 创建 Dialector。
-func (Driver) Dialector(dsn string) gorm.Dialector {
+func (Driver) Dialector(_ context.Context, dsn string) gorm.Dialector {
 	return gormpostgres.Open(dsn)
 }
 

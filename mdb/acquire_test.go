@@ -16,9 +16,9 @@ import (
 // TestAcquireConn 检查切换、失败重试和最后一个使用者释放时机。
 func TestAcquireConn(t *testing.T) {
 	m := newManager(t, mdb.Config{"business": {"shop": memory()}})
-	first, done, err := m.AcquireConn("business", "shop", mdb.ConnConfig{})
+	first, done, err := m.AcquireConn(t.Context(), "business", "shop", mdb.ConnConfig{})
 	require.NoError(t, err)
-	again, finish, err := m.AcquireConn("business", "shop", memory())
+	again, finish, err := m.AcquireConn(t.Context(), "business", "shop", memory())
 	require.NoError(t, err)
 	require.Same(t, first, again)
 	old := pool(t, first)
@@ -26,7 +26,7 @@ func TestAcquireConn(t *testing.T) {
 
 	cfg := memory()
 	cfg.DSN = filepath.Join(t.TempDir(), "missing", "shop.db")
-	c, release, err := m.AcquireConn("business", "shop", cfg)
+	c, release, err := m.AcquireConn(t.Context(), "business", "shop", cfg)
 	require.Error(t, err)
 	require.Nil(t, c)
 	require.Nil(t, release)
@@ -34,11 +34,11 @@ func TestAcquireConn(t *testing.T) {
 	require.NoError(t, old.Ping())
 
 	cfg.DSN = filepath.Join(t.TempDir(), "shop.db")
-	second, complete, err := m.AcquireConn("business", "shop", cfg)
+	second, complete, err := m.AcquireConn(t.Context(), "business", "shop", cfg)
 	require.NoError(t, err)
 	require.NotSame(t, first, second)
 	require.Same(t, second, m.MustConn("business", "shop"))
-	_, _, err = m.AcquireConn("business", "shop", mdb.ConnConfig{})
+	_, _, err = m.AcquireConn(t.Context(), "business", "shop", mdb.ConnConfig{})
 	require.ErrorIs(t, err, mdb.ErrConnNotFound)
 	assert.False(t, second.DB().Migrator().HasTable("item"))
 	done()
@@ -50,11 +50,11 @@ func TestAcquireConn(t *testing.T) {
 	complete()
 	current := pool(t, second)
 	require.NoError(t, current.Ping())
-	third, end, err := m.AcquireConn("business", "shop", memory())
+	third, end, err := m.AcquireConn(t.Context(), "business", "shop", memory())
 	require.NoError(t, err)
 	require.EqualError(t, current.Ping(), "sql: database is closed")
 	require.NoError(t, m.Close())
-	_, _, err = m.AcquireConn("business", "shop", memory())
+	_, _, err = m.AcquireConn(t.Context(), "business", "shop", memory())
 	require.ErrorIs(t, err, mdb.ErrClosed)
 	require.NoError(t, pool(t, third).Ping())
 	end()
@@ -65,7 +65,7 @@ func TestAcquireConn(t *testing.T) {
 func TestConcurrentAcquireConn(t *testing.T) {
 	var opens atomic.Int32
 	m := newManager(t, nil, mdb.WithGormConfig(func(*gorm.Config) { opens.Add(1) }))
-	old, finish, err := m.AcquireConn("business", "shop", memory())
+	old, finish, err := m.AcquireConn(t.Context(), "business", "shop", memory())
 	require.NoError(t, err)
 	cfg := memory()
 	cfg.DSN = filepath.Join(t.TempDir(), "next.db")
@@ -73,7 +73,7 @@ func TestConcurrentAcquireConn(t *testing.T) {
 	var results [32]*mdb.Connection
 	for i := range results {
 		wg.Go(func() {
-			c, release, err := m.AcquireConn("business", "shop", cfg)
+			c, release, err := m.AcquireConn(t.Context(), "business", "shop", cfg)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -96,7 +96,7 @@ func TestConcurrentAcquireConn(t *testing.T) {
 func TestResolveConnLateLookup(t *testing.T) {
 	var opens atomic.Int32
 	m := newManager(t, nil, mdb.WithGormConfig(func(*gorm.Config) { opens.Add(1) }))
-	old, finish, err := m.AcquireConn("business", "shop", memory())
+	old, finish, err := m.AcquireConn(t.Context(), "business", "shop", memory())
 	require.NoError(t, err)
 	defer finish()
 	next := memory()
@@ -111,7 +111,7 @@ func TestResolveConnLateLookup(t *testing.T) {
 	for i := range results {
 		done.Go(func() {
 			calls := 0
-			c, release, err := m.ResolveConn("business", func() (string, mdb.ConnConfig, error) {
+			c, release, err := m.ResolveConn(t.Context(), "business", func() (string, mdb.ConnConfig, error) {
 				calls++
 				if calls == 1 {
 					ready.Done()
@@ -128,7 +128,7 @@ func TestResolveConnLateLookup(t *testing.T) {
 		})
 	}
 	ready.Wait()
-	current, release, err := m.AcquireConn("business", "shop", next)
+	current, release, err := m.AcquireConn(t.Context(), "business", "shop", next)
 	require.NoError(t, err)
 	defer release()
 	unblock()
@@ -143,7 +143,7 @@ func TestResolveConnLateLookup(t *testing.T) {
 	require.EqualError(t, pool(t, old).Ping(), "sql: database is closed")
 
 	// 登记表确实改回原地址时，应当允许正常切回。
-	back, end, err := m.ResolveConn("business", func() (string, mdb.ConnConfig, error) {
+	back, end, err := m.ResolveConn(t.Context(), "business", func() (string, mdb.ConnConfig, error) {
 		return "shop", memory(), nil
 	})
 	require.NoError(t, err)
@@ -158,10 +158,10 @@ func TestResolveConnOtherPool(t *testing.T) {
 	next := memory()
 	next.DSN = filepath.Join(t.TempDir(), "next.db")
 	calls := 0
-	c, release, err := m.ResolveConn("business", func() (string, mdb.ConnConfig, error) {
+	c, release, err := m.ResolveConn(t.Context(), "business", func() (string, mdb.ConnConfig, error) {
 		calls++
 		if calls == 1 {
-			_, err := m.AddConn("business", "other", memory())
+			_, err := m.AddConn(t.Context(), "business", "other", memory())
 			require.NoError(t, err)
 		}
 		return "shop", next, nil

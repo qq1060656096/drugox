@@ -228,7 +228,7 @@ func TestPrepareMigrations(t *testing.T) {
 		calls++
 		require.NoError(t, ctx.Err())
 		require.Equal(t, mmigrate.Filter{Group: "business", Conn: "shop"}, f)
-		_, err := a.DB.AddConn(f.Group, f.Conn, target)
+		_, err := a.DB.AddConn(ctx, f.Group, f.Conn, target)
 		return err
 	}
 	run := func(args ...string) string {

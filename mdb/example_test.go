@@ -41,7 +41,7 @@ func ExampleManager_AddConn() {
 	}
 	defer m.Close()
 	cfg := mdb.ConnConfig{Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}
-	shop, err := m.AddConn("business", "shop_01", cfg)
+	shop, err := m.AddConn(context.Background(), "business", "shop_01", cfg)
 	if err != nil {
 		panic(err)
 	}
@@ -62,7 +62,7 @@ func ExampleConnection_WithDatabase() {
 	if err != nil {
 		panic(err)
 	}
-	_, err = m.AddConn("business", "shop_01", cfg)
+	_, err = m.AddConn(context.Background(), "business", "shop_01", cfg)
 	if err != nil {
 		panic(err)
 	}

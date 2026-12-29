@@ -28,12 +28,24 @@ var (
 
 // Manager 管理所有连接池，可以并发使用。用 New 创建，退出时调用 Close。
 type Manager struct {
-	opts     options
-	write    sync.Mutex   // 注册与关闭串行；开池期间可以读取其他连接
-	mu       sync.RWMutex // 保护连接表和各池的使用计数
-	conns    map[key]*Connection
-	revision uint64 // 每次登记新池时递增，受 mu 保护
-	closeErr error
+	opts      options
+	mu        sync.RWMutex // 只保护登记，不在持有时访问数据库
+	conns     map[key]*Connection
+	openings  map[key]*opening // 正在打开的池，同一个 key 同时只开一个
+	revision  uint64           // 每次登记新池时递增，受 mu 保护
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// opening 是一次正在进行的开池。等它的调用共用结果，某个调用取消不影响其他调用。
+type opening struct {
+	cfg     ConnConfig
+	fixed   bool
+	cancel  context.CancelFunc
+	waiters int           // 受 Manager.mu 保护，归零时放弃开池
+	done    chan struct{} // 开池结束后关闭
+	conn    *Connection   // 登记的池，在 mu 下写入
+	err     error
 }
 
 // New 先校验全部配置，再按组名和连接名开池。失败时关闭已经打开的池。
@@ -42,12 +54,13 @@ func New(cfg Config, opts ...Option) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{
-		opts:  newOptions(opts...),
-		conns: make(map[key]*Connection),
+		opts:     newOptions(opts...),
+		conns:    make(map[key]*Connection),
+		openings: make(map[key]*opening),
 	}
 	for _, group := range slices.Sorted(maps.Keys(cfg)) {
 		for _, name := range slices.Sorted(maps.Keys(cfg[group])) {
-			if _, err := m.AddConn(group, name, cfg[group][name]); err != nil {
+			if _, err := m.AddConn(context.Background(), group, name, cfg[group][name]); err != nil {
 				return nil, errors.Join(err, m.Close())
 			}
 		}
@@ -120,32 +133,106 @@ func (m *Manager) MustConn(group, name string) *Connection {
 }
 
 // AddConn 打开并登记连接池。重名时保留原池并返回 ErrConnExists，开池失败可以重试。
-func (m *Manager) AddConn(group, name string, cfg ConnConfig) (*Connection, error) {
+// ctx 只限制排队和开池，不影响已经打开的池。
+func (m *Manager) AddConn(ctx context.Context, group, name string, cfg ConnConfig) (*Connection, error) {
 	k := key{group, name}
-	m.write.Lock()
-	defer m.write.Unlock()
-	if m.conns == nil {
-		return nil, ErrClosed
+	for {
+		m.mu.Lock()
+		if m.conns == nil {
+			m.mu.Unlock()
+			return nil, ErrClosed
+		}
+		if m.conns[k] != nil {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrConnExists, k)
+		}
+		o, busy := m.openings[k]
+		if !busy {
+			o = m.start(ctx, k, cfg, true)
+		}
+		o.waiters++
+		m.mu.Unlock()
+		err := m.wait(ctx, k, o)
+		if err != nil && (!busy || ctx.Err() != nil) {
+			return nil, err
+		}
+		if !busy {
+			return o.conn, nil
+		}
+		// 刚才在等另一次开池，结束后重新判断是否重名。
 	}
-	if m.conns[k] != nil {
-		return nil, fmt.Errorf("%w: %s", ErrConnExists, k)
-	}
-	c, err := m.open(k, cfg)
-	if err != nil {
-		return nil, err
-	}
-	c.fixed = true
-	m.mu.Lock()
-	m.publish(k, c)
-	m.mu.Unlock()
-	return c, nil
 }
 
-func (m *Manager) open(k key, cfg ConnConfig) (*Connection, error) {
+// start 在持有 mu 写锁时开始开池。发起的调用取消后，其他调用还能等到结果，所以不随 ctx 取消。
+func (m *Manager) start(ctx context.Context, k key, cfg ConnConfig, fixed bool) *opening {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	o := &opening{cfg: cfg, fixed: fixed, cancel: cancel, done: make(chan struct{})}
+	m.openings[k] = o
+	go func() {
+		c, err := m.open(ctx, k, cfg)
+		m.finish(k, o, c, err)
+	}()
+	return o
+}
+
+// wait 等待开池的结果。ctx 先结束时直接返回，没有调用再等时放弃这次开池。
+func (m *Manager) wait(ctx context.Context, k key, o *opening) error {
+	select {
+	case <-o.done:
+		return o.err
+	case <-ctx.Done():
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if o.conn != nil {
+			return nil // 已经登记，不能再报告失败
+		}
+		err := fmt.Errorf("mdb: open %s: %w", k, ctx.Err())
+		if o.waiters--; o.waiters == 0 {
+			m.settle(k, o, err)
+		}
+		return err
+	}
+}
+
+// settle 在持有 mu 写锁时结束一次开池，唤醒等待的调用。只有第一次有效。
+func (m *Manager) settle(k key, o *opening, err error) {
+	if m.openings[k] != o {
+		return
+	}
+	delete(m.openings, k)
+	o.err = err
+	o.cancel()
+	close(o.done)
+}
+
+// finish 登记打开的池并关闭被替换的池，再唤醒等待的调用。开池已经放弃时关闭晚到的池。
+func (m *Manager) finish(k key, o *opening, c *Connection, err error) {
+	retired := c
+	m.mu.Lock()
+	if m.openings[k] == o && err == nil {
+		old := m.conns[k]
+		c.fixed = o.fixed
+		o.conn = c
+		m.publish(k, c)
+		retired = nil
+		if old != nil && old.users == 0 {
+			retired = old
+		}
+	}
+	m.mu.Unlock()
+	if retired != nil {
+		m.closeRetired(k, retired)
+	}
+	m.mu.Lock()
+	m.settle(k, o, err)
+	m.mu.Unlock()
+}
+
+func (m *Manager) open(ctx context.Context, k key, cfg ConnConfig) (*Connection, error) {
 	if err := cfg.validate(k); err != nil {
 		return nil, err
 	}
-	c, err := m.opts.open(k, cfg)
+	c, err := m.opts.open(ctx, k, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("mdb: open %s: %w", k, err)
 	}
@@ -161,17 +248,18 @@ func (m *Manager) publish(k key, c *Connection) {
 
 // AcquireConn 按配置取得连接，首次使用或配置变化时先开新池，成功后才替换。
 // 传入零值配置时，只取得由 New 或 AddConn 显式登记的池。
+// 开池时按连接名排队，配置相同的并发调用共用一次开池的结果。ctx 只限制排队和开池，不影响已经打开的池。
 // 调用方应在整个请求结束时调用返回的 release。旧池等最后一个使用者释放后关闭。
-func (m *Manager) AcquireConn(group, name string, cfg ConnConfig) (*Connection, func(), error) {
-	return m.ResolveConn(group, func() (string, ConnConfig, error) { return name, cfg, nil })
+func (m *Manager) AcquireConn(ctx context.Context, group, name string, cfg ConnConfig) (*Connection, func(), error) {
+	return m.ResolveConn(ctx, group, func() (string, ConnConfig, error) { return name, cfg, nil })
 }
 
 var errLookupChanged = errors.New("mdb: pool changed during lookup")
 
-// ResolveConn 按 lookup 返回的连接名和配置取池，调用方在请求结束时释放。
+// ResolveConn 按 lookup 返回的连接名和配置取池，ctx 的作用和释放方式同 AcquireConn。
 // 若查询期间同名池已换成不同配置，重新执行 lookup，避免迟到的查询把连接切回旧地址。
 // lookup 在锁外执行，只做查询，可能调用多次。
-func (m *Manager) ResolveConn(group string, lookup func() (string, ConnConfig, error)) (*Connection, func(), error) {
+func (m *Manager) ResolveConn(ctx context.Context, group string, lookup func() (string, ConnConfig, error)) (*Connection, func(), error) {
 	for {
 		m.mu.RLock()
 		since, closed := m.revision, m.conns == nil
@@ -184,10 +272,7 @@ func (m *Manager) ResolveConn(group string, lookup func() (string, ConnConfig, e
 			return nil, nil, err
 		}
 		k := key{group, name}
-		c, err := m.acquire(k, cfg, since)
-		if c == nil && err == nil {
-			c, err = m.replace(k, cfg, since)
-		}
+		c, err := m.acquire(ctx, k, cfg, since)
 		if err == errLookupChanged {
 			continue
 		}
@@ -198,10 +283,29 @@ func (m *Manager) ResolveConn(group string, lookup func() (string, ConnConfig, e
 	}
 }
 
-// acquire 在同一把锁下检查配置并计数，避免刚取到的池被并发替换关闭。
-func (m *Manager) acquire(k key, cfg ConnConfig, since uint64) (*Connection, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+// acquire 取得并计数配置相同的池，没有时开池或等待正在进行的开池，再重新检查。
+func (m *Manager) acquire(ctx context.Context, k key, cfg ConnConfig, since uint64) (*Connection, error) {
+	for {
+		m.mu.Lock()
+		c, err := m.pick(k, cfg, since)
+		if c != nil || err != nil {
+			m.mu.Unlock()
+			return c, err
+		}
+		o := m.openings[k]
+		if o == nil {
+			o = m.start(ctx, k, cfg, false)
+		}
+		o.waiters++
+		m.mu.Unlock()
+		if err := m.wait(ctx, k, o); err != nil && (o.cfg == cfg || ctx.Err() != nil) {
+			return nil, err
+		}
+	}
+}
+
+// pick 在持有 mu 写锁时检查配置并计数，避免刚取到的池被并发替换关闭。需要开池时返回两个 nil。
+func (m *Manager) pick(k key, cfg ConnConfig, since uint64) (*Connection, error) {
 	if m.conns == nil {
 		return nil, ErrClosed
 	}
@@ -220,29 +324,6 @@ func (m *Manager) acquire(k key, cfg ConnConfig, since uint64) (*Connection, err
 		return nil, fmt.Errorf("%w: %s", ErrConnNotFound, k)
 	}
 	return nil, nil
-}
-
-func (m *Manager) replace(k key, cfg ConnConfig, since uint64) (*Connection, error) {
-	m.write.Lock()
-	defer m.write.Unlock()
-	// 等待开池时，其他请求可能已经完成了切换。
-	if c, err := m.acquire(k, cfg, since); c != nil || err != nil {
-		return c, err
-	}
-	c, err := m.open(k, cfg)
-	if err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	old := m.conns[k]
-	c.users = 1
-	m.publish(k, c)
-	closeOld := old != nil && old.users == 0
-	m.mu.Unlock()
-	if closeOld {
-		m.closeRetired(k, old)
-	}
-	return c, nil
 }
 
 func (m *Manager) release(k key, c *Connection) {
@@ -282,14 +363,15 @@ func (m *Manager) Ping(ctx context.Context) error {
 	})
 }
 
-// Close 停止接收新连接并关闭所有池。仍在使用的池等释放后关闭。多次调用返回第一次的结果。
+// Close 停止接收新连接并关闭所有池，正在进行的开池随之放弃。仍在使用的池等释放后关闭。多次调用返回第一次的结果。
 func (m *Manager) Close() error {
-	m.write.Lock()
-	defer m.write.Unlock()
-	if m.conns != nil {
+	m.closeOnce.Do(func() {
 		m.mu.Lock()
 		conns := m.conns
 		m.conns = nil
+		for k, o := range m.openings {
+			m.settle(k, o, ErrClosed)
+		}
 		// 使用中的池由最后一个 release 关闭。
 		for k, c := range conns {
 			if c.users > 0 {
@@ -298,7 +380,7 @@ func (m *Manager) Close() error {
 		}
 		m.mu.Unlock()
 		m.closeErr = visit(conns, "close", closeDB)
-	}
+	})
 	return m.closeErr
 }
 

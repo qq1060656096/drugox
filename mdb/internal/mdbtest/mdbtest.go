@@ -387,7 +387,7 @@ func testAddConn(t *testing.T, b Backend) {
 	cluster := m.MustConn(group, conn)
 	cfg, err := cluster.WithDatabase(names[1])
 	require.NoError(t, err)
-	dedicated, err := m.AddConn(group, names[1], cfg)
+	dedicated, err := m.AddConn(ctx, group, names[1], cfg)
 	require.NoError(t, err)
 	require.Same(t, dedicated, m.MustConn(group, names[1]))
 	require.NoError(t, withDatabase(ctx, m, names[0], func(db *gorm.DB) error {

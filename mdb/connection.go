@@ -2,6 +2,7 @@ package mdb
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -39,20 +40,29 @@ func sqlLogger(l *slog.Logger) logger.Interface {
 	})
 }
 
-func (o *options) open(k key, cfg ConnConfig) (*Connection, error) {
+// open 打开连接池并检查能否连上，ctx 结束时停止连接。
+func (o *options) open(ctx context.Context, k key, cfg ConnConfig) (*Connection, error) {
 	d := lookupDriver(cfg.Driver)
 	log := o.log.With("group", k.group, "connection", k.name)
 	opts := &gorm.Config{Logger: &poolLogger{sqlLogger(log), log}}
 	for _, fn := range o.hooks {
 		fn(opts)
 	}
-	db, openErr := gorm.Open(d.Dialector(cfg.DSN), opts)
+	// GORM 自带的检查不收 ctx，换成下面的 PingContext。
+	ping := !opts.DisableAutomaticPing
+	opts.DisableAutomaticPing = true
+	db, openErr := gorm.Open(d.Dialector(ctx, cfg.DSN), opts)
 	if db == nil {
 		return nil, openErr
 	}
 	pool, poolErr := db.DB()
 	if err := cmp.Or(openErr, poolErr); err != nil {
 		return nil, errors.Join(err, closePool(db, pool))
+	}
+	if ping {
+		if err := pool.PingContext(ctx); err != nil {
+			return nil, errors.Join(err, pool.Close())
+		}
 	}
 	pool.SetMaxOpenConns(cfg.MaxOpenConns)
 	if cfg.MaxIdleConns > 0 {

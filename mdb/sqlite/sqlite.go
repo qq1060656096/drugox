@@ -12,6 +12,7 @@
 package sqlite
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -42,7 +43,7 @@ var _ mdb.Driver = Driver{}
 // SQLite 打开时会建数据库文件，但不会建它所在的目录。目录不存在时打开前就报错，错误里带目录和文件路径，
 // 如 sqlite: directory "runtime" of database file "runtime/app.db" does not exist；
 // go-sqlite3 自己只报 unable to open database file。只带路径，不带 DSN 里的参数。
-func (Driver) Dialector(dsn string) gorm.Dialector {
+func (Driver) Dialector(_ context.Context, dsn string) gorm.Dialector {
 	return dialector{gormsqlite.Open(dsn).(*gormsqlite.Dialector)}
 }
 

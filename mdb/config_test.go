@@ -1,6 +1,7 @@
 package mdb_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,7 +31,7 @@ func TestConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := mdb.Config{tt.group: {tt.conn: tt.cfg}}.Validate()
 			require.Error(t, err)
-			got, addErr := m.AddConn(tt.group, tt.conn, tt.cfg)
+			got, addErr := m.AddConn(t.Context(), tt.group, tt.conn, tt.cfg)
 			require.Nil(t, got)
 			require.EqualError(t, addErr, err.Error())
 		})
@@ -74,8 +75,8 @@ type invalidDriver struct{ sqlite.Driver }
 type invalidDialect struct{ gorm.Dialector }
 
 // Dialector 返回用于测试配置失败的方言。
-func (d invalidDriver) Dialector(dsn string) gorm.Dialector {
-	return invalidDialect{d.Driver.Dialector(dsn)}
+func (d invalidDriver) Dialector(ctx context.Context, dsn string) gorm.Dialector {
+	return invalidDialect{d.Driver.Dialector(ctx, dsn)}
 }
 
 // Apply 模拟驱动配置错误，此时 gorm.Open 尚未创建 DB。
@@ -88,9 +89,9 @@ func init() {
 
 func TestDialectFailure(t *testing.T) {
 	m := newManager(t, nil)
-	c, err := m.AddConn("test", "primary", mdb.ConnConfig{Driver: "invalid_dialect", DSN: "unused"})
+	c, err := m.AddConn(t.Context(), "test", "primary", mdb.ConnConfig{Driver: "invalid_dialect", DSN: "unused"})
 	require.ErrorIs(t, err, assert.AnError)
 	require.Nil(t, c)
-	_, err = m.AddConn("test", "primary", memory())
+	_, err = m.AddConn(t.Context(), "test", "primary", memory())
 	require.NoError(t, err)
 }

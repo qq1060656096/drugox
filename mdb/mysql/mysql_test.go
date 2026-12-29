@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mdb/internal/mdbtest"
 	"github.com/qq1060656096/drugox/mdb/mysql"
 )
 
@@ -78,12 +79,12 @@ func TestDSNWithDatabase(t *testing.T) {
 	}
 }
 
-// TestDialector 验证 Dialector 返回 gorm 的 MySQL 方言，创建时不连接数据库。
+// TestDialector 验证包装后的方言保留 gorm 用到的可选接口，创建时不连接数据库。
 func TestDialector(t *testing.T) {
-	d := mysql.Driver{}.Dialector("root:secret@tcp(127.0.0.1:43306)/shop?parseTime=true")
+	d := mysql.Driver{}.Dialector(t.Context(), "root:secret@tcp(127.0.0.1:43306)/shop?parseTime=true")
 	assert.Equal(t, "mysql", d.Name())
-	assert.Implements(t, (*gorm.ErrorTranslator)(nil), d)
 	assert.Implements(t, (*gorm.SavePointerDialectorInterface)(nil), d)
+	assert.Implements(t, (*gorm.ErrorTranslator)(nil), d)
 }
 
 // TestInvalidDSN 验证 DSN 写错时打开连接返回错误，错误里不带密码：漏写 tcp 时，密码里 @ 后面的一段会被当成网络名。
@@ -114,4 +115,9 @@ func TestInvalidDatabaseNames(t *testing.T) {
 	}
 	_, err := d.UseStatement(strings.Repeat("库", 64))
 	require.NoError(t, err)
+}
+
+// TestOpenCanceled 验证服务器不应答握手时，开池随 ctx 结束并断开连接。
+func TestOpenCanceled(t *testing.T) {
+	mdbtest.Unresponsive(t, mysql.Name, func(addr string) string { return "app:secret@tcp(" + addr + ")/shop" })
 }

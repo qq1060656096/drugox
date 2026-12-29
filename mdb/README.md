@@ -246,12 +246,12 @@ if err := buyThree(context.Background(), db, p.ID); err != nil {
 
 ## 动态添加连接
 
-运行时拿到完整的连接配置后，调用 `m.AddConn(group, name, cfg)` 即可打开并登记独立的池。如果所有连接都来自业务登记表，可以先用 `mdb.New(nil)` 创建空管理器。
+运行时拿到完整的连接配置后，调用 `m.AddConn(ctx, group, name, cfg)` 即可打开并登记独立的池。如果所有连接都来自业务登记表，可以先用 `mdb.New(nil)` 创建空管理器。
 
 假设新库 `shop_02` 位于 `cluster_1`，使用相同的账号，但需要单独限制连接数。可以用 `WithDatabase` 复制配置，只改库名和连接数上限。
 
 ```go
-func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
+func addShop(ctx context.Context, m *mdb.Manager, database string) (*mdb.Connection, error) {
     base, err := m.Conn("business", "cluster_1")
     if err != nil {
         return nil, err
@@ -261,13 +261,14 @@ func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
         return nil, err
     }
     cfg.MaxOpenConns = 5
-    return m.AddConn("business", database, cfg)
+    return m.AddConn(ctx, "business", database, cfg)
 }
 ```
 
 - `WithDatabase` 只改写配置副本的 DSN，保留池参数。它不会建库、开池或改变原连接。目标库应提前准备好。
-- 调用一次 `addShop(m, "shop_02")` 成功后，后续请求用 `m.Conn("business", "shop_02")` 直接取连接。这里用库名作为连接名是应用自己的约定。
-- 同组重名会返回 `ErrConnExists` 并保留原连接。开池失败不会留下登记，可以修正配置后重试。注册和关闭串行执行，开池期间可以继续查找其他已登记的连接。
+- 调用一次 `addShop(ctx, m, "shop_02")` 成功后，后续请求用 `m.Conn("business", "shop_02")` 直接取连接。这里用库名作为连接名是应用自己的约定。
+- 同组重名会返回 `ErrConnExists` 并保留原连接。开池失败不会留下登记，可以修正配置后重试。
+- 开池只按连接名排队。某个库挂起时，查找、打开其他连接和关闭管理器都不受影响。`ctx` 限制排队和开池的等待时间，不影响已经打开的池。取消后调用立即返回，晚到的连接会被关闭。
 - 不同连接即使 DSN 相同，也各自计算上限。20 个池各允许 5 条连接，这些池在一个应用实例中合计最多可打开 100 条物理连接。
 
 ### 运行中更换连接池
@@ -275,7 +276,7 @@ func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
 如果同名连接的配置可能变化，每个请求都用最新配置调用 `AcquireConn`，在请求结束时释放。`Conn` 和 `MustConn` 只返回当前池，不延长它的生命周期。
 
 ```go
-conn, release, err := m.AcquireConn("business", name, cfg)
+conn, release, err := m.AcquireConn(ctx, "business", name, cfg)
 if err != nil {
     return err
 }
@@ -283,9 +284,9 @@ defer release()
 return handle(ctx, conn.DB())
 ```
 
-配置相同就复用当前池。配置变化时先打开新池，成功后才替换。开池失败会返回错误，原池保留，下次可以重试。传入 `mdb.ConnConfig{}` 只查找由 `New` 或 `AddConn` 显式登记的池。
+配置相同就复用当前池。配置变化时先打开新池，成功后才替换。配置相同的并发调用只开一次池，共用结果。某个调用取消不影响其他调用，全部取消时才放弃开池。开池失败会返回错误，原池保留，下次可以重试。传入 `mdb.ConnConfig{}` 只查找由 `New` 或 `AddConn` 显式登记的池。
 
-如果每次请求都从登记表读取地址，用 `m.ResolveConn("business", lookup)`，释放方式相同。把查询放在 `lookup func() (string, mdb.ConnConfig, error)` 里，返回连接名、配置和错误。查询期间如果同名池刚被替换，且配置与查询结果不一致，管理器会重新查询，避免迟到的结果把连接切回旧地址。回调在锁外执行，可能执行多次，只做读取。
+如果每次请求都从登记表读取地址，用 `m.ResolveConn(ctx, "business", lookup)`，释放方式相同。把查询放在 `lookup func() (string, mdb.ConnConfig, error)` 里，返回连接名、配置和错误。查询期间如果同名池刚被替换，且配置与查询结果不一致，管理器会重新查询，避免迟到的结果把连接切回旧地址。回调在锁外执行，可能执行多次，只做读取。
 
 已经取得旧池的调用可以继续使用它，直到最后一个调用释放。`release` 可以重复调用。切换期间两个池各自计算连接数上限，管理器关闭时仍有人使用的池也会等到释放后才关闭。
 
@@ -388,7 +389,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 ### 自定义驱动
 
-实现 [`mdb.Driver`](driver.go)，在驱动包的 `init` 中调用 `mdb.Register(name, driver)`。`Dialector` 提供 GORM 方言，`UseStatement` 生成切库语句，`DSNWithDatabase` 派生连接串。驱动负责校验并正确转义目标名，切换到不存在的目标时应报错。不支持的操作返回 `mdb.ErrUseNotSupported`。
+实现 [`mdb.Driver`](driver.go)，在驱动包的 `init` 中调用 `mdb.Register(name, driver)`。`Dialector` 提供 GORM 方言，初始化时要访问数据库的方言应随传入的 `ctx` 停止。`UseStatement` 生成切库语句，`DSNWithDatabase` 派生连接串。驱动负责校验并正确转义目标名，切换到不存在的目标时应报错。不支持的操作返回 `mdb.ErrUseNotSupported`。
 
 ## 不做的事
 
@@ -429,9 +430,9 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 | `d.Transaction(ctx, fn)` | `error` | 向回调传递事务上下文 |
 | `m.Conn(group, name)` | `*Connection, error` | 获取已登记的连接 |
 | `m.MustConn(group, name)` | `*Connection` | 获取必需的连接，失败时 panic |
-| `m.AddConn(group, name, cfg)` | `*Connection, error` | 打开并登记一个独立池 |
-| `m.AcquireConn(group, name, cfg)` | `*Connection, func(), error` | 按配置取池，使用完调用返回的释放函数 |
-| `m.ResolveConn(group, lookup)` | `*Connection, func(), error` | 按查询结果取池，并发切换导致配置冲突时重查，用完释放 |
+| `m.AddConn(ctx, group, name, cfg)` | `*Connection, error` | 打开并登记一个独立池 |
+| `m.AcquireConn(ctx, group, name, cfg)` | `*Connection, func(), error` | 按配置取池，使用完调用返回的释放函数 |
+| `m.ResolveConn(ctx, group, lookup)` | `*Connection, func(), error` | 按查询结果取池，并发切换导致配置冲突时重查，用完释放 |
 | `m.Ping(ctx)` | `error` | 检查所有池 |
 | `m.Close()` | `error` | 关闭所有池 |
 | `conn.DB()` | `*gorm.DB` | 获取共享的 GORM 根句柄 |

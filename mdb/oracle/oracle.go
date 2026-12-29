@@ -20,6 +20,7 @@
 package oracle
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -49,7 +50,7 @@ var _ mdb.Driver = Driver{}
 
 // Dialector 用 gorm-oracle 创建 Dialector，dsn 是 godror 的格式，
 // 如 user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"。表名、列名不加引号，见包文档。
-func (Driver) Dialector(dsn string) gorm.Dialector {
+func (Driver) Dialector(_ context.Context, dsn string) gorm.Dialector {
 	return dialector{&gormoracle.Dialector{Config: &gormoracle.Config{DataSourceName: dsn, SkipQuoteIdentifiers: true}}}
 }
 

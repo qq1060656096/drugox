@@ -1,6 +1,7 @@
 package mdb
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -16,8 +17,8 @@ var (
 
 // Driver 提供数据库方言，并负责按数据库规则校验和转义库名。
 type Driver interface {
-	// Dialector 创建 GORM 方言。
-	Dialector(dsn string) gorm.Dialector
+	// Dialector 创建 GORM 方言。初始化时要访问数据库的方言应随 ctx 停止，之后执行的 SQL 与 ctx 无关。
+	Dialector(ctx context.Context, dsn string) gorm.Dialector
 	// UseStatement 生成切库语句，不支持时返回 ErrUseNotSupported。
 	UseStatement(database string) (string, error)
 	// DSNWithDatabase 返回直连指定库的连接串，保留其他参数。

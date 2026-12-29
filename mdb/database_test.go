@@ -17,7 +17,7 @@ func TestDefaultConnection(t *testing.T) {
 	_, err := m.Default()
 	require.ErrorIs(t, err, mdb.ErrConnNotFound)
 	require.Panics(t, func() { m.MustDefault() })
-	c, err := m.AddConn("default", "default", memory())
+	c, err := m.AddConn(t.Context(), "default", "default", memory())
 	require.NoError(t, err)
 	got, err := m.Default()
 	require.NoError(t, err)

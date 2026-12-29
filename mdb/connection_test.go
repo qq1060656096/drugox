@@ -70,7 +70,7 @@ func TestWithDatabase(t *testing.T) {
 	assert.Equal(t, cfg.DSN+".shop_02", other.DSN)
 	assert.Equal(t, cfg.MaxOpenConns, other.MaxOpenConns)
 	assert.Equal(t, 1, opens, "deriving a config must not create a pool")
-	dedicated, err := m.AddConn("biz", "shop_01", derived)
+	dedicated, err := m.AddConn(t.Context(), "biz", "shop_01", derived)
 	require.NoError(t, err)
 	assert.Equal(t, 2, opens)
 	assert.NotSame(t, pool(t, base), pool(t, dedicated))

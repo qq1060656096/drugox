@@ -51,7 +51,7 @@ func TestConn(t *testing.T) {
 	assert.Same(t, first, m.MustConn("account", "master"))
 	assert.Same(t, first.DB(), m.MustConn("account", "master").DB())
 	assert.NotSame(t, first.DB(), m.MustConn("business", "master").DB())
-	added, err := m.AddConn("a", "b.c", memory())
+	added, err := m.AddConn(t.Context(), "a", "b.c", memory())
 	require.NoError(t, err)
 	assert.Same(t, added, m.MustConn("a", "b.c"))
 	assert.NotSame(t, added, m.MustConn("a.b", "c"))
@@ -96,14 +96,14 @@ func TestAddConnFailureAndRetry(t *testing.T) {
 	m := newManager(t, nil)
 	bad := memory()
 	bad.DSN = filepath.Join(t.TempDir(), "missing", "shop.db")
-	c, err := m.AddConn("order", "master", bad)
+	c, err := m.AddConn(t.Context(), "order", "master", bad)
 	require.Nil(t, c)
 	require.ErrorContains(t, err, "open order.master")
 	_, err = m.Conn("order", "master")
 	require.ErrorIs(t, err, mdb.ErrConnNotFound)
-	c, err = m.AddConn("order", "master", memory())
+	c, err = m.AddConn(t.Context(), "order", "master", memory())
 	require.NoError(t, err)
-	_, err = m.AddConn("order", "master", bad)
+	_, err = m.AddConn(t.Context(), "order", "master", bad)
 	require.ErrorIs(t, err, mdb.ErrConnExists)
 	assert.Same(t, c, m.MustConn("order", "master"))
 	require.NoError(t, m.Ping(t.Context()))
@@ -121,7 +121,7 @@ func TestRegistrationDoesNotBlockReaders(t *testing.T) {
 	}))
 	done := make(chan error, 1)
 	go func() {
-		_, err := m.AddConn("two", "primary", memory())
+		_, err := m.AddConn(t.Context(), "two", "primary", memory())
 		done <- err
 	}()
 	release := sync.OnceFunc(func() { close(resume) })
@@ -159,7 +159,7 @@ func TestConcurrentRegistration(t *testing.T) {
 	var results [32]error
 	for i := range results {
 		wg.Go(func() {
-			_, results[i] = m.AddConn("tenant", "shop", memory())
+			_, results[i] = m.AddConn(t.Context(), "tenant", "shop", memory())
 			_, err := m.Conn("tenant", "shop")
 			assert.NoError(t, err)
 		})
@@ -180,7 +180,7 @@ func TestConcurrentRegistration(t *testing.T) {
 func TestPingClose(t *testing.T) {
 	m := newManager(t, mdb.Config{"a": {"primary": memory()}})
 	first := m.MustConn("a", "primary")
-	second, err := m.AddConn("b", "primary", memory())
+	second, err := m.AddConn(t.Context(), "b", "primary", memory())
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -194,7 +194,7 @@ func TestPingClose(t *testing.T) {
 		require.EqualError(t, pool(t, c).Ping(), "sql: database is closed")
 	}
 	require.ErrorIs(t, m.Ping(t.Context()), mdb.ErrClosed)
-	_, err = m.AddConn("c", "primary", memory())
+	_, err = m.AddConn(t.Context(), "c", "primary", memory())
 	require.ErrorIs(t, err, mdb.ErrClosed)
 	_, err = m.Conn("a", "primary")
 	require.ErrorIs(t, err, mdb.ErrClosed)
@@ -232,7 +232,7 @@ func TestRegistrationDuringClose(t *testing.T) {
 				assert.NoError(t, m.Close())
 				return
 			}
-			c, err := m.AddConn("tenant", fmt.Sprintf("shop_%d", i), memory())
+			c, err := m.AddConn(t.Context(), "tenant", fmt.Sprintf("shop_%d", i), memory())
 			if err != nil {
 				assert.ErrorIs(t, err, mdb.ErrClosed)
 				return
@@ -281,7 +281,7 @@ func TestPluginFailureClosesPool(t *testing.T) {
 			m := newManager(t, nil, mdb.WithGormConfig(func(cfg *gorm.Config) {
 				cfg.Plugins = map[string]gorm.Plugin{plugin.Name(): plugin}
 			}))
-			c, err := m.AddConn("orders", "master", memory())
+			c, err := m.AddConn(t.Context(), "orders", "master", memory())
 			require.ErrorIs(t, err, assert.AnError)
 			require.Nil(t, c)
 			require.NotNil(t, plugin.pool)

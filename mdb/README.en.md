@@ -246,12 +246,12 @@ Run `go run main.go` again. The stock level drops from `3` to `0`. The three gor
 
 ## Adding connections at runtime
 
-Once you have a complete configuration, call `m.AddConn(group, name, cfg)` to open and register a dedicated pool. If your application loads every connection from a registry table, start with an empty manager using `mdb.New(nil)`.
+Once you have a complete configuration, call `m.AddConn(ctx, group, name, cfg)` to open and register a dedicated pool. If your application loads every connection from a registry table, start with an empty manager using `mdb.New(nil)`.
 
 Suppose `shop_02` runs on `cluster_1` and uses the same credentials, but needs its own connection limit. Use `WithDatabase` to copy the configuration and change only the database name and pool limit.
 
 ```go
-func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
+func addShop(ctx context.Context, m *mdb.Manager, database string) (*mdb.Connection, error) {
     base, err := m.Conn("business", "cluster_1")
     if err != nil {
         return nil, err
@@ -261,13 +261,14 @@ func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
         return nil, err
     }
     cfg.MaxOpenConns = 5
-    return m.AddConn("business", database, cfg)
+    return m.AddConn(ctx, "business", database, cfg)
 }
 ```
 
 - `WithDatabase` rewrites the DSN in a copy and preserves the pool settings. It leaves the original connection unchanged and opens no pool. Create the target database beforehand.
-- Once `addShop(m, "shop_02")` succeeds, later requests can call `m.Conn("business", "shop_02")`. This application uses the database name as the connection name by convention.
-- A duplicate name in the same group returns `ErrConnExists` and leaves the original connection in place. A failed attempt to open a new pool leaves no registration, so you can fix the configuration and retry. Registration and shutdown run serially. Lookups of existing connections can continue while a pool opens.
+- Once `addShop(ctx, m, "shop_02")` succeeds, later requests can call `m.Conn("business", "shop_02")`. This application uses the database name as the connection name by convention.
+- A duplicate name in the same group returns `ErrConnExists` and leaves the original connection in place. A failed attempt to open a new pool leaves no registration, so you can fix the configuration and retry.
+- Opening a pool only queues behind the same connection name. When one database hangs, you can still look up and open other connections or close the manager. `ctx` limits the time spent queuing and opening, and has no effect on a pool once it is open. A canceled call returns immediately, and a connection that arrives late is closed.
 - Each pool has its own limit, even when two pools use the same DSN. In a single application instance, 20 pools limited to 5 connections each can open up to 100 physical connections in total.
 
 ### Replacing a pool at runtime
@@ -275,7 +276,7 @@ func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
 When a named connection can change, call `AcquireConn` with the latest configuration for each request and release it when the request ends. `Conn` and `MustConn` return the current pool without extending its lifetime.
 
 ```go
-conn, release, err := m.AcquireConn("business", name, cfg)
+conn, release, err := m.AcquireConn(ctx, "business", name, cfg)
 if err != nil {
     return err
 }
@@ -283,9 +284,9 @@ defer release()
 return handle(ctx, conn.DB())
 ```
 
-An unchanged configuration reuses the current pool. When it changes, the manager opens the replacement before publishing it. If opening fails, the caller receives an error and the original pool stays registered. The next call can retry. Passing `mdb.ConnConfig{}` only looks up pools explicitly registered by `New` or `AddConn`.
+An unchanged configuration reuses the current pool. When it changes, the manager opens the replacement before publishing it. Concurrent calls with the same configuration open one pool and share the result. Canceling one call does not affect the others. The attempt is abandoned only when every caller has given up. If opening fails, the caller receives an error and the original pool stays registered. The next call can retry. Passing `mdb.ConnConfig{}` only looks up pools explicitly registered by `New` or `AddConn`.
 
-For per-request registry lookups, use `m.ResolveConn("business", lookup)` and release the pool the same way. Read the registry inside `lookup func() (string, mdb.ConnConfig, error)` and return the connection name, configuration and error. If another request replaced the named pool during the lookup and its configuration differs from the result, the manager repeats the lookup so a late result cannot undo the switch. The callback runs outside the lock and can run more than once. Keep it read-only.
+For per-request registry lookups, use `m.ResolveConn(ctx, "business", lookup)` and release the pool the same way. Read the registry inside `lookup func() (string, mdb.ConnConfig, error)` and return the connection name, configuration and error. If another request replaced the named pool during the lookup and its configuration differs from the result, the manager repeats the lookup so a late result cannot undo the switch. The callback runs outside the lock and can run more than once. Keep it read-only.
 
 The old pool stays open until its last user releases it. Calling `release` more than once is safe. Both pools have their own connection limits during the transition. Manager shutdown also defers closing pools that still have users until their final release.
 
@@ -388,7 +389,7 @@ When several processes write to one file, a transaction that reads before writin
 
 ### Custom drivers
 
-Implement [`mdb.Driver`](driver.go) and call `mdb.Register(name, driver)` in the driver package's `init` function. `Dialector` supplies the GORM dialect, `UseStatement` generates the SQL to switch targets, and `DSNWithDatabase` derives a DSN. Validate and escape target names according to the database's rules. Switching to a missing target should fail. Return `mdb.ErrUseNotSupported` for unsupported operations.
+Implement [`mdb.Driver`](driver.go) and call `mdb.Register(name, driver)` in the driver package's `init` function. `Dialector` supplies the GORM dialect and should stop any database access during initialization when its `ctx` ends, `UseStatement` generates the SQL to switch targets, and `DSNWithDatabase` derives a DSN. Validate and escape target names according to the database's rules. Switching to a missing target should fail. Return `mdb.ErrUseNotSupported` for unsupported operations.
 
 ## Scope and limitations
 
@@ -429,9 +430,9 @@ Use checks such as `errors.Is(err, mdb.ErrConnNotFound)` to identify errors. Bot
 | `d.Transaction(ctx, fn)` | `error` | Run a callback with a transaction context |
 | `m.Conn(group, name)` | `*Connection, error` | Look up a registered connection |
 | `m.MustConn(group, name)` | `*Connection` | Look up a required connection and panic on failure |
-| `m.AddConn(group, name, cfg)` | `*Connection, error` | Open and register a dedicated pool |
-| `m.AcquireConn(group, name, cfg)` | `*Connection, func(), error` | Acquire a pool by configuration and release it after use |
-| `m.ResolveConn(group, lookup)` | `*Connection, func(), error` | Look up a pool, retry on a concurrent configuration change and release after use |
+| `m.AddConn(ctx, group, name, cfg)` | `*Connection, error` | Open and register a dedicated pool |
+| `m.AcquireConn(ctx, group, name, cfg)` | `*Connection, func(), error` | Acquire a pool by configuration and release it after use |
+| `m.ResolveConn(ctx, group, lookup)` | `*Connection, func(), error` | Look up a pool, retry on a concurrent configuration change and release after use |
 | `m.Ping(ctx)` | `error` | Check all pools |
 | `m.Close()` | `error` | Close all pools |
 | `conn.DB()` | `*gorm.DB` | Get the shared GORM root handle |

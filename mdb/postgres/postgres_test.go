@@ -10,6 +10,7 @@ import (
 	gormpostgres "gorm.io/driver/postgres"
 
 	"github.com/qq1060656096/drugox/mdb"
+	"github.com/qq1060656096/drugox/mdb/internal/mdbtest"
 	"github.com/qq1060656096/drugox/mdb/postgres"
 )
 
@@ -160,8 +161,15 @@ func TestDSNWithDatabaseSpecialNames(t *testing.T) {
 // TestDialector 验证 Dialector 返回带着原 DSN 的 gorm PostgreSQL 方言，创建时不连接数据库。
 func TestDialector(t *testing.T) {
 	const dsn = "postgres://app:secret@db.example.com:5433/shop?sslmode=disable"
-	d := postgres.Driver{}.Dialector(dsn)
+	d := postgres.Driver{}.Dialector(t.Context(), dsn)
 	require.IsType(t, &gormpostgres.Dialector{}, d)
 	assert.Equal(t, "postgres", d.Name())
 	assert.Equal(t, dsn, d.(*gormpostgres.Dialector).DSN)
+}
+
+// TestOpenCanceled 验证服务器不应答启动消息时，开池随 ctx 结束并断开连接。
+func TestOpenCanceled(t *testing.T) {
+	mdbtest.Unresponsive(t, postgres.Name, func(addr string) string {
+		return "postgres://app:secret@" + addr + "/shop?sslmode=disable"
+	})
 }

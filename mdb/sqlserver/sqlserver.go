@@ -11,6 +11,7 @@
 package sqlserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -39,7 +40,7 @@ type Driver struct{}
 var _ mdb.Driver = Driver{}
 
 // Dialector 用 gorm.io/driver/sqlserver 创建 Dialector，插入时按 clause.OnConflict 的 Columns 判断冲突，见包文档。
-func (Driver) Dialector(dsn string) gorm.Dialector {
+func (Driver) Dialector(_ context.Context, dsn string) gorm.Dialector {
 	return dialector{&gormsqlserver.Dialector{Config: &gormsqlserver.Config{DSN: dsn}}}
 }
 

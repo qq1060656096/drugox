@@ -19,7 +19,7 @@ type book struct {
 // TestDialector 验证 Dialector 带着原 DSN，创建时不连接数据库。
 func TestDialector(t *testing.T) {
 	const dsn = "sqlserver://sa:secret@db.example.com:1433?database=shop"
-	d := Driver{}.Dialector(dsn)
+	d := Driver{}.Dialector(t.Context(), dsn)
 	assert.Equal(t, "sqlserver", d.Name())
 	assert.Equal(t, dsn, d.(dialector).DSN)
 	assert.Implements(t, (*gorm.SavePointerDialectorInterface)(nil), d)
@@ -28,7 +28,7 @@ func TestDialector(t *testing.T) {
 
 // TestCreateSQL 验证各种 OnConflict 生成的插入语句，不连数据库。
 func TestCreateSQL(t *testing.T) {
-	db, err := gorm.Open(Driver{}.Dialector("sqlserver://sa:secret@127.0.0.1:1433"), &gorm.Config{DryRun: true, SkipDefaultTransaction: true, DisableAutomaticPing: true})
+	db, err := gorm.Open(Driver{}.Dialector(t.Context(), "sqlserver://sa:secret@127.0.0.1:1433"), &gorm.Config{DryRun: true, SkipDefaultTransaction: true, DisableAutomaticPing: true})
 	require.NoError(t, err)
 	isbn := []clause.Column{{Name: "isbn"}}
 	const insert = `INSERT INTO "books" ("isbn","title") OUTPUT INSERTED."id" VALUES (@p1,@p2);`

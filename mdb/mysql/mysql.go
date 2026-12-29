@@ -8,6 +8,8 @@
 package mysql
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -32,27 +34,37 @@ type Driver struct{}
 
 var _ mdb.Driver = Driver{}
 
-// Dialector 用 gorm.io/driver/mysql 创建 Dialector。DSN 写错时打开连接返回的错误里不带密码，见 parseDSN。
-func (Driver) Dialector(dsn string) gorm.Dialector {
-	return dialector{gormmysql.Open(dsn).(*gormmysql.Dialector)}
+// Dialector 用 gorm.io/driver/mysql 创建 Dialector，初始化时的连接随 ctx 停止。
+// DSN 写错时打开连接返回的错误里不带密码，见 parseDSN。
+func (Driver) Dialector(ctx context.Context, dsn string) gorm.Dialector {
+	return dialector{gormmysql.Open(dsn).(*gormmysql.Dialector), ctx}
 }
 
-// dialector 在 gorm.io/driver/mysql 的 Dialector 打开连接前检查 DSN。
+// dialector 让 gorm.io/driver/mysql 的 Dialector 在打开连接前检查 DSN，初始化时响应 ctx。
 type dialector struct {
 	*gormmysql.Dialector
+	ctx context.Context
 }
 
-// Initialize 检查 DSN 能解析，再交给 gorm.io/driver/mysql 打开连接。
+// Initialize 检查 DSN 能解析，按 ctx 建好一条连接，再交给 gorm.io/driver/mysql 初始化。
+// 它查询服务器版本时不带期限，要是由这条查询来建连接，服务器不应答握手时会一直等下去。
 func (d dialector) Initialize(db *gorm.DB) error {
 	if _, err := parseDSN(d.DSN); err != nil {
 		return err
 	}
-	err := d.Dialector.Initialize(db)
-	var network net.UnknownNetworkError // 写了地址的网络名，连接时才发现不认识
-	if errors.As(err, &network) {
-		return errUnknownNetwork
+	pool, err := sql.Open(gormmysql.DefaultDriverName, d.DSN)
+	if err != nil {
+		return err
 	}
-	return err
+	db.ConnPool, d.Conn = pool, pool // 出错时 gorm.Open 关闭 db.ConnPool
+	if err := pool.PingContext(d.ctx); err != nil {
+		var network net.UnknownNetworkError // 写了地址的网络名，连接时才发现不认识
+		if errors.As(err, &network) {
+			return errUnknownNetwork
+		}
+		return err
+	}
+	return d.Dialector.Initialize(db)
 }
 
 // errUnknownNetwork 表示 DSN 里 @ 后面不是认识的网络名，多半是漏写了 tcp。

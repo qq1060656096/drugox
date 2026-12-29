@@ -17,7 +17,7 @@ import (
 // TestDialector 验证 Dialector 带着原 DSN、名字不加引号，创建时不连接数据库。
 func TestDialector(t *testing.T) {
 	const s = `user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"`
-	d := Driver{}.Dialector(s)
+	d := Driver{}.Dialector(t.Context(), s)
 	assert.Equal(t, "oracle", d.Name())
 	assert.Equal(t, s, d.(dialector).DataSourceName)
 	assert.True(t, d.(dialector).SkipQuoteIdentifiers)

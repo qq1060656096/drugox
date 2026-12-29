@@ -64,7 +64,7 @@ func TestIntegrationCreateWithID(t *testing.T) {
 	name := newDatabase(t, openAdmin(t, dsn))
 	dsn, err := sqlserver.Driver{}.DSNWithDatabase(dsn, name)
 	require.NoError(t, err)
-	db, err := gorm.Open(sqlserver.Driver{}.Dialector(dsn))
+	db, err := gorm.Open(sqlserver.Driver{}.Dialector(t.Context(), dsn))
 	require.NoError(t, err)
 	pool, err := db.DB()
 	require.NoError(t, err)

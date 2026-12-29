@@ -62,7 +62,7 @@ func bindBusiness(ctx context.Context, dbs *mdb.Manager, cfg BusinessConfig) (co
 		return nil, nil, err
 	}
 	var name string
-	c, release, err := dbs.ResolveConn(BusinessGroup, func() (string, mdb.ConnConfig, error) {
+	c, release, err := dbs.ResolveConn(ctx, BusinessGroup, func() (string, mdb.ConnConfig, error) {
 		var route struct {
 			DBName, Name, Host string
 			Port               int

@@ -200,7 +200,8 @@ func (c BusinessConfig) Configured(dbs *mdb.Manager, name, host string, port int
 // poolConfig 给已有直连返回零值配置，动态连接按本次查到的地址生成配置。
 func (c BusinessConfig) poolConfig(dbs *mdb.Manager, name, host string, port int) (mdb.ConnConfig, error) {
 	if c.Driver == "" || (host == "" && port == 0) {
-		_, release, err := dbs.AcquireConn(BusinessGroup, name, mdb.ConnConfig{})
+		// 零值配置只查找已有的池，不会开池，因此不需要调用方的 ctx。
+		_, release, err := dbs.AcquireConn(context.Background(), BusinessGroup, name, mdb.ConnConfig{})
 		if err == nil {
 			release()
 			return mdb.ConnConfig{}, nil
@@ -277,7 +278,7 @@ func (c BusinessConfig) loadConnections(ctx context.Context, dbs *mdb.Manager, n
 		if err != nil {
 			return fmt.Errorf("idb: configure business database %q: %w", d.Name, err)
 		}
-		_, release, err := dbs.AcquireConn(BusinessGroup, d.Name, cfg)
+		_, release, err := dbs.AcquireConn(ctx, BusinessGroup, d.Name, cfg)
 		if err != nil {
 			return fmt.Errorf("idb: open business database %q: %w", d.Name, err)
 		}

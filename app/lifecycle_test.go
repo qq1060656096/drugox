@@ -357,7 +357,7 @@ type closeErrDB struct {
 	mdbsqlite.Driver
 }
 
-func (closeErrDB) Dialector(dsn string) gorm.Dialector {
+func (closeErrDB) Dialector(_ context.Context, dsn string) gorm.Dialector {
 	return &gormsqlite.Dialector{Conn: sql.OpenDB(closeErrConnector{dsn: dsn})}
 }
 
