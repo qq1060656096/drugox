@@ -163,7 +163,7 @@ src.Decode("", &fileCfg)                                  // 整个文件
 - **严格模式**：配置里有、`out` 里没有的字段会报错，错误里列出未知的 key（如 `has invalid keys: max_open_conn`）。
 - 错误以出错的配置路径开头，每个出错的地方一行，如 `database.default.default: mconfig: has invalid keys: max_open_conn`、`routing.regions.east.hosts[0]: mconfig: expected type 'string', got unconvertible type 'map[string]interface {}'`：映射的 key 用 `.` 连接，列表的下标在方括号里。
 - 用空 key 解码整个文件时，结构体必须覆盖文件里的所有顶层 key。
-- `time.Duration` 字段支持 `"30s"`、`"5m"` 这样的字符串。
+- `time.Duration` 字段写成 `30s`、`5m` 这样带单位的字符串。没写单位的数字报错，`0` 除外，如 `http.read_timeout: mconfig: duration 30 has no unit, write it with one, such as 30s or 24h`；`${VAR}` 展开出来的也一样。
 - 要解码的段不存在时 `out` 保持不变；段存在但缺少某些字段时，这些字段也保持原值。所以可以先在 `out` 里填好默认值再解码。
 
 ## 多个配置文件

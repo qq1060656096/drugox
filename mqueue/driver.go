@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/qq1060656096/drugox/internal/decodehook"
 	"github.com/qq1060656096/drugox/mdb"
 )
 
@@ -266,13 +267,13 @@ func (e *UnknownOptionError) Error() string {
 }
 
 // DecodeOptions 把驱动自己的参数解码到 out（结构体指针），给 Driver 的各个方法使用。
-// 字符串会自动转换成目标类型（配置里 ${VAR} 展开后都是字符串），time.Duration 字段支持 "30s" 这样的写法。
+// 字符串会自动转换成目标类型（配置里 ${VAR} 展开后都是字符串），time.Duration 字段写成 "30s" 这样，没写单位的非 0 数字报错。
 // 参数里没有的字段保持原值：必填的项用指针字段，解码后还是 nil 就是没写。
-// 不认识的项每个返回一条 *UnknownOptionError，和别的错误用 errors.Join 合在一起。
+// 值不对的项每个返回一条以项名开头的错误，不认识的项每个返回一条 *UnknownOptionError，用 errors.Join 合在一起。
 func DecodeOptions(options map[string]any, out any) error {
 	var md mapstructure.Metadata
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       mapstructure.StringToTimeDurationHookFunc(),
+		DecodeHook:       decodehook.Duration(),
 		WeaklyTypedInput: true,
 		Metadata:         &md,
 		Result:           out,
@@ -282,11 +283,27 @@ func DecodeOptions(options map[string]any, out any) error {
 	}
 	var errs []error
 	if err := d.Decode(options); err != nil {
-		errs = append(errs, fmt.Errorf("decode options: %w", err))
+		errs = append(errs, decodeErrors(err)...)
 	}
 	slices.Sort(md.Unused)
 	for _, key := range md.Unused {
 		errs = append(errs, &UnknownOptionError{Key: key})
 	}
 	return errors.Join(errs...)
+}
+
+// decodeErrors 把 mapstructure 的解码错误拆成一条一条的，每条以项名开头。
+func decodeErrors(err error) []error {
+	var joined interface{ Unwrap() []error } // 几项都不对时，Decode 返回的错误里包着 errors.Join 合起来的错误
+	if errors.As(err, &joined) {
+		err = errors.Join(joined.Unwrap()...)
+	}
+	errs := flatten(err)
+	for i, e := range errs {
+		var de *mapstructure.DecodeError
+		if errors.As(e, &de) {
+			errs[i] = fmt.Errorf("%s: %w", de.Name(), de.Unwrap())
+		}
+	}
+	return errs
 }

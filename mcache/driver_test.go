@@ -56,6 +56,8 @@ func TestDecodeOptions(t *testing.T) {
 		{name: "native types", in: map[string]any{"size": 5, "timeout": "3s", "name": "a"}, want: options{Size: 5, Timeout: 3 * time.Second, Name: "a"}},
 		{name: "strings are converted automatically", in: map[string]any{"size": "20"}, want: options{Size: 20}},
 		{name: "unknown option", in: map[string]any{"sise": 5}, wantErr: "decode options: "},
+		{name: "zero duration", in: map[string]any{"timeout": 0}, want: options{Size: 10}},
+		{name: "duration without a unit", in: map[string]any{"timeout": 3}, wantErr: "timeout"},
 		{name: "wrong type", in: map[string]any{"size": "many"}, wantErr: "decode options: "},
 	}
 	for _, tt := range tests {

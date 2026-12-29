@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/qq1060656096/drugox/internal/decodehook"
 	"github.com/qq1060656096/drugox/internal/mqueuetest"
 	"github.com/qq1060656096/drugox/mqueue"
 )
@@ -229,7 +230,7 @@ func TestConfigDecode(t *testing.T) {
 	}}
 	var cfg mqueue.Config
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook: mapstructure.StringToTimeDurationHookFunc(), WeaklyTypedInput: true, ErrorUnused: true, Result: &cfg,
+		DecodeHook: decodehook.Duration(), WeaklyTypedInput: true, ErrorUnused: true, Result: &cfg,
 	})
 	require.NoError(t, err)
 	require.NoError(t, d.Decode(raw))

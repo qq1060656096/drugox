@@ -398,7 +398,7 @@ func init() {
 }
 ```
 
-- `DecodeOptions` 把 bin 的驱动参数解码到结构体：未知参数报错；字符串会自动转换成目标类型（配置里 `${VAR}` 展开后都是字符串）；`time.Duration` 字段支持 `"30s"` 这样的写法；参数里没有的字段保持原值，可以先填好默认值再解码。
+- `DecodeOptions` 把 bin 的驱动参数解码到结构体：未知参数报错；字符串会自动转换成目标类型（配置里 `${VAR}` 展开后都是字符串）；`time.Duration` 字段写成 `"30s"` 这样，没写单位的非 0 数字报错；参数里没有的字段保持原值，可以先填好默认值再解码。
 - 需要 Redis 客户端时用 `env.Redis` 按名字取，不要自己创建连接。
 - `Factory` 返回的错误不需要带包名和 bin 名，`New` 会统一加上，如 `mcache: open bin default: addr is required`。
 - 名字重复或 `Factory` 为 nil 时 `Register` 会 panic，同 `database/sql.Register`。`Drivers()` 返回已注册的驱动名。

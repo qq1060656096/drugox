@@ -90,6 +90,7 @@ func decodeOptions(raw map[string]any) (options, error) {
 		errs = append(errs, errors.New("database_connection: required"))
 	}
 	switch {
+	case o.PollInterval == nil && raw["poll_interval"] != nil: // 写了但解码不了，原因在 decodeErr 里
 	case o.PollInterval == nil:
 		errs = append(errs, errors.New("poll_interval: required"))
 	case *o.PollInterval <= 0:

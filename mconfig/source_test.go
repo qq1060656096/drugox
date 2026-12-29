@@ -313,6 +313,17 @@ func TestDecodeError(t *testing.T) {
 			}{},
 			wantErr: []string{"app.Name: mconfig: ", "invalid duration"},
 		},
+		{
+			name: "duration without a unit",
+			src:  full,
+			key:  "database.default.default",
+			out: &struct {
+				Driver, DSN     string
+				MaxOpenConns    int           `mapstructure:"max_open_conns"`
+				ConnMaxLifetime time.Duration `mapstructure:"conn_max_lifetime"`
+			}{},
+			wantErr: []string{"database.default.default.conn_max_lifetime: mconfig: duration 3600 has no unit, write it with one, such as 30s or 24h"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -12,6 +12,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/qq1060656096/drugox/internal/decodehook"
 )
 
 var (
@@ -160,7 +162,7 @@ func readEnvFile(path string) (map[string]string, error) {
 // Decode 把 key 对应的配置段解码到 out（结构体指针等），key 为空表示整个文件。
 //
 // 解码是严格的：配置里有、out 里没有的字段会报错，用来发现拼写错误。
-// 字符串可以解码成 time.Duration（如 "30s"），数字形式的字符串可以解码成整数。
+// 字符串可以解码成 time.Duration（如 "30s"），没写单位的非 0 数字报错；数字形式的字符串可以解码成整数。
 // key 不存在时 out 保持不变，可以先在 out 里填好默认值。
 //
 // 错误以出错的配置路径开头，每个出错的地方一行，如
@@ -169,7 +171,7 @@ func readEnvFile(path string) (map[string]string, error) {
 func (s *Source) Decode(key string, out any) error {
 	strict := func(c *mapstructure.DecoderConfig) {
 		c.ErrorUnused = true
-		c.DecodeHook = mapstructure.StringToTimeDurationHookFunc()
+		c.DecodeHook = decodehook.Duration()
 	}
 	var err error
 	if key == "" {

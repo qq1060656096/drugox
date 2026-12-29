@@ -10,6 +10,8 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/qq1060656096/drugox/internal/decodehook"
 )
 
 // Store 是驱动要实现的底层存储，只处理完整 key，不关心前缀和租户。实现必须可以并发使用。
@@ -80,10 +82,10 @@ func lookupDriver(name string) (Factory, bool) {
 
 // DecodeOptions 把 bin 的驱动参数解码到 out（结构体指针），给驱动的 Factory 使用。
 // 未知参数报错；字符串会自动转换成目标类型（配置里 ${VAR} 展开后都是字符串），
-// time.Duration 字段支持 "30s" 这样的写法。参数里没有的字段保持原值，可以先在 out 里填好默认值。
+// time.Duration 字段写成 "30s" 这样，没写单位的非 0 数字报错。参数里没有的字段保持原值，可以先在 out 里填好默认值。
 func DecodeOptions(options map[string]any, out any) error {
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       mapstructure.StringToTimeDurationHookFunc(),
+		DecodeHook:       decodehook.Duration(),
 		ErrorUnused:      true,
 		WeaklyTypedInput: true,
 		Result:           out,

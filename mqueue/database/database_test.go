@@ -169,8 +169,12 @@ func TestValidateConnection(t *testing.T) {
 
 	t.Run("invalid duration", func(t *testing.T) {
 		opts := testOptions()
-		opts["poll_interval"] = "soon"
-		assert.ErrorContains(t, driver{}.ValidateConnection(opts), "poll_interval")
+		opts["poll_interval"] = 200
+		assert.EqualError(t, driver{}.ValidateConnection(opts), "poll_interval: duration 200 has no unit, write it with one, such as 30s or 24h")
+		opts["database_group"] = map[string]any{}
+		assert.EqualError(t, driver{}.ValidateConnection(opts), "database_group: required\n"+
+			"database_group: expected type 'string', got unconvertible type 'map[string]interface {}'\n"+
+			"poll_interval: duration 200 has no unit, write it with one, such as 30s or 24h")
 	})
 }
 
