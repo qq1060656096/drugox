@@ -168,7 +168,7 @@ time=2026-12-10T23:44:56.023+08:00 level=INFO msg="http request" channel=http me
 | `Name` | 模块名，见下面的规则。同时是建议的日志通道名（`a.Log.Channel(Name)`）和模块配置段名（`a.Config.Decode(Name, &cfg)`） |
 | `Requires []string` | 依赖的模块名，见[模块依赖](#模块依赖) |
 | `Translations fs.FS` | 模块的 translations 目录，根目录下直接是 `<语言>.toml`，格式见 [mlang](../mlang/README.md#翻译文件)。用 embed 时先 `fs.Sub` 到 translations 目录 |
-| `Boot func(ctx, a) error` | 启动时组装服务：取 `a.DB`、`a.Redis`、`a.Cache`、`a.Log` 等，返回错误时启动失败 |
+| `Boot func(ctx, a) error` | 启动时组装服务：取 `a.DB`、`a.Redis`、`a.Cache`、`a.Log` 等，返回错误时启动失败。执行命令和任务时也会调用，不要在这里监听端口，见[同时跑别的服务](#同时跑别的服务) |
 | `CheckConfig func(a) error` | 检查本模块的配置段，`config check` 用它，见[模块配置](#模块配置) |
 | `Routes func(r, a)` | 所有模块 `Boot` 之后注册路由。`r` 是这个模块独立的路由分组，在 `r` 上 `Use` 的中间件只作用于本模块 |
 | `Shutdown func(ctx) error` | 关闭时释放 `Boot` 里申请的资源，按注册顺序的倒序调用，只调用 `Boot` 成功的模块 |
@@ -492,6 +492,79 @@ r.Get("/events", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) erro
 - 和 `serve` 监听的是同样的两个信号，各收各的，互不影响。发信号后处理器马上返回，`serve` 接着正常退出，退出码是 0；浏览器的 `EventSource` 会自动重连到别的实例。
 - 完整的 SSE 处理器见 [SSE 和流式响应](../mhttpx/README.md#sse-和流式响应)。
 - WebSocket 接管了连接，`Shutdown` 不等它，进程退出时直接断开；要先发关闭帧的也这样监听。
+
+### 同时跑别的服务
+
+gRPC 服务、单独的指标端口这类常驻的东西不要在模块的 `Boot` 里启动。`Boot` 不只在 `serve` 时调用，模块命令、`job run`、`route list`、`queue consumer run` 也会调用：`serve` 占着端口时，它们都会报 `app: boot module article: listen tcp :9090: bind: address already in use`。有两种做法。
+
+**写成模块自己的命令，单独起一个进程**，和 `queue consumer run` 一样部署。gRPC 服务适合这样，可以单独扩容和发布：
+
+```go
+Commands: func(lctx context.Context, a *app.App) []*cobra.Command {
+	return []*cobra.Command{{
+		Use:   "grpc",
+		Short: mlang.T(lctx, "Start the gRPC server"),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			ln, err := net.Listen("tcp", ":9090")
+			if err != nil {
+				return err
+			}
+			srv := grpc.NewServer()
+			articlepb.RegisterArticleServer(srv, newGRPC(svc)) // svc 是 Boot 里创建的 service
+			go func() {
+				<-ctx.Done()
+				srv.GracefulStop()
+			}()
+			return srv.Serve(ln) // GracefulStop 之后返回 nil，接着关闭应用
+		},
+	}}
+},
+```
+
+```bash
+./shop grpc
+```
+
+**自己写 `main`，和 HTTP 服务放在一个进程里**。指标端口要和 HTTP 服务同一个进程，适合这样。新建 `cmd/server/main.go`，代替 `serve` 启动；迁移等命令仍然用原来的程序执行：
+
+```go
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context) (err error) {
+	a, err := app.New(ctx, app.Options{Modules: []app.Module{article.Module()}}) // 和原来的 main 传一样的 Options
+	if err != nil {
+		return err
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		err = errors.Join(err, a.Shutdown(sctx))
+	}()
+	if err := a.Boot(ctx); err != nil {
+		return err
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:9100") // 端口被占时直接返回错误
+	if err != nil {
+		return err
+	}
+	metrics := &http.Server{Handler: promhttp.Handler()}
+	go func() { _ = metrics.Serve(ln) }()
+	defer metrics.Close()
+
+	return a.Run(ctx) // 收到信号后返回，再按 defer 的倒序关闭指标端口和应用
+}
+```
+
+数据库驱动也要在这个 `main` 里导入，见[驱动](#驱动)。
 
 ## 配置
 
@@ -1199,7 +1272,7 @@ import (
 | 不做 | 原因和替代办法 |
 | --- | --- |
 | 模块自动发现（扫描 `modules/` 目录） | 模块显式写在 `Options.Modules` 里，用到哪些模块在 `main.go` 里一眼看清 |
-| 钩子和事件订阅 | 只按注册顺序调用 `Boot`、`Routes`、`Shutdown`；模块之间协作时直接调用对方导出的函数 |
+| 钩子和事件订阅 | 只按注册顺序调用 `Boot`、`Routes`、`Shutdown`；模块之间协作时直接调用对方导出的函数。只在 `serve` 时启动的服务见[同时跑别的服务](#同时跑别的服务) |
 | 启用模块时自动启用它依赖的模块 | `Requires` 只检查，缺了就报错，要用的模块自己写进 `main.go` |
 | 运行时启用、卸载模块 | 模块在编译时确定，改模块列表要改 `main.go` 重新编译 |
 | 任务调度（一次执行所有模块的任务、请求结束后顺带执行、全局锁） | 每个任务单独执行，执行时间写在 crontab 或 K8s CronJob 里；要加锁的任务自己加 |
