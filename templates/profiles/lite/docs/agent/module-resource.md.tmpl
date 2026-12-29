@@ -64,10 +64,11 @@ orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrder
 
 ## `module.go` 要手工加时
 
-`module.go` 不是通常的写法时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数），命令定不了加在哪：新文件和迁移照样生成，`module.go` 不动，改为打印原因和要加的代码。这时代码能编译，但新资源的命令{{if $serve}}和路由{{end}}还用不了。
+`module.go` 不是通常的写法时（如 `Boot` 不是直接写在 `app.Module{...}` 里的函数{{if $serve}}，或者原有的路由注册在 `r.Group` 里、`r.With(...)` 上{{end}}），命令定不了加在哪：新文件和迁移照样生成，`module.go` 不动，改为打印原因和要加的代码。这时代码能编译，但新资源的命令{{if $serve}}和路由{{end}}还用不了。
 
 - 照打印的代码加，位置是上面“接进 `module.go`”的那几处。
-- 交给命令的是取 service 的函数，不是 service 本身：构造命令时模块还没有 `Boot`。
+{{if $serve}}- 原有的路由在子分组里或者带着自己的中间件时，新路由加在 `Routes` 最外层会漏掉这些中间件，如登录检查。要同样的中间件就加进同一个分组，不要的才加在最外层。
+{{end}}- 交给命令的是取 service 的函数，不是 service 本身：构造命令时模块还没有 `Boot`。
 - 加完后 `go build ./...`，再 `go run ./cmd/app order_item --help` 确认命令已经注册。
 
 ## 按业务写的部分

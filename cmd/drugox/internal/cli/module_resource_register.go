@@ -45,6 +45,7 @@ type resourceSites struct {
 	hasRoutes bool           // app.Module 有 Routes
 	routes    *ast.BlockStmt // Routes 的函数体
 	router    string         // Routes 的第一个参数的名字
+	wrapped   bool           // 原有的路由在子分组里或者带着自己的中间件，新路由加在 Routes 最外层会漏掉这些中间件
 
 	hasCommands bool              // app.Module 有 Commands
 	commands    *ast.CompositeLit // Commands 返回的列表
@@ -183,6 +184,7 @@ func (s *resourceSites) readBoot() error {
 }
 
 // readRoutes 读 app.Module 的 Routes：函数体和路由器的变量名。没有 Routes 不算错，加的时候加整个字段。
+// 原有的路由没有直接注册在最外层的路由器上时返回错误：不知道新路由要不要那里的中间件（如鉴权），由写的人决定加在哪。
 func (s *resourceSites) readRoutes() error {
 	kv := keyValue(s.lit, "Routes")
 	if kv == nil {
@@ -198,7 +200,36 @@ func (s *resourceSites) readRoutes() error {
 		return errors.New("the first parameter of Routes has no name")
 	}
 	s.router, s.routes = name, fl.Body
+	if s.wrapped = !routedDirectly(fl.Body, name); s.wrapped {
+		return fmt.Errorf("the existing routes are not registered directly on %s at the top level of Routes, "+
+			"new routes added there could miss their middleware", name)
+	}
 	return nil
+}
+
+// routedDirectly 报告 Routes 的函数体 body 里是不是每个 entry.NewXxx(...).Routes 都是最外层的一条调用语句，
+// 参数就是路由器 router：写在 r.Group、r.Route 里，或者传 r.With(...) 的都不是。
+func routedDirectly(body *ast.BlockStmt, router string) bool {
+	direct := map[ast.Expr]bool{} // 最外层的调用语句里的 xxx.Routes
+	for _, st := range body.List {
+		es, ok := st.(*ast.ExprStmt)
+		if !ok {
+			continue
+		}
+		if call, ok := es.X.(*ast.CallExpr); ok && len(call.Args) == 1 {
+			if arg, ok := call.Args[0].(*ast.Ident); ok && arg.Name == router {
+				direct[call.Fun] = true
+			}
+		}
+	}
+	ok := true
+	ast.Inspect(body, func(n ast.Node) bool {
+		if sel, is := n.(*ast.SelectorExpr); is && sel.Sel.Name == "Routes" && !direct[sel] {
+			ok = false
+		}
+		return ok
+	})
+	return ok
 }
 
 // readCommands 读 app.Module 的 Commands：返回的列表和翻译用的 context 的变量名。没有 Commands 不算错，加的时候加整个字段。
@@ -276,9 +307,12 @@ func (r *resourceRegistration) lines() []string {
 		"in Boot, before the final return nil:", r.bootLine(),
 	}
 	if r.http {
-		if s.hasRoutes {
+		switch {
+		case s.wrapped:
+			lines = append(lines, "in Routes, with the router that has the middleware the new routes need:", r.routeLine(s.router))
+		case s.hasRoutes:
 			lines = append(lines, "in Routes:", r.routeLine(s.router))
-		} else {
+		default:
 			lines = append(lines, inModule, r.routesField()+",")
 		}
 	}

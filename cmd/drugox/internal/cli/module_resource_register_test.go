@@ -267,6 +267,47 @@ func TestResourceRegistration(t *testing.T) {
 		})
 	})
 
+	// r.Use 写在 Routes 最外层时对后面加的路由也起作用，照常自动加
+	t.Run("middleware at the top level of Routes", func(t *testing.T) {
+		src := replaceModuleField(t, order, "Routes", "func(r chi.Router, _ *app.App) {\n"+
+			"\t\t\tr.Use(mhttpx.RequireAuth)\n"+
+			"\t\t\tentry.NewHTTP(svc).Routes(r)\n"+
+			"\t\t}")
+		_, out := mustRegisterResource(t, src, "order", "order_item", true)
+		assert.Contains(t, out, "\t\t\tr.Use(mhttpx.RequireAuth)\n"+
+			"\t\t\tentry.NewHTTP(svc).Routes(r)\n"+
+			"\t\t\t"+itemRoute+"\n"+
+			"\t\t},\n")
+	})
+
+	// 原有的路由在子分组里、或者带着自己的中间件：加在最外层的新路由会漏掉这些中间件（如鉴权），所以不自动加
+	t.Run("routes with middleware of their own", func(t *testing.T) {
+		tests := []struct{ name, body string }{
+			{"in a group", "r.Group(func(r chi.Router) {\n\t\t\t\tr.Use(mhttpx.RequireAuth)\n\t\t\t\tentry.NewHTTP(svc).Routes(r)\n\t\t\t})"},
+			{"under a path", "r.Route(\"/admin\", func(admin chi.Router) { entry.NewHTTP(svc).Routes(admin) })"},
+			{"on another router", "entry.NewHTTP(svc).Routes(r.With(mhttpx.RequireAuth))"},
+			{"as a method value", "r.With(mhttpx.RequireAuth).Group(entry.NewHTTP(svc).Routes)"},
+			{"some of them", "entry.NewPublicHTTP(svc).Routes(r)\n\t\t\tr.Group(func(r chi.Router) { entry.NewHTTP(svc).Routes(r) })"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				src := replaceModuleField(t, order, "Routes", "func(r chi.Router, _ *app.App) {\n\t\t\t"+tt.body+"\n\t\t}")
+				reg, _, err := registerResource(t, src, "order", "order_item", true)
+				require.EqualError(t, err, "the existing routes are not registered directly on r at the top level of Routes, "+
+					"new routes added there could miss their middleware")
+				assert.Equal(t, []string{
+					"in Module, after the service variables:", itemVar,
+					"in Boot, before the final return nil:", itemBoot,
+					"in Routes, with the router that has the middleware the new routes need:", itemRoute,
+					"in the list that Commands returns:", itemCommand,
+				}, reg.lines())
+
+				_, _, err = registerResource(t, src, "order", "order_item", false)
+				assert.NoError(t, err, "Routes does not matter without an HTTP interface")
+			})
+		}
+	})
+
 	t.Run("cannot place", func(t *testing.T) {
 		const fallbackBoot = "orderItemSvc = service.NewOrderItemService(biz.NewOrderItemUsecase(data.NewOrderItemRepo()))"
 		taken := strings.Replace(order, "var svc *service.OrderService", "var svc, orderItemSvc *service.OrderService", 1)
