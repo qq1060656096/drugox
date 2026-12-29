@@ -246,7 +246,7 @@ func TestMigrations(t *testing.T) {
 
 - 迁移在业务连接上执行，DSN 里的超时设置（如 MySQL 的 `readTimeout`）也会作用到迁移上，给大表加列这类慢的 DDL 要留够时间。
 - 库（PostgreSQL、Oracle 是 schema）必须事先存在，本包不建库。
-- Oracle 上 gorm-oracle 的 `HasTable` 只查登录用户的表，本包改查当前 schema 的 `ALL_TABLES`。
+- 记录表只在当前 schema 里找：PostgreSQL 是 `CURRENT_SCHEMA()`，Oracle 是 `CURRENT_SCHEMA`，SQL Server 是登录的默认 schema（`SCHEMA_NAME()`）。几个应用用不同的 schema 共用一个库时各有各的记录表。
 
 ## 执行顺序和过滤
 

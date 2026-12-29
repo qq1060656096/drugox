@@ -47,26 +47,39 @@ type historyRow struct {
 func (historyRow) TableName() string { return historyTable }
 
 // hasTable 判断方言为 driver 的当前库里有没有表 table。
-// gorm-oracle 的 HasTable 只查登录用户的表，Use 切到别的 schema 后要查当前 schema。
+// 只看当前 schema：gorm-oracle 的 HasTable 只查登录用户的表，Use 切到别的 schema 后就不对了；gorm 的 sqlserver 驱动
+// 查所有 schema，会把别的 schema 里的记录表当成自己的，所以这两种自己查。
 func hasTable(tx *gorm.DB, driver, table string) (bool, error) {
-	if driver == "oracle" {
-		var n int64
+	var query string
+	switch driver {
+	case "oracle":
 		// mdb 的 Oracle 驱动不给名字加引号，表名存成大写
-		err := tx.Raw("SELECT COUNT(*) FROM ALL_TABLES WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" + strings.ToUpper(table) + "'").Row().Scan(&n)
-		return n > 0, err
+		query = "SELECT COUNT(*) FROM ALL_TABLES WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" + strings.ToUpper(table) + "'"
+	case "sqlserver":
+		query = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = '" + table + "'"
+	default:
+		return tx.Migrator().HasTable(table), nil
 	}
-	return tx.Migrator().HasTable(table), nil
+	var n int64
+	err := tx.Raw(query).Row().Scan(&n)
+	return n > 0, err
 }
 
-// hasChecksum 判断方言为 driver 的当前库的记录表有没有 checksum 列：早先建的没有。Oracle 要自己查的原因见 hasTable。
+// hasChecksum 判断方言为 driver 的当前库的记录表有没有 checksum 列：早先建的没有。Oracle、SQL Server 要自己查的原因见 hasTable。
 func hasChecksum(tx *gorm.DB, driver string) (bool, error) {
-	if driver == "oracle" {
-		var n int64
-		err := tx.Raw("SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" +
-			strings.ToUpper(historyTable) + "' AND COLUMN_NAME = 'CHECKSUM'").Row().Scan(&n)
-		return n > 0, err
+	var query string
+	switch driver {
+	case "oracle":
+		query = "SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" +
+			strings.ToUpper(historyTable) + "' AND COLUMN_NAME = 'CHECKSUM'"
+	case "sqlserver":
+		query = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = '" + historyTable + "' AND COLUMN_NAME = 'checksum'"
+	default:
+		return tx.Migrator().HasColumn(&historyRow{}, "checksum"), nil
 	}
-	return tx.Migrator().HasColumn(&historyRow{}, "checksum"), nil
+	var n int64
+	err := tx.Raw(query).Row().Scan(&n)
+	return n > 0, err
 }
 
 // ensureHistory 在当前库里没有记录表时建表，表结构由 gorm 按方言生成，早先建的表缺 checksum 列时加上；

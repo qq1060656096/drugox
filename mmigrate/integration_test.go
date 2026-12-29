@@ -4,7 +4,9 @@ package mmigrate
 
 import (
 	"database/sql"
+	"net/url"
 	"testing"
+	"time"
 
 	_ "github.com/godror/godror"        // 注册 database/sql 的 godror 驱动，建、删 Oracle 用户用
 	_ "github.com/jackc/pgx/v5/stdlib"  // 注册 database/sql 的 pgx 驱动，建、删 schema 用
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/internal/testutil"
+	"github.com/qq1060656096/drugox/mdb"
 	_ "github.com/qq1060656096/drugox/mdb/mysql"     // 注册 mdb 的 mysql 驱动
 	_ "github.com/qq1060656096/drugox/mdb/oracle"    // 注册 mdb 的 oracle 驱动
 	_ "github.com/qq1060656096/drugox/mdb/postgres"  // 注册 mdb 的 postgres 驱动
@@ -66,6 +69,52 @@ func TestIntegrationSQLServer(t *testing.T) {
 	})
 }
 
+// TestIntegrationSQLServerSchemas 验证两个应用用不同的默认 schema 共用一个库、又看得到对方的表时，各用各的记录表：
+// 对方的记录表和它有没有 checksum 列都不影响自己。
+func TestIntegrationSQLServerSchemas(t *testing.T) {
+	ctx := testContext(t)
+	dsn := testutil.SQLServerDSN(t)
+	admin := openAdmin(t, "sqlserver", dsn)
+	database := testutil.RandomName(t, "drugox_mmigrate")
+	adminExec(t, admin, "CREATE DATABASE "+database, "ALTER DATABASE "+database+" SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE "+database)
+	login := func(schema string) string { // 建一个默认 schema 是 schema 的登录，返回用它连到 database 的 DSN
+		name, password := database+"_"+schema, "Drugox-"+testutil.RandomName(t, "Pw")
+		adminExec(t, admin, "CREATE LOGIN "+name+" WITH PASSWORD = '"+password+"'", "DROP LOGIN "+name)
+		_, err := admin.Exec("USE " + database + "; EXEC('CREATE SCHEMA " + schema + "'); CREATE USER " + name + " WITH DEFAULT_SCHEMA = " + schema +
+			"; ALTER ROLE db_datareader ADD MEMBER " + name + "; ALTER ROLE db_ddladmin ADD MEMBER " + name + "; ALTER ROLE db_datawriter ADD MEMBER " + name + "; USE master")
+		require.NoError(t, err)
+		u, err := url.Parse(dsn)
+		require.NoError(t, err)
+		u.User = url.UserPassword(name, password)
+		q := u.Query()
+		q.Set("database", database)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	b := backend{driver: "sqlserver"}
+	files := mapMigrations(map[string]string{"000001_20261210_create_notes.note._.sql": "CREATE TABLE notes (id INTEGER);"})
+	up := func(dsn string) {
+		mgr := openManager(t, mdb.Config{"default": {"default": {Driver: "sqlserver", DSN: dsn}}})
+		m, _ := newMigrator(mgr, files)
+		statuses, err := m.Status(ctx, Filter{})
+		require.NoError(t, err)
+		assert.Equal(t, []int{1}, statuses[0].Pending)
+		require.NoError(t, m.Up(ctx, Filter{}))
+		assertHistory(t, ctx, b, mgr, defaultTarget, "note 20261210_create_notes")
+	}
+	up(login("a"))
+	second := login("b")
+	up(second)
+
+	// b 的记录表是早先建的，没有 checksum 列；a 的有
+	mgr := openManager(t, mdb.Config{"default": {"default": {Driver: "sqlserver", DSN: second}}})
+	require.NoError(t, mgr.MustDefault().DB().Exec("ALTER TABLE mmigrate_applied DROP COLUMN checksum").Error)
+	m, _ := newMigrator(mgr, files)
+	_, err := m.Status(ctx, Filter{})
+	require.NoError(t, err)
+	require.NoError(t, m.Up(ctx, Filter{}))
+}
+
 // TestIntegrationOracle 在 Oracle 上跑共用的迁移套件：每个租户是一个 schema（不能登录的用户）。
 func TestIntegrationOracle(t *testing.T) {
 	dsn := testutil.OracleDSN(t)
@@ -90,13 +139,15 @@ func openAdmin(t *testing.T, driverName, dsn string) *sql.DB {
 	return db
 }
 
-// adminExec 执行 create，测试结束时执行 drop。
+// adminExec 执行 create，测试结束时执行 drop。连接关闭后服务器要过一会儿才结束会话，SQL Server 这时不让删登录，所以失败时重试。
 func adminExec(t *testing.T, admin *sql.DB, create, drop string) {
 	t.Helper()
 	_, err := admin.Exec(create)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, err := admin.Exec(drop)
-		assert.NoError(t, err)
+		assert.EventuallyWithT(t, func(c *assert.CollectT) {
+			_, err := admin.Exec(drop)
+			assert.NoError(c, err)
+		}, 30*time.Second, 100*time.Millisecond)
 	})
 }
