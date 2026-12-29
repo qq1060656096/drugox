@@ -81,7 +81,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 | 公共库 | `idb.Public.WithDB(ctx, db)` | `idb.Public.Transaction` | `idb.Public.DB(ctx)` |
 | 当前租户的业务库 | `idb.WithBusiness(ctx, a.DB, business)` | `idb.Business.Transaction` | `idb.Business.DB(ctx)` |
 
-- `app` 在命令、任务和消费者入口绑定公共库。访问业务库时先设置可信租户身份，再调用 `idb.WithBusiness` 并检查错误。切换租户要重新绑定。
+- `app` 在命令、任务和消费者入口绑定公共库。访问业务库时先设置可信租户身份，再用本次任务的可取消上下文调用 `idb.WithBusiness` 并检查错误。任务结束时取消上下文，释放对业务库连接池的引用。切换租户要重新绑定。HTTP 中间件会在请求结束时释放。
 - 普通操作直接传 `ctx`，事务内只传回调收到的子上下文。根句柄由应用共享，进程退出时统一关闭池。事务或固定连接及其上下文只在回调内使用。
 - `biz` 的用例和仓储接口只传 `ctx` 和业务参数，不为选库传库名、数据库角色、`db` 或 `tx`。
 - `data` 只用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取当前库。取库失败直接返回错误，禁止回退到默认库。仓储不保存数据库句柄，不调用 `WithDB` 或 `Transaction`，不判断事务状态。

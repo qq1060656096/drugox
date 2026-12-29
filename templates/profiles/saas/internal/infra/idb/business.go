@@ -134,30 +134,23 @@ func (c BusinessConfig) connectionConfig(name, host string, port int) (mdb.ConnC
 
 // Configured 检查登记信息能否用来选库，不在注册事务中访问业务库。
 func (c BusinessConfig) Configured(dbs *mdb.Manager, name, host string, port int) bool {
-	if host == "" && port == 0 {
-		if _, err := dbs.Conn(BusinessGroup, name); err == nil {
-			return true
-		}
-	}
-	_, err := c.connectionConfig(name, host, port)
+	_, err := c.poolConfig(dbs, name, host, port)
 	return err == nil
 }
 
-// businessConn 每个业务库只开一个池。地址在登记时确定，不能用同名登记替换已有库。
-func (c BusinessConfig) businessConn(dbs *mdb.Manager, name, host string, port int) (*mdb.Connection, error) {
-	conn, err := dbs.Conn(BusinessGroup, name)
-	if !errors.Is(err, mdb.ErrConnNotFound) {
-		return conn, err
+// poolConfig 给已有直连返回零值配置，动态连接按本次查到的地址生成配置。
+func (c BusinessConfig) poolConfig(dbs *mdb.Manager, name, host string, port int) (mdb.ConnConfig, error) {
+	if c.Driver == "" || (host == "" && port == 0) {
+		_, release, err := dbs.AcquireConn(BusinessGroup, name, mdb.ConnConfig{})
+		if err == nil {
+			release()
+			return mdb.ConnConfig{}, nil
+		}
+		if !errors.Is(err, mdb.ErrConnNotFound) {
+			return mdb.ConnConfig{}, err
+		}
 	}
-	cfg, err := c.connectionConfig(name, host, port)
-	if err != nil {
-		return nil, err
-	}
-	conn, err = dbs.AddConn(BusinessGroup, name, cfg)
-	if errors.Is(err, mdb.ErrConnExists) {
-		return dbs.Conn(BusinessGroup, name)
-	}
-	return conn, err
+	return c.connectionConfig(name, host, port)
 }
 
 // LoadConnections 在迁移进程里按登记表打开业务库。只迁一个库时不访问其他业务库。
@@ -188,9 +181,15 @@ func (c BusinessConfig) LoadConnections(ctx context.Context, dbs *mdb.Manager, n
 		return fmt.Errorf("idb: list business databases: %w", err)
 	}
 	for _, d := range entries {
-		if _, err := c.businessConn(dbs, d.Name, d.Host, d.Port); err != nil {
+		cfg, err := c.poolConfig(dbs, d.Name, d.Host, d.Port)
+		if err != nil {
+			return fmt.Errorf("idb: configure business database %q: %w", d.Name, err)
+		}
+		_, release, err := dbs.AcquireConn(BusinessGroup, d.Name, cfg)
+		if err != nil {
 			return fmt.Errorf("idb: open business database %q: %w", d.Name, err)
 		}
+		release()
 	}
 	return nil
 }

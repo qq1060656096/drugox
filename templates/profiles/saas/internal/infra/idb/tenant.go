@@ -41,34 +41,54 @@ func TenantID(ctx context.Context) (uint64, error) {
 }
 
 // WithBusiness 从公共库读取租户的分库结果，绑定对应的业务库。只在鉴权后调用。
+// 传入单次任务的可取消上下文，任务结束时取消，释放对连接池的引用。
 func WithBusiness(ctx context.Context, dbs *mdb.Manager, cfg BusinessConfig) (context.Context, error) {
-	id, err := TenantID(ctx)
+	child, release, err := bindBusiness(ctx, dbs, cfg)
 	if err != nil {
 		return nil, err
+	}
+	context.AfterFunc(ctx, release)
+	return child, nil
+}
+
+// bindBusiness 在入口选定一个池，整个请求和其中的事务都使用它。
+func bindBusiness(ctx context.Context, dbs *mdb.Manager, cfg BusinessConfig) (context.Context, func(), error) {
+	id, err := TenantID(ctx)
+	if err != nil {
+		return nil, nil, err
 	}
 	public, err := Public.DB(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var route struct {
-		DBName, Name, Host string
-		Port               int
-	}
-	err = public.Raw(`SELECT t.db_name, d.name, d.host, d.port FROM tenant t
+	var name string
+	c, release, err := dbs.ResolveConn(BusinessGroup, func() (string, mdb.ConnConfig, error) {
+		var route struct {
+			DBName, Name, Host string
+			Port               int
+		}
+		err := public.Raw(`SELECT t.db_name, d.name, d.host, d.port FROM tenant t
  LEFT JOIN business_database d ON d.name = t.db_name WHERE t.tenant_id = ?`, id).Scan(&route).Error
+		name = route.DBName
+		if err != nil {
+			return "", mdb.ConnConfig{}, fmt.Errorf("idb: route tenant %d: %w", id, err)
+		}
+		if route.DBName == "" {
+			return "", mdb.ConnConfig{}, fmt.Errorf("%w: %d", ErrUnknownTenant, id)
+		}
+		// 缺少登记时只能使用旧项目中显式配置的连接，不能按任意库名新建文件或连接。
+		source := cfg
+		if route.Name == "" {
+			source = BusinessConfig{}
+		}
+		config, err := source.poolConfig(dbs, route.DBName, route.Host, route.Port)
+		return route.DBName, config, err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("idb: route tenant %d: %w", id, err)
+		if name == "" {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("idb: open business database %q: %w", name, err)
 	}
-	if route.DBName == "" {
-		return nil, fmt.Errorf("%w: %d", ErrUnknownTenant, id)
-	}
-	// 缺少登记时只能使用旧项目中显式配置的连接，不能按任意库名新建文件或连接。
-	if route.Name == "" {
-		cfg = BusinessConfig{}
-	}
-	c, err := cfg.businessConn(dbs, route.DBName, route.Host, route.Port)
-	if err != nil {
-		return nil, fmt.Errorf("idb: open business database %q: %w", route.DBName, err)
-	}
-	return Business.WithDB(ctx, c.DB()), nil
+	return Business.WithDB(ctx, c.DB()), release, nil
 }

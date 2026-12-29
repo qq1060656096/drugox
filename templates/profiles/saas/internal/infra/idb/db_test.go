@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +148,56 @@ func TestConcurrentFirstUse(t *testing.T) {
 		assert.Same(t, conn.DB().Statement.ConnPool, pool)
 	}
 	assert.NotSame(t, dbs.MustConn("test", "pinned").DB().Statement.ConnPool, pools[0])
+}
+
+// TestBusinessMiddlewareSwitch 用两个目录下的同名库模拟切换，在旧请求返回之前处理新请求。
+func TestBusinessMiddlewareSwitch(t *testing.T) {
+	dbs := memory(t)
+	public := dbs.MustDefault().DB()
+	for _, stmt := range []string{
+		"CREATE TABLE tenant (tenant_id INTEGER, db_name TEXT)",
+		"CREATE TABLE business_database (name TEXT, host TEXT, port INTEGER)",
+		"INSERT INTO tenant VALUES (1, 'shop')",
+		"INSERT INTO business_database VALUES ('shop', NULL, NULL)",
+	} {
+		require.NoError(t, public.Exec(stmt).Error)
+	}
+	ctx := idb.Public.WithDB(mtenant.WithID(t.Context(), "1"), public)
+	serve := func(directory string, fn func(context.Context)) {
+		t.Helper()
+		cfg := idb.BusinessConfig{Driver: "sqlite", Directory: directory}
+		handler := idb.BusinessMiddleware(dbs, cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fn(r.Context())
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+		require.Equal(t, http.StatusNoContent, w.Code)
+	}
+	var old *sql.DB
+	next := t.TempDir()
+	serve(t.TempDir(), func(first context.Context) {
+		db, err := idb.Business.DB(first)
+		require.NoError(t, err)
+		old, err = db.DB()
+		require.NoError(t, err)
+		require.NoError(t, db.Exec("CREATE TABLE item (id INTEGER)").Error)
+		serve(next, func(second context.Context) {
+			current, err := idb.Business.DB(second)
+			require.NoError(t, err)
+			assert.False(t, current.Migrator().HasTable("item"))
+		})
+		// 切换后才开始事务，事务也要使用这个请求最初选定的库。
+		require.NoError(t, idb.Business.Transaction(first, func(txCtx context.Context) error {
+			tx, err := idb.Business.DB(txCtx)
+			if err != nil {
+				return err
+			}
+			return tx.Exec("INSERT INTO item VALUES (1)").Error
+		}))
+	})
+	require.EqualError(t, old.Ping(), "sql: database is closed")
+	require.NoError(t, dbs.Ping(t.Context()))
 }
 
 // TestPinnedSession 检查共享池切库后可以直接传递会话，也可以在会话上开启事务。

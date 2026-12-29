@@ -350,14 +350,28 @@ func TestDynamicPools(t *testing.T) {
 	names, err := dbs.Conns(idb.BusinessGroup)
 	require.NoError(t, err)
 	assert.Equal(t, []string{one}, names)
+	var tenants [3]context.Context
 	for n, name := range []string{one, one, two} {
 		setDatabase(t, dbs, uint64(n+1), name)
-		_, err := idb.WithBusiness(public(idbtest.Context(t, uint64(n+1)), dbs), dbs, cfg)
+		tenants[n], err = idb.WithBusiness(public(idbtest.Context(t, uint64(n+1)), dbs), dbs, cfg)
 		require.NoError(t, err)
 	}
 	require.NoError(t, migrate.Up(t.Context(), mmigrate.Filter{Group: idb.BusinessGroup}))
-	addGoods(t, dbs, idbtest.Context(t, 1), "first")
-	addGoods(t, dbs, idbtest.Context(t, 3), "second")
-	assert.Equal(t, []string{"first"}, goodsNames(t, dbs, idbtest.Context(t, 2)))
-	assert.Equal(t, []string{"second"}, goodsNames(t, dbs, idbtest.Context(t, 3)))
+	for i, want := range []string{"first", "first", "second"} {
+		db, err := idb.Business.DB(tenants[i])
+		require.NoError(t, err)
+		if i != 1 {
+			require.NoError(t, insertGoods(tenants[i], db, want))
+		}
+		var got []string
+		require.NoError(t, db.Raw("SELECT name FROM goods").Scan(&got).Error)
+		assert.Equal(t, []string{want}, got)
+	}
+
+	// 已经开过池，仍要检查本次查到的地址。地址被清空时不能误用旧池。
+	pub := dbs.MustDefault().DB()
+	require.NoError(t, pub.Exec("UPDATE business_database SET host = NULL, port = NULL WHERE name = ?", one).Error)
+	assert.False(t, cfg.Configured(dbs, one, "", 0))
+	_, err = idb.WithBusiness(public(idbtest.Context(t, 1), dbs), dbs, cfg)
+	require.ErrorIs(t, err, idb.ErrDatabaseNotConfigured)
 }
