@@ -148,7 +148,7 @@ r.Get("/articles/{id}", mhttpx.Handle(func(w http.ResponseWriter, r *http.Reques
 ```
 
 - `Handle` 把 `HandlerFunc`（`func(w, r) error`）转成 `http.HandlerFunc`，返回的错误交给 `WriteError`。
-- 已经开始写响应后不要再返回错误，否则错误响应会接在已写的内容后面。
+- 边查边写的响应（如导出文件）写到一半出错时也直接返回错误：状态码已经发出，没法换成错误响应，`Handle` 用 Error 级别记录错误，再用 `panic(http.ErrAbortHandler)` 中断连接。客户端得到连接错误（curl 的退出码是 18，内容很少、还没发出去时是 52），不会把没传完的内容当成完整的。
 - `WriteJSON` 只在 `v` 无法编码成 JSON 时返回错误，这时什么都还没写，直接返回给 `Handle` 会得到 500；写响应体的错误（通常是客户端断开）忽略。
 
 ### 返回错误
@@ -363,14 +363,14 @@ r.Use(mhttpx.Timeout(30 * time.Second))
 
 ### AccessLog
 
-`AccessLog(l)` 在每个请求处理完后用 `l` 记录一条 Info 日志，消息是 `http request`，字段有 `method`、`path`、`status`、`bytes`、`duration`，还有处理请求时用 [`WithLogAttrs`](#withlogattrs) 加的字段。处理器什么都没写时 `status` 是 200。`l` 为 nil 时用 `slog.Default()`。
+`AccessLog(l)` 在每个请求处理完后用 `l` 记录一条 Info 日志，消息是 `http request`，字段有 `method`、`path`、`status`、`bytes`、`duration`，还有处理请求时用 [`WithLogAttrs`](#withlogattrs) 加的字段。处理器什么都没写时 `status` 是 200。响应没写完连接就被中断时带上 `aborted=true`，这时 `status` 是已经发出的状态码，还没写响应的是 0。`l` 为 nil 时用 `slog.Default()`。
 
 ### Recoverer
 
 `Recoverer(l)` 捕获处理器的 panic：
 
 - 用 `l` 记录一条 Error 日志，消息是 `http handler panic`，`panic` 字段（`mlog.Recovered`）里有 panic 值、类型和调用栈，同样带上用 [`WithLogAttrs`](#withlogattrs) 加的字段；
-- 还没写响应时写 500 Problem；已经开始写响应时不再写任何东西，客户端收到的是不完整的响应；
+- 还没写响应时写 500 Problem；已经开始写响应时改抛 `http.ErrAbortHandler`，由 `net/http` 中断连接，客户端因此知道响应没传完；
 - `http.ErrAbortHandler`（包括包装过的）是标准库中止请求的约定，不记录，继续往上抛。
 
 `l` 为 nil 时用 `slog.Default()`。

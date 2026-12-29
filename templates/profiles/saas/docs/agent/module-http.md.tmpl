@@ -21,6 +21,7 @@ go tool drugox module new order_ref --no-register
 - 路由的路径用表名的复数（`/orders`），和模块里其他接口的风格一致；改路由前先确认没有和其他模块的路由重复。
 - 请求体只用 `mhttpx.ReadJSON` 解码成 `service` 的 Input，响应体是 `service` 的 Output。校验写在 `biz` 里同名的 Params 的 `validate` 标签上（如 `service.CreateOrderInput` 的规则在 `biz.CreateOrderParams` 上），不写在入口和 `service` 里。
 - `httpError` 把 `biz.ErrNotFound` 转成 404，其他错误原样返回；目标的 `biz` 包没有这个错误时照参照加上。模块里第二个起的资源各用各的：`orderItemHTTPError` 认 `biz.ErrOrderItemNotFound`，不要复用别的资源的 `httpError`，不然认不出这个错误会响应 500，或者提示成别的资源不存在。名字的规则见 [module-resource.md](module-resource.md) 的“名字”一节。
+- 边查边写的响应（如导出文件）写到一半出错时也直接返回错误：`mhttpx.Handle` 会记录错误并中断连接，客户端因此知道没传完。不要自己把错误接在已写的内容后面。
 
 ## 按业务写的部分
 

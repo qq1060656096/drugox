@@ -79,12 +79,26 @@ func (e *Error) Unwrap() error {
 type HandlerFunc func(w http.ResponseWriter, r *http.Request) error
 
 // Handle 把 h 转成 http.HandlerFunc：h 返回错误时用 WriteError 写错误响应。
-// h 已经开始写响应时不要再返回错误，否则错误响应会接在后面写出。
+// h 已经开始写响应时没法再换成错误响应，这时记录错误日志，再用 panic(http.ErrAbortHandler) 中断连接，
+// 客户端因此知道响应没传完。
 func Handle(h HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if err := h(w, r); err != nil {
-			WriteError(w, r, err)
+		rw, ok := w.(*responseWriter)
+		if !ok {
+			rw = &responseWriter{ResponseWriter: w}
 		}
+		err := h(rw, r)
+		if err == nil {
+			return
+		}
+		if !rw.wroteHeader {
+			WriteError(rw, r, err)
+			return
+		}
+		ctx := r.Context()
+		errorLogger(ctx).ErrorContext(ctx, "http request failed after the response started",
+			mlog.Err(err), slog.String("method", r.Method), slog.String("path", r.URL.Path))
+		panic(http.ErrAbortHandler)
 	}
 }
 

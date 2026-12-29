@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -201,7 +202,6 @@ func TestRecoverer(t *testing.T) {
 		h          http.HandlerFunc
 		wantStatus int
 		wantPanic  string
-		wantBody   string // 为空时期望 500 Problem
 	}{
 		{
 			name:       "string",
@@ -215,17 +215,6 @@ func TestRecoverer(t *testing.T) {
 			wantStatus: http.StatusInternalServerError,
 			wantPanic:  "bad state",
 		},
-		{
-			name: "after response started",
-			h: func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusAccepted)
-				_, _ = w.Write([]byte("partial"))
-				panic("boom")
-			},
-			wantStatus: http.StatusAccepted,
-			wantPanic:  "boom",
-			wantBody:   "partial",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,14 +226,10 @@ func TestRecoverer(t *testing.T) {
 			require.NotPanics(t, func() { h.ServeHTTP(rec, r) })
 
 			assert.Equal(t, tt.wantStatus, rec.Code)
-			if tt.wantBody != "" {
-				assert.Equal(t, tt.wantBody, rec.Body.String())
-			} else {
-				assert.Equal(t, Problem{
-					Type: "about:blank", Title: "Internal Server Error", Status: http.StatusInternalServerError,
-					Instance: "/articles", RequestID: "req-1",
-				}, decodeProblem(t, rec))
-			}
+			assert.Equal(t, Problem{
+				Type: "about:blank", Title: "Internal Server Error", Status: http.StatusInternalServerError,
+				Instance: "/articles", RequestID: "req-1",
+			}, decodeProblem(t, rec))
 
 			records := logRecords(t, &buf)
 			require.Len(t, records, 1)
@@ -257,6 +242,77 @@ func TestRecoverer(t *testing.T) {
 			assert.Equal(t, "req-1", records[0]["request_id"])
 		})
 	}
+}
+
+// TestAbortStartedResponse 用真实的连接验证：响应写了一半才出错或 panic 时中断连接，
+// 客户端读响应体时得到错误，不会把没传完的内容当成完整的。
+func TestAbortStartedResponse(t *testing.T) {
+	partial := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("id,title\n"))
+		w.(http.Flusher).Flush()
+	}
+	tests := []struct {
+		name    string
+		h       http.HandlerFunc
+		wantMsg string
+	}{
+		{
+			name:    "error",
+			h:       Handle(func(w http.ResponseWriter, _ *http.Request) error { partial(w); return errors.New("boom") }),
+			wantMsg: "http request failed after the response started",
+		},
+		{
+			name: "client error",
+			h: Handle(func(w http.ResponseWriter, _ *http.Request) error {
+				partial(w)
+				return NotFound("Article not found")
+			}),
+			wantMsg: "http request failed after the response started",
+		},
+		{
+			name:    "panic",
+			h:       func(w http.ResponseWriter, _ *http.Request) { partial(w); panic("boom") },
+			wantMsg: "http handler panic",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			l := newLogger(&buf)
+			srv := httptest.NewServer(AccessLog(l)(Recoverer(l)(ErrorLog(l)(tt.h))))
+			resp, err := http.Get(srv.URL + "/export")
+			require.NoError(t, err)
+			body, err := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			srv.Close() // 等请求处理完，日志才写完
+
+			assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			assert.Equal(t, "id,title\n", string(body), "nothing should be appended")
+			records := logRecords(t, &buf)
+			require.Len(t, records, 2)
+			assert.Equal(t, "ERROR", records[0]["level"])
+			assert.Equal(t, tt.wantMsg, records[0]["msg"])
+			assert.Equal(t, "/export", records[0]["path"])
+			assert.Equal(t, "http request", records[1]["msg"])
+			assert.Equal(t, float64(http.StatusOK), records[1]["status"])
+			assert.Equal(t, true, records[1]["aborted"])
+		})
+	}
+}
+
+func TestAccessLogAborted(t *testing.T) {
+	var buf bytes.Buffer
+	h := AccessLog(newLogger(&buf))(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	})
+	records := logRecords(t, &buf)
+	require.Len(t, records, 1)
+	assert.Equal(t, 0.0, records[0]["status"], "no status was sent")
+	assert.Equal(t, true, records[0]["aborted"])
 }
 
 func TestRecovererNoPanic(t *testing.T) {

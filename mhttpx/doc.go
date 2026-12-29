@@ -115,7 +115,7 @@
 //	r.Use(mhttpx.RequestID)            // 请求 ID：响应头 X-Request-ID、ctx、日志字段 request_id
 //	r.Use(tr.Middleware)               // 语言协商：之后写的错误响应才有对应语言
 //	r.Use(mhttpx.AccessLog(accessLog)) // 访问日志：method、path、status、bytes、duration
-//	r.Use(mhttpx.Recoverer(logger))    // panic → 记录堆栈 → 500 Problem
+//	r.Use(mhttpx.Recoverer(logger))    // panic → 记录堆栈 → 500 Problem，已经开始写响应时中断连接
 //	r.Use(mhttpx.Timeout(30 * time.Second))
 //
 // RequestID 用 mlog.WithAttrs 把 request_id 放进 ctx，mlog 包创建的 logger 记录日志时会自动带上，

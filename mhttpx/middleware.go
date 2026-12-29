@@ -64,6 +64,7 @@ func validRequestID(id string) bool {
 
 // AccessLog 返回访问日志中间件：每个请求处理完后用 l 记录一条 Info 日志，
 // 字段有 method、path、status、bytes、duration，还有处理请求时用 WithLogAttrs 加的字段。
+// 处理器 panic（包括用 http.ErrAbortHandler 中断连接）时也记录，加上 aborted=true，还没写响应的 status 是 0。
 //
 // request_id 等请求字段从 ctx 里取（见 RequestID 和 mlog.WithAttrs），
 // l 要用 mlog 包创建的 logger 才会带上；AccessLog 要放在 RequestID 之后。
@@ -74,20 +75,32 @@ func AccessLog(l *slog.Logger) func(http.Handler) http.Handler {
 			start := time.Now()
 			rw := &responseWriter{ResponseWriter: w}
 			r, added := collectLogAttrs(r)
+			aborted := true
+			defer func() { // 不 recover，panic 继续往上抛，由 net/http 中断连接
+				attrs := []slog.Attr{
+					slog.String("method", r.Method),
+					slog.String("path", r.URL.Path),
+					slog.Int("status", rw.status),
+					slog.Int64("bytes", rw.bytes),
+					slog.Duration("duration", time.Since(start)),
+				}
+				if aborted {
+					attrs = append(attrs, slog.Bool("aborted", true))
+				}
+				logger(l).LogAttrs(r.Context(), slog.LevelInfo, "http request", append(attrs, added()...)...)
+			}()
 			next.ServeHTTP(rw, r)
-			logger(l).LogAttrs(r.Context(), slog.LevelInfo, "http request", append([]slog.Attr{
-				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
-				slog.Int("status", rw.statusCode()),
-				slog.Int64("bytes", rw.bytes),
-				slog.Duration("duration", time.Since(start)),
-			}, added()...)...)
+			aborted = false
+			if rw.status == 0 { // 处理器什么都没写，net/http 会写 200
+				rw.status = http.StatusOK
+			}
 		})
 	}
 }
 
 // Recoverer 返回 panic 恢复中间件：捕获 panic，用 l 记录 panic 值、类型和堆栈（mlog.Recovered），
-// 带上处理请求时用 WithLogAttrs 加的字段，还没写响应时写 500 Problem。http.ErrAbortHandler 是中止请求的约定，继续往上抛。
+// 带上处理请求时用 WithLogAttrs 加的字段。还没写响应时写 500 Problem；已经开始写响应时改抛 http.ErrAbortHandler，
+// 让 net/http 中断连接，客户端因此知道响应没传完。http.ErrAbortHandler 本身是中止请求的约定，不记录，继续往上抛。
 // l 为 nil 时用 slog.Default()。
 func Recoverer(l *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -107,9 +120,10 @@ func Recoverer(l *slog.Logger) func(http.Handler) http.Handler {
 					slog.String("method", r.Method),
 					slog.String("path", r.URL.Path),
 				}, added()...)...)
-				if !rw.wroteHeader {
-					WriteProblem(rw, r, Problem{Status: http.StatusInternalServerError})
+				if rw.wroteHeader {
+					panic(http.ErrAbortHandler)
 				}
+				WriteProblem(rw, r, Problem{Status: http.StatusInternalServerError})
 			}()
 			next.ServeHTTP(rw, r)
 		})
@@ -207,12 +221,4 @@ func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Unwrap 返回原始的 ResponseWriter，供 http.ResponseController 使用。
 func (w *responseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
-}
-
-// statusCode 返回记录的状态码，处理器什么都没写时是 200。
-func (w *responseWriter) statusCode() int {
-	if w.status == 0 {
-		return http.StatusOK
-	}
-	return w.status
 }
