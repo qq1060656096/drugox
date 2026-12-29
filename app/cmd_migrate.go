@@ -135,6 +135,7 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filte
 		defer cancel()
 		err = errors.Join(err, a.Shutdown(sctx))
 	}()
+	logToStderr(s.log.Outputs)
 	if a.Log, err = mlog.New(s.log); err != nil {
 		return err
 	}

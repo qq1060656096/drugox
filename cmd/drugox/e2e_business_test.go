@@ -96,7 +96,7 @@ func TestE2EBusiness(t *testing.T) {
 
 		// 任务处理所有租户的行，不用 --tenant-id；刚停用的记录不到 30 天，不删
 		expect(t, http.StatusOK, http.MethodPut, fmt.Sprintf("%s/products/%d", s.url, lamp.ID), map[string]any{"name": "Lamp", "status": "inactive"}, b...)
-		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "count=0")
+		assert.Contains(t, p.job("product:purge_inactive"), "count=0")
 		assert.Equal(t, "Lamp", decode[product](t, expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("%s/products/%d", s.url, lamp.ID), nil, b...)).Name)
 	})
 
@@ -137,7 +137,7 @@ func TestE2EBusiness(t *testing.T) {
 		assert.Equal(t, "Theme", decode[product](t, expect(t, http.StatusOK, http.MethodGet, s.url+"/settings/1", nil)).Name)
 
 		// 任务逐个租户库处理，不用 --tenant-id
-		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "inactive records purged")
+		assert.Contains(t, p.job("product:purge_inactive"), "inactive records purged")
 	})
 
 	t.Run("after removing the example modules", func(t *testing.T) {
@@ -199,9 +199,9 @@ func TestE2EQueueAndJob(t *testing.T) {
 
 		// 刚停用的记录不到 30 天，任务不删
 		expect(t, http.StatusOK, http.MethodPut, s.url+"/orders/1", map[string]any{"name": "Desk", "status": "inactive"})
-		assert.Contains(t, p.app("job", "run", "order:purge_inactive"), "count=0")
+		assert.Contains(t, p.job("order:purge_inactive"), "count=0")
 		decode[product](t, p.app("order", "get", "1"))
-		assert.Contains(t, p.app("job", "run", "product:purge_inactive"), "count=0")
+		assert.Contains(t, p.job("product:purge_inactive"), "count=0")
 
 		// 已有的模块后来要处理一个 topic：先用应用的命令建好消费组、存进配置，这时应用还不能启动；
 		// module consumer add 补上处理函数，从最早的消息开始处理
@@ -265,7 +265,7 @@ func TestE2EQueueAndJob(t *testing.T) {
 		assert.Regexp(t, `msg="order created" channel=order id=1 name="Desk a" .*x-tenant-id=a`, log)
 		assert.Regexp(t, `msg="order created" channel=order id=1 name="Desk b" .*x-tenant-id=b`, log)
 		c.stop()
-		assert.Contains(t, p.app("job", "run", "order:purge_inactive"), "count=0")
+		assert.Contains(t, p.job("order:purge_inactive"), "count=0")
 	})
 
 	t.Run("kafka after the queue profile", func(t *testing.T) {

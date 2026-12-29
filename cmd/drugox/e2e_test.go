@@ -132,6 +132,14 @@ func (p *project) app(args ...string) string {
 	return stdout
 }
 
+// job 执行一次任务，要求成功，返回它的日志：serve 等常驻的服务以外的命令，日志写在标准错误。
+func (p *project) job(name string) string {
+	p.t.Helper()
+	stdout, stderr, err := p.exec("job", "run", name)
+	require.NoError(p.t, err, "app job run %s:\n%s%s", name, stdout, stderr)
+	return stderr
+}
+
 // appFails 执行应用的子命令，要求失败，返回标准输出和标准错误。
 func (p *project) appFails(args ...string) string {
 	p.t.Helper()

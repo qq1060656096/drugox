@@ -252,6 +252,7 @@ defer func() {
 | `file` | `compress` | `true` | 是否用 gzip 压缩旧文件 |
 
 - 参数值写成字符串也可以（配置里 `${VAR}` 展开后都是字符串），会自动转换成数字、布尔值。
+- 用 `app` 包时，`stream` 只管 `serve` 和 `queue consumer run`，其他命令的控制台日志总是写到标准错误，见 [app：命令的输出和日志](../app/README.md#命令的输出和日志)。
 - 不认识的参数报错，比如把 `stream` 写成 `steam`：`mlog: outputs[0] (console): decode options: ... has invalid keys: steam`。
 
 ### file

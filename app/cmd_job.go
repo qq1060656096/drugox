@@ -83,7 +83,7 @@ func jobCommand(lctx context.Context, opts *Options, a *App, jobs []mjob.Job) *c
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			cmd.SetContext(ctx)
-			return withApp(cmd, a, *opts, func() error {
+			return withApp(cmd, a, *opts, initOptions{}, func() error {
 				return mjob.Run(cmd.Context(), a.Log.Channel("job"), jobs[i])
 			})
 		},

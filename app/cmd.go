@@ -294,13 +294,13 @@ func bindApp(c *cobra.Command, a *App, opts *Options) {
 	case c.RunE != nil:
 		run := c.RunE
 		c.RunE = func(cmd *cobra.Command, args []string) error {
-			return withApp(cmd, a, *opts, func() error { return run(cmd, args) })
+			return withApp(cmd, a, *opts, initOptions{}, func() error { return run(cmd, args) })
 		}
 	case c.Run != nil:
 		run := c.Run
 		c.Run = nil
 		c.RunE = func(cmd *cobra.Command, args []string) error {
-			return withApp(cmd, a, *opts, func() error { run(cmd, args); return nil })
+			return withApp(cmd, a, *opts, initOptions{}, func() error { run(cmd, args); return nil })
 		}
 	}
 	for _, sub := range c.Commands() {
@@ -310,9 +310,9 @@ func bindApp(c *cobra.Command, a *App, opts *Options) {
 
 // withApp 初始化并 Boot a，把 a.Lang 放进 cmd 的 ctx 后调用 fn，最后用 http.shutdown_timeout 调用 Shutdown。
 // 命令里 mlang.T(cmd.Context(), ...) 因此按 lang.default_language 翻译，和 HTTP 请求没协商出语言时一致。
-func withApp(cmd *cobra.Command, a *App, opts Options, fn func() error) (err error) {
+func withApp(cmd *cobra.Command, a *App, opts Options, o initOptions, fn func() error) (err error) {
 	ctx := cmd.Context()
-	if err := a.init(ctx, opts, true); err != nil {
+	if err := a.init(ctx, opts, o); err != nil {
 		return err
 	}
 	defer func() {

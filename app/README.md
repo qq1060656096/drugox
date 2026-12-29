@@ -309,6 +309,7 @@ go run ./cmd/shop article reindex
 
 - 帮助文字（`Short`、`Long`、参数说明）用 `mlang.T(lctx, ...)` 翻译：`lctx` 的语言和自带命令一样是[命令行的语言](#命令行的语言)，模块和项目 `translations/` 里的译文都能用，`lang extract` 会提取这些文字。
 - 构造命令时 `a` 还没有初始化，只能在命令的 `Run`、`RunE` 里使用 `a`。
+- 结果写到 `cmd.OutOrStdout()`：执行命令时控制台日志写到标准错误，不会混进结果，见[命令的输出和日志](#命令的输出和日志)。
 - 执行命令时先 `New` 并 `Boot`（调用所有模块的 `Boot` 和 `Routes`，但不启动 HTTP），命令结束后用 `http.shutdown_timeout` 调用 `Shutdown`。`Boot` 失败时不执行命令，返回错误。
 - 执行时 `cmd.Context()` 里已经放好 `a.Lang`，`mlang.T(cmd.Context(), ...)` 按 `lang.default_language` 翻译。
 - 子命令同样处理；只用来分组、没有 `Run` 的父命令不初始化 `a`。
@@ -853,6 +854,12 @@ Error: app: say which consumer groups to run with their group ids or --all
 
 模块命令的帮助也用这个语言，`Commands` 拿到的 `lctx` 带着它；模块命令执行时 `mlang.T(cmd.Context(), ...)` 按配置的 `lang.default_language` 翻译，见[模块命令](#模块命令)。HTTP 响应按请求协商语言。项目的 `translations/` 不会覆盖自带命令的文字。
 
+### 命令的输出和日志
+
+标准输出只有命令自己的输出，可以直接重定向给脚本解析，如 `./shop article list > articles.json`。提示和错误写到标准错误。
+
+`log` 段里控制台输出的 `stream` 只管常驻的 `serve` 和 `queue consumer run`。其他命令（`migrate`、`job run`、`queue status`、模块命令等）的控制台日志总是写到标准错误，配的是 `stdout` 也一样。模块自己写的常驻命令（如[单独的 gRPC 服务](#同时跑别的服务)）也算其他命令，容器平台会收集两个流。`file` 等其他输出不受影响；不经过命令行、自己调用 `New` 时照配置写。
+
 ### serve
 
 - 收到 SIGINT、SIGTERM 后，用 `http.shutdown_timeout` 调用 `Shutdown`；关闭期间再收到信号时按默认行为直接退出。
@@ -939,7 +946,6 @@ GET     /users/{id}           user
 - `MODULE` 是注册这条路由的模块，内置路由写 `-`。`route list` 在每个模块的 `Boot`、`Routes` 前后各遍历一次路由，新出现的路由就算这个模块的，所以模块在 `Boot` 里直接往 `a.Router` 上注册的路由也能认出来。
 - 只列出最终生效的路由：同一个方法和路径注册了两次时只有一行，模块写的是先注册的那个，看不出被覆盖了。
 - `Boot` 会 Ping 配置里的数据库和 Redis，连不上时不列出路由，返回错误。
-- 日志默认打到标准输出，模块在 `Boot` 里打的日志会和列表混在一起；要干净的输出时把控制台日志配成 `stream: stderr`。
 
 ### job list 和 job run
 

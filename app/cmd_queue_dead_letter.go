@@ -188,7 +188,7 @@ func deadLetterReplayCommand(lctx context.Context, opts *Options, a *App) *cobra
 		dryRun:  mlang.T(lctx, "change nothing: print the dead letters that would be replayed"),
 	},
 		func(cmd *cobra.Command, fn func(*mqueue.Manager) error) error {
-			return withApp(cmd, a, *opts, func() error {
+			return withApp(cmd, a, *opts, initOptions{}, func() error {
 				if a.Queue == nil {
 					return queueNotConfigured(lctx)
 				}

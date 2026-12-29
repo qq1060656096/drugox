@@ -36,7 +36,7 @@ func TestE2EBuiltinCommands(t *testing.T) {
 		assert.Regexp(t, `(unknown command|未知命令) "migrate"`, p.appFails("migrate", "up"))
 
 		decode[product](t, p.app("order", "create", "--name", "Desk"))
-		assert.Contains(t, p.app("job", "run", "order:purge_inactive"), "count=0")
+		assert.Contains(t, p.job("order:purge_inactive"), "count=0")
 
 		run(t, p.dir, "make", "build-ops")
 		ops := filepath.Join(p.dir, "bin", "demo-ops")

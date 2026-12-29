@@ -355,7 +355,7 @@ func consumerRunCommand(lctx context.Context, opts *Options, a *App) *cobra.Comm
 			defer stop()
 			context.AfterFunc(ctx, stop) // 平滑停止期间再收到信号时按默认行为直接退出
 			cmd.SetContext(ctx)
-			return withApp(cmd, a, *opts, func() error {
+			return withApp(cmd, a, *opts, initOptions{service: true}, func() error {
 				if a.Queue == nil {
 					return queueNotConfigured(lctx)
 				}

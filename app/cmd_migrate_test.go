@@ -24,6 +24,19 @@ func migrations(files map[string]string) fstest.MapFS {
 	return fsys
 }
 
+// TestMigrateLogStream 检查 migrate 的控制台日志写到标准错误，配的是 stdout 也一样。
+func TestMigrateLogStream(t *testing.T) {
+	cfg, env := writeConfig(t, "app: {name: shop}\nlog:\n  outputs:\n    - {driver: console, stream: stdout}\n"+sqliteDatabase(t))
+	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv,
+		Migrations: migrations(map[string]string{"local/000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);"})}
+	stdout, stderr := captureStd(t, func() {
+		_, _, err := executeOptions(t, testContext(t), opts, "migrate", "up")
+		assert.NoError(t, err)
+	})
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "mmigrate applied")
+}
+
 func TestMigrate(t *testing.T) {
 	// sqliteDatabase 的分组是 local，迁移放在 local 目录下；配置里没有的 business 分组跳过
 	files := map[string]string{

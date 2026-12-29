@@ -49,7 +49,7 @@ func routeCommand(lctx context.Context, opts *Options) *cobra.Command {
 					}
 				})
 			}
-			return withApp(cmd, a, *opts, func() error {
+			return withApp(cmd, a, *opts, initOptions{}, func() error {
 				return writeRoutes(cmd.OutOrStdout(), a.mux, owners)
 			})
 		},

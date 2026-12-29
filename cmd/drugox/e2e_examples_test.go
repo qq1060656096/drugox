@@ -369,10 +369,10 @@ func TestE2EStandardQueue(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("return:%d", loanID), outbox[0].EventID)
 	time.Sleep(2 * time.Second)
 	waitNotices(t, s.url, nil, c, 3, 3, 0)
-	p.app("job", "run", "notice:relay")
+	p.job("notice:relay")
 	waitNotices(t, s.url, nil, c, 4, 4, 0)
 	assert.Empty(t, decode[[]notification](t, p.app("notice", "outbox")))
-	p.app("job", "run", "notice:relay") // 再执行一次不重复发送
+	p.job("notice:relay") // 再执行一次不重复发送
 	time.Sleep(2 * time.Second)
 	waitNotices(t, s.url, nil, c, 4, 4, 0)
 }
