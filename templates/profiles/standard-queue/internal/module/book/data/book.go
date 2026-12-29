@@ -153,7 +153,7 @@ func (r *bookRepo) Delete(ctx context.Context, id uint64) error {
 	if err != nil {
 		return err
 	}
-	res := db.Where("available = copies").Delete(&record{}, id)
+	res := db.Where("id = ? AND available = copies", id).Delete(&record{})
 	if res.Error != nil {
 		return fmt.Errorf("book: delete %d: %w", id, res.Error)
 	}
@@ -167,9 +167,10 @@ func (r *bookRepo) Delete(ctx context.Context, id uint64) error {
 }
 
 // find 在 db 上读图书 id，不存在时返回 biz.ErrNotFound。db 是带着 ctx 的库或事务。
+// ID 要用 Where("id = ?", id) 传，不写成 First(&rec, id)：ID 改成字符串时，gorm 会把后一种写法里的 ID 当作 SQL 条件。
 func find(db *gorm.DB, id uint64) (record, error) {
 	var rec record
-	err := db.First(&rec, id).Error
+	err := db.Where("id = ?", id).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return record{}, biz.ErrNotFound
 	}

@@ -142,7 +142,7 @@ func (r *productRepo) Delete(ctx context.Context, id uint64) error {
 	if err != nil {
 		return err
 	}
-	res := db.Delete(&record{}, id)
+	res := db.Where("id = ?", id).Delete(&record{})
 	if res.Error != nil {
 		return fmt.Errorf("product: delete %d: %w", id, res.Error)
 	}
@@ -181,7 +181,7 @@ func (r *productRepo) PurgeInactive(ctx context.Context, before time.Time, batch
 			ids[i] = rec.ID
 		}
 		// 带上条件再删：查出来之后又被重新启用的记录不删
-		res := inactive().Delete(&record{}, ids)
+		res := inactive().Where("id IN ?", ids).Delete(&record{})
 		if res.Error != nil {
 			return total, fmt.Errorf("product: purge inactive: %w", res.Error)
 		}
@@ -195,9 +195,10 @@ func (r *productRepo) PurgeInactive(ctx context.Context, before time.Time, batch
 //drugox:end
 
 // find 在 db 上读 ID 为 id 的记录，不存在时返回 biz.ErrNotFound。db 是带着 ctx 的库或事务。
+// ID 要用 Where("id = ?", id) 传，不写成 First(&rec, id)：ID 改成字符串时，gorm 会把后一种写法里的 ID 当作 SQL 条件。
 func find(db *gorm.DB, id uint64) (record, error) {
 	var rec record
-	err := db.First(&rec, id).Error
+	err := db.Where("id = ?", id).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return record{}, biz.ErrNotFound
 	}

@@ -64,7 +64,7 @@ func main() {
     }
 
     var saved Product
-    if err := db.First(&saved, p.ID).Error; err != nil {
+    if err := db.Where("id = ?", p.ID).First(&saved).Error; err != nil {
         panic(err)
     }
     fmt.Println(saved.Stock) // 3
@@ -171,7 +171,7 @@ func loadProduct(ctx context.Context, m *mdb.Manager, id uint) (Product, error) 
         return Product{}, err
     }
     var p Product
-    err = conn.DB().WithContext(ctx).First(&p, id).Error
+    err = conn.DB().WithContext(ctx).Where("id = ?", id).First(&p).Error
     return p, err
 }
 ```
@@ -185,9 +185,9 @@ func loadProduct(ctx context.Context, m *mdb.Manager, id uint) (Product, error) 
 | 操作 | GORM 调用 |
 | --- | --- |
 | 新增 | `db.Create(&Product{Stock: 3}).Error` |
-| 按主键查询 | `db.First(&p, id).Error` |
+| 按主键查询 | `db.Where("id = ?", id).First(&p).Error` |
 | 修改库存 | `db.Model(&Product{}).Where("id = ?", id).Update("stock", 5).Error` |
-| 按主键删除 | `db.Delete(&Product{}, id).Error` |
+| 按主键删除 | `db.Where("id = ?", id).Delete(&Product{}).Error` |
 
 ### 事务
 
@@ -319,7 +319,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 }
 ```
 
-这里复用了[事务](#事务)里的 `buyOne`。如果只查商品，把 `return buyOne(db, id)` 换成 `var p Product` 和 `return db.First(&p, id).Error` 即可。
+这里复用了[事务](#事务)里的 `buyOne`。如果只查商品，把 `return buyOne(db, id)` 换成 `var p Product` 和 `return db.Where("id = ?", id).First(&p).Error` 即可。
 
 | 操作 | 是否固定物理连接 | 是否把整个回调放进事务 |
 | --- | --- | --- |

@@ -64,7 +64,7 @@ func main() {
     }
 
     var saved Product
-    if err := db.First(&saved, p.ID).Error; err != nil {
+    if err := db.Where("id = ?", p.ID).First(&saved).Error; err != nil {
         panic(err)
     }
     fmt.Println(saved.Stock) // 3
@@ -171,7 +171,7 @@ func loadProduct(ctx context.Context, m *mdb.Manager, id uint) (Product, error) 
         return Product{}, err
     }
     var p Product
-    err = conn.DB().WithContext(ctx).First(&p, id).Error
+    err = conn.DB().WithContext(ctx).Where("id = ?", id).First(&p).Error
     return p, err
 }
 ```
@@ -185,9 +185,9 @@ Each row shows a separate operation. Here, `db` is the result of `conn.DB().With
 | Operation | GORM call |
 | --- | --- |
 | Insert | `db.Create(&Product{Stock: 3}).Error` |
-| Find by primary key | `db.First(&p, id).Error` |
+| Find by primary key | `db.Where("id = ?", id).First(&p).Error` |
 | Update stock | `db.Model(&Product{}).Where("id = ?", id).Update("stock", 5).Error` |
-| Delete by primary key | `db.Delete(&Product{}, id).Error` |
+| Delete by primary key | `db.Where("id = ?", id).Delete(&Product{}).Error` |
 
 ### Transactions
 
@@ -319,7 +319,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 }
 ```
 
-This example reuses `buyOne` from [Transactions](#transactions). For a simple lookup, replace `return buyOne(db, id)` with `var p Product` followed by `return db.First(&p, id).Error`.
+This example reuses `buyOne` from [Transactions](#transactions). For a simple lookup, replace `return buyOne(db, id)` with `var p Product` followed by `return db.Where("id = ?", id).First(&p).Error`.
 
 | Operation | Pins a physical connection | Runs the whole callback in a transaction |
 | --- | --- | --- |

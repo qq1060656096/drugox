@@ -94,8 +94,8 @@ func rows(db *gorm.DB) *gorm.DB {
 | `Update` | `db.Model(&record{}).Where(` | `rows(db).Where(` |
 | `List` | `db.Model(&record{}).Count(` | `rows(db).Count(` |
 | `List` | `db.Order(` | `rows(db).Order(` |
-| `Delete` | `db.Delete(&record{}, id)` | `rows(db).Where("id = ?", id).Delete(&record{})` |
-| `find` | `db.First(&rec, id)` | `rows(db).Where("id = ?", id).First(&rec)` |
+| `Delete` | `db.Where("id = ?", id).Delete(&record{})` | `rows(db).Where("id = ?", id).Delete(&record{})` |
+| `find` | `db.Where("id = ?", id).First(&rec)` | `rows(db).Where("id = ?", id).First(&rec)` |
 
 `FindByID` 和 `Update` 更新后的读回都调用 `find`，最后一处修改同时保护这两条路径。
 

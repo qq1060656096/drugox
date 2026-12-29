@@ -331,11 +331,11 @@ func rows(tx *gorm.DB) *gorm.DB {
 func (m *moduleEditor) rowsStep3Queries() {
 	m.p.t.Helper()
 	const file = "data/product.go"
-	m.edit(file, `db.Model(&record{}).Where("id = ?", p.ID)`, `rows(db).Where("id = ?", p.ID)`) // Update
-	m.edit(file, `db.Model(&record{}).Count(&total)`, `rows(db).Count(&total)`)                 // List
-	m.edit(file, `db.Order("id DESC")`, `rows(db).Order("id DESC")`)                            // List
-	m.edit(file, `db.Delete(&record{}, id)`, `rows(db).Delete(&record{}, id)`)                  // Delete
-	m.edit(file, `db.First(&rec, id)`, `rows(db).First(&rec, id)`)                              // find
+	m.edit(file, `db.Model(&record{}).Where("id = ?", p.ID)`, `rows(db).Where("id = ?", p.ID)`)                // Update
+	m.edit(file, `db.Model(&record{}).Count(&total)`, `rows(db).Count(&total)`)                                // List
+	m.edit(file, `db.Order("id DESC")`, `rows(db).Order("id DESC")`)                                           // List
+	m.edit(file, `db.Where("id = ?", id).Delete(&record{})`, `rows(db).Where("id = ?", id).Delete(&record{})`) // Delete
+	m.edit(file, `db.Where("id = ?", id).First(&rec)`, `rows(db).Where("id = ?", id).First(&rec)`)             // find
 	m.edit(file, "rec := toRecord(p)", `id,err:=idb.TenantID(ctx)
  if err!=nil{return nil,err}
  rec:=toRecord(p)

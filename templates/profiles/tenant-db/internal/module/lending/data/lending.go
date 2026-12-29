@@ -83,7 +83,7 @@ func (r *lendingRepo) FindReaderByID(ctx context.Context, id uint64) (*biz.Reade
 		return nil, err
 	}
 	var rec readerRecord
-	err = db.First(&rec, id).Error
+	err = db.Where("id = ?", id).First(&rec).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrReaderNotFound
 	}
@@ -141,7 +141,7 @@ func (r *lendingRepo) Return(ctx context.Context, loanID uint64) (*biz.Loan, int
 	if err != nil {
 		return nil, 0, err
 	}
-	if err := db.First(&loan, loanID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := db.Where("id = ?", loanID).First(&loan).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, 0, biz.ErrLoanNotFound
 	} else if err != nil {
 		return nil, 0, err
@@ -217,7 +217,7 @@ func (r *lendingRepo) SavePolicy(ctx context.Context, p *biz.Policy) (*biz.Polic
 // policy 在 db 上读借阅规则，db 是已经带上 ctx 的库或事务；迁移里已经插入了默认规则，读不到说明迁移没执行。
 func policy(db *gorm.DB) (biz.Policy, error) {
 	var rec policyRecord
-	if err := db.First(&rec, 1).Error; err != nil {
+	if err := db.Where("id = ?", 1).First(&rec).Error; err != nil {
 		return biz.Policy{}, fmt.Errorf("lending: read policy (run make init): %w", err)
 	}
 	return biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil

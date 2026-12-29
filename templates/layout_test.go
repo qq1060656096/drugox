@@ -165,7 +165,7 @@ func camel(snake string) string {
 	return b.String()
 }
 
-// checkDatabaseCalls 检查生产代码的依赖方向、事务入口、取库位置和消息方法的归属。
+// checkDatabaseCalls 检查生产代码的依赖方向、事务入口、取库位置、查询条件的写法和消息方法的归属。
 func checkDatabaseCalls(t *testing.T, filename, layer string, src []byte) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -208,6 +208,15 @@ func checkDatabaseCalls(t *testing.T, filename, layer string, src []byte) {
 			assert.Equal(t, "service", layer, "%s: only service manages transactions", fset.Position(sel.Pos()))
 		case "DB":
 			assert.Equal(t, "data", layer, "%s: only data obtains a database handle", fset.Position(sel.Pos()))
+		case "First", "Last", "Take", "Find", "Delete":
+			// gorm 把这些方法第一个参数后面的内联条件里不是纯数字的字符串当作 SQL：把 ID 的类型改成字符串之后，
+			// First(&rec, id) 就能被请求里的 ID 注入。收 ctx 的是别的方法，如缓存的 Delete(ctx, key)
+			if len(call.Args) < 2 {
+				break
+			}
+			if dest, ok := call.Args[0].(*ast.UnaryExpr); ok && dest.Op == token.AND {
+				assert.Fail(t, "inline condition", "%s: pass conditions to Where, not to %s", fset.Position(sel.Pos()), sel.Sel.Name)
+			}
 		}
 		return true
 	})
