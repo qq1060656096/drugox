@@ -52,6 +52,25 @@ func TestIntegrationPostgres(t *testing.T) {
 	})
 }
 
+// TestIntegrationPostgresMissingSchema 验证 search_path 指向不存在的 schema 时，Up 报出 schema 名和要先建它：连接本身不报错，
+// PostgreSQL 建表时的错误里也没有名字。建好后照常执行。
+func TestIntegrationPostgresMissingSchema(t *testing.T) {
+	ctx := testContext(t)
+	dsn := testutil.PostgresDSN(t)
+	admin := openAdmin(t, "pgx", dsn)
+	schema := testutil.RandomName(t, "drugox_mmigrate")
+	b := backend{driver: "postgres", dsn: dsn}
+	mgr := openManager(t, mdb.Config{"default": {"default": {Driver: "postgres", DSN: targetDSN(t, b, schema)}}})
+	m, _ := newMigrator(mgr, mapMigrations(map[string]string{"000001_20261210_create_notes.note._.sql": "CREATE TABLE notes (id INTEGER);"}))
+
+	require.EqualError(t, m.Up(ctx, Filter{}), "mmigrate: prepare mmigrate_applied on postgres default.default: "+
+		"no schema in search_path (\""+schema+"\") exists or is usable by this user, create it first with CREATE SCHEMA")
+
+	adminExec(t, admin, "CREATE SCHEMA "+schema, "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assertHistory(t, ctx, b, mgr, defaultTarget, "note 20261210_create_notes")
+}
+
 // TestIntegrationSQLServer 在 SQL Server 上跑共用的迁移套件。
 func TestIntegrationSQLServer(t *testing.T) {
 	dsn := testutil.SQLServerDSN(t)

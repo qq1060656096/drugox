@@ -254,7 +254,7 @@ func TestMigrations(t *testing.T) {
 注意：
 
 - 迁移在业务连接上执行，DSN 里的超时设置（如 MySQL 的 `readTimeout`）也会作用到迁移上，给大表加列这类慢的 DDL 要留够时间。
-- 库（PostgreSQL、Oracle 是 schema）必须事先存在，本包不建库。
+- 库（PostgreSQL、Oracle 是 schema）必须事先存在，本包不建库。PostgreSQL 的连接串里 `search_path` 指向不存在的 schema 时照样连得上，`Up` 建记录表前报 `no schema in search_path (...) exists`：先执行 `CREATE SCHEMA`。`search_path` 里写了几个 schema 时，只要有一个存在就不报错，表会建在第一个存在的里。
 - 记录表只在当前 schema 里找：PostgreSQL 是 `CURRENT_SCHEMA()`，Oracle 是 `CURRENT_SCHEMA`，SQL Server 是登录的默认 schema（`SCHEMA_NAME()`）。几个应用用不同的 schema 共用一个库时各有各的记录表。
 
 ## 执行顺序和过滤

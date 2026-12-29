@@ -90,6 +90,9 @@ func ensureHistory(tx *gorm.DB, driver, group string) (imported int64, err error
 		return 0, err
 	}
 	if !ok {
+		if err := checkSchema(tx, driver); err != nil {
+			return 0, err
+		}
 		if err := tx.Migrator().CreateTable(&historyRow{}); err != nil {
 			return 0, err
 		}
@@ -101,6 +104,20 @@ func ensureHistory(tx *gorm.DB, driver, group string) (imported int64, err error
 		}
 	}
 	return importLegacy(tx, driver, group)
+}
+
+// checkSchema 在 PostgreSQL 上检查有没有能建表的 schema：search_path 指向不存在的 schema 时连接照样成功，建表才报错，
+// 而且错误里没有 schema 名。其他数据库的库不存在时连不上，不用检查。
+func checkSchema(tx *gorm.DB, driver string) error {
+	if driver != "postgres" {
+		return nil
+	}
+	var missing bool
+	var path string
+	if err := tx.Raw("SELECT current_schema() IS NULL, current_setting('search_path')").Row().Scan(&missing, &path); err != nil || !missing {
+		return err
+	}
+	return fmt.Errorf("no schema in search_path (%s) exists or is usable by this user, create it first with CREATE SCHEMA", path)
 }
 
 // importLegacy 在记录表还是空的、当前库里有早先的记录表 legacyTable 时，把那张表的记录都记到分组 group 名下，

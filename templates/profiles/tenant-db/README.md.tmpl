@@ -43,6 +43,31 @@ go run ./cmd/app --help   # 列出应用的命令
 ```
 
 `make init` 可以重复执行：只执行没执行过的迁移{{if ne .Queue "none"}}、只建不存在的 topic 和消费组{{end}}，不会清空业务数据{{if ne .Queue "none"}}或重置消费进度{{end}}。以后加了模块或迁移再执行一次。
+{{- if ne .DB "sqlite"}}
+
+`make init` 不建库。`make up` 第一次启动时已经建好；不用它、连现成的 {{.DBName}} 时，先把 `.env` 里的 `DB_DSN` 和 `DB_TENANT_*_DSN` 改成它的地址，再在那里建好共享业务库和每个租户的库{{if eq .DB "postgres"}}，少了 schema 时迁移报 `no schema in search_path (...) exists`{{end}}：
+
+```sql
+{{- if eq .DB "postgres"}}
+CREATE DATABASE {{.Lib}};
+-- 下面在库 {{.Lib}} 里执行
+CREATE SCHEMA tenant_a;
+CREATE SCHEMA tenant_b;
+{{- else if eq .DB "oracle"}}
+-- 共享业务库是 DB_DSN 的登录用户自己的 schema，不用另建
+CREATE USER tenant_a NO AUTHENTICATION QUOTA UNLIMITED ON USERS;
+CREATE USER tenant_b NO AUTHENTICATION QUOTA UNLIMITED ON USERS;
+{{- else if eq .DB "mysql"}}
+CREATE DATABASE {{.Lib}} CHARACTER SET utf8mb4;
+CREATE DATABASE tenant_a CHARACTER SET utf8mb4;
+CREATE DATABASE tenant_b CHARACTER SET utf8mb4;
+{{- else}}
+CREATE DATABASE {{.Lib}};
+CREATE DATABASE tenant_a;
+CREATE DATABASE tenant_b;
+{{- end}}
+```
+{{- end}}
 {{- if .Has "serve"}}
 
 在另一个终端检查服务：
@@ -253,7 +278,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 ## 部署
 
-先对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}{{if .Filtered}}（发布的程序只有部分自带命令，用 `make build-ops` 编译的 `bin/{{.Name}}-ops` 执行）{{end}}{{if .Has "serve"}}，再启动 `serve`{{if and (ne .Queue "none") (.Has "queue")}}和 `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}，再启动 `queue consumer run --all`{{end}}。
+先{{if ne .DB "sqlite"}}建好共享业务库和每个租户的库{{if eq .DB "postgres"}}（租户的库是 schema，如 `CREATE SCHEMA tenant_a`）{{end}}，迁移不建库，语句见[初始化和运行](#初始化和运行)。再{{end}}对生产库执行一次 `migrate up`{{if ne .Queue "none"}}、`queue topic create --all`、`queue consumer create --all`{{end}}{{if .Filtered}}（发布的程序只有部分自带命令，用 `make build-ops` 编译的 `bin/{{.Name}}-ops` 执行）{{end}}{{if .Has "serve"}}，再启动 `serve`{{if and (ne .Queue "none") (.Has "queue")}}和 `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}，再启动 `queue consumer run --all`{{end}}。
 {{- if not (.Has "serve")}}
 镜像没有默认命令，运行时写上子命令，如 `docker run {{.Name}} <命令>`。
 {{- end}}

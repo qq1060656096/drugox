@@ -43,6 +43,31 @@ go run ./cmd/app --help   # list the commands of the app
 ```
 
 `make init` is safe to repeat: it only applies new migrations{{if ne .Queue "none"}} and creates missing topics and consumer groups{{end}}; it never clears business data{{if ne .Queue "none"}} or resets consumer offsets{{end}}. Run it again after adding modules or migrations.
+{{- if ne .DB "sqlite"}}
+
+`make init` does not create databases. The first `make up` has created them; to use a {{.DBName}} of your own instead, point `DB_DSN` and `DB_TENANT_*_DSN` in `.env` at it and create the shared database and every tenant's database there first{{if eq .DB "postgres"}} (without the schemas, the migrations fail with `no schema in search_path (...) exists`){{end}}:
+
+```sql
+{{- if eq .DB "postgres"}}
+CREATE DATABASE {{.Lib}};
+-- run the rest inside the database {{.Lib}}
+CREATE SCHEMA tenant_a;
+CREATE SCHEMA tenant_b;
+{{- else if eq .DB "oracle"}}
+-- the shared database is the schema of the user in DB_DSN itself
+CREATE USER tenant_a NO AUTHENTICATION QUOTA UNLIMITED ON USERS;
+CREATE USER tenant_b NO AUTHENTICATION QUOTA UNLIMITED ON USERS;
+{{- else if eq .DB "mysql"}}
+CREATE DATABASE {{.Lib}} CHARACTER SET utf8mb4;
+CREATE DATABASE tenant_a CHARACTER SET utf8mb4;
+CREATE DATABASE tenant_b CHARACTER SET utf8mb4;
+{{- else}}
+CREATE DATABASE {{.Lib}};
+CREATE DATABASE tenant_a;
+CREATE DATABASE tenant_b;
+{{- end}}
+```
+{{- end}}
 {{- if .Has "serve"}}
 
 Check the server in another terminal:
@@ -284,7 +309,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 ## Deploy
 
-Run `migrate up`{{if ne .Queue "none"}}, `queue topic create --all` and `queue consumer create --all`{{end}} once against production{{if .Filtered}} (the app you ship has only some of the built-in commands: run them with `bin/{{.Name}}-ops` from `make build-ops`){{end}}{{if .Has "serve"}}, then start `serve`{{if and (ne .Queue "none") (.Has "queue")}} and `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}, then start `queue consumer run --all`{{end}}.
+{{if ne .DB "sqlite"}}Create the shared database and every tenant's database first{{if eq .DB "postgres"}} (a tenant's database is a schema, e.g. `CREATE SCHEMA tenant_a`){{end}}: migrations do not create them, see [Set up and run](#set-up-and-run) for the statements. {{end}}Run `migrate up`{{if ne .Queue "none"}}, `queue topic create --all` and `queue consumer create --all`{{end}} once against production{{if .Filtered}} (the app you ship has only some of the built-in commands: run them with `bin/{{.Name}}-ops` from `make build-ops`){{end}}{{if .Has "serve"}}, then start `serve`{{if and (ne .Queue "none") (.Has "queue")}} and `queue consumer run --all`{{end}}{{else if and (ne .Queue "none") (.Has "queue")}}, then start `queue consumer run --all`{{end}}.
 {{- if not (.Has "serve")}}
 The image has no default command: give the subcommand when you run it, such as `docker run {{.Name}} <command>`.
 {{- end}}
