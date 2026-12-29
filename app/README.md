@@ -22,7 +22,7 @@ func main() {
 | 名称 | 用途 |
 | --- | --- |
 | `Main(opts)` | 执行命令行，`main.go` 里调用 |
-| `Options` | 注册的模块（`Modules`）、项目的迁移目录（`Migrations`）、挂哪些自带命令（`BuiltinCommands`）等 |
+| `Options` | 注册的模块（`Modules`）、全局中间件（`Middlewares`）、项目的迁移目录（`Migrations`）、挂哪些自带命令（`BuiltinCommands`）等 |
 | `Module` | 声明一个模块：名字、依赖、翻译、启动、路由、关闭、命令、任务、消费者 |
 | `App` | 模块在 `Boot`、`Routes` 里拿到它，取 `DB`、`Cache`、`Queue`、`Log` 等组件 |
 | `New`、`Boot`、`Handler`、`Shutdown` | 不经过命令行使用内核，主要用于测试 |
@@ -649,16 +649,48 @@ http.shutdown_timeout: must be positive
 
 | 顺序 | 中间件 | 作用于 |
 | --- | --- | --- |
-| 1 | `mhttpx.RequestID` | 所有请求 |
-| 2 | `Translator.Middleware`（语言协商） | 所有请求 |
-| 3 | `mhttpx.AccessLog`，`http` 通道 | 所有请求 |
-| 4 | `mhttpx.Recoverer`，`http` 通道 | 所有请求 |
-| 5 | `mhttpx.ErrorLog`，`http` 通道：`mhttpx.WriteError` 记 5xx 用它 | 所有请求 |
-| 6 | `mhttpx.Timeout`，`http.request_timeout` > 0 时 | 所有请求 |
-| 7 | `mtenant.Middleware`，配了 `tenant` 段时 | 只作用于模块的路由 |
-| 8 | 模块在自己的分组上 `Use` 的中间件 | 只作用于本模块的路由 |
+| 1 | `Options.Middlewares`，见[全局中间件和跨域](#全局中间件和跨域) | 所有请求 |
+| 2 | `mhttpx.RequestID` | 所有请求 |
+| 3 | `Translator.Middleware`（语言协商） | 所有请求 |
+| 4 | `mhttpx.AccessLog`，`http` 通道 | 所有请求 |
+| 5 | `mhttpx.Recoverer`，`http` 通道 | 所有请求 |
+| 6 | `mhttpx.ErrorLog`，`http` 通道：`mhttpx.WriteError` 记 5xx 用它 | 所有请求 |
+| 7 | `mhttpx.Timeout`，`http.request_timeout` > 0 时 | 所有请求 |
+| 8 | `mtenant.Middleware`，配了 `tenant` 段时 | 只作用于模块的路由 |
+| 9 | 模块在自己的分组上 `Use` 的中间件 | 只作用于本模块的路由 |
 
 语言协商放在 `Recoverer` 前面，panic 返回的 500 也能用协商出的语言。中间件的细节见 [mhttpx](../mhttpx/README.md#中间件) 和 [mlang](../mlang/README.md#语言协商)。
+
+### 全局中间件和跨域
+
+模块里 `Use` 的中间件管不到没有匹配上的请求，跨域的 `OPTIONS` 预检就是这样，会得到 405。这类中间件写在 `Options.Middlewares` 里，它对所有请求生效，包括 404、405 和健康检查。前端和接口不同域、又没有网关统一处理跨域时，用 [go-chi/cors](https://github.com/go-chi/cors)（`go get github.com/go-chi/cors`）：
+
+```go
+app.Main(app.Options{
+	Modules: []app.Module{article.Module()},
+	Middlewares: []func(http.Handler) http.Handler{
+		cors.Handler(cors.Options{
+			AllowedOrigins: []string{"https://shop.example.com"}, // 前端的地址
+			AllowedMethods: []string{"GET", "POST", "PUT", "PATCH", "DELETE"},
+			AllowedHeaders: []string{"Authorization", "Content-Type"},
+			ExposedHeaders: []string{"X-Request-ID"},
+			MaxAge:         300, // 浏览器缓存预检结果的秒数
+		}),
+	},
+})
+```
+
+```text
+$ curl -i -X OPTIONS localhost:8080/articles -H 'Origin: https://shop.example.com' -H 'Access-Control-Request-Method: POST'
+HTTP/1.1 200 OK
+Access-Control-Allow-Methods: POST
+Access-Control-Allow-Origin: https://shop.example.com
+Access-Control-Max-Age: 300
+```
+
+- 排在前面的在外层，都包在自带的中间件外面。加的响应头因此对 404、405、500 也有效，浏览器才读得到这些错误响应。
+- 它们直接写的响应（如预检）不经过自带的中间件：没有 `X-Request-ID`，不记访问日志。它们自己 panic 时不会写成 500 Problem，由 `net/http` 断开连接、在 `http` 通道记 ERROR。
+- 要用请求 ID、语言，或者只管一个模块的（如鉴权），在模块的 `Routes` 里用 `r.Use` 加。
 
 ### 404 和 405
 
@@ -1315,7 +1347,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
 | `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue status`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
 | `New(ctx, opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
-| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`PrepareConnections`、`Migrations`、`PrepareMigrations`、`MigrationOptions`、`BuiltinCommands`、`LookupEnv` |
+| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Middlewares`、`PrepareConnections`、`Migrations`、`PrepareMigrations`、`MigrationOptions`、`BuiltinCommands`、`LookupEnv` |
 | `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |
 | `(*App).Boot(ctx) error` | Ping 依赖服务，按注册顺序调用模块的 `Boot` 和 `Routes` |
 | `(*App).Run(ctx) error` | 启动 HTTP 服务并阻塞到 ctx 取消 |

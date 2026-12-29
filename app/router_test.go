@@ -162,7 +162,7 @@ func TestRouterTenant(t *testing.T) {
 // 这里是兜底，配置不合法时返回错误，不挂租户中间件。
 func TestNewRouterInvalidTenant(t *testing.T) {
 	a := newTestApp(t, "")
-	err := a.newRouter(&mtenant.Config{Resolvers: []string{"cookie"}})
+	err := a.newRouter(nil, &mtenant.Config{Resolvers: []string{"cookie"}})
 	require.ErrorContains(t, err, `tenant.resolvers[0]: mtenant: unknown resolver "cookie"`)
 	assert.Same(t, a.mux, a.Router, "modules get the plain router")
 }
@@ -304,6 +304,61 @@ func TestRouterTenantLog(t *testing.T) {
 				assert.Equal(t, tt.tenant, strings.Count(line, `"x-tenant-id":"acme"`), line)
 			}
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// TestMiddlewares 检查 Options.Middlewares 包在自带中间件外面，按顺序执行，对所有请求生效：
+// 404、405、健康检查和它自己直接响应的预检请求都经过它。
+func TestMiddlewares(t *testing.T) {
+	var calls []string
+	record := func(name string) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls = append(calls, name)
+				assert.Empty(t, mhttpx.RequestIDFromContext(r.Context()), "runs before the built-in middlewares")
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				if r.Method == http.MethodOptions && name == "second" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		}
+	}
+	cfg, env := writeConfig(t, baseConfig(t))
+	a, err := New(t.Context(), Options{
+		ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv,
+		Middlewares: []func(http.Handler) http.Handler{record("first"), record("second")},
+		Modules: []Module{{Name: "goods", Routes: func(r chi.Router, _ *App) {
+			r.Get("/goods", func(http.ResponseWriter, *http.Request) {})
+			r.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("boom") })
+		}}},
+	})
+	require.NoError(t, err)
+	cleanupShutdown(t, a)
+	require.NoError(t, a.Boot(t.Context()))
+
+	tests := []struct {
+		method, path string
+		wantStatus   int
+		wantID       bool // 是否经过自带的中间件
+	}{
+		{http.MethodGet, "/goods", http.StatusOK, true},
+		{http.MethodGet, "/healthz", http.StatusOK, true},
+		{http.MethodGet, "/nope", http.StatusNotFound, true},
+		{http.MethodPost, "/goods", http.StatusMethodNotAllowed, true},
+		{http.MethodGet, "/panic", http.StatusInternalServerError, true},
+		{http.MethodOptions, "/goods", http.StatusNoContent, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
+			calls = nil
+			rec := serve(a.Handler(), tt.method, tt.path, nil)
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			assert.Equal(t, []string{"first", "second"}, calls)
+			assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
+			assert.Equal(t, tt.wantID, rec.Header().Get("X-Request-ID") != "")
 		})
 	}
 }

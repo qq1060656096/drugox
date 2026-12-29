@@ -124,7 +124,7 @@ func (a *App) init(ctx context.Context, opts Options, o initOptions) (err error)
 	if err := a.newQueue(s.queue, !o.noHandlers); err != nil {
 		return err
 	}
-	return a.newRouter(s.tenant)
+	return a.newRouter(opts.Middlewares, s.tenant)
 }
 
 // logToStderr 把 outputs 里写到标准输出的控制台输出改成写标准错误。执行一次就结束的命令用它：

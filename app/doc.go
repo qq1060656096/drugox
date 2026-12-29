@@ -81,7 +81,7 @@
 //	Run        在 http.addr 上启动 HTTP 服务，阻塞到 ctx 取消（返回 nil）或服务出错。
 //	Shutdown   优雅关闭 HTTP 服务 → 倒序调用模块 Shutdown → 关闭 queue → cache → redis → database → log。
 //
-// 中间件顺序：RequestID → 语言协商 → AccessLog → Recoverer → Timeout（http.request_timeout > 0 时）
+// 中间件顺序：Options.Middlewares → RequestID → 语言协商 → AccessLog → Recoverer → ErrorLog → Timeout（http.request_timeout > 0 时）
 // → 租户（配了 tenant 段时，只作用于模块的路由）。404、405 和租户识别失败（400）都返回 RFC 9457 的 problem JSON。
 // /healthz 只要进程活着就返回 200；/readyz 检查数据库和 Redis 的 Ping，失败返回 503。
 // 两个健康检查地址不经过租户中间件，不要对公网开放。

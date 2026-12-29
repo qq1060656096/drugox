@@ -88,6 +88,10 @@ type Options struct {
 	EnvFile string
 	// Modules 是要注册的模块，按注册顺序 Boot、注册路由，按倒序 Shutdown。
 	Modules []Module
+	// Middlewares 是包在自带中间件（请求 ID、访问日志等）外面的全局中间件，第一个在最外层，对所有请求生效，
+	// 包括 404、405 和 OPTIONS 预检，如跨域、链路追踪。它们直接写的响应没有请求 ID，不记访问日志；
+	// 只作用于一个模块的中间件在模块的 Routes 里用 r.Use 加。
+	Middlewares []func(http.Handler) http.Handler
 	// PrepareConnections 在 database 按 mdb.Config 解码并通过校验后调用。
 	// 可以从启动列表移除需要在 Boot 中按实际地址打开的连接，原始配置保留在 App.Config。
 	// config check 也会调用此回调，不能访问数据库。
