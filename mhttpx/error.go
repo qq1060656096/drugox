@@ -127,7 +127,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		p.Detail = he.Detail
 	case errors.As(err, &ve):
 		p.Status = http.StatusUnprocessableEntity
-		p.Errors = ve.Fields
+		p.Errors, p.ErrorsTruncated = ve.Fields, ve.Truncated
 	}
 
 	attrs := []any{mlog.Err(err), slog.String("method", r.Method), slog.String("path", r.URL.Path)}

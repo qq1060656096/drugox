@@ -114,6 +114,29 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// TestValidateTruncated 验证最多带 MaxFields 个字段：没写 max 的切片可能有几十万个元素出错。
+func TestValidateTruncated(t *testing.T) {
+	type input struct {
+		Tags []string `json:"tags" validate:"dive,required"`
+	}
+	validate := func(n int) *Error {
+		var ve *Error
+		require.ErrorAs(t, Validate(t.Context(), input{Tags: make([]string, n)}), &ve)
+		return ve
+	}
+
+	ve := validate(MaxFields)
+	assert.Len(t, ve.Fields, MaxFields)
+	assert.False(t, ve.Truncated)
+	assert.NotContains(t, ve.Error(), "and more")
+
+	ve = validate(MaxFields + 1)
+	assert.Len(t, ve.Fields, MaxFields)
+	assert.Equal(t, "tags[99]", ve.Fields[MaxFields-1].Field)
+	assert.True(t, ve.Truncated)
+	assert.Contains(t, ve.Error(), "tags[99] (required), and more")
+}
+
 func TestValidateNotStruct(t *testing.T) {
 	err := Validate(t.Context(), "text")
 	var ive *validator.InvalidValidationError

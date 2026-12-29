@@ -11,6 +11,9 @@ import (
 	"github.com/qq1060656096/drugox/mlang"
 )
 
+// MaxFields 是 Error 里最多带的字段错误数。没限制长度的切片里每个元素都可能出错，不能都放进响应。
+const MaxFields = 100
+
 // validate 是共享的校验器，见 Validator。
 var validate = newValidator()
 
@@ -34,7 +37,7 @@ func Validator() *validator.Validate {
 }
 
 // Validate 用 Validator 按 validate 标签校验结构体 v（或指向结构体的指针）。
-// 校验不通过时返回 *Error，提示语用 ctx 里的语言翻译；
+// 校验不通过时返回 *Error，提示语用 ctx 里的语言翻译，最多带前 MaxFields 个字段；
 // v 不是结构体时返回 *validator.InvalidValidationError。
 func Validate(ctx context.Context, v any) error {
 	err := validate.StructCtx(ctx, v)
@@ -42,11 +45,11 @@ func Validate(ctx context.Context, v any) error {
 	if !errors.As(err, &errs) {
 		return err
 	}
-	fields := make([]FieldError, len(errs))
-	for i, fe := range errs {
-		fields[i] = fieldError(ctx, fe)
+	fields := make([]FieldError, min(len(errs), MaxFields))
+	for i := range fields {
+		fields[i] = fieldError(ctx, errs[i])
 	}
-	return &Error{Fields: fields}
+	return &Error{Fields: fields, Truncated: len(errs) > MaxFields}
 }
 
 // Error 是数据校验失败的错误。各入口自己决定怎么输出：mhttpx.WriteError 把它写成 422 和字段错误列表，
@@ -54,6 +57,8 @@ func Validate(ctx context.Context, v any) error {
 type Error struct {
 	// Fields 是每个没通过校验的字段，提示语已翻译。
 	Fields []FieldError
+	// Truncated 为 true 时还有没通过的字段没放进 Fields。
+	Truncated bool
 }
 
 // Error 返回列出字段和规则的错误文本，如 "mvalid: validation failed: name (required), email (email)"。
@@ -62,7 +67,11 @@ func (e *Error) Error() string {
 	for i, f := range e.Fields {
 		fields[i] = f.Field + " (" + f.Rule + ")"
 	}
-	return "mvalid: validation failed: " + strings.Join(fields, ", ")
+	text := "mvalid: validation failed: " + strings.Join(fields, ", ")
+	if e.Truncated {
+		text += ", and more"
+	}
+	return text
 }
 
 // FieldError 是一个字段的校验错误。

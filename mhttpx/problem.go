@@ -9,7 +9,7 @@ import (
 )
 
 // Problem 是 RFC 9457 定义的错误响应（problem details），
-// 另外加了 code、errors、request_id 三个扩展字段。
+// 另外加了 code、errors、errors_truncated、request_id 几个扩展字段。
 type Problem struct {
 	// Type 是标识错误类型的 URI，为空时是 "about:blank"。
 	Type string `json:"type"`
@@ -25,6 +25,8 @@ type Problem struct {
 	Code string `json:"code,omitempty"`
 	// Errors 是字段校验错误（见 mvalid.Error），扩展字段。
 	Errors []mvalid.FieldError `json:"errors,omitempty"`
+	// ErrorsTruncated 为 true 时 Errors 只是一部分，后面还有没列出的，扩展字段。
+	ErrorsTruncated bool `json:"errors_truncated,omitempty"`
 	// RequestID 是请求 ID，为空时从 ctx 里取（见 RequestID 中间件），扩展字段。
 	RequestID string `json:"request_id,omitempty"`
 }

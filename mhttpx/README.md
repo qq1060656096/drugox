@@ -217,7 +217,7 @@ r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 
 ## 错误格式
 
-响应头 `Content-Type: application/problem+json`。`type`、`title`、`status`、`detail`、`instance` 是 RFC 9457 的标准字段，`code`、`errors`、`request_id` 是扩展字段：
+响应头 `Content-Type: application/problem+json`。`type`、`title`、`status`、`detail`、`instance` 是 RFC 9457 的标准字段，`code`、`errors`、`errors_truncated`、`request_id` 是扩展字段：
 
 ```json
 {
@@ -239,7 +239,8 @@ r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 | `detail` | 这次错误的具体说明 | 不输出 |
 | `instance` | 出错的请求 | 请求路径 |
 | `code` | 业务错误码 | 不输出 |
-| `errors` | 字段校验错误（`mvalid.FieldError`）：`field`、`rule`、`message` | 不输出 |
+| `errors` | 字段校验错误（`mvalid.FieldError`）：`field`、`rule`、`message`，最多 100 条 | 不输出 |
+| `errors_truncated` | 是 `true` 时 `errors` 只是前 100 条，后面还有没列出的 | 不输出 |
 | `request_id` | 请求 ID | 从 ctx 里取（见 [RequestID](#requestid)），没有时不输出 |
 
 - 需要自定义 `type` 或 `title` 时，直接构造 `Problem` 调用 `WriteProblem(w, r, p)`，没填的字段按上表补上。
@@ -286,7 +287,7 @@ err := mhttpx.ReadJSON(r, &in) // 只解码，校验在 biz 里做
 
 ### 校验
 
-校验规则、字段名、自定义规则和提示语见 [mvalid](../mvalid/README.md)。校验不通过时 `Bind`、`Decode`、`mvalid.Validate` 都返回 `*mvalid.Error`，处理器直接返回，`WriteError` 写成 422。
+校验规则、字段名、自定义规则和提示语见 [mvalid](../mvalid/README.md)。校验不通过时 `Bind`、`Decode`、`mvalid.Validate` 都返回 `*mvalid.Error`，处理器直接返回，`WriteError` 写成 422。切片字段在 `dive` 前先写 `max`，见 [mvalid：切片](../mvalid/README.md#切片)。
 
 查询参数、路径参数等不在请求体里的数据，自己填到结构体里再用 `mvalid.Validate` 校验：
 

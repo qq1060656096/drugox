@@ -88,6 +88,16 @@ if err := mvalid.Validate(ctx, ListQuery{Page: page, Size: size}); err != nil {
 }
 ```
 
+### 切片
+
+`dive` 让后面的规则作用到每个元素。在它前面先写 `max`，长度超过时直接报这个字段的错，不再逐个校验元素：
+
+```go
+Items []Item `json:"items" validate:"required,max=100,dive"`
+```
+
+不写 `max` 时，1 MiB 的请求体可以装下几十万个元素，每个都要校验一遍，很费内存。`Fields` 最多带前 100 个没通过的字段（`mvalid.MaxFields`），还有没列出的时 `Truncated` 是 `true`，HTTP 响应里是 `"errors_truncated": true`。
+
 ## 自定义规则
 
 `Validator()` 返回 `Validate` 使用的共享 `*validator.Validate`（`mhttpx.Bind` 也用它），在启动时注册规则：
@@ -152,7 +162,7 @@ other = "请填写 {{.Field}}"
 
 | 错误 | 场景 |
 | --- | --- |
-| `*Error` | 校验不通过，`Fields` 是每个字段的 `Field`、`Rule`、`Message` |
+| `*Error` | 校验不通过，`Fields` 是每个字段的 `Field`、`Rule`、`Message`，最多 100 个，超出时 `Truncated` 是 `true` |
 | `*validator.InvalidValidationError` | `v` 不是结构体，调用方的错误 |
 
 `*Error` 用 `errors.As` 判断，包装过也可以。错误文本以 `mvalid:` 开头，列出字段和规则，如 `mvalid: validation failed: title (required), tags[0] (min)`；给人看的提示语在 `Fields` 的 `Message` 里。
@@ -162,7 +172,8 @@ other = "请填写 {{.Field}}"
 | 名称 | 说明 |
 | --- | --- |
 | `Validate(ctx, v) error` | 按 `validate` 标签校验结构体，失败时返回 `*Error` |
-| `Error` | 校验失败，`Fields` 是字段错误 |
+| `Error` | 校验失败，`Fields` 是字段错误，`Truncated` 表示还有没列出的 |
+| `MaxFields` | `Fields` 最多带的个数，100 |
 | `FieldError` | 一个字段的错误：`Field`、`Rule`、`Message`，json 字段名是 `field`、`rule`、`message` |
 | `Validator() *validator.Validate` | 共用的校验器，用来注册自定义规则 |
 | `TranslationsFS() fs.FS` | 自带的翻译文件，交给 `mlang.Translator.Load` |

@@ -83,6 +83,12 @@ func TestWriteError(t *testing.T) {
 			want: Problem{Status: http.StatusUnprocessableEntity, Title: "Unprocessable Entity", Errors: fields},
 		},
 		{
+			name:     "truncated validation",
+			err:      &mvalid.Error{Fields: fields[:1], Truncated: true},
+			want:     Problem{Status: http.StatusUnprocessableEntity, Title: "Unprocessable Entity", Errors: fields[:1], ErrorsTruncated: true},
+			wantBody: `{"type":"about:blank","title":"Unprocessable Entity","status":422,"instance":"/articles","errors":[{"field":"name","rule":"required","message":"name is required"}],"errors_truncated":true}`,
+		},
+		{
 			name:     "unknown error",
 			err:      errors.New("dial tcp 10.0.0.1:3306: secret cause"),
 			want:     Problem{Status: http.StatusInternalServerError, Title: "Internal Server Error"},

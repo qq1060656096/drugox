@@ -51,7 +51,7 @@
 // # 错误格式
 //
 // 响应头 Content-Type: application/problem+json。type、title、status、detail、instance
-// 是 RFC 9457 的标准字段，code、errors、request_id 是扩展字段：
+// 是 RFC 9457 的标准字段，code、errors、errors_truncated、request_id 是扩展字段：
 //
 //	{
 //	  "type": "about:blank",
@@ -86,6 +86,8 @@
 //		Title  string   `json:"title" validate:"required,max=200"`
 //		Tags   []string `json:"tags" validate:"max=5,dive,min=1"`
 //	}
+//
+// 切片字段的规则里，dive 前面先写 max（如上面的 max=5），长度超过时直接报错，不再逐个校验元素。
 //
 // 输入要给多个入口（HTTP、命令行、队列等）共用时，把校验写在业务层（如模块的 biz），
 // HTTP 处理器只用 ReadJSON 解码，不用校验两遍。校验规则、自定义规则和提示语见 mvalid 包。
