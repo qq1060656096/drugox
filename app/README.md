@@ -1317,6 +1317,11 @@ import (
 | 任务调度（一次执行所有模块的任务、请求结束后顺带执行、全局锁） | 每个任务单独执行，执行时间写在 crontab 或 K8s CronJob 里；要加锁的任务自己加 |
 | 在定时任务里顺带处理队列 | 消费者在 `queue consumer run` 常驻进程里运行，有消息就处理 |
 | 回退已执行的迁移、卸载模块 | 迁移只能往前，要撤销改动就新增一个迁移；模块在编译时确定，没有卸载 |
+| 指标 | 用 [client_golang](https://github.com/prometheus/client_golang)：在模块的 `Routes` 里 `r.Handle("/metrics", promhttp.Handler())`，请求耗时用 `promhttp.InstrumentHandlerDuration` 包成[全局中间件](#全局中间件和跨域)。不要对公网开放；要单独的端口，或者 `tenant` 段配了 `required: true` 时，见[同时跑别的服务](#同时跑别的服务) |
+| 链路追踪 | 用 OpenTelemetry：`otelhttp.NewMiddleware("shop")` 放进 `Options.Middlewares`，在模块的 `Boot` 里创建 `TracerProvider` 并 `otel.SetTracerProvider`，在 `Shutdown` 里关闭它。日志要带 `trace_id` 时，在它后面再加一个中间件，用 `mlog.WithAttrs` 放进 ctx |
+| pprof | 在模块的 `Routes` 里 `r.Mount("/debug", middleware.Profiler())`（`chi/v5/middleware`），地址是 `/debug/pprof/`。不要对公网开放 |
+| 生成 OpenAPI 文档 | 手写 `openapi.yaml`，用 embed 嵌入，在模块的 `Routes` 里加一条路由返回它；或者用 [swag](https://github.com/swaggo/swag) 从 `entry` 处理函数的注释生成。校验规则写在 `biz` 的 Params 上，工具读的是 `service` 的 Input，必填、长度等要自己补 |
+| gRPC | 写成模块自己的命令，单独起一个进程，见[同时跑别的服务](#同时跑别的服务) |
 
 ## 错误处理
 
