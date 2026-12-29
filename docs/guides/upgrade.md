@@ -185,7 +185,7 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 
 0.4 的 `module new` 把模块放在 `default` 分组里，测试用 `internal/infra/idbtest`，这两样 0.3 生成的项目都没有。不改的话，项目原有的模块照常运行，但 `module new` 会报 `config/config.yaml 的 database.default 里没有连接`。以后还要生成模块的，在升级后第一次执行 `migrate up` 之前改好名：
 
-1. 迁移目录改名。只有租户库模块的项目没有 `migrations/business/`，跳过这一步：
+1. 迁移目录改名。`module new` 只看 `migrations/default/` 里排到了几号，旧的迁移留在 `migrations/business/` 时，新迁移会从 `000001` 重新编号，和执行过的冲突。只有租户库模块的项目没有 `migrations/business/`，跳过这一步：
 
    ```bash
    git mv migrations/business migrations/default
@@ -206,6 +206,33 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 
 - 不分租户，直接用 `mdb.Default` 读写，不经过 `bizdb`：`--with-tenant-rows`、`--with-tenant-dbs` 两个参数已经删掉。
 - 不是 SQLite 的项目，新模块的测试读环境变量 `IDB_TEST_<数据库>_DSN`，原有模块的测试读 `BIZDB_TEST_<数据库>_DSN`，两个都要设，值一样；没设置时跳过用到数据库的测试。
+
+#### 改名时走错了怎么恢复
+
+记录表按分组名和序号记住执行过的迁移，所以目录、配置、`Group` 和记录里的分组名要一致。下面的 SQL 在这个分组的每个库上各执行一次，执行前先备份。
+
+**忘了改目录。** `migrate up` 报 `version 000001 was applied as …, but the file is now …`，这个库上一个迁移都没执行。把旧的迁移移过去，新的迁移改成接在后面的序号，再执行 `migrate up`：
+
+```bash
+git mv migrations/business/* migrations/default/
+rmdir migrations/business          # 空目录留着时编译不过
+mv migrations/default/000001_<日期>_create_claims.claim.sqlite.sql migrations/default/000002_<日期>_create_claims.claim.sqlite.sql
+```
+
+**改名之前已经用新版本执行过 `migrate up`。** 记录搬到了 `business` 名下，改名后 `migrate status` 把旧的迁移都列为待执行，`migrate up` 报表已经存在。把记录也改名：
+
+```sql
+UPDATE mmigrate_applied SET group_name = 'default' WHERE group_name = 'business';
+```
+
+**两样都错了，新的迁移已经执行成功。** 记录表里 `business` 和 `default` 各有一个 `000001`。先照第一种移好文件、改好序号，再改记录：先把新迁移的记录改成新的序号（有多个时从最大的开始改），再改分组名，顺序反过来会主键冲突：
+
+```sql
+UPDATE mmigrate_applied SET version = 2 WHERE group_name = 'default' AND version = 1;
+UPDATE mmigrate_applied SET group_name = 'default' WHERE group_name = 'business';
+```
+
+改完后 `migrate status` 里没有待执行的，或者只剩确实还没执行过的，再执行 `migrate up`。
 
 ### 检查
 
