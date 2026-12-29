@@ -26,16 +26,19 @@ import (
 
 //drugox:if queue
 
-// fakeProducer 记下发送的 topic 和消息，err 不为空时发送失败。
+// fakeProducer 记下发送的 topic 和消息，err 不为空、ctx 已经结束时发送失败。
 type fakeProducer struct {
 	topics []string
 	sent   []mqueue.Message
 	err    error
 }
 
-func (p *fakeProducer) Send(_ context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error) {
+func (p *fakeProducer) Send(ctx context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error) {
 	if p.err != nil {
 		return nil, p.err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	for range msgs {
 		p.topics = append(p.topics, topic)
@@ -74,6 +77,17 @@ func TestCreateSendFails(t *testing.T) {
 	saved, err := svc.GetProduct(t.Context(), 1)
 	require.NoError(t, err, "the record is saved before the event is sent")
 	assert.Equal(t, "Pen", saved.Name)
+}
+
+// TestCreateClientDisconnects 检查客户端在记录保存后断开（请求的 ctx 取消）时，新建事件照常发出。
+func TestCreateClientDisconnects(t *testing.T) {
+	p := &fakeProducer{}
+	svc := NewProductService(biz.NewProductUsecase(biztest.NewRepo()), WithEvents(p, "product.created"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // 测试用的仓储不看 ctx，记录照样保存
+	_, err := svc.CreateProduct(ctx, &CreateProductInput{Name: "Pen"})
+	require.NoError(t, err)
+	assert.Len(t, p.sent, 1)
 }
 
 // TestHandleProductCreatedInvalid 检查不合法的事件返回 *mvalid.Error，由 entry 转成直接进死信。

@@ -64,7 +64,7 @@
 
 ## 进一步了解
 
-- **事件在记录保存之后才发**：发送失败时，记录已经保存了，请求却报错。写库和发消息都要成功时，用第 5 章的发件箱。
+- **事件在记录保存之后才发**：发送失败时，记录已经保存了，请求却报错。客户端这时断开不影响发送，最多等 `delivery_timeout`。写库和发消息都要成功时，用第 5 章的发件箱。
 - **让已有的模块处理一个 topic**。例如，先用 `drugox module new shipment` 生成发货模块，再用 `drugox module consumer add shipment --connection main --topic order.created --group shipment.create` 给模块加上处理函数、注册和配置，见 [drugox 命令行：给已有的模块加消费处理](../../cmd/drugox/README.md#给已有的模块加消费处理)。完整的例子见[从小项目到大项目：加模块和消息队列](../grow/04-queue.md)。
 - **让已有的模块发消息，或者再加一种事件**：要加的东西就是上面 `--with-queue` 做的那几件，要改哪几个文件、配置里加什么，见 [drugox 命令行：给已有的模块加事件](../../cmd/drugox/README.md#给已有的模块加事件)。照着做最省事的办法，是交给 AI 编程助手，见[第 2 章：进一步了解](02-module.md#进一步了解)。
 - **失败处理和死信**：`attempts`、`backoff`、`on_exhausted`，以及死信的查看、重放、跳过，见 [mqueue：失败处理](../../mqueue/README.md#失败处理)、[mqueue：死信](../../mqueue/README.md#死信)、[app：queue 命令](../../app/README.md#queue-命令)。

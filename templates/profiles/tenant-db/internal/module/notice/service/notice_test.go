@@ -28,15 +28,22 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/tenant-db/internal/module/notice/data"
 )
 
-// fakeProducer 记下发送的消息，fail 为 true 时发送失败。
+// fakeProducer 记下发送的消息，fail 为 true、ctx 已经结束时发送失败。before 不为空时在发送前调用。
 type fakeProducer struct {
-	sent []mqueue.Message
-	fail bool
+	sent   []mqueue.Message
+	fail   bool
+	before func()
 }
 
-func (p *fakeProducer) Send(_ context.Context, _ string, msgs ...mqueue.Message) ([]mqueue.SendResult, error) {
+func (p *fakeProducer) Send(ctx context.Context, _ string, msgs ...mqueue.Message) ([]mqueue.SendResult, error) {
+	if p.before != nil {
+		p.before()
+	}
 	if p.fail {
 		return nil, errors.New("queue down")
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	p.sent = append(p.sent, msgs...)
 	return make([]mqueue.SendResult, len(msgs)), nil
@@ -230,6 +237,19 @@ func TestOutbox(t *testing.T) {
 	assert.NotNil(t, out.Items[0].SentAt)
 	require.NoError(t, l.deliver(ctx, 0, 1))
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
+}
+
+// TestReturnClientDisconnects 检查客户端在还书提交后断开（请求的 ctx 取消）时，事件照常发出、标成已发送。
+func TestReturnClientDisconnects(t *testing.T) {
+	db := idbtest.Open(t, bookdata.Tenancy)
+	ctx := idbtest.Context(t, db, bookdata.Tenancy)
+	l := newLibrary(t, ctx, Config{PublishAfterCommit: true}, false)
+	reqCtx, cancel := context.WithCancel(ctx)
+	l.producer.before = cancel
+	_, err := l.lending.ReturnBook(reqCtx, l.loan)
+	require.NoError(t, err)
+	assert.Len(t, l.producer.sent, 1)
+	assert.Empty(t, l.outbox(t, ctx), "nothing is left for the relay job")
 }
 
 // TestInvalidSubscription 检查订阅的输入不合法时返回 biz 的校验错误（校验的用例在 biz 的测试里），什么都不建。

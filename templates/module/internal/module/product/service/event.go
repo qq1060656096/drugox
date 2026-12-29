@@ -52,7 +52,8 @@ type ProductCreatedEvent struct {
 // publishCreated 把新建的记录 p 作为新建事件同步发到队列：key 是记录 ID，同一条记录的事件在同一个分区里
 // 按顺序处理；value 是 ProductCreatedEvent 的 JSON。没有生产者时什么都不做。返回时事件已经持久化在队列里。
 //
-// 事件在记录保存之后才发：发送失败时记录已经保存，调用方却收到错误。要保证写库和发事件都不丢，
+// 事件在记录保存之后才发：发送失败时记录已经保存，调用方却收到错误。客户端这时断开不影响发送：不跟着请求的 ctx 取消，
+// 最多等生产者的 delivery_timeout。要保证写库和发事件都不丢，
 // 改成在同一个事务里把事件写进本地的发件箱表，再由任务转发到队列，见 profile standard-queue 里的 notice 模块（drugox new --profile standard-queue）。
 func (s *ProductService) publishCreated(ctx context.Context, p ProductOutput) error {
 	if s.producer == nil {
@@ -63,7 +64,7 @@ func (s *ProductService) publishCreated(ctx context.Context, p ProductOutput) er
 		return err
 	}
 	msg := mqueue.Message{Key: strconv.FormatUint(p.ID, 10), Value: value}
-	if _, err := s.producer.Send(ctx, s.topic, msg); err != nil {
+	if _, err := s.producer.Send(context.WithoutCancel(ctx), s.topic, msg); err != nil {
 		return fmt.Errorf("product: send created event %d: %w", p.ID, err)
 	}
 	return nil

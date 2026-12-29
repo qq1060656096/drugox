@@ -101,12 +101,13 @@ func (h returnHook) Returned(ctx context.Context, ev event.Return) error {
 	return h.s.uc.RecordReturn(ctx, ev)
 }
 
-// Committed 在还书提交成功后按配置尝试发送通知。
+// Committed 在还书提交成功后按配置尝试发送通知。客户端这时断开不影响发送和标成已发送：不跟着请求的 ctx 取消，
+// 发送最多等生产者的 delivery_timeout。
 func (h returnHook) Committed(ctx context.Context, ev event.Return) {
 	if !biz.BookBecameAvailable(ev) || !h.s.cfg.PublishAfterCommit {
 		return
 	}
-	if _, err := h.s.FlushOutbox(ctx); err != nil {
+	if _, err := h.s.FlushOutbox(context.WithoutCancel(ctx)); err != nil {
 		h.s.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", ev.LoanID, "error", err)
 	}
 }
