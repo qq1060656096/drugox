@@ -628,7 +628,7 @@ func TestModuleNewConsume(t *testing.T) {
 		assert.Contains(t, event, "\tID string `json:\"id\" validate:\"required\"`\n")
 		assert.NotContains(t, event, "ID uint64")
 		assert.Contains(t, readText(t, module, "service/event_test.go"), `&ReceiptEvent{ID: "7"}`)
-		assert.Contains(t, out, `internal/module/receipt/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64`)
+		assert.Contains(t, out, `internal/module/receipt/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64 (and ID: "7" in event_test.go to ID: 7), or they all fail to decode`)
 
 		// 第二个消费者处理同一个 topic：topic 已经在配置里，只加死信 topic 和消费组
 		_, err = moduleNew(t, dir, moduleNewOptions{Name: "points", Consume: topic}, "v0.1.0")

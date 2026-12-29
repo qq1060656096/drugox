@@ -102,6 +102,7 @@ var ErrRejected = errors.New("product: message rejected")
 type ProductEvent struct {
 	// ID 是业务 ID，如订单号，重复收到同一条消息时用它判断。这里按字符串（{"id":"1"}）解码：
 	// 实际的消息里是数字（{"id":1}）时改成 uint64，否则每条消息都解码失败，直接进死信。
+	// 改了类型，event_test.go 里的 ID: "7" 也要改成 ID: 7。
 	ID string `json:"id" validate:"required"`
 }
 

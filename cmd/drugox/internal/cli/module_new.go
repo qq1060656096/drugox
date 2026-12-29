@@ -921,9 +921,9 @@ func printConsumeSteps(ctx context.Context, out io.Writer, s consumeSteps) {
 		vars["Sender"] = path.Join(templates.ModuleRoot, s.sender)
 		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write what to do with a message in {{.Dir}}/service/event.go; its id is a number, as {{.Sender}} sends it ({"id":1}): add the other fields you need from {{.Sender}}/service/event.go`, vars))
 	case s.drop:
-		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64, or they all fail to decode and are dropped`, vars))
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64 (and ID: "7" in event_test.go to ID: 7), or they all fail to decode and are dropped`, vars))
 	default:
-		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64, or they all fail to decode and go to the dead letter topic`, vars))
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, `then write the fields of the message and what to do with it in {{.Dir}}/service/event.go; id is decoded as a string ({"id":"1"}): if the messages have a number there ({"id":1}), change the field to uint64 (and ID: "7" in event_test.go to ID: 7), or they all fail to decode and go to the dead letter topic`, vars))
 	}
 }
 
