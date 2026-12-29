@@ -31,7 +31,7 @@ func WithLogger(l *slog.Logger) Option {
 }
 
 // WithGormConfig 在每次开池前按传入顺序修改独立的 GORM 配置，忽略 nil 回调。
-// 回调内不要对同一管理器调用 AddConn 或 Close。
+// 回调内不要对同一管理器调用 AddConn、AcquireConn、ResolveConn 或 Close。
 func WithGormConfig(fn func(*gorm.Config)) Option {
 	return func(o *options) {
 		if fn != nil {

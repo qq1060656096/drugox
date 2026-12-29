@@ -108,7 +108,7 @@ Group and connection names must be nonempty. All four pool limits must be nonneg
 
 ### Logging and GORM configuration
 
-Options passed to `New` apply to every pool the manager opens, including those added later with `AddConn`.
+Options passed to `New` apply to every pool the manager opens, including pools opened later with `AddConn`, `AcquireConn` or `ResolveConn`.
 
 ```go
 func openManager(cfg mdb.Config) (*mdb.Manager, error) {
@@ -123,7 +123,7 @@ func openManager(cfg mdb.Config) (*mdb.Manager, error) {
 
 - `WithLogger` sets the logger for SQL statements. The last call wins. Omitting the option or passing `nil` in the last call selects `slog.Default()`.
 - The default logger reports errors and queries slower than 200 milliseconds. It ignores record-not-found errors. Each entry includes `group` and `connection`. The switch statement and subsequent queries in that session also include `database`.
-- Each pool gets a fresh `gorm.Config`. The manager runs `WithGormConfig` callbacks in order, skipping `nil` callbacks. Switching databases preserves a custom `Logger`. Avoid calling `AddConn` or `Close` on the same manager from a callback.
+- Each pool gets a fresh `gorm.Config`. The manager runs `WithGormConfig` callbacks in order, skipping `nil` callbacks. Switching databases preserves a custom `Logger`. Avoid calling `AddConn`, `AcquireConn`, `ResolveConn` or `Close` on the same manager from a callback.
 
 ## Default database and context
 
@@ -162,7 +162,7 @@ Define another role with `const audit mdb.Database = "audit"`. A transaction onl
 
 ## Single database
 
-Repeated calls to `m.Conn("business", "master")` on the same manager return the same `*mdb.Connection`. Its `DB()` method returns the shared GORM root handle. Neither lookup checks out a physical connection.
+Repeated calls to `m.Conn("business", "master")` on the same manager return the same `*mdb.Connection` until the pool is replaced. Its `DB()` method returns the shared GORM root handle. Neither lookup checks out a physical connection.
 
 ```go
 func loadProduct(ctx context.Context, m *mdb.Manager, id uint) (Product, error) {
@@ -269,6 +269,25 @@ func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
 - Once `addShop(m, "shop_02")` succeeds, later requests can call `m.Conn("business", "shop_02")`. This application uses the database name as the connection name by convention.
 - A duplicate name in the same group returns `ErrConnExists` and leaves the original connection in place. A failed attempt to open a new pool leaves no registration, so you can fix the configuration and retry. Registration and shutdown run serially. Lookups of existing connections can continue while a pool opens.
 - Each pool has its own limit, even when two pools use the same DSN. In a single application instance, 20 pools limited to 5 connections each can open up to 100 physical connections in total.
+
+### Replacing a pool at runtime
+
+When a named connection can change, call `AcquireConn` with the latest configuration for each request and release it when the request ends. `Conn` and `MustConn` return the current pool without extending its lifetime.
+
+```go
+conn, release, err := m.AcquireConn("business", name, cfg)
+if err != nil {
+    return err
+}
+defer release()
+return handle(ctx, conn.DB())
+```
+
+An unchanged configuration reuses the current pool. When it changes, the manager opens the replacement before publishing it. If opening fails, the caller receives an error and the original pool stays registered. The next call can retry. Passing `mdb.ConnConfig{}` only looks up pools explicitly registered by `New` or `AddConn`.
+
+For per-request registry lookups, use `m.ResolveConn("business", lookup)` and release the pool the same way. Read the registry inside `lookup func() (string, mdb.ConnConfig, error)` and return the connection name, configuration and error. If another request replaced the named pool during the lookup and its configuration differs from the result, the manager repeats the lookup so a late result cannot undo the switch. The callback runs outside the lock and can run more than once. Keep it read-only.
+
+The old pool stays open until its last user releases it. Calling `release` more than once is safe. Both pools have their own connection limits during the transition. Manager shutdown also defers closing pools that still have users until their final release.
 
 ## Multi-tenancy
 
@@ -411,6 +430,8 @@ Use checks such as `errors.Is(err, mdb.ErrConnNotFound)` to identify errors. Bot
 | `m.Conn(group, name)` | `*Connection, error` | Look up a registered connection |
 | `m.MustConn(group, name)` | `*Connection` | Look up a required connection and panic on failure |
 | `m.AddConn(group, name, cfg)` | `*Connection, error` | Open and register a dedicated pool |
+| `m.AcquireConn(group, name, cfg)` | `*Connection, func(), error` | Acquire a pool by configuration and release it after use |
+| `m.ResolveConn(group, lookup)` | `*Connection, func(), error` | Look up a pool, retry on a concurrent configuration change and release after use |
 | `m.Ping(ctx)` | `error` | Check all pools |
 | `m.Close()` | `error` | Close all pools |
 | `conn.DB()` | `*gorm.DB` | Get the shared GORM root handle |

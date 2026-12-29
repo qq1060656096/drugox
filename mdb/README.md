@@ -108,7 +108,7 @@ database:
 
 ### 日志和 GORM 配置
 
-`New` 的选项对整个管理器生效，包括后续用 `AddConn` 添加的连接。
+`New` 的选项对整个管理器生效，包括后续用 `AddConn`、`AcquireConn` 或 `ResolveConn` 打开的连接。
 
 ```go
 func openManager(cfg mdb.Config) (*mdb.Manager, error) {
@@ -123,7 +123,7 @@ func openManager(cfg mdb.Config) (*mdb.Manager, error) {
 
 - `WithLogger` 指定 SQL 日志的接收者。多次设置以最后一次为准，省略或最后传入 `nil` 时使用 `slog.Default()`。
 - 默认记录错误和超过 200 毫秒的慢查询，忽略记录不存在的错误。日志带有 `group` 和 `connection`。切库语句和切库后的会话还带有 `database`。
-- 每次开池都会创建独立的 `gorm.Config`，按顺序执行 `WithGormConfig` 回调，跳过 `nil`。自定义的 `Logger` 在切库时保留。回调内不要对同一管理器调用 `AddConn` 或 `Close`。
+- 每次开池都会创建独立的 `gorm.Config`，按顺序执行 `WithGormConfig` 回调，跳过 `nil`。自定义的 `Logger` 在切库时保留。回调内不要对同一管理器调用 `AddConn`、`AcquireConn`、`ResolveConn` 或 `Close`。
 
 ## 默认库和上下文
 
@@ -162,7 +162,7 @@ func (r *orderRepo) Save(ctx context.Context, order *Order) error {
 
 ## 单库
 
-在同一个管理器中，多次调用 `m.Conn("business", "master")` 会得到同一个 `*mdb.Connection`。它的 `DB()` 返回共享的 GORM 根句柄。获取这两个对象都不会占用物理连接。
+连接配置没有替换时，在同一个管理器中多次调用 `m.Conn("business", "master")` 会得到同一个 `*mdb.Connection`。它的 `DB()` 返回共享的 GORM 根句柄。获取这两个对象都不会占用物理连接。
 
 ```go
 func loadProduct(ctx context.Context, m *mdb.Manager, id uint) (Product, error) {
@@ -269,6 +269,25 @@ func addShop(m *mdb.Manager, database string) (*mdb.Connection, error) {
 - 调用一次 `addShop(m, "shop_02")` 成功后，后续请求用 `m.Conn("business", "shop_02")` 直接取连接。这里用库名作为连接名是应用自己的约定。
 - 同组重名会返回 `ErrConnExists` 并保留原连接。开池失败不会留下登记，可以修正配置后重试。注册和关闭串行执行，开池期间可以继续查找其他已登记的连接。
 - 不同连接即使 DSN 相同，也各自计算上限。20 个池各允许 5 条连接，这些池在一个应用实例中合计最多可打开 100 条物理连接。
+
+### 运行中更换连接池
+
+如果同名连接的配置可能变化，每个请求都用最新配置调用 `AcquireConn`，在请求结束时释放。`Conn` 和 `MustConn` 只返回当前池，不延长它的生命周期。
+
+```go
+conn, release, err := m.AcquireConn("business", name, cfg)
+if err != nil {
+    return err
+}
+defer release()
+return handle(ctx, conn.DB())
+```
+
+配置相同就复用当前池。配置变化时先打开新池，成功后才替换。开池失败会返回错误，原池保留，下次可以重试。传入 `mdb.ConnConfig{}` 只查找由 `New` 或 `AddConn` 显式登记的池。
+
+如果每次请求都从登记表读取地址，用 `m.ResolveConn("business", lookup)`，释放方式相同。把查询放在 `lookup func() (string, mdb.ConnConfig, error)` 里，返回连接名、配置和错误。查询期间如果同名池刚被替换，且配置与查询结果不一致，管理器会重新查询，避免迟到的结果把连接切回旧地址。回调在锁外执行，可能执行多次，只做读取。
+
+已经取得旧池的调用可以继续使用它，直到最后一个调用释放。`release` 可以重复调用。切换期间两个池各自计算连接数上限，管理器关闭时仍有人使用的池也会等到释放后才关闭。
 
 ## 多租户
 
@@ -411,6 +430,8 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 | `m.Conn(group, name)` | `*Connection, error` | 获取已登记的连接 |
 | `m.MustConn(group, name)` | `*Connection` | 获取必需的连接，失败时 panic |
 | `m.AddConn(group, name, cfg)` | `*Connection, error` | 打开并登记一个独立池 |
+| `m.AcquireConn(group, name, cfg)` | `*Connection, func(), error` | 按配置取池，使用完调用返回的释放函数 |
+| `m.ResolveConn(group, lookup)` | `*Connection, func(), error` | 按查询结果取池，并发切换导致配置冲突时重查，用完释放 |
 | `m.Ping(ctx)` | `error` | 检查所有池 |
 | `m.Close()` | `error` | 关闭所有池 |
 | `conn.DB()` | `*gorm.DB` | 获取共享的 GORM 根句柄 |

@@ -17,9 +17,12 @@ var ErrInvalidConnection = errors.New("mdb: expected a pinned connection from th
 
 // Connection 保存连接配置、驱动和 GORM 根句柄，不记录当前库、请求或事务。
 type Connection struct {
-	cfg    ConnConfig
-	driver Driver
-	db     *gorm.DB
+	cfg      ConnConfig
+	driver   Driver
+	db       *gorm.DB
+	fixed    bool   // 由 New 或 AddConn 显式登记，可在没有动态配置时使用
+	revision uint64 // 登记时的版本号，后续不变
+	users    int    // 受所属 Manager.mu 保护，包含正在检查该池的 Ping
 }
 
 // poolLogger 让切库会话能从默认日志器派生带库名的日志器。
@@ -69,6 +72,11 @@ func closePool(db *gorm.DB, pool *sql.DB) error {
 		return closer.Close()
 	}
 	return nil
+}
+
+func closeDB(db *gorm.DB) error {
+	pool, err := db.DB()
+	return errors.Join(err, closePool(db, pool))
 }
 
 // DB 返回池上的原生 GORM 句柄，不占用物理连接。
