@@ -98,6 +98,14 @@ This page uses a new directory so that you can see what changes and what does no
 
 - **Code**. Compare the generated projects on a branch. Bring over the driver registrations, dependencies and configuration you need. Preserve existing entry points, settings and migration history.
 - **Schema**. Prepare the MySQL migrations, apply them to an empty database and run the module tests against it.
-- **Data**. Rehearse copying the data, including primary keys. Plan a final write pause, drain the old queue and compare row counts and sample records before switching traffic. Keep the original database for recovery.
+- **Data**. Rehearse copying the data, including primary keys, and create one new row in every table afterwards. Plan a final write pause, drain the old queue and compare row counts and sample records before switching traffic. Keep the original database for recovery.
+
+  On MySQL, new IDs continue after the largest imported one. On PostgreSQL they do not: new rows still start at 1, collide with the imported primary keys and return 500. After every import, run this once for each table with an auto-increment primary key:
+
+  ```sql
+  SELECT setval(pg_get_serial_sequence('products', 'id'), max(id)) FROM products;
+  ```
+
+  On SQL Server new IDs also continue, but it refuses explicit IDs until you run `SET IDENTITY_INSERT products ON` for the table. Turn it `OFF` again after the import.
 
 The small shop has grown into a big project: three modules and four processes, which can run on several machines, with more added when needed. For what may come up next, see [Keep growing](README.en.md#keep-growing).
