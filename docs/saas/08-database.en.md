@@ -58,7 +58,46 @@ go run ./cmd/app migrate up --group business --conn shop_biz_03
 go run ./cmd/app tenants database open shop_biz_03
 ```
 
-The shared table `business_database` stores the name, host and port. Startup and migrations can connect to the default database using its configured address even when the registry is empty. Once registered, startup, migrations and requests use the registered address. If that address is unreachable, the application never falls back to the old address. At startup, the service logs a warning and retries on access. It opens other pools on first access. Requests always use their own tenant’s database. Restrict writes to the registry to trusted operators. Adding a new host requires no configuration change or restart.
+The shared table `business_database` stores the name, host and port. Startup and migrations can connect to the default database using its configured address even when the registry is empty. Once registered, startup, migrations and requests use the registered address. If that address is unreachable, the application never falls back to the old address. At startup, the service logs a warning and retries on access. It opens other pools on first access. Requests always use their own tenant’s database. Restrict writes to the registry to trusted operators. Adding a new host requires no configuration change or restart. Every database adds a connection pool, so check [how many connections you need](#how-many-connections-you-need) first.
+
+## How many connections you need
+
+Each process opens one connection pool for the shared database and one for every business database it has used. A pooled connection is closed only after 10 idle minutes, so the database limit has to hold all the pools:
+
+```text
+processes x (shared pool + number of business databases x pool of one business database)
+```
+
+The shared pool is 50 by default and a business pool is 25. Two `serve` processes with two business databases make 2 x (50 + 2 x 25) = 200, more than MySQL allows by default. Under load some requests return 500 and the log shows `Error 1040: Too many connections`, while `/readyz` may still return 200.
+
+| Database | Default limit | Show the current limit |
+| --- | --- | --- |
+| MySQL | 151 | `SHOW VARIABLES LIKE 'max_connections'` |
+| PostgreSQL | 100, 3 of them reserved for superusers | `SHOW max_connections` |
+| SQL Server | 32767 | `SELECT @@MAX_CONNECTIONS` |
+
+If you go over it, make the pools smaller or raise the limit of the database. For the example above, set both pools in `config/config.yaml` to 20 and restart: 2 x (20 + 2 x 20) = 120. When a pool is used up, requests wait for a connection instead of failing.
+
+```yaml
+database:
+  default:
+    default:
+      # driver and dsn stay the same
+      max_idle_conns: 20
+      max_open_conns: 20
+  business:
+    default:
+      # driver and dsn stay the same, every business database uses these pool settings
+      max_idle_conns: 20
+      max_open_conns: 20
+```
+
+Do the sum again before you add a business database or an instance, and count these too:
+
+- A consumer is a process as well. With the database queue, add the pool of the queue database to every process, 20 by default.
+- During a rolling update old and new processes run together, and after a business database changes its address the old pool stays until its requests finish.
+- Migrations and operations commands need connections too, so leave a few.
+- If the business databases are on several database instances, count only the ones on that instance.
 
 ## Changing the address of an existing business database
 

@@ -105,6 +105,8 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 # {"items":[{"id":1,"name":"Alice",...}],"total":1,"page":1,"size":20}
 ```
 
+With two instances and two business databases, the default connection pools add up to 200, more than the 151 connections MySQL allows by default. There is hardly any traffic here, so they never fill up. Before you go live, make the pools smaller, see [how many connections you need](08-database.en.md#how-many-connections-you-need).
+
 Both instances verify access tokens with the same key and read tenant, account and subscription status from the same shared database. Both must also route customer data to the same business databases.
 
 ## What to add before going live
