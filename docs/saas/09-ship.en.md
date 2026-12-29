@@ -42,11 +42,11 @@ make up
 make init
 ```
 
-If port 13306 is taken, choose another one as described in `.env`.
+The first `make init` creates tables in both the shared database and the default business database `shop_biz_01`. If port 13306 is taken, update `MYSQL_PORT`, `DB_DSN` and `DB_BUSINESS_DSN` together in `.env` before starting MySQL.
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 
-Set `DB_BUSINESS_USER` and `DB_BUSINESS_PASSWORD` for all business databases. Use a dedicated account in production. For a new host, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
+All business databases share the credentials in `DB_BUSINESS_DSN`. Use a dedicated account in production. For a new host, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
 
 ## Replace the secret
 

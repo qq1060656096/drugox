@@ -8,7 +8,7 @@
 
 ## 登记和建表
 
-保持第 7 章的服务运行。在终端二先登记新库，暂时不收新商家，再单独给它执行迁移。SQLite 按 `tenants.business.directory` 和库名创建 `runtime/shop_biz_03.db`。
+保持第 7 章的服务运行。在终端二先登记新库，暂时不收新商家，再单独给它执行迁移。SQLite 在默认业务库所在目录按库名创建 `runtime/shop_biz_03.db`。
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_03
@@ -50,7 +50,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## 用 MySQL 时怎么写
 
-[第 9 章](09-ship.md) 的 MySQL 项目在 `tenants.business` 中引用环境变量 `DB_BUSINESS_USER` 和 `DB_BUSINESS_PASSWORD`，配置一次即可。先在目标实例执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`，并给这个账号授权。不同主机的库名也要唯一。把示例地址换成所有服务实例都能访问的主机和端口。
+[第 9 章](09-ship.md) 的 MySQL 项目在 `.env` 中用 `DB_DSN` 连接公共库，用 `DB_BUSINESS_DSN` 连接默认业务库。后者的示例是 `root:drugox@tcp(127.0.0.1:13306)/shop_biz_01?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s`。新增业务库沿用这个连接串的凭据和驱动选项。先在目标实例执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`，并给这个账号授权。不同主机的库名也要唯一。把示例地址换成所有服务实例都能访问的主机和端口。
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_03 --host 127.0.0.1 --port 13306
@@ -58,7 +58,7 @@ go run ./cmd/app migrate up --group business --conn shop_biz_03
 go run ./cmd/app tenants database open shop_biz_03
 ```
 
-公共库的 `business_database` 保存库名、主机和端口。只有可信运维人员才能修改登记信息。运行中的每个进程首次访问时用配置中的账号和密码创建连接池，新增主机也无需改配置或重启。
+公共库的 `business_database` 保存库名、主机和端口。只有可信运维人员才能修改登记信息。即使登记表为空，启动和迁移也能按配置连接默认业务库。登记同名库后，启动、迁移和请求都使用登记地址，连接失败时不会回退到旧地址。服务启动时若连不上默认库，会记录警告，下次访问该库时重试。其他业务库首次访问时再连接。请求始终按租户选库。新增主机无需改配置或重启。
 
 ## 更换已有业务库的地址
 

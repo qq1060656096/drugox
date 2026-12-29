@@ -111,7 +111,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 新项目在公共库迁移 `000004` 中一次建好 `business_database` 表。旧项目已经执行过的迁移不会重跑。如果缺少 `host` 和 `port` 列，请在原项目中新增迁移补齐缺失的列，再按各业务库的实际地址填值。SQLite 也需要这两列，值可留空。
 
-将业务库账号密码放入 `tenants.business`，移除对应的旧直连配置，部署新版程序。已有租户的 `tenant.db_name` 保持不变。原表里如果有 `connection_name`，新版不再读写该列。
+升级 SaaS 模板时，在 `database.business.default` 下按公共库的格式填写 `driver`、`dsn` 和连接池参数，移除旧的 `tenants.business`，保留 `tenants.default_time_zone`。网络数据库将默认库的地址、库名、账号、密码和驱动参数合并到 `.env` 中的 `DB_BUSINESS_DSN`。MySQL 使用 TCP DSN，PostgreSQL、SQL Server 和 Oracle 使用带端口的 URL，分别用 `search_path`、`database` 和 `alterSession` 指定业务库。SQLite 的 DSN 直接指向默认库的 `.db` 文件。在 `cmd/app/main.go` 的 `app.Options` 里设置 `PrepareConnections: idb.PrepareConnections`，并更新选库、注册和迁移读取的配置路径。同名库已经登记时以登记地址为准。移除对应的旧直连配置，执行 `app config check` 后部署新版程序。已有租户的 `tenant.db_name` 保持不变。原表里如果有 `connection_name`，新版不再读写该列。
 
 每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库。迁移同名库时，先安排数据同步，再[更换已有业务库的地址](../saas/08-database.md#更换已有业务库的地址)。除 SQLite 外，SaaS 模板默认每个进程的公共库池最多保留 50 条空闲连接，每个业务库池最多保留 25 条，空闲上限与打开上限相同。切换期间新旧池可能同时存在。每个进程、每个连接都有自己的 `max_open_conns`，规划实例容量时要加总所有池的上限。见 [SaaS 教程](../saas/08-database.md)。
 

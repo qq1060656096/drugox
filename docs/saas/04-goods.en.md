@@ -73,7 +73,7 @@ A module has four layers. Those of `goods` are the four directories under `inter
 Three steps keep the shops apart.
 
 - **Authenticate the request** with `oauth.RequireLogin`. It uses the shared database bound by `app`. Only the token supplies the tenant ID.
-- **Select the database** with `idb.BusinessMiddleware(a.DB, business)` after login. It looks up `tenant.db_name` in the registry and opens a pool on first access using the registered address and `tenants.business` configuration. All repositories on a request use the same pool. Later requests pick up a changed address while bound requests continue on the original pool.
+- **Select the database** with `idb.BusinessMiddleware(a.DB, business)` after login. It looks up `tenant.db_name` in the registry and reuses the corresponding pool. If it has no pool yet, it opens one using the registered address and `database.business.default` settings. All repositories on a request use the same pool. Later requests pick up a changed address while bound requests continue on the original pool.
 - **Select the rows** in `data/goods.go`. The module declares `Tenancy = idb.TenantShards`. Each query gets the database with `idb.Business.DB(ctx)` and uses `rows` to restrict access to the current tenant.
 
 `GetGoods` and `DeleteGoods` pass `ctx` directly. `UpdateGoods` uses `idb.Business.Transaction` to update and read back a row together. Passing the callback context makes the same repository methods use the transaction. The old pool closes when its last request finishes.

@@ -8,7 +8,7 @@ More and more shops sign up, and the two business databases are filling up. In t
 
 ## Register and migrate
 
-Leave the service from chapter 7 running. In terminal 2 register the database without accepting new tenants, then run its migrations. SQLite uses `tenants.business.directory` and the database name to create `runtime/shop_biz_03.db`.
+Leave the service from chapter 7 running. In terminal 2 register the database without accepting new tenants, then run its migrations. SQLite creates `runtime/shop_biz_03.db` alongside the default business database.
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_03
@@ -50,7 +50,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## What to write with MySQL
 
-For the MySQL project in [chapter 9](09-ship.en.md), set `DB_BUSINESS_USER` and `DB_BUSINESS_PASSWORD` once in the environment. The `tenants.business` section reads them. On the target server run `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4` and grant that account access. Use a unique database name across hosts. Replace the address below with one reachable from all instances.
+The MySQL project in [chapter 9](09-ship.en.md) uses `DB_DSN` for the shared database and `DB_BUSINESS_DSN` for the default business database. The example in `.env` uses `root:drugox@tcp(127.0.0.1:13306)/shop_biz_01?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s` for the latter. Additional databases inherit its credentials and driver options. On the target server run `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4` and grant that account access. Use a unique database name across hosts. Replace the address below with one reachable from all instances.
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_03 --host 127.0.0.1 --port 13306
@@ -58,7 +58,7 @@ go run ./cmd/app migrate up --group business --conn shop_biz_03
 go run ./cmd/app tenants database open shop_biz_03
 ```
 
-The shared table `business_database` stores the name, host and port. Each running process opens a pool on first access using the configured credentials. Restrict writes to the registry to trusted operators. Adding a new host requires no configuration change or restart.
+The shared table `business_database` stores the name, host and port. Startup and migrations can connect to the default database using its configured address even when the registry is empty. Once registered, startup, migrations and requests use the registered address. If that address is unreachable, the application never falls back to the old address. At startup, the service logs a warning and retries on access. It opens other pools on first access. Requests always use their own tenant’s database. Restrict writes to the registry to trusted operators. Adding a new host requires no configuration change or restart.
 
 ## Changing the address of an existing business database
 

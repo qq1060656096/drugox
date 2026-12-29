@@ -42,11 +42,11 @@ make up
 make init
 ```
 
-端口 13306 被占用时，按 `.env` 里的说明换一个。
+首次 `make init` 会在公共库和默认业务库 `shop_biz_01` 建表。端口 13306 被占用时，启动前在 `.env` 里同步修改 `MYSQL_PORT`、`DB_DSN` 和 `DB_BUSINESS_DSN`。
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来。覆盖不会删掉只有 SQLite 才有的文件，要自己删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，留着会编译不过。然后用 `git diff` 检查，把自己改过的配置补回去。SQLite 里已有的数据要自己导进 MySQL。
 
-所有业务库共用 `DB_BUSINESS_USER` 和 `DB_BUSINESS_PASSWORD`，生产环境请使用专用账号。换到另一台主机扩库见[第 8 章](08-database.md#用-mysql-时怎么写)。
+所有业务库共用 `DB_BUSINESS_DSN` 里的账号和密码，生产环境请使用专用账号。换到另一台主机扩库见[第 8 章](08-database.md#用-mysql-时怎么写)。
 
 ## 换掉密钥
 

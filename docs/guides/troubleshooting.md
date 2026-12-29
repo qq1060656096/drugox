@@ -106,13 +106,13 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 - 列表是空的，或者少了某个库：先[登记业务库并执行迁移](deploy.md#新租户的库)。
 - 库都登记了，但不收新租户：执行 `tenants database open <库名>`。
-- `configured` 是 `false`：核对登记的主机、端口和 `tenants.business` 配置。
+- `configured` 是 `false`：核对登记的主机、端口和 `database.business.default` 配置。
 
 列表和服务结果不一致时，核对两者使用的公共库和业务库配置是否一致。`configured` 不检查网络连通性。
 
 ### 登录后访问接口返回 500，日志里有 `idb: business database not configured`
 
-检查 `tenant.db_name` 能否匹配 `business_database.name`，并核对登记的主机、端口和 `tenants.business` 的配置。旧库升级后需要补齐地址，见[部署和运维：新租户的库](deploy.md#新租户的库)。
+检查 `tenant.db_name` 能否匹配 `business_database.name`，并核对登记的主机、端口和 `database.business.default` 的配置。旧库升级后需要补齐地址，见[部署和运维：新租户的库](deploy.md#新租户的库)。
 
 ## 消息队列
 
