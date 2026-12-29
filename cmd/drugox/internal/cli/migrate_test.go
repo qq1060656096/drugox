@@ -26,7 +26,7 @@ func TestMigrateNew(t *testing.T) {
 		"\n"+
 		"Next steps:\n"+
 		"  - write the SQL in the files, ending every statement with a semicolon\n"+
-		"  - run make init (or go run -tags drugox_app_all_commands ./cmd/app migrate up) to apply the migrations\n", out.String())
+		"  - run make init (or go run ./cmd/app migrate up) to apply the migrations\n", out.String())
 	data, err := os.ReadFile(filepath.Join(dir, "migrations/default/000002_20261221_add_books_slug.book._.sql"))
 	require.NoError(t, err)
 	assert.Empty(t, data, "the file is empty")
@@ -44,6 +44,27 @@ func TestMigrateNew(t *testing.T) {
 	out.Reset()
 	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "audit", Name: "create_audit_logs", Group: "audit"}, now))
 	assert.FileExists(t, filepath.Join(dir, "migrations/audit/000001_20261221_create_audit_logs.audit._.sql"))
+}
+
+// TestMigrateNewApplyHint 检查提示的命令：发布的程序没有 migrate 时才带挂上全部自带命令的构建标签。
+func TestMigrateNewApplyHint(t *testing.T) {
+	tests := []struct {
+		name     string
+		commands []string // drugox new 的参数
+		want     string
+	}{
+		{"all commands", nil, "go run ./cmd/app migrate up"},
+		{"migrate listed", []string{"--commands", "version,migrate"}, "go run ./cmd/app migrate up"},
+		{"migrate left out", []string{"--commands", "version,serve"}, "go run -tags drugox_app_all_commands ./cmd/app migrate up"},
+		{"no commands", []string{"--no-commands"}, "go run -tags drugox_app_all_commands ./cmd/app migrate up"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			require.NoError(t, runMigrateNew(t.Context(), &out, newProject(t, tt.commands...), migrateNewOptions{Module: "order", Name: "add_note"}, time.Now()))
+			assert.Contains(t, out.String(), "  - run make init (or "+tt.want+") to apply the migrations\n")
+		})
+	}
 }
 
 func TestMigrateNewEmbedHint(t *testing.T) {

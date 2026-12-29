@@ -78,8 +78,8 @@ number in the group plus 1, the date is today (local time), and the module only 
 Without --driver it creates one file for every database, with _ as the driver. With --driver it creates
 one file per driver sharing the number; add _ to also create a file for the other databases.
 
-Write the SQL in the files, then run make init (or go run -tags drugox_app_all_commands ./cmd/app migrate up:
-the tag mounts migrate even when the project leaves it out of the shipped binary). Do not change
+Write the SQL in the files, then run make init (or go run ./cmd/app migrate up; when BuiltinCommands in
+cmd/app/main.go leaves out migrate, add -tags drugox_app_all_commands, which mounts it). Do not change
 migrations that have been applied; to undo a change, create a new migration. With --dry-run nothing is
 created: it prints the file names it would create.`),
 		Example: `  drugox migrate new product add_products_sku
@@ -170,8 +170,16 @@ func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrate
 	fmt.Fprintf(out, "\n%s\n", mlang.T(ctx, "Next steps:"))
 	fmt.Fprintf(out, "  - %s\n", mlang.T(ctx, "write the SQL in the files, ending every statement with a semicolon"))
 	migrationsEmbedHint(ctx, out, root)
-	fmt.Fprintf(out, "  - %s\n", mlang.T(ctx, "run make init (or go run -tags drugox_app_all_commands ./cmd/app migrate up) to apply the migrations"))
+	fmt.Fprintf(out, "  - %s\n", mlang.T(ctx, "run make init (or {{.Command}}) to apply the migrations", map[string]any{"Command": migrateUpCommand(root)}))
 	return nil
+}
+
+// migrateUpCommand 返回在项目根目录 root 执行迁移的命令：发布的程序没有 migrate 时带上挂上全部自带命令的构建标签。
+func migrateUpCommand(root string) string {
+	if commands, filtered := projectCommands(root); filtered && !slices.Contains(commands, "migrate") {
+		return "go run -tags " + allCommandsTag + " ./cmd/app migrate up"
+	}
+	return "go run ./cmd/app migrate up"
 }
 
 // migrationsEmbedHint 在项目根目录 root 下没有 migrations/embed.go 时往 out 写一条下一步提示：
