@@ -56,6 +56,29 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 - **topic 和消费组每次部署都建。** 两个 `create` 已有的不动，可以每次执行。先建消费组再启动消费者，`auto_offset_reset: latest` 的消费组才不会漏掉启动前那段时间的消息。数据库做后端时，队列的表由迁移建，所以 `migrate up` 在前。
 - **先看再做。** `migrate up --dry-run` 列出要执行的文件；`queue topic create --dry-run`、`queue consumer create --dry-run` 打印数据库后端要执行的 SQL，可以交给 DBA 执行。
 
+### 逐个迁移业务库
+
+有多个业务库或租户库时，`migrate up` 在第一个失败的库停下，后面的库都没执行。要让一个库的失败不耽误其他库，就按 `migrate status` 列出的连接逐个执行，最后汇总失败的：
+
+```bash
+#!/bin/sh
+group=business                                # profile saas 的业务库；tenant-db 的租户库改成 tenant
+app migrate up --group default || exit 1      # 先迁移公共库；消息队列用数据库时，再照这行执行 --group queue
+
+failed=
+for conn in $(app migrate status --group "$group" | awk -v p="$group." 'index($1, p) == 1 { print substr($1, length(p) + 1) }'); do
+  app migrate up --group "$group" --conn "$conn" || failed="$failed $conn"
+done
+
+if [ -n "$failed" ]; then
+  echo "migrations failed:$failed" >&2
+  exit 1
+fi
+app migrate status --group "$group"           # 一个库都没查到时也以失败退出
+```
+
+每个库的失败原因在它自己那次 `migrate up` 的输出里。修好后整个重新执行：已经是最新的库只记一条 `mmigrate up to date`。全部成功后再更新 `serve` 和消费者，不然新代码会在没迁移的库上出错。脚本适用于每个库一个连接的项目，两个 profile 都是这样。
+
 ## 健康检查和关闭
 
 | 地址 | 用途 |
