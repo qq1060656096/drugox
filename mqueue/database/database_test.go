@@ -21,6 +21,7 @@ import (
 	"github.com/qq1060656096/drugox/internal/mqueuetest"
 	"github.com/qq1060656096/drugox/mdb"
 	_ "github.com/qq1060656096/drugox/mdb/sqlite" // 注册 mdb 的 sqlite 驱动
+	"github.com/qq1060656096/drugox/mlog"
 	"github.com/qq1060656096/drugox/mmigrate"
 	"github.com/qq1060656096/drugox/mqueue"
 )
@@ -771,11 +772,13 @@ func TestMembershipChangesNoticedQuickly(t *testing.T) {
 func TestRevokeTimeout(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 2}, 0)
+		logs := &logRecorder{}
+		c.logger = slog.New(logs)
 		unblock := make(chan struct{})
 		// run 在后台以消费组 g 的成员运行 Consume；fn 把 Claim 发到返回的通道，ctx 结束后不理会，等 unblock 关闭才返回
 		run := func() (<-chan mqueue.Claim, func()) {
 			claims := make(chan mqueue.Claim, 4)
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(mlog.WithAttrs(t.Context(), slog.String("group_id", "g"))) // mqueue 也这样带上
 			done := make(chan error, 1)
 			go func() {
 				done <- c.Consume(ctx, mqueue.ConsumeOptions{
@@ -811,6 +814,12 @@ func TestRevokeTimeout(t *testing.T) {
 		close(unblock)
 		stop2()
 		stop1()
+
+		assert.Contains(t, logs.text(), "INFO consumer group rebalanced")
+		assert.Contains(t, logs.text(), "ERROR partition released after rebalance timeout, handler still running")
+		for line := range strings.Lines(logs.text()) {
+			assert.Equal(t, 1, strings.Count(line, "group_id="), "group_id is logged once: %s", line)
+		}
 	})
 }
 

@@ -413,7 +413,8 @@ func (m *member) applyAssignment(ctx context.Context, target map[topicPartition]
 	if len(added) > 0 || len(revoked) > 0 {
 		slices.Sort(added)
 		slices.Sort(revoked)
-		m.c.logger.LogAttrs(ctx, slog.LevelInfo, "consumer group rebalanced", slog.String("group_id", m.group),
+		// group_id 已经在 ctx 的日志字段里，这里的日志都不用再写
+		m.c.logger.LogAttrs(ctx, slog.LevelInfo, "consumer group rebalanced",
 			slog.String("member", m.id), slog.Any("assigned", added), slog.Any("revoked", revoked))
 	}
 }
@@ -435,7 +436,7 @@ func (m *member) releaseOverdue(ctx context.Context) {
 		}
 		r.released = true
 		m.c.logger.LogAttrs(ctx, slog.LevelError, "partition released after rebalance timeout, handler still running",
-			slog.String("group_id", m.group), slog.String("member", m.id), slog.String("topic", tp.Topic), slog.Int("partition", tp.Part),
+			slog.String("member", m.id), slog.String("topic", tp.Topic), slog.Int("partition", tp.Part),
 			slog.Duration("rebalance_timeout", m.rebalance))
 		m.release(ctx, tp)
 	}

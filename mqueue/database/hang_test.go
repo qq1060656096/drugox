@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"github.com/qq1060656096/drugox/mlog"
 	"github.com/qq1060656096/drugox/mqueue"
 )
 
@@ -83,9 +84,11 @@ func (r *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
 
 func (r *logRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 
-func (r *logRecorder) Handle(_ context.Context, rec slog.Record) error {
+// Handle 同 mlog，把 ctx 里的字段也写进这一条。
+func (r *logRecorder) Handle(ctx context.Context, rec slog.Record) error {
 	var b strings.Builder
 	b.WriteString(rec.Level.String() + " " + rec.Message)
+	rec.AddAttrs(mlog.AttrsFromContext(ctx)...)
 	rec.Attrs(func(a slog.Attr) bool {
 		b.WriteString(" " + a.String())
 		return true
