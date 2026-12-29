@@ -101,3 +101,33 @@ func TestMakefileTestDSN(t *testing.T) {
 		})
 	}
 }
+
+// TestMakefileFmtSkipsVendor 检查 make fmt、make fmt-check 只管项目自己的代码：go mod vendor 放进来的不检查、不改。
+func TestMakefileFmtSkipsVendor(t *testing.T) {
+	if _, err := exec.LookPath("gofmt"); err != nil {
+		t.Skip("gofmt is not installed")
+	}
+	const messy = "package x\nvar  A   = 1\n"
+	for _, p := range []string{"empty", "hello"} {
+		t.Run(p, func(t *testing.T) {
+			dir := newProject(t, "--profile", p)
+			const vendored, own = "vendor/example.com/x/x.go", "internal/my pkg/x.go"
+			writeText(t, dir, vendored, messy)
+			out, err := runMake(t, dir, "", nil, "fmt-check")
+			require.NoError(t, err, out)
+
+			writeText(t, dir, own, messy)
+			out, err = runMake(t, dir, "", nil, "fmt-check")
+			require.Error(t, err)
+			assert.Contains(t, out, "These files need gofmt:\n./"+own+"\n")
+			assert.NotContains(t, out, "vendor")
+
+			out, err = runMake(t, dir, "", nil, "fmt")
+			require.NoError(t, err, out)
+			assert.Equal(t, "package x\n\nvar A = 1\n", readText(t, dir, own))
+			assert.Equal(t, messy, readText(t, dir, vendored), "vendored code stays as it is")
+			out, err = runMake(t, dir, "", nil, "fmt-check")
+			require.NoError(t, err, out)
+		})
+	}
+}

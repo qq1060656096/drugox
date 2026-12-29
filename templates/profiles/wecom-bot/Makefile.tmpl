@@ -129,13 +129,16 @@ lint:
 	@test -x "$(GOLANGCI_LINT)" || GOBIN="$(BIN)" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 	"$(GOLANGCI_LINT)" run ./...
 
+# gofmt 不会跳过 vendor：用了 go mod vendor 的项目，里面的第三方代码不检查也不改
+GO_FILES := find . -path ./vendor -prune -o -name '*.go' -print0
+
 ## fmt: Format code
 fmt:
-	gofmt -w .
+	$(GO_FILES) | xargs -0 gofmt -w
 
 ## fmt-check: Check code formatting
 fmt-check:
-	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "These files need gofmt:"; echo "$$out"; exit 1; fi
+	@out="$$($(GO_FILES) | xargs -0 gofmt -l)"; if [ -n "$$out" ]; then echo "These files need gofmt:"; echo "$$out"; exit 1; fi
 
 ## vet: Run static checks
 vet:
