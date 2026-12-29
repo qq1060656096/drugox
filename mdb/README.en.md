@@ -127,7 +127,8 @@ func openManager(ctx context.Context, cfg mdb.Config) (*mdb.Manager, error) {
 ```
 
 - `WithLogger` sets the logger for SQL statements. The last call wins. Omitting the option or passing `nil` in the last call selects `slog.Default()`.
-- The default logger reports errors and queries slower than 200 milliseconds. It ignores record-not-found errors. Each entry includes `group` and `connection`. The switch statement and subsequent queries in that session also include `database`.
+- Failed statements are logged at ERROR and those slower than 200 milliseconds at WARN. Record-not-found does not count as a failure. Everything else is logged at DEBUG and appears only when the logger has DEBUG enabled. In an application, set `log.level` to `debug` in the configuration; see [mlog: levels](../mlog/README.md#级别). To see a single statement, call `db.Debug()`, which logs it at INFO.
+- Each entry includes `group` and `connection`. The switch statement and subsequent queries in that session also include `database`.
 - Each pool gets a fresh `gorm.Config`. The manager runs `WithGormConfig` callbacks in order, skipping `nil` callbacks. Switching databases preserves a custom `Logger`. Avoid calling `AddConn`, `AcquireConn`, `ResolveConn` or `Close` on the same manager from a callback.
 
 ## Default database and context

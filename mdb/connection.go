@@ -27,25 +27,62 @@ type Connection struct {
 	users    int    // 受所属 Manager.mu 保护，包含正在检查该池的 Ping
 }
 
-// poolLogger 让切库会话能从默认日志器派生带库名的日志器。
+// poolLogger 是默认的 SQL 日志器，保留 base 供切库会话派生带库名的日志器。
+// 正常执行的 SQL 按 DEBUG 记，base 没启用 DEBUG 时不记。LogMode 和 GORM 自己的提示仍按原来的级别处理，
+// 因此 db.Debug() 可以单独让一条 SQL 按 INFO 记。
 type poolLogger struct {
 	logger.Interface
-	base *slog.Logger
+	plain logger.Interface
+	base  *slog.Logger
 }
 
-func sqlLogger(l *slog.Logger) logger.Interface {
+func newPoolLogger(base *slog.Logger) *poolLogger {
+	return &poolLogger{
+		Interface: sqlLogger(slog.New(debugHandler{base.Handler()}), logger.Info),
+		plain:     sqlLogger(base, logger.Warn),
+		base:      base,
+	}
+}
+
+func (l *poolLogger) LogMode(level logger.LogLevel) logger.Interface { return l.plain.LogMode(level) }
+
+func (l *poolLogger) Info(ctx context.Context, msg string, args ...any) {
+	l.plain.Info(ctx, msg, args...)
+}
+
+func sqlLogger(l *slog.Logger, level logger.LogLevel) logger.Interface {
 	return logger.NewSlogLogger(l, logger.Config{
 		SlowThreshold:             200 * time.Millisecond,
-		LogLevel:                  logger.Warn,
+		LogLevel:                  level,
 		IgnoreRecordNotFoundError: true,
 	})
+}
+
+// debugHandler 把 INFO 换成 DEBUG：GORM 用 INFO 记正常执行的 SQL。
+// 在 handler 里换而不是包装 Trace，日志的 source 才会指向调用方。
+type debugHandler struct{ slog.Handler }
+
+func (h debugHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.Handler.Enabled(ctx, infoToDebug(level))
+}
+
+func (h debugHandler) Handle(ctx context.Context, r slog.Record) error {
+	r.Level = infoToDebug(r.Level)
+	return h.Handler.Handle(ctx, r)
+}
+
+func infoToDebug(level slog.Level) slog.Level {
+	if level == slog.LevelInfo {
+		return slog.LevelDebug
+	}
+	return level
 }
 
 // open 打开连接池并检查能否连上，ctx 结束时停止连接。
 func (o *options) open(ctx context.Context, k key, cfg ConnConfig) (*Connection, error) {
 	d := lookupDriver(cfg.Driver)
 	log := o.log.With("group", k.group, "connection", k.name)
-	opts := &gorm.Config{Logger: &poolLogger{sqlLogger(log), log}}
+	opts := &gorm.Config{Logger: newPoolLogger(log)}
 	for _, fn := range o.hooks {
 		fn(opts)
 	}
@@ -126,7 +163,7 @@ func (c *Connection) Use(pinned *gorm.DB, name string) (*gorm.DB, error) {
 	// 默认写事务会从 Config 恢复连接。只修改新会话，避免后续读写退回池中。
 	db.Config.ConnPool = raw
 	if l, ok := pinned.Logger.(*poolLogger); ok && l == c.db.Logger {
-		db.Logger = sqlLogger(l.base.With("database", name))
+		db.Logger = newPoolLogger(l.base.With("database", name))
 	}
 	if err := db.Exec(stmt).Error; err != nil {
 		return nil, err

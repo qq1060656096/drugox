@@ -127,7 +127,8 @@ func openManager(ctx context.Context, cfg mdb.Config) (*mdb.Manager, error) {
 ```
 
 - `WithLogger` 指定 SQL 日志的接收者。多次设置以最后一次为准，省略或最后传入 `nil` 时使用 `slog.Default()`。
-- 默认记录错误和超过 200 毫秒的慢查询，忽略记录不存在的错误。日志带有 `group` 和 `connection`。切库语句和切库后的会话还带有 `database`。
+- 失败的 SQL 按 ERROR 记，超过 200 毫秒的按 WARN 记，记录不存在不算失败。其余的按 DEBUG 记，接收者启用 DEBUG 时才写出来，应用里是把配置的 `log.level` 改成 `debug`，见 [mlog：级别](../mlog/README.md#级别)。只看某一条时调用 `db.Debug()`，它按 INFO 记。
+- 日志带有 `group` 和 `connection`。切库语句和切库后的会话还带有 `database`。
 - 每次开池都会创建独立的 `gorm.Config`，按顺序执行 `WithGormConfig` 回调，跳过 `nil`。自定义的 `Logger` 在切库时保留。回调内不要对同一管理器调用 `AddConn`、`AcquireConn`、`ResolveConn` 或 `Close`。
 
 ## 默认库和上下文

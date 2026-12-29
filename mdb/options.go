@@ -26,6 +26,7 @@ func newOptions(opts ...Option) options {
 }
 
 // WithLogger 指定 SQL 日志的接收者。最后一次设置生效，传入 nil 时使用 slog.Default()。
+// 失败的 SQL 按 ERROR 记，慢查询按 WARN 记，其余的按 DEBUG 记。
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) { o.log = l }
 }

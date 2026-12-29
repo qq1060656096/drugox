@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -220,4 +221,50 @@ func TestLogger(t *testing.T) {
 		require.Same(t, custom, db.Logger)
 		return nil
 	}))
+}
+
+// TestDebugLogger 验证启用 debug 时正常执行的 SQL 按 DEBUG 记，失败的级别不变；没启用时不记。
+func TestDebugLogger(t *testing.T) {
+	var buf bytes.Buffer
+	level := new(slog.LevelVar)
+	level.Set(slog.LevelDebug)
+	out := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: level, AddSource: true}))
+	m := newManager(t, mdb.Config{"biz": {"a": clusterConfig()}}, mdb.WithLogger(out))
+	c := m.MustConn("biz", "a")
+	last := func() map[string]any {
+		t.Helper()
+		lines := bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n"))
+		buf.Reset()
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal(lines[len(lines)-1], &entry))
+		return entry
+	}
+
+	require.NoError(t, c.DB().Exec("SELECT ?", "pen").Error)
+	entry := last()
+	assert.Equal(t, "DEBUG", entry["level"])
+	assert.Equal(t, `SELECT "pen"`, entry["trace"].(map[string]any)["sql"])
+	assert.Contains(t, entry["source"].(map[string]any)["file"], "connection_test.go")
+
+	require.NoError(t, c.DB().Connection(func(pinned *gorm.DB) error {
+		db, err := c.Use(pinned, "shop")
+		require.NoError(t, err)
+		return db.Exec("SELECT 1").Error
+	}))
+	entry = last()
+	assert.Equal(t, "DEBUG", entry["level"])
+	assert.Equal(t, "shop", entry["database"])
+
+	require.ErrorIs(t, c.DB().Table("sqlite_master").Where("name = ?", "nope").Take(&map[string]any{}).Error, gorm.ErrRecordNotFound)
+	assert.Equal(t, "DEBUG", last()["level"])
+	require.Error(t, c.DB().Exec("SELECT * FROM nope").Error)
+	assert.Equal(t, "ERROR", last()["level"])
+	require.NoError(t, c.DB().Session(&gorm.Session{Logger: logger.Discard}).Exec("SELECT 1").Error)
+	assert.Empty(t, buf.String())
+
+	level.Set(slog.LevelInfo)
+	require.NoError(t, c.DB().Exec("SELECT 1").Error)
+	assert.Empty(t, buf.String())
+	require.NoError(t, c.DB().Debug().Exec("SELECT 1").Error) // 单次打开，仍是 INFO
+	assert.Equal(t, "INFO", last()["level"])
 }
