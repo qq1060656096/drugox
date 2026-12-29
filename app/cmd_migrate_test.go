@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -216,20 +217,20 @@ func TestWriteMigrations(t *testing.T) {
 		"business.cluster_1.tenant_2  mysql   000001   000003  000002, 000003\n", out.String())
 }
 
-// TestPrepareMigrations 验证独立命令按过滤条件发现新连接，预览只读，准备失败时终止迁移。
+// TestPrepareMigrations 验证独立命令按过滤条件发现新连接，调用时只打开了默认连接，预览只读，准备失败时终止迁移。
 func TestPrepareMigrations(t *testing.T) {
-	cfg, _ := writeConfig(t, baseConfig(t)+sqliteDatabase(t))
+	cfg, _ := writeConfig(t, baseConfig(t)+brokenDatabase(t)) // 没选中的库坏了不影响
 	target := mdb.ConnConfig{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "new.db")}
 	opts := Options{ConfigFile: cfg, Migrations: migrations(map[string]string{
 		"business/000001_20261228_create_goods.goods.sqlite.sql": "CREATE TABLE goods (id INTEGER PRIMARY KEY);",
 	})}
 	calls := 0
-	opts.PrepareMigrations = func(ctx context.Context, a *App, f mmigrate.Filter) error {
+	opts.PrepareMigrations = func(ctx context.Context, a *App, f mmigrate.Filter) (mdb.Config, error) {
 		calls++
 		require.NoError(t, ctx.Err())
 		require.Equal(t, mmigrate.Filter{Group: "business", Conn: "shop"}, f)
-		_, err := a.DB.AddConn(ctx, f.Group, f.Conn, target)
-		return err
+		require.Equal(t, []string{"default"}, a.DB.Groups())
+		return mdb.Config{f.Group: {f.Conn: target}}, nil
 	}
 	run := func(args ...string) string {
 		t.Helper()
@@ -242,7 +243,71 @@ func TestPrepareMigrations(t *testing.T) {
 	run("up")
 	assert.Empty(t, run("up", "--dry-run"))
 	assert.Equal(t, 4, calls)
-	opts.PrepareMigrations = func(context.Context, *App, mmigrate.Filter) error { return assert.AnError }
+	opts.PrepareMigrations = func(context.Context, *App, mmigrate.Filter) (mdb.Config, error) { return nil, assert.AnError }
 	_, _, err := executeOptions(t, testContext(t), opts, "migrate", "up")
 	require.ErrorIs(t, err, assert.AnError)
+
+	// 默认连接打不开时不知道还有哪些库：选中别的库也报它的错误，status 仍然列出配置里的库
+	missing := filepath.Join(t.TempDir(), "missing", "app.db")
+	opts.ConfigFile, _ = writeConfig(t, baseConfig(t)+fmt.Sprintf("database:\n  default:\n    default: {driver: sqlite, dsn: %q}\n", missing))
+	opts.PrepareMigrations = func(context.Context, *App, mmigrate.Filter) (mdb.Config, error) {
+		t.Error("called without the default connection")
+		return nil, nil
+	}
+	_, _, err = executeOptions(t, testContext(t), opts, "migrate", "status", "--group", "business")
+	require.ErrorContains(t, err, "mdb: open default.default: ")
+	opts.Migrations = migrations(map[string]string{"default/000001_20261228_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);"})
+	out, _, err := executeOptions(t, testContext(t), opts, "migrate", "status")
+	require.ErrorContains(t, err, "mmigrate: status sqlite default.default: mdb: open default.default: ")
+	assert.Contains(t, out, "default.default  sqlite  -        000001  error\n")
+}
+
+// brokenDatabase 返回 database 段：default.default 是能用的 SQLite 数据库，default.archive 打不开。
+func brokenDatabase(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	return fmt.Sprintf("database:\n  default:\n    default: {driver: sqlite, dsn: %q}\n    archive: {driver: sqlite, dsn: %q}\n",
+		filepath.Join(dir, "app.db"), filepath.Join(dir, "missing", "archive.db"))
+}
+
+// TestMigrateUnavailable 验证一个库打不开时：status 照样列出所有库，以错误结束；up 和它的 --dry-run 什么都不执行，提示先处理其他库；
+// 用 --conn 只处理其他库时照常执行。
+func TestMigrateUnavailable(t *testing.T) {
+	cfg, _ := writeConfig(t, baseConfig(t)+brokenDatabase(t))
+	opts := Options{ConfigFile: cfg, Migrations: migrations(map[string]string{
+		"default/000001_20261210_create_users.user._.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+	})}
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		return executeOptions(t, testContext(t), opts, append([]string{"migrate"}, args...)...)
+	}
+	status := func(pending string) {
+		t.Helper()
+		out, errOut, err := run("status")
+		require.ErrorContains(t, err, "mmigrate: status sqlite default.archive: mdb: open default.archive: ")
+		assert.Equal(t, ""+
+			"TARGET           DRIVER  VERSION  LATEST  PENDING\n"+
+			"default.archive  sqlite  -        000001  error\n"+
+			"default.default  sqlite  "+pending+"\n", out)
+		assert.Empty(t, errOut)
+	}
+	const hint = "\nnothing was applied; to migrate the other databases first, select them with --conn or --group"
+	status("-        000001  000001")
+	for _, args := range [][]string{{"up"}, {"up", "--dry-run"}} {
+		out, _, err := run(args...)
+		require.ErrorContains(t, err, "sqlite default.archive: mdb: open default.archive: ", args)
+		assert.ErrorContains(t, err, hint, args)
+		assert.Empty(t, out, args)
+	}
+	status("-        000001  000001")
+
+	_, _, err := run("up", "--conn", "archive")
+	require.ErrorContains(t, err, "mdb: open default.archive: ")
+	assert.NotContains(t, err.Error(), hint, "there is no other database")
+	_, _, err = run("up", "--conn", "default")
+	require.NoError(t, err)
+	status("000001   000001  -")
+	out, _, err := run("status", "--conn", "default")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "archive")
 }

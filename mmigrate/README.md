@@ -318,10 +318,11 @@ err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 | `PlanCreate(dir, module, name, now, drivers...) ([]string, error)` | 返回 `Create` 会生成的文件路径，不建目录也不建文件，用来预先显示 |
 | `New(db, fsys, opts...) *Migrator` | 创建 `Migrator`，`fsys` 是迁移目录，每个子目录是一个分组 |
 | `WithDatabases(group, conn, names...)` | 指定共享连接的迁移库名，按名称排序并去重 |
+| `WithUnavailable(group, conn, driver, err)` | 登记一个没打开的连接：`Status` 照样列出它，`Err` 是原因；`Up` 选中它时返回 `err`，一个库都不动 |
 | `WithLogger(l)` | `New` 的选项，设置日志输出到的 logger，默认 `slog.Default()` |
 | `Filter` | 按分组、连接、库选择目标，字段为空表示不过滤 |
 | `(*Migrator).Up(ctx, f) error` | 执行所有还没执行的迁移 |
-| `(*Migrator).Status(ctx, f) ([]Status, error)` | 每个目标库执行到的序号、最大序号和待执行的序号，执行过的迁移和文件对不上、早先的记录表里有没搬过来的记录时 `Mismatch` 不为 `nil` |
+| `(*Migrator).Status(ctx, f) ([]Status, error)` | 每个目标库执行到的序号、最大序号和待执行的序号，执行过的迁移和文件对不上、早先的记录表里有没搬过来的记录时 `Mismatch` 不为 `nil`，某个库读不到时 `Err` 不为 `nil`、接着读下一个 |
 | `Status` | `Status` 返回的一项 |
 
 完整文档：

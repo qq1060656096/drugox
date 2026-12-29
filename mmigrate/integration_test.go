@@ -130,8 +130,9 @@ func TestIntegrationSQLServerSchemas(t *testing.T) {
 	mgr := openManager(t, mdb.Config{"default": {"default": {Driver: "sqlserver", DSN: second}}})
 	require.NoError(t, mgr.MustDefault().DB().Exec("ALTER TABLE mmigrate_applied DROP COLUMN checksum").Error)
 	m, _ := newMigrator(mgr, files)
-	_, err := m.Status(ctx, Filter{})
+	statuses, err := m.Status(ctx, Filter{})
 	require.NoError(t, err)
+	require.NoError(t, statuses[0].Err)
 	require.NoError(t, m.Up(ctx, Filter{}))
 }
 

@@ -5,15 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mlang"
+	"github.com/qq1060656096/drugox/mlog"
 	"github.com/qq1060656096/drugox/mmigrate"
 )
 
@@ -41,10 +45,12 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 			"the largest number in the files (LATEST) and the pending numbers. It only reads the databases.\n"+
 			"PENDING is mismatch when an applied migration no longer matches its file, or when the old\n"+
 			"record table mmigrate_history has records missing from mmigrate_applied: migrate up refuses\n"+
-			"to run on that database, and the reason is printed on stderr."),
+			"to run on that database, and the reason is printed on stderr.\n"+
+			"PENDING is error when a database cannot be opened or read: the others are still listed, and\n"+
+			"the command prints the reasons and fails."),
 		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return withMigrator(lctx, cmd, opts, f, func(m *mmigrate.Migrator) error {
+			return withMigrator(lctx, cmd, opts, f, func(m *mmigrate.Migrator, _ []error) error {
 				statuses, err := m.Status(cmd.Context(), f)
 				if err != nil {
 					return err
@@ -56,12 +62,14 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 				if err := writeMigrations(cmd.OutOrStdout(), statuses); err != nil {
 					return err
 				}
+				var errs []error
 				for _, s := range statuses {
 					if s.Mismatch != nil {
 						fmt.Fprintln(cmd.ErrOrStderr(), s.Mismatch)
 					}
+					errs = append(errs, s.Err)
 				}
-				return nil
+				return errors.Join(errs...)
 			})
 		},
 	}, migrateUpCommand(lctx, opts, &f))
@@ -77,6 +85,8 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 		Long: mlang.T(lctx, "Apply the pending migrations on every target database, in order, and log each one\n"+
 			"on the migrate channel. Migrations only go forward; to undo a change, add a new migration.\n"+
 			"It stops at the first error; fix it and run again to continue from the failed migration.\n"+
+			"When a selected database cannot be opened nothing is applied: select the others with --conn\n"+
+			"or --group to migrate them first.\n"+
 			"Databases are not locked: run it from one place, such as one step of a deployment,\n"+
 			"not on every replica at startup. On SIGINT or SIGTERM the running migration is finished and\n"+
 			"recorded first; a second signal exits at once.\n"+
@@ -89,11 +99,17 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 			defer stop()
 			context.AfterFunc(ctx, stop) // 等正在执行的迁移时再收到信号，按默认行为直接退出
 			cmd.SetContext(ctx)
-			return withMigrator(lctx, cmd, opts, *f, func(m *mmigrate.Migrator) error {
+			return withMigrator(lctx, cmd, opts, *f, func(m *mmigrate.Migrator, unopened []error) error {
+				up := func() error { return m.Up(ctx, *f) }
 				if dryRun {
-					return previewMigrations(lctx, cmd, m, *f)
+					up = func() error { return previewMigrations(lctx, cmd, m, *f) }
 				}
-				return m.Up(cmd.Context(), *f)
+				err := up()
+				if slices.ContainsFunc(unopened, func(e error) bool { return errors.Is(err, e) }) {
+					return clilang.WrapError(err.Error()+"\n"+mlang.T(lctx,
+						"nothing was applied; to migrate the other databases first, select them with --conn or --group"), err)
+				}
+				return err
 			})
 		},
 	}
@@ -101,32 +117,106 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 	return cmd
 }
 
-// withMigrator 用 opts.Migrations 创建 Migrator 后调用 fn。App 只创建（见 newWithoutHandlers）不 Boot，结束后用 http.shutdown_timeout 调用 Shutdown。
-// 没有迁移时只提示，不读配置。提示和自己的错误信息用 lctx 翻译。
-func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filter mmigrate.Filter, fn func(*mmigrate.Migrator) error) (err error) {
+// withMigrator 用 opts.Migrations 创建 Migrator 后调用 fn，unopened 见 openTargets。
+// 不用 New 创建 App：它要打开配置里的所有库，一个连不上，别的库也看不了、迁移不了。这里只创建迁移要用的日志、翻译和选中的连接，
+// 不 Boot，结束后用 http.shutdown_timeout 调用 Shutdown。没有迁移时只提示，不读配置。提示和自己的错误信息用 lctx 翻译。
+func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filter mmigrate.Filter, fn func(m *mmigrate.Migrator, unopened []error) error) (err error) {
 	if opts.Migrations == nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no migrations registered"))
 		return nil
 	}
-	a, err := newWithoutHandlers(cmd.Context(), *opts)
+	src, s, err := loadConfig(*opts)
 	if err != nil {
 		return err
 	}
+	a := &App{Name: s.app.Name, Env: s.app.Env, Config: src, Modules: opts.Modules, http: s.http}
 	defer func() {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(cmd.Context()), a.http.ShutdownTimeout)
 		defer cancel()
 		err = errors.Join(err, a.Shutdown(sctx))
 	}()
-	if a.DB == nil {
+	if a.Log, err = mlog.New(s.log); err != nil {
+		return err
+	}
+	if a.Lang, err = newTranslator(s.lang, opts.Modules); err != nil {
+		return err
+	}
+	if len(s.database) == 0 {
 		return errors.New(mlang.T(lctx, "app: migrate: the database section is not configured"))
 	}
-	if opts.PrepareMigrations != nil {
-		if err := opts.PrepareMigrations(cmd.Context(), a, filter); err != nil {
-			return err
+	if a.DB, err = mdb.New(cmd.Context(), nil, mdb.WithLogger(a.Log.Channel("database"))); err != nil {
+		return err
+	}
+	options, unopened, err := openTargets(cmd.Context(), a, s.database, opts, filter)
+	if err != nil {
+		return err
+	}
+	options = append(options, mmigrate.WithLogger(a.Log.Channel("migrate")))
+	return fn(mmigrate.New(a.DB, opts.Migrations, append(options, opts.MigrationOptions...)...), unopened)
+}
+
+// errNotSelected 是 openTargets 登记没被选中的连接用的原因。迁移命令只处理选中的，它不会出现在输出里。
+var errNotSelected = errors.New("app: migrate: connection not selected")
+
+// openTargets 把 filter 选中的连接逐个打开、加进 a.DB：dbs 是配置里的，opts.PrepareMigrations 返回其余的。
+// 打不开的不停下，和没选中的一起用返回的 options 登记给 Migrator。选中的有些打不开、有些打开了时，unopened 是打不开的错误，
+// 都打不开时是空的：没有别的库可以先处理。
+func openTargets(ctx context.Context, a *App, dbs mdb.Config, opts *Options, filter mmigrate.Filter) (options []mmigrate.Option, unopened []error, err error) {
+	selected := func(group, conn string) bool {
+		return (filter.Group == "" || filter.Group == group) && (filter.Conn == "" || filter.Conn == conn)
+	}
+	opened := make(map[[2]string]error) // 已经打开过的连接，值是打开的错误
+	open := func(group, conn string) error {
+		k := [2]string{group, conn}
+		err, ok := opened[k]
+		if !ok {
+			_, err = a.DB.AddConn(ctx, group, conn, dbs[group][conn])
+			opened[k] = err
+		}
+		return err
+	}
+	if _, ok := dbs["default"]["default"]; opts.PrepareMigrations != nil {
+		var openErr error
+		if ok {
+			openErr = open("default", "default")
+		}
+		switch {
+		case openErr == nil:
+			extra, err := opts.PrepareMigrations(ctx, a, filter)
+			if err != nil {
+				return nil, nil, err
+			}
+			for group, conns := range extra {
+				if dbs[group] == nil {
+					dbs[group] = make(map[string]mdb.ConnConfig)
+				}
+				maps.Copy(dbs[group], conns)
+			}
+		case !selected("default", "default"):
+			return nil, nil, openErr // 不知道还有哪些目标库，选中的可能就在里面
 		}
 	}
-	options := append([]mmigrate.Option{mmigrate.WithLogger(a.Log.Channel("migrate"))}, opts.MigrationOptions...)
-	return fn(mmigrate.New(a.DB, opts.Migrations, options...))
+	usable := false
+	for _, group := range slices.Sorted(maps.Keys(dbs)) {
+		for _, conn := range slices.Sorted(maps.Keys(dbs[group])) {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			err := errNotSelected
+			if selected(group, conn) {
+				if err = open(group, conn); err == nil {
+					usable = true
+					continue
+				}
+				unopened = append(unopened, err)
+			}
+			options = append(options, mmigrate.WithUnavailable(group, conn, dbs[group][conn].Driver, err))
+		}
+	}
+	if !usable {
+		unopened = nil
+	}
+	return options, unopened, nil
 }
 
 // previewMigrations 实现 migrate up 的 --dry-run：用只读的 Status 算出 f 选中的每个目标库待执行的迁移，
@@ -135,6 +225,13 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filte
 func previewMigrations(lctx context.Context, cmd *cobra.Command, m *mmigrate.Migrator, f mmigrate.Filter) error {
 	statuses, err := m.Status(cmd.Context(), f)
 	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, s := range statuses {
+		errs = append(errs, s.Err)
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
 	for _, s := range statuses {
@@ -162,7 +259,7 @@ func previewMigrations(lctx context.Context, cmd *cobra.Command, m *mmigrate.Mig
 
 // writeMigrations 把迁移状态按执行顺序写成对齐的表格：目标库 <分组>.<连接>[.<库>]、驱动、
 // 执行到的序号、最大序号和待执行的序号。还没执行过的序号写 "-"，数据库比代码新时待执行一栏写 ahead of files，
-// 执行过的迁移和文件对不上、早先的记录表里有没搬过来的记录时写 mismatch。
+// 执行过的迁移和文件对不上、早先的记录表里有没搬过来的记录时写 mismatch，读不到状态时写 error。
 func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TARGET\tDRIVER\tVERSION\tLATEST\tPENDING")
@@ -173,6 +270,8 @@ func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 		}
 		p := joinOrDash(pending)
 		switch {
+		case s.Err != nil:
+			p = "error"
 		case s.Mismatch != nil:
 			p = "mismatch"
 		case s.Version > s.Latest:

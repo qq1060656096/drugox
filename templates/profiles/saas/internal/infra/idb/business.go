@@ -222,56 +222,9 @@ func (c BusinessConfig) OpenDefaultConnection(ctx context.Context, dbs *mdb.Mana
 	if err != nil {
 		return err
 	}
-	return c.loadConnections(ctx, dbs, first.Name, first)
-}
-
-// LoadConnections 在迁移时打开默认业务库和已登记的业务库。指定库名时只打开该库。
-func (c BusinessConfig) LoadConnections(ctx context.Context, dbs *mdb.Manager, name string) error {
-	var first address
-	if c.Driver != "" {
-		var err error
-		first, err = c.defaultAddress()
-		if err != nil {
-			return err
-		}
-	}
-	return c.loadConnections(ctx, dbs, name, first)
-}
-
-func (c BusinessConfig) loadConnections(ctx context.Context, dbs *mdb.Manager, name string, first address) error {
-	public, err := dbs.Default()
+	entries, err := registeredDatabases(ctx, dbs, first.Name, first)
 	if err != nil {
 		return err
-	}
-	db := public.DB().WithContext(ctx)
-	var entries []address
-	table, column := "business_database", "host"
-	if db.Name() == "oracle" {
-		// Oracle 数据字典中不带引号的标识符用大写。
-		table, column = "BUSINESS_DATABASE", "HOST"
-	}
-	hasRegistry := db.Migrator().HasColumn(table, column)
-	if !hasRegistry {
-		// HasColumn 无法区分未建表和查询失败。只有确认表不存在时才可以使用初始地址。
-		tables, err := db.Migrator().GetTables()
-		if err != nil {
-			return fmt.Errorf("idb: check business database registry: %w", err)
-		}
-		hasRegistry = slices.Contains(tables, table)
-	}
-	if hasRegistry {
-		query := db.Table("business_database").Select("name", "host", "port").Order("name")
-		if name != "" {
-			query = query.Where("name = ?", name)
-		}
-		if err := query.Find(&entries).Error; err != nil {
-			return fmt.Errorf("idb: list business databases: %w", err)
-		}
-	}
-	// 首次迁移时登记表还不存在，默认连接也能独立建表。登记后绝不回退到配置地址。
-	includeDefault := first.Name != "" && (name == "" || name == first.Name)
-	if includeDefault && !slices.ContainsFunc(entries, func(d address) bool { return d.Name == first.Name }) {
-		entries = append(entries, first)
 	}
 	for _, d := range entries {
 		cfg, err := c.poolConfig(dbs, d.Name, d.Host, d.Port)
@@ -285,4 +238,74 @@ func (c BusinessConfig) loadConnections(ctx context.Context, dbs *mdb.Manager, n
 		release()
 	}
 	return nil
+}
+
+// MigrationConnections 返回迁移要连接的默认业务库和已登记的业务库，指定库名时只返回该库。它只读登记表，不连接业务库：
+// 迁移命令自己打开返回的连接，一个打不开也能列出其他库。business 是配置里的 database.business，default 以外的是直连，
+// 登记时没写地址的库用同名的直连，不用返回。
+func MigrationConnections(ctx context.Context, dbs *mdb.Manager, business map[string]mdb.ConnConfig, name string) (map[string]mdb.ConnConfig, error) {
+	c := BusinessConfig(business["default"])
+	var first address
+	if c.Driver != "" {
+		var err error
+		first, err = c.defaultAddress()
+		if err != nil {
+			return nil, err
+		}
+	}
+	entries, err := registeredDatabases(ctx, dbs, name, first)
+	if err != nil {
+		return nil, err
+	}
+	conns := make(map[string]mdb.ConnConfig, len(entries))
+	for _, d := range entries {
+		if _, direct := business[d.Name]; direct && d.Name != "default" && (c.Driver == "" || (d.Host == "" && d.Port == 0)) {
+			continue
+		}
+		cfg, err := c.connectionConfig(d.Name, d.Host, d.Port)
+		if err != nil {
+			return nil, fmt.Errorf("idb: configure business database %q: %w", d.Name, err)
+		}
+		conns[d.Name] = cfg
+	}
+	return conns, nil
+}
+
+// registeredDatabases 从公共库查已登记的业务库，再加上还没登记的默认业务库 first。指定库名时只返回该库。
+func registeredDatabases(ctx context.Context, dbs *mdb.Manager, name string, first address) ([]address, error) {
+	public, err := dbs.Default()
+	if err != nil {
+		return nil, err
+	}
+	db := public.DB().WithContext(ctx)
+	var entries []address
+	table, column := "business_database", "host"
+	if db.Name() == "oracle" {
+		// Oracle 数据字典中不带引号的标识符用大写。
+		table, column = "BUSINESS_DATABASE", "HOST"
+	}
+	hasRegistry := db.Migrator().HasColumn(table, column)
+	if !hasRegistry {
+		// HasColumn 无法区分未建表和查询失败。只有确认表不存在时才可以使用初始地址。
+		tables, err := db.Migrator().GetTables()
+		if err != nil {
+			return nil, fmt.Errorf("idb: check business database registry: %w", err)
+		}
+		hasRegistry = slices.Contains(tables, table)
+	}
+	if hasRegistry {
+		query := db.Table("business_database").Select("name", "host", "port").Order("name")
+		if name != "" {
+			query = query.Where("name = ?", name)
+		}
+		if err := query.Find(&entries).Error; err != nil {
+			return nil, fmt.Errorf("idb: list business databases: %w", err)
+		}
+	}
+	// 首次迁移时登记表还不存在，默认连接也能独立建表。登记后绝不回退到配置地址。
+	includeDefault := first.Name != "" && (name == "" || name == first.Name)
+	if includeDefault && !slices.ContainsFunc(entries, func(d address) bool { return d.Name == first.Name }) {
+		entries = append(entries, first)
+	}
+	return entries, nil
 }

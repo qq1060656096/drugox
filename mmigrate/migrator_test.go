@@ -2,6 +2,7 @@ package mmigrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -223,6 +224,39 @@ func TestPlanFilterWithoutMigrations(t *testing.T) {
 	assert.Empty(t, statuses)
 	require.NoError(t, m.Up(ctx, Filter{Group: "default", Conn: "default"}))
 	require.ErrorIs(t, m.Up(ctx, Filter{Group: "default", Conn: "nope"}), ErrNoTarget)
+}
+
+// TestUnavailable 验证没打开的连接：Status 照样列出它和其他库，Up 选中它时一个库都不动，不选它时照常执行。
+func TestUnavailable(t *testing.T) {
+	ctx := testContext(t)
+	mgr := singleDatabase(t, sqliteBackend)
+	refused := errors.New("connection refused")
+	files := mapMigrations(map[string]string{"000001_20261210_create_orders.order._.sql": "CREATE TABLE orders (id INTEGER PRIMARY KEY);"})
+	files["tenant/000001_20261210_create_notes.note.dm.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE notes (id INTEGER);")}
+	m := New(mgr, files, WithUnavailable("default", "archive", "sqlite", refused), WithUnavailable("tenant", "a", "dm", refused))
+
+	statuses, err := m.Status(ctx, Filter{})
+	require.NoError(t, err)
+	require.Len(t, statuses, 3)
+	assert.Equal(t, Target{Group: "default", Conn: "archive"}, statuses[0].Target)
+	require.ErrorIs(t, statuses[0].Err, refused)
+	require.EqualError(t, statuses[0].Err, "mmigrate: status sqlite default.archive: connection refused")
+	assert.Equal(t, 1, statuses[0].Latest)
+	assert.Empty(t, statuses[0].Pending)
+	assert.Equal(t, defaultTarget, statuses[1].Target)
+	require.NoError(t, statuses[1].Err)
+	assert.Equal(t, []int{1}, statuses[1].Pending)
+	assert.Equal(t, Target{Group: "tenant", Conn: "a"}, statuses[2].Target)
+
+	err = m.Up(ctx, Filter{})
+	require.ErrorIs(t, err, refused)
+	require.EqualError(t, err, "mmigrate: up sqlite default.archive: connection refused\nmmigrate: up dm tenant.a: connection refused")
+	assertTables(t, ctx, sqliteBackend, mgr, defaultTarget, nil, []string{"orders", historyTable})
+	require.ErrorIs(t, m.Up(ctx, Filter{Group: "tenant"}), refused)
+	require.ErrorIs(t, m.Up(ctx, Filter{Conn: "nope"}), ErrNoTarget)
+
+	require.NoError(t, m.Up(ctx, Filter{Conn: "default"}))
+	assertHistory(t, ctx, sqliteBackend, mgr, defaultTarget, "order 20261210_create_orders")
 }
 
 // TestUpLogs 验证每执行完一个迁移记一条 info 日志，带上文件名里的模块。

@@ -96,9 +96,11 @@ type Options struct {
 	// <序号>_<日期>_<名字>.<模块>.<驱动>.sql，见 mmigrate 包；通常是项目的 migrations 包用 embed 嵌入的 FS。
 	// 迁移由 migrate up 命令执行，应用启动时不执行。为 nil 时没有迁移。
 	Migrations fs.FS
-	// PrepareMigrations 在 migrate up（包括预览）和 status 规划目标前调用，可按筛选条件向 a.DB 补充连接。
-	// 此时模块还未 Boot。回调应只读，首次迁移时登记表可能尚未创建。
-	PrepareMigrations func(context.Context, *App, mmigrate.Filter) error
+	// PrepareMigrations 在 migrate up（包括预览）和 status 打开各个目标库前调用，返回 database 配置以外还要迁移的连接，
+	// 如登记在表里的业务库；和配置里的连接同名时用返回的。只返回配置、不要自己打开：打不开的由命令逐个报出来，不影响其他库。
+	// 此时 *App 只有 Config、Log、Lang 和 DB，模块还未 Boot，DB 里只有默认连接 default.default；默认连接打不开时不调用。
+	// 回调应只读，首次迁移时登记表可能尚未创建。
+	PrepareMigrations func(context.Context, *App, mmigrate.Filter) (mdb.Config, error)
 	// MigrationOptions 为 migrate 命令配置共享连接上的目标库等选项，默认每个连接迁移一次。
 	MigrationOptions []mmigrate.Option
 	// BuiltinCommands 是要挂到根命令下的自带命令，见 Command 的命令列表，按顶层命令名写：serve、lang、config、module、

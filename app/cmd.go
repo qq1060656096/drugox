@@ -99,8 +99,8 @@ func helpContext(lctx context.Context, modules []Module) context.Context {
 //	route list           启动应用（不启动 HTTP），按路径列出所有路由和注册它们的模块
 //	job list             列出所有模块的任务
 //	job run              启动应用（不启动 HTTP），执行一次指定的任务
-//	migrate status       创建应用（不 Boot），列出每个目标库的迁移状态
-//	migrate up           创建应用（不 Boot），执行所有还没执行的迁移
+//	migrate status       只打开选中的数据库连接（不 Boot），列出每个目标库的迁移状态
+//	migrate up           只打开选中的数据库连接（不 Boot），执行所有还没执行的迁移
 //	queue status           创建应用（不 Boot），一个消费组一行，列出积压和待处理的死信
 //	queue topic list       创建应用（不 Boot），列出声明的 topic 和它们在后端里的实际情况
 //	queue topic create     创建应用（不 Boot），建出给了名字的 topic（没有声明的照命令行建，可以加进配置文件），

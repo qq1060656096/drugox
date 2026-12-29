@@ -53,8 +53,15 @@ type Option func(*options)
 type Target Filter
 
 type options struct {
-	databases map[[2]string][]string
-	logger    *slog.Logger
+	databases   map[[2]string][]string
+	unavailable map[[2]string]unavailable
+	logger      *slog.Logger
+}
+
+// unavailable 是一个没打开的连接。
+type unavailable struct {
+	driver string
+	err    error
 }
 
 // WithDatabases 将共享连接的迁移目标限定为列出的库，忽略空名，按库名排序并去重。
@@ -68,6 +75,17 @@ func WithDatabases(group, conn string, names ...string) Option {
 			o.databases = make(map[[2]string][]string)
 		}
 		o.databases[[2]string{group, conn}] = names
+	}
+}
+
+// WithUnavailable 登记一个没有打开的连接，它不在 New 的 db 里，但仍然是迁移目标。driver 是它的方言，err 是没打开的原因，
+// 不能为 nil。Status 照样列出它，err 包装在 Status.Err 里；Filter 选中它时 Up 返回 err，一个库都不动。
+func WithUnavailable(group, conn, driver string, err error) Option {
+	return func(o *options) {
+		if o.unavailable == nil {
+			o.unavailable = make(map[[2]string]unavailable)
+		}
+		o.unavailable[[2]string{group, conn}] = unavailable{driver: driver, err: err}
 	}
 }
 
@@ -88,10 +106,11 @@ type targetCatalog interface {
 
 // Migrator 按分组在 database 配置的目标库上执行迁移。不加锁，同一个库不要同时 Up。
 type Migrator struct {
-	databases map[[2]string][]string
-	catalog   targetCatalog
-	fsys      fs.FS
-	logger    *slog.Logger
+	databases   map[[2]string][]string
+	unavailable map[[2]string]unavailable
+	catalog     targetCatalog
+	fsys        fs.FS
+	logger      *slog.Logger
 }
 
 // New 创建 Migrator。db 不能为 nil；fsys 是迁移目录，每个子目录是一个分组，放这个分组的迁移文件，
@@ -104,7 +123,7 @@ func New(db *mdb.Manager, fsys fs.FS, opts ...Option) *Migrator {
 	if o.logger == nil {
 		o.logger = slog.Default()
 	}
-	return &Migrator{databases: o.databases, catalog: db, fsys: fsys, logger: o.logger}
+	return &Migrator{databases: o.databases, unavailable: o.unavailable, catalog: db, fsys: fsys, logger: o.logger}
 }
 
 // step 是一个迁移在某种数据库上要执行的内容。
@@ -121,6 +140,7 @@ type task struct {
 	target Target
 	driver string // 目标库的方言，即 gorm 的 Dialector.Name()
 	steps  []step // 第 i 个的序号是 i+1
+	err    error  // 连接没打开的原因，打开了时是 nil
 }
 
 // String 返回 <方言> <分组>.<连接>[.<库>]，用于错误信息。
@@ -132,8 +152,49 @@ func (t task) String() string {
 	return s
 }
 
-func (m *Migrator) targets(group string) ([]Target, error) {
+// groups 按名称列出有连接的分组，包括连接都没打开的。
+func (m *Migrator) groups() []string {
+	groups := m.catalog.Groups()
+	for k := range m.unavailable {
+		groups = append(groups, k[0])
+	}
+	slices.Sort(groups)
+	return slices.Compact(groups)
+}
+
+// conns 按名称列出分组的连接，包括没打开的。
+func (m *Migrator) conns(group string) ([]string, error) {
 	conns, err := m.catalog.Conns(group)
+	opened := err == nil
+	if err != nil && !errors.Is(err, mdb.ErrGroupNotFound) {
+		return nil, err
+	}
+	for k := range m.unavailable {
+		if k[0] == group {
+			conns = append(conns, k[1])
+		}
+	}
+	if !opened && len(conns) == 0 {
+		return nil, err
+	}
+	slices.Sort(conns)
+	return slices.Compact(conns), nil
+}
+
+// dialect 返回连接的方言。连接没打开时 reason 是原因。
+func (m *Migrator) dialect(group, conn string) (driver string, reason, err error) {
+	if u, ok := m.unavailable[[2]string{group, conn}]; ok {
+		return u.driver, u.err, nil
+	}
+	c, err := m.catalog.Conn(group, conn)
+	if err != nil {
+		return "", nil, fmt.Errorf("mmigrate: %w", err)
+	}
+	return c.DB().Dialector.Name(), nil, nil
+}
+
+func (m *Migrator) targets(group string) ([]Target, error) {
+	conns, err := m.conns(group)
 	if err != nil {
 		return nil, err
 	}
@@ -186,11 +247,11 @@ func (m *Migrator) plan(ctx context.Context, f Filter) ([]task, error) {
 			if !match(f.Conn, t.Conn) || !match(f.Database, t.Database) {
 				continue
 			}
-			db, err := m.catalog.Conn(t.Group, t.Conn)
+			driver, reason, err := m.dialect(t.Group, t.Conn)
 			if err != nil {
-				return nil, fmt.Errorf("mmigrate: %w", err)
+				return nil, err
 			}
-			tk := task{target: t, driver: db.DB().Dialector.Name()}
+			tk := task{target: t, driver: driver, err: reason}
 			k := key{g.name, tk.driver}
 			steps, ok := cache[k]
 			if !ok {
@@ -217,7 +278,7 @@ func (m *Migrator) plan(ctx context.Context, f Filter) ([]task, error) {
 
 // anyTarget 报告配置里有没有 f 选中的目标库，不管它的分组有没有迁移文件。
 func (m *Migrator) anyTarget(f Filter) (bool, error) {
-	for _, g := range m.catalog.Groups() {
+	for _, g := range m.groups() {
 		if !match(f.Group, g) {
 			continue
 		}
@@ -238,17 +299,17 @@ func (m *Migrator) anyTarget(f Filter) (bool, error) {
 // 用来发现 .postgresql.sql 这类写错的文件名，否则它们会被静默忽略。
 func (m *Migrator) checkDrivers(groups []group) error {
 	var dialects []string
-	for _, g := range m.catalog.Groups() {
-		conns, err := m.catalog.Conns(g)
+	for _, g := range m.groups() {
+		conns, err := m.conns(g)
 		if err != nil {
 			return fmt.Errorf("mmigrate: %w", err)
 		}
 		for _, c := range conns {
-			db, err := m.catalog.Conn(g, c)
+			driver, _, err := m.dialect(g, c)
 			if err != nil {
-				return fmt.Errorf("mmigrate: %w", err)
+				return err
 			}
-			dialects = append(dialects, db.DB().Dialector.Name())
+			dialects = append(dialects, driver)
 		}
 	}
 	return checkDriverNames(groups, dialects)

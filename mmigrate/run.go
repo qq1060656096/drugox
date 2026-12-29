@@ -34,6 +34,9 @@ type Status struct {
 	// 包装 ErrLegacyRecords；都对得上时是 nil。
 	// 不为 nil 时 Up 在这个库上报同一个错误，Pending 里的一个都不会执行。
 	Mismatch error
+	// Err 是读不到这个库的状态的原因，如连不上（见 WithUnavailable）、没有权限；这时 Version 是 0，Pending、PendingFiles、
+	// Mismatch 都是空的。
+	Err error
 }
 
 // Up 在 f 选中的每个目标库上执行序号比已执行到的序号大的迁移；已经是最新版本不算错误。
@@ -46,9 +49,19 @@ type Status struct {
 // 出错就停下并返回错误，不再处理后面的迁移和目标库；已执行完的迁移都已记进记录表，
 // 修好后重新 Up 会从失败的那个迁移接着执行。某个库执行过的迁移和现在的文件对不上时返回 ErrMismatch，
 // 早先的记录表里有没搬过来的记录时返回 ErrLegacyRecords，这个库不动。
+// f 选中的库里有没打开的连接（见 WithUnavailable）时，返回它们的错误，一个库都不动。
 func (m *Migrator) Up(ctx context.Context, f Filter) error {
 	tasks, err := m.plan(ctx, f)
 	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, tk := range tasks {
+		if tk.err != nil {
+			errs = append(errs, fmt.Errorf("mmigrate: up %s: %w", tk, tk.err))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
 	for _, tk := range tasks {
@@ -63,7 +76,8 @@ func (m *Migrator) Up(ctx context.Context, f Filter) error {
 }
 
 // Status 返回 f 选中的每个目标库的迁移状态，顺序和执行顺序一致。
-// 只读；记录表不存在时当作所有迁移都还没执行，不建表。
+// 只读；记录表不存在时当作所有迁移都还没执行，不建表。某个库的状态读不到时原因放在它的 Err 里，接着读下一个；
+// 返回的错误只来自迁移文件、f 和 ctx。
 func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 	tasks, err := m.plan(ctx, f)
 	if err != nil {
@@ -73,16 +87,24 @@ func (m *Migrator) Status(ctx context.Context, f Filter) ([]Status, error) {
 	for _, tk := range tasks {
 		var rows []historyRow
 		var legacy error
-		err := m.pin(ctx, tk.target, func(tx *gorm.DB) error {
-			if legacy = checkLegacy(tx, tk.driver); legacy != nil && !errors.Is(legacy, ErrLegacyRecords) {
-				return legacy
-			}
-			var err error
-			rows, err = appliedRows(tx, tk.driver, tk.target.Group)
-			return err
-		})
+		err := tk.err
+		if err == nil {
+			err = m.pin(ctx, tk.target, func(tx *gorm.DB) error {
+				if legacy = checkLegacy(tx, tk.driver); legacy != nil && !errors.Is(legacy, ErrLegacyRecords) {
+					return legacy
+				}
+				var err error
+				rows, err = appliedRows(tx, tk.driver, tk.target.Group)
+				return err
+			})
+		}
 		if err != nil {
-			return nil, fmt.Errorf("mmigrate: status %s: %w", tk, err)
+			err = fmt.Errorf("mmigrate: status %s: %w", tk, err)
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			out = append(out, Status{Target: tk.target, Driver: tk.driver, Latest: len(tk.steps), Err: err})
+			continue
 		}
 		version := appliedVersion(rows)
 		st := Status{Target: tk.target, Driver: tk.driver, Version: version, Latest: len(tk.steps)}

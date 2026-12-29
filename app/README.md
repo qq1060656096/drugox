@@ -969,7 +969,7 @@ time=... level=INFO msg="job finished" channel=job duration=206.125µs job=artic
 
 ### migrate status 和 migrate up
 
-两个命令执行 `Options.Migrations` 里的[迁移](#数据库迁移)，只 `New`、不 `Boot`：模块的 `Boot` 可能要用到迁移建的表。都可以用 `--group`、`--conn`、`--database` 缩小范围；给了条件却一个目标库都没选中时（多半是名字写错了）报 `mmigrate: no target database matches …`、退出码 1。一个分组只有一条序号线，不能只执行某个模块的迁移。
+两个命令执行 `Options.Migrations` 里的[迁移](#数据库迁移)，只创建日志、翻译和选中的数据库连接，不 `Boot`：模块的 `Boot` 可能要用到迁移建的表。都可以用 `--group`、`--conn`、`--database` 缩小范围；给了条件却一个目标库都没选中时（多半是名字写错了）报 `mmigrate: no target database matches …`、退出码 1。一个分组只有一条序号线，不能只执行某个模块的迁移。
 
 `migrate status` 列出每个目标库的迁移状态，只读，不建记录表：
 
@@ -986,7 +986,7 @@ tenant.cluster_1.tenant_1  mysql   -        000001  000001
 | `DRIVER` | 目标库的方言，决定用哪个 `.<驱动>.sql` |
 | `VERSION` | 已执行到的序号，还没执行过写 `-` |
 | `LATEST` | 迁移文件里最大的序号 |
-| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files`；执行过的迁移和现在的文件对不上，或者早先的记录表 `mmigrate_history` 里有没搬过来的记录时写 `mismatch`，原因打到标准错误 |
+| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files`；执行过的迁移和现在的文件对不上，或者早先的记录表 `mmigrate_history` 里有没搬过来的记录时写 `mismatch`，原因打到标准错误；连不上、读不了时写 `error`，其他库照样列出，命令最后打印原因、退出码 1 |
 
 `migrate up` 按顺序执行所有待执行的迁移，每执行完一个在 `migrate` 日志通道记一条；某个库没有要执行的迁移时记一条 `msg="mmigrate up to date"`，重复执行时也能看出已是最新：
 
@@ -996,11 +996,12 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 ```
 
 - 出错就停，错误里带目标库、序号、文件名和第几条语句，退出码非零；修好后重新执行，会从失败的那个迁移接着执行。
+- 选中的库里有连不上的时，一个迁移都不执行，提示用 `--conn`、`--group` 选其他库先执行；没选中的库不连接，坏了也不影响。
 - 执行过的迁移换成了别的、或者改了语句时报 `mmigrate: applied migration does not match its file`，这个库一个迁移都不执行，处理办法见 [mmigrate：只能往前](../mmigrate/README.md#只能往前)。
 - **不加锁**：几个进程同时执行同一个库会互相冲突。在部署流程里单独执行一次，不要写进每个副本的启动命令。
 - 收到 SIGINT、SIGTERM 时，把正在执行的迁移执行完、记好记录再停，不开始下一个；等的时候在 `migrate` 日志通道记一条 `mmigrate stopping: waiting for the running migration`。再收到一次信号时直接退出，和被 SIGKILL 强杀一样，MySQL、Oracle 上要先核对正在执行的迁移生效了没有，再重新执行，见 [mmigrate：执行过程](../mmigrate/README.md#执行过程)。
 - 新增独立连接后，可以只迁移该连接，执行 `migrate up --group tenant --conn tenant_6`。共享连接用 `Options.MigrationOptions` 传入 `mmigrate.WithDatabases`，再用 `--database` 选择库名。
-- 业务库登记在表里的项目，可以在 `Options.PrepareMigrations` 中按 `mmigrate.Filter` 读取目标并用 `a.DB.AddConn` 添加连接。命令在应用创建后、规划目标前调用它，此时还没执行模块的 `Boot`。预览和状态查询也走这里，回调只读，首次迁移时需处理登记表还不存在的情况。
+- 业务库登记在表里的项目，可以在 `Options.PrepareMigrations` 中按 `mmigrate.Filter` 查登记表，返回这些库的连接配置（`mdb.Config`），由命令打开。调用时 `a` 里只有 `Config`、`Log`、`Lang` 和 `DB`，`a.DB` 里只有默认连接 `default.default`，还没执行模块的 `Boot`。预览和状态查询也走这里，回调只读，首次迁移时需处理登记表还不存在的情况。
 - `Options.Migrations` 为 `nil` 时在标准错误打印 `no migrations registered`，不读配置；没配 `database` 段时返回错误。
 - `--dry-run` 什么都不执行，也不建记录表：和 `migrate status` 一样只读数据库，在标准输出按执行顺序列出每个目标库上要执行的文件。没有要执行的迁移时和真的执行一样什么都不打印；数据库比代码新的目标库真的执行时会跳过，在标准错误提示 `would skip <目标库>: the database is ahead of the files (...)`。检查和出错跟真的执行一样：
 

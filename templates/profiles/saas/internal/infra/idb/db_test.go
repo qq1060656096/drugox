@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -161,32 +163,52 @@ func TestRegistryUnavailable(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, cfg.OpenDefaultConnection(ctx, dbs), context.Canceled)
 	require.NoError(t, dbs.MustDefault().DB().Exec("CREATE TABLE business_database (name TEXT)").Error)
-	require.Error(t, cfg.LoadConnections(t.Context(), dbs, ""))
-	_, err := dbs.Conns(idb.BusinessGroup)
+	_, err := idb.MigrationConnections(t.Context(), dbs, migrationConfig(cfg), "")
+	require.Error(t, err)
+	_, err = dbs.Conns(idb.BusinessGroup)
 	require.ErrorIs(t, err, mdb.ErrGroupNotFound)
 }
 
-// TestDefaultMigrationTargets 检查定向迁移只连接指定库，全量迁移每库只有一个目标。
+// migrationConfig 返回配置里的 database.business：默认连接 cfg 和直连 direct。
+func migrationConfig(cfg idb.BusinessConfig, direct ...string) map[string]mdb.ConnConfig {
+	conns := map[string]mdb.ConnConfig{"default": mdb.ConnConfig(cfg)}
+	for _, name := range direct {
+		conns[name] = mdb.ConnConfig{Driver: "sqlite", DSN: ":memory:"}
+	}
+	return conns
+}
+
+// TestDefaultMigrationTargets 检查定向迁移只选指定库，全量迁移每库只有一个目标，规划时一个业务库都不连接。
 func TestDefaultMigrationTargets(t *testing.T) {
 	dbs := memory(t)
 	public := dbs.MustDefault().DB()
 	cfg := sqliteBusiness(t.TempDir(), "data_2")
 	require.NoError(t, public.Exec("CREATE TABLE business_database (name TEXT, host TEXT, port INTEGER)").Error)
 	require.NoError(t, public.Exec("INSERT INTO business_database (name) VALUES ('data_1')").Error)
-	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, "data_1"))
-	names, err := dbs.Conns(idb.BusinessGroup)
-	require.NoError(t, err)
-	require.Equal(t, []string{"data_1"}, names)
-	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, ""))
+	targets := func(name string, direct ...string) []string {
+		t.Helper()
+		conns, err := idb.MigrationConnections(t.Context(), dbs, migrationConfig(cfg, direct...), name)
+		require.NoError(t, err)
+		for name, conn := range conns {
+			require.Contains(t, conn.DSN, name+".db")
+		}
+		return slices.Sorted(maps.Keys(conns))
+	}
+	require.Equal(t, []string{"data_1"}, targets("data_1"))
+	require.Equal(t, []string{"data_1", "data_2"}, targets(""))
+	require.Equal(t, []string{"data_2"}, targets("", "data_1"), "the configuration already has a connection for data_1")
+	_, err := dbs.Conns(idb.BusinessGroup)
+	require.ErrorIs(t, err, mdb.ErrGroupNotFound)
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
 	first := dbs.MustConn(idb.BusinessGroup, "data_2")
 	require.NoError(t, public.Exec("INSERT INTO business_database (name, host, port) VALUES ('data_2', 'invalid', 0)").Error)
 	require.ErrorIs(t, cfg.OpenDefaultConnection(t.Context(), dbs), idb.ErrDatabaseNotConfigured)
+	_, err = idb.MigrationConnections(t.Context(), dbs, migrationConfig(cfg), "")
+	require.ErrorIs(t, err, idb.ErrDatabaseNotConfigured)
 	require.NoError(t, public.Exec("UPDATE business_database SET host = NULL WHERE name = 'data_2'").Error)
-	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, ""))
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
 	require.Same(t, first, dbs.MustConn(idb.BusinessGroup, "data_2"))
-	names, err = dbs.Conns(idb.BusinessGroup)
-	require.NoError(t, err)
-	require.Equal(t, []string{"data_1", "data_2"}, names)
+	require.Equal(t, []string{"data_1", "data_2"}, targets(""))
 }
 
 // TestConcurrentFirstUse 验证同一库的两家租户并发首次访问时共用一个池。

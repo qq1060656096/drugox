@@ -2,9 +2,11 @@ package idbtest_test
 
 import (
 	"context"
+	"maps"
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -344,7 +346,10 @@ func TestDynamicPools(t *testing.T) {
 		require.NoError(t, dbs.MustDefault().DB().Exec("INSERT INTO business_database (name,host,port,created_at,updated_at) VALUES (?,?,?,?,?)", name, host, port, now, now).Error)
 	}
 	// 指定默认库时不连接其他业务库，首次请求仍能打开另一个库。
-	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, one))
+	conns, err := idb.MigrationConnections(t.Context(), dbs, map[string]mdb.ConnConfig{"default": mdb.ConnConfig(cfg)}, one)
+	require.NoError(t, err)
+	assert.Equal(t, []string{one}, slices.Collect(maps.Keys(conns)))
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
 	require.Same(t, started, dbs.MustConn(idb.BusinessGroup, one))
 	names, err := dbs.Conns(idb.BusinessGroup)
 	require.NoError(t, err)

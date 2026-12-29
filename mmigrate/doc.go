@@ -125,6 +125,9 @@
 //	err = m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_2"}) // 只处理一个租户库
 //	statuses, err := m.Status(ctx, mmigrate.Filter{Group: "business"})
 //
+// 某个库读不到时 Status 把原因放在它的 Err 里，其他库照样列出。mdb.New 要打开配置里的所有库；有的库可能连不上时，
+// 逐个用 AddConn 打开，打不开的用 WithUnavailable 登记，migrate 命令就是这样做的。
+//
 // ctx 取消后不再开始新的迁移，正在执行的那个照常执行完、记进记录表，然后返回 ctx 的错误。
 //
 // # 没有配置的分组

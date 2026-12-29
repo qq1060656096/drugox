@@ -62,7 +62,7 @@ func New(ctx context.Context, opts Options) (*App, error) {
 }
 
 // newWithoutHandlers 同 New，但配置里的消费组可以还没有模块注册处理函数。给只 New 不 Boot、不调用处理函数的管理命令
-// （migrate、queue 的大部分子命令）用：queue consumer create --save-config 先把消费组加进配置，处理函数写好之前还能用它们。
+// （queue 的大部分子命令）用：queue consumer create --save-config 先把消费组加进配置，处理函数写好之前还能用它们。
 func newWithoutHandlers(ctx context.Context, opts Options) (*App, error) {
 	a := new(App)
 	if err := a.init(ctx, opts, false); err != nil {

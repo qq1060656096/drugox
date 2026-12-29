@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/qq1060656096/drugox/app"
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mmigrate"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
@@ -147,13 +148,17 @@ func readConfig(a *app.App) (Config, error) {
 }
 
 // PrepareMigrations 让独立的迁移进程也能找到已登记的业务库，包括暂时不接收新租户的库。
-func PrepareMigrations(ctx context.Context, a *app.App, filter mmigrate.Filter) error {
+func PrepareMigrations(ctx context.Context, a *app.App, filter mmigrate.Filter) (mdb.Config, error) {
 	if filter.Group != "" && filter.Group != idb.BusinessGroup || filter.Database != "" {
-		return nil
+		return nil, nil
 	}
-	var business idb.BusinessConfig
-	if err := a.Config.Decode("database.business.default", &business); err != nil {
-		return err
+	var business map[string]mdb.ConnConfig
+	if err := a.Config.Decode("database.business", &business); err != nil {
+		return nil, err
 	}
-	return business.LoadConnections(ctx, a.DB, filter.Conn)
+	conns, err := idb.MigrationConnections(ctx, a.DB, business, filter.Conn)
+	if err != nil {
+		return nil, err
+	}
+	return mdb.Config{idb.BusinessGroup: conns}, nil
 }
