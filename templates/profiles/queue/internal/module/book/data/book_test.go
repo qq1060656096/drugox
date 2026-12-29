@@ -41,7 +41,7 @@ func TestRegisterIsUnique(t *testing.T) {
 	assert.False(t, created)
 	got, err := repo.FindByID(ctx, first.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "Clean Code", got.Title, "the first registration is kept")
+	assert.Equal(t, first, got, "the first registration is kept and reads back as saved, times are UTC with milliseconds")
 
 	created, err = repo.SaveIfAbsent(ctx, newBook(t, "9780134190440", "Imported", 1))
 	require.NoError(t, err)

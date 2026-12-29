@@ -25,8 +25,10 @@ type readerRecord struct {
 // TableName 返回表名 readers。
 func (readerRecord) TableName() string { return "readers" }
 
+// toBiz 把 readerRecord 转成 biz.Reader。有的驱动按本地时区返回时间，这里和下面的转换都换成 UTC。
 func (rec readerRecord) toBiz() *biz.Reader {
 	r := biz.Reader(rec)
+	r.CreatedAt = rec.CreatedAt.UTC()
 	return &r
 }
 
@@ -44,6 +46,11 @@ func (loanRecord) TableName() string { return "loans" }
 
 func (rec loanRecord) toBiz() *biz.Loan {
 	l := biz.Loan(rec)
+	l.BorrowedAt, l.DueAt = rec.BorrowedAt.UTC(), rec.DueAt.UTC()
+	if rec.ReturnedAt != nil {
+		at := rec.ReturnedAt.UTC()
+		l.ReturnedAt = &at
+	}
 	return &l
 }
 
@@ -56,6 +63,10 @@ type policyRecord struct {
 
 // TableName 返回表名 lending_policies。
 func (policyRecord) TableName() string { return "lending_policies" }
+
+func (rec policyRecord) toBiz() *biz.Policy {
+	return &biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt.UTC()}
+}
 
 // lendingRepo 是 biz.LendingRepo 的实现。
 type lendingRepo struct{}
@@ -208,12 +219,15 @@ func (r *lendingRepo) SavePolicy(ctx context.Context, p *biz.Policy) (*biz.Polic
 		return nil, err
 	}
 	rec := policyRecord{ID: 1, MaxLoans: p.MaxLoans, LoanDays: p.LoanDays, UpdatedAt: now()}
-	err = db.
-		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(&rec).Error
+	// 列出要更新的列，不用 UpdateAll：它让 gorm 把 updated_at 写成自己取的当前时间，和返回的不一样
+	err = db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"max_loans", "loan_days", "updated_at"}),
+	}).Create(&rec).Error
 	if err != nil {
 		return nil, fmt.Errorf("lending: set policy: %w", err)
 	}
-	return &biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil
+	return rec.toBiz(), nil
 }
 
 // policy 在 db 上读借阅规则，db 是已经带上 ctx 的库或事务；迁移里已经插入了默认规则，读不到说明迁移没执行。
@@ -222,7 +236,7 @@ func policy(db *gorm.DB) (biz.Policy, error) {
 	if err := db.Where("id = ?", 1).First(&rec).Error; err != nil {
 		return biz.Policy{}, fmt.Errorf("lending: read policy (run make init): %w", err)
 	}
-	return biz.Policy{MaxLoans: rec.MaxLoans, LoanDays: rec.LoanDays, UpdatedAt: rec.UpdatedAt}, nil
+	return *rec.toBiz(), nil
 }
 
 // ReaderExists 报告当前库里是否有读者 id。

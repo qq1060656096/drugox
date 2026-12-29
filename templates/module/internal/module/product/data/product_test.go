@@ -50,7 +50,7 @@ func TestRepo(t *testing.T) {
 	got, err := repo.FindByID(ctx, first.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "First", got.Name)
-	assert.True(t, first.CreatedAt.Equal(got.CreatedAt), "created_at keeps millisecond precision")
+	assert.Equal(t, first, got, "the row reads back as saved, times are UTC with milliseconds")
 
 	updated, err := repo.Update(ctx, &biz.Product{ID: first.ID, Name: "Renamed", Status: biz.StatusInactive})
 	require.NoError(t, err)

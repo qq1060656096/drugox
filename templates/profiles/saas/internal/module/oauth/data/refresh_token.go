@@ -31,7 +31,7 @@ type record struct {
 // TableName 返回表名 tenant_refresh_token，告诉 gorm 不要按结构体名推断。
 func (record) TableName() string { return "tenant_refresh_token" }
 
-// toBiz 把 record 转成 biz.RefreshToken。
+// toBiz 把 record 转成 biz.RefreshToken。有的驱动按本地时区返回时间，这里都换成 UTC。
 func (rec record) toBiz() *biz.RefreshToken {
 	return &biz.RefreshToken{
 		ID:        rec.ID,
@@ -39,11 +39,20 @@ func (rec record) toBiz() *biz.RefreshToken {
 		TenantID:  rec.TenantID,
 		AccountID: rec.AccountID,
 		ChainID:   rec.ChainID,
-		ExpiresAt: rec.ExpiresAt,
-		UsedAt:    rec.UsedAt,
-		RevokedAt: rec.RevokedAt,
-		CreatedAt: rec.CreatedAt,
+		ExpiresAt: rec.ExpiresAt.UTC(),
+		UsedAt:    utc(rec.UsedAt),
+		RevokedAt: utc(rec.RevokedAt),
+		CreatedAt: rec.CreatedAt.UTC(),
 	}
+}
+
+// utc 把可以为空的时间 t 换成 UTC。
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 // toRecord 把 biz.RefreshToken 转成 record。

@@ -28,15 +28,15 @@ type record struct {
 // TableName 返回表名 products，告诉 gorm 不要按结构体名推断。
 func (record) TableName() string { return "products" }
 
-// toBiz 把 record 转成 biz.Product。
+// toBiz 把 record 转成 biz.Product。有的驱动按本地时区返回时间，这里都换成 UTC。
 func (rec record) toBiz() *biz.Product {
 	return &biz.Product{
 		ID:          rec.ID,
 		Name:        rec.Name,
 		Description: rec.Description,
 		Status:      rec.Status,
-		CreatedAt:   rec.CreatedAt,
-		UpdatedAt:   rec.UpdatedAt,
+		CreatedAt:   rec.CreatedAt.UTC(),
+		UpdatedAt:   rec.UpdatedAt.UTC(),
 	}
 }
 

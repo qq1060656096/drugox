@@ -38,10 +38,11 @@ type subscriptionRecord struct {
 // TableName 返回表名 subscriptions。
 func (subscriptionRecord) TableName() string { return "subscriptions" }
 
+// toBiz 把 subscriptionRecord 转成 biz.Subscription。有的驱动按本地时区返回时间，这里和下面的转换都换成 UTC。
 func (rec subscriptionRecord) toBiz() *biz.Subscription {
 	return &biz.Subscription{
 		ID: rec.ID, ReaderID: rec.ReaderID, BookID: rec.BookID, Status: rec.Status,
-		Attempts: rec.Attempts, LastError: rec.LastError, CreatedAt: rec.CreatedAt, NotifiedAt: rec.NotifiedAt,
+		Attempts: rec.Attempts, LastError: rec.LastError, CreatedAt: rec.CreatedAt.UTC(), NotifiedAt: utc(rec.NotifiedAt),
 	}
 }
 
@@ -59,6 +60,7 @@ func (notificationRecord) TableName() string { return "notifications" }
 
 func (rec notificationRecord) toBiz() *biz.Notification {
 	n := biz.Notification(rec)
+	n.CreatedAt = rec.CreatedAt.UTC()
 	return &n
 }
 
@@ -78,6 +80,7 @@ func (outboxRecord) TableName() string { return "notice_outbox" }
 
 func (rec outboxRecord) toBiz() *biz.OutboxEntry {
 	e := biz.OutboxEntry(rec)
+	e.CreatedAt, e.SentAt = rec.CreatedAt.UTC(), utc(rec.SentAt)
 	return &e
 }
 

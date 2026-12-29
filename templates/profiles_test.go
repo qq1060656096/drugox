@@ -374,6 +374,23 @@ func TestProfilesHaveNoBusinessConditions(t *testing.T) {
 	}
 }
 
+// TestMySQLTimesAreUTC 检查 .env.example 里每个 MySQL 连接串都带 loc=UTC：时间列不带时区，按 loc 存。
+// 写成 Local 时，时区不同的进程（如默认 UTC 的容器和东八区的本机）共用一个库，读出来的时刻会差几个小时。
+func TestMySQLTimesAreUTC(t *testing.T) {
+	for _, name := range except("hello") {
+		b, err := fs.ReadFile(Profile(name), ".env.example.tmpl")
+		require.NoError(t, err)
+		var dsns int
+		for line := range strings.Lines(string(b)) {
+			if strings.Contains(line, "@tcp(") {
+				dsns++
+				assert.Contains(t, line, "&loc=UTC&", "%s/.env.example.tmpl", name)
+			}
+		}
+		assert.NotZero(t, dsns, "%s/.env.example.tmpl has MySQL DSNs", name)
+	}
+}
+
 // TestAgentRules 检查每个有数据库的项目单独生成后，仍保留根目录的完整分层约定。
 func TestAgentRules(t *testing.T) {
 	rules := func(b []byte) string {

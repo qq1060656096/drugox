@@ -26,9 +26,10 @@ type record struct {
 // TableName 返回表名 books。
 func (record) TableName() string { return "books" }
 
-// toBiz 把 record 转成 biz.Book。两者字段相同，可以直接转换。
+// toBiz 把 record 转成 biz.Book。两者字段相同，可以直接转换。有的驱动按本地时区返回时间，这里都换成 UTC。
 func (rec record) toBiz() *biz.Book {
 	b := biz.Book(rec)
+	b.CreatedAt, b.UpdatedAt = rec.CreatedAt.UTC(), rec.UpdatedAt.UTC()
 	return &b
 }
 

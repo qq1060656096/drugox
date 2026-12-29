@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,6 +81,11 @@ func TestBorrowAndReturn(t *testing.T) {
 	returned, err := f.svc.ReturnBook(ctx, loan.ID)
 	require.NoError(t, err)
 	require.NotNil(t, returned.ReturnedAt)
+	loans, err := f.repo.ListLoans(ctx, reader, false)
+	require.NoError(t, err)
+	require.Len(t, loans, 1)
+	assert.Equal(t, []time.Time{loan.BorrowedAt, loan.DueAt, *returned.ReturnedAt},
+		[]time.Time{loans[0].BorrowedAt, loans[0].DueAt, *loans[0].ReturnedAt}, "times read back as returned, in UTC")
 	assert.Equal(t, 2, f.available(t, ctx, book))
 	_, err = f.svc.ReturnBook(ctx, loan.ID)
 	require.ErrorIs(t, err, biz.ErrAlreadyReturned)
@@ -100,8 +106,11 @@ func TestBorrowAndReturn(t *testing.T) {
 func TestLoanLimit(t *testing.T) {
 	f := newFixture(t, Options{})
 	ctx := idbtest.Context(t, f.db, data.Tenancy)
-	_, err := f.repo.SavePolicy(ctx, &biz.Policy{MaxLoans: 2, LoanDays: 15})
+	saved, err := f.repo.SavePolicy(ctx, &biz.Policy{MaxLoans: 2, LoanDays: 15})
 	require.NoError(t, err)
+	policy, err := f.repo.FindPolicy(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, saved, policy, "the policy reads back as saved, times are UTC with milliseconds")
 	book, reader := f.book(t, ctx, "9780132350884", 5), f.reader(t, ctx)
 	for range 2 {
 		_, err := f.svc.BorrowBook(ctx, &BorrowBookInput{ReaderID: reader, BookID: book})

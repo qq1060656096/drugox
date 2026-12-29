@@ -37,7 +37,7 @@ type record struct {
 // TableName 返回表名 tenant_account，告诉 gorm 不要按结构体名推断。
 func (record) TableName() string { return "tenant_account" }
 
-// toBiz 把 record 转成 biz.Account。
+// toBiz 把 record 转成 biz.Account。有的驱动按本地时区返回时间，这里都换成 UTC。
 func (rec record) toBiz() *biz.Account {
 	a := &biz.Account{
 		ID:                rec.ID,
@@ -48,8 +48,8 @@ func (rec record) toBiz() *biz.Account {
 		Code:              rec.Code,
 		Status:            rec.Status,
 		CredentialVersion: rec.CredentialVersion,
-		CreatedAt:         rec.CreatedAt,
-		UpdatedAt:         rec.UpdatedAt,
+		CreatedAt:         rec.CreatedAt.UTC(),
+		UpdatedAt:         rec.UpdatedAt.UTC(),
 	}
 	if rec.PasswordHash != nil {
 		a.PasswordHash = *rec.PasswordHash

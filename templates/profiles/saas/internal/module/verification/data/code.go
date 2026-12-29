@@ -39,19 +39,23 @@ type contactRecord struct {
 // TableName 返回表名 verification_contact。
 func (contactRecord) TableName() string { return "verification_contact" }
 
-// toBiz 把 record 转成 biz.Code。
+// toBiz 把 record 转成 biz.Code。有的驱动按本地时区返回时间，这里都换成 UTC。
 func (rec record) toBiz() *biz.Code {
-	return &biz.Code{
+	c := &biz.Code{
 		ID:          rec.ID,
 		ContactType: rec.ContactType,
 		Contact:     rec.Contact,
 		Purpose:     rec.Purpose,
 		CodeHash:    rec.CodeHash,
 		FailCount:   rec.FailCount,
-		ExpiresAt:   rec.ExpiresAt,
-		UsedAt:      rec.UsedAt,
-		CreatedAt:   rec.CreatedAt,
+		ExpiresAt:   rec.ExpiresAt.UTC(),
+		CreatedAt:   rec.CreatedAt.UTC(),
 	}
+	if rec.UsedAt != nil {
+		at := rec.UsedAt.UTC()
+		c.UsedAt = &at
+	}
+	return c
 }
 
 // toRecord 把 biz.Code 转成 record。
