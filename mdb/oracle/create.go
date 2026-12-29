@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"errors"
+	"fmt"
 
 	gormoracle "github.com/oracle-samples/gorm-oracle/oracle"
 	"gorm.io/gorm"
@@ -11,7 +12,7 @@ import (
 // uniqueViolation 是撞上唯一索引的错误码 ORA-00001。
 const uniqueViolation = 1
 
-// dialector 是 gorm-oracle 的方言，只换掉插入：见 create。
+// dialector 是 gorm-oracle 的方言，换掉插入（见 create），并识别撞上唯一索引的错误。
 type dialector struct {
 	*gormoracle.Dialector
 }
@@ -22,6 +23,14 @@ func (d dialector) Initialize(db *gorm.DB) error {
 		return err
 	}
 	return db.Callback().Create().Replace("gorm:create", create)
+}
+
+// Translate 把撞上唯一索引的错误换成 gorm.ErrDuplicatedKey，保留原始错误。gorm-oracle 没有实现它。
+func (dialector) Translate(err error) error {
+	if isUniqueViolation(err) {
+		return fmt.Errorf("%w: %w", gorm.ErrDuplicatedKey, err)
+	}
+	return err
 }
 
 // create 用 gorm-oracle 执行插入；clause.OnConflict 写了 DoNothing 却撞上唯一索引时再执行一次。

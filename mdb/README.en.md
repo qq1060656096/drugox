@@ -419,6 +419,36 @@ Use checks such as `errors.Is(err, mdb.ErrConnNotFound)` to identify errors. Bot
 | `ErrInvalidConnection` | Pass the `Connection` callback argument from the same pool to `Use`. Root handles, transactions, connections from other pools, and `DryRun` sessions are invalid |
 | `ErrUseNotSupported` | Check whether the driver supports switching targets or deriving a DSN |
 
+### Duplicate keys
+
+Enforce uniqueness with a unique index. When an insert or update fails, use `mdb.IsDuplicatedKey` to check whether it hit a primary key or unique index, then return your own business error. The code is the same for all five databases. It works without GORM's `TranslateError` and leaves the original error intact:
+
+```go
+var ErrOrderExists = errors.New("order: already exists")
+
+type Order struct {
+    ID uint
+    No string `gorm:"size:64;uniqueIndex"`
+}
+
+func createOrder(ctx context.Context, order *Order) error {
+    db, err := mdb.Default.DB(ctx)
+    if err != nil {
+        return err
+    }
+    if err := db.Create(order).Error; mdb.IsDuplicatedKey(db, err) {
+        return ErrOrderExists
+    } else if err != nil {
+        return fmt.Errorf("order: create: %w", err)
+    }
+    return nil
+}
+```
+
+- It does not tell you which index was hit. If a table has several unique indexes that need different errors, query by the business field afterwards.
+- In PostgreSQL, a conflict makes the whole transaction unusable, and later statements fail with `current transaction is aborted`. To read the existing row, return the error so the transaction rolls back, then query with the outer context. Other databases undo only the failed statement, so the same code works for all of them.
+- To skip a row that already exists, use `clause.OnConflict{Columns: ..., DoNothing: true}` and check `RowsAffected` to see whether it was inserted. This returns no error, and a PostgreSQL transaction stays usable.
+
 ## API reference
 
 | Call | Returns | Purpose |
@@ -426,6 +456,7 @@ Use checks such as `errors.Is(err, mdb.ErrConnNotFound)` to identify errors. Bot
 | `mdb.Register(name, driver)` | Nothing | Register a driver. An empty name, a nil driver, or a duplicate name causes a panic |
 | `cfg.Validate()` | `error` | Validate the configuration |
 | `mdb.New(ctx, cfg, opts...)` | `*Manager, error` | Create a manager and open the configured pools |
+| `mdb.IsDuplicatedKey(db, err)` | `bool` | Check whether an error is a primary key or unique index conflict |
 | `mdb.WithLogger(l)` | `Option` | Set the SQL logger |
 | `mdb.WithGormConfig(fn)` | `Option` | Customize the GORM configuration for each pool |
 | `m.Default()` | `*Connection, error` | Look up the default connection |

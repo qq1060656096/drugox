@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/qq1060656096/drugox/mdb"
 )
 
 // TestDialector 验证 Dialector 带着原 DSN、名字不加引号，创建时不连接数据库。
@@ -52,10 +54,6 @@ func (e oraError) Code() int     { return int(e) }
 
 // TestCreateRetry 验证写了 DoNothing 的插入撞上唯一索引时只再执行一次，其他情况不重试。
 func TestCreateRetry(t *testing.T) {
-	type book struct {
-		ID   uint64
-		ISBN string
-	}
 	const unique, other = oraError(uniqueViolation), oraError(1400)
 	doNothing := clause.OnConflict{Columns: []clause.Column{{Name: "isbn"}}, DoNothing: true}
 	update := clause.OnConflict{Columns: []clause.Column{{Name: "isbn"}}, DoUpdates: clause.AssignmentColumns([]string{"isbn"})}
@@ -74,17 +72,28 @@ func TestCreateRetry(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			conn := &fakeConn{errs: tt.errs}
-			db, err := gorm.Open(dialector{&gormoracle.Dialector{Config: &gormoracle.Config{Conn: sql.OpenDB(conn), SkipQuoteIdentifiers: true}}},
-				&gorm.Config{SkipDefaultTransaction: true, DisableAutomaticPing: true})
-			require.NoError(t, err)
-
-			res := db.Clauses(tt.on).Create(&book{ISBN: "1"})
-			assert.Equal(t, tt.wantErr, res.Error)
-			assert.Zero(t, res.RowsAffected)
-			require.Len(t, conn.queries, tt.runs)
-			assert.Contains(t, conn.queries[0], "MERGE INTO books")
-			assert.Equal(t, conn.queries[0], conn.queries[len(conn.queries)-1], "the same statement")
+			testCreateRetry(t, tt.on, tt.errs, tt.wantErr, tt.runs, false)
+			testCreateRetry(t, tt.on, tt.errs, tt.wantErr, tt.runs, true)
 		})
 	}
+}
+
+func testCreateRetry(t *testing.T, on clause.OnConflict, errs []error, wantErr error, runs int, translate bool) {
+	t.Helper()
+	type book struct {
+		ID   uint64
+		ISBN string
+	}
+	conn := &fakeConn{errs: errs}
+	db, err := gorm.Open(dialector{&gormoracle.Dialector{Config: &gormoracle.Config{Conn: sql.OpenDB(conn), SkipQuoteIdentifiers: true}}},
+		&gorm.Config{SkipDefaultTransaction: true, DisableAutomaticPing: true, TranslateError: translate})
+	require.NoError(t, err)
+
+	res := db.Clauses(on).Create(&book{ISBN: "1"})
+	require.ErrorIs(t, res.Error, wantErr)
+	assert.Equal(t, isUniqueViolation(wantErr), mdb.IsDuplicatedKey(db, res.Error))
+	assert.Zero(t, res.RowsAffected)
+	require.Len(t, conn.queries, runs)
+	assert.Contains(t, conn.queries[0], "MERGE INTO books")
+	assert.Equal(t, conn.queries[0], conn.queries[len(conn.queries)-1], "the same statement")
 }

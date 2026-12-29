@@ -63,6 +63,7 @@ func Run(t *testing.T, b Backend) {
 	t.Run("PinnedOnly", func(t *testing.T) { testPinnedOnly(t, b) })
 	t.Run("AddConn", func(t *testing.T) { testAddConn(t, b) })
 	t.Run("InsertIfAbsent", func(t *testing.T) { testInsertIfAbsent(t, b) })
+	t.Run("DuplicatedKey", func(t *testing.T) { testDuplicatedKey(t, b) })
 	t.Run("PingClose", func(t *testing.T) { testPingClose(t, b) })
 	t.Run("NowFunc", func(t *testing.T) { testNowFunc(t, b) })
 }
@@ -470,6 +471,39 @@ func testInsertIfAbsent(t *testing.T, b Backend) {
 	for _, o := range []string{names[0], "absent", "contended"} {
 		assert.EqualValues(t, 1, countOwner(t, m, names[0], o), o)
 	}
+}
+
+// testDuplicatedKey 验证能识别撞上主键、唯一索引的错误，事务回滚后可以查到已有的行。
+func testDuplicatedKey(t *testing.T, b Backend) {
+	names := newDatabases(t, b, 1)
+	m := open(t, b, 2)
+	ctx := timeoutCtx(t, time.Minute)
+	require.NoError(t, withDatabase(ctx, m, names[0], func(db *gorm.DB) error {
+		require.NoError(t, db.Exec("CREATE UNIQUE INDEX uk_items_owner ON items (owner)").Error)
+
+		err := db.Transaction(func(tx *gorm.DB) error {
+			err := tx.Create(&Item{Owner: names[0]}).Error // 建库时已经插入
+			require.Error(t, err)
+			assert.True(t, mdb.IsDuplicatedKey(tx, err), "unique index: %v", err)
+			// PostgreSQL 的事务出错后不能再用，其他数据库只撤销出错的这一条
+			again := tx.First(&Item{}, 1).Error
+			if b.Driver == "postgres" {
+				assert.ErrorContains(t, again, "current transaction is aborted")
+			} else {
+				assert.NoError(t, again)
+			}
+			return err
+		})
+		require.True(t, mdb.IsDuplicatedKey(db, err))
+		var item Item
+		require.NoError(t, db.Where("owner = ?", names[0]).Take(&item).Error)
+		assert.EqualValues(t, 1, item.ID)
+
+		err = db.Create(&Item{ID: 1, Owner: "primary"}).Error
+		assert.True(t, mdb.IsDuplicatedKey(db, err), "primary key: %v", err)
+		assert.False(t, mdb.IsDuplicatedKey(db, db.Exec("SELECT * FROM nope").Error))
+		return nil
+	}))
 }
 
 // testPingClose 验证 Ping 和 Close。

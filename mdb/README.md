@@ -419,6 +419,36 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 | `ErrInvalidConnection` | 是否把同一池的 `Connection` 回调参数传给了 `Use`。普通池句柄、事务、其他池的连接和 `DryRun` 会话都不可用 |
 | `ErrUseNotSupported` | 当前驱动是否支持切库或派生连接串 |
 
+### 唯一键冲突
+
+用唯一索引保证不重复，插入或更新失败时用 `mdb.IsDuplicatedKey` 判断是不是撞上了主键或唯一索引，再换成自己的业务错误。五种数据库写法相同，不用打开 GORM 的 `TranslateError`，原始错误也保留着：
+
+```go
+var ErrOrderExists = errors.New("order: already exists")
+
+type Order struct {
+    ID uint
+    No string `gorm:"size:64;uniqueIndex"`
+}
+
+func createOrder(ctx context.Context, order *Order) error {
+    db, err := mdb.Default.DB(ctx)
+    if err != nil {
+        return err
+    }
+    if err := db.Create(order).Error; mdb.IsDuplicatedKey(db, err) {
+        return ErrOrderExists
+    } else if err != nil {
+        return fmt.Errorf("order: create: %w", err)
+    }
+    return nil
+}
+```
+
+- 它不说明撞上的是哪个索引。表上有几个唯一索引、要返回不同的错误时，再按业务字段查一次。
+- PostgreSQL 的事务里撞上之后，整个事务都不能再用，接着执行的 SQL 报 `current transaction is aborted`。要查已有的那一行时，先返回错误让事务回滚，再用外层的上下文查。其他数据库只撤销出错的这一条，按同样的写法处理就不用区分。
+- 已有同样的行时想直接跳过，用 `clause.OnConflict{Columns: ..., DoNothing: true}`，按 `RowsAffected` 判断有没有插入。它不返回错误，PostgreSQL 的事务也能继续用。
+
 ## API 一览
 
 | 调用 | 返回值 | 用途 |
@@ -426,6 +456,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 | `mdb.Register(name, driver)` | 无 | 注册驱动，空名、nil 驱动或重名时 panic |
 | `cfg.Validate()` | `error` | 校验配置 |
 | `mdb.New(ctx, cfg, opts...)` | `*Manager, error` | 创建管理器并打开配置中的池 |
+| `mdb.IsDuplicatedKey(db, err)` | `bool` | 判断是不是撞上了主键或唯一索引 |
 | `mdb.WithLogger(l)` | `Option` | 指定 SQL 日志接收者 |
 | `mdb.WithGormConfig(fn)` | `Option` | 自定义每个池的 GORM 配置 |
 | `m.Default()` | `*Connection, error` | 获取默认连接 |
