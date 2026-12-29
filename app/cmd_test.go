@@ -199,6 +199,40 @@ func TestMaskSecrets(t *testing.T) {
 	assert.Equal(t, "p", in["redis"].(map[string]any)["default"].(map[string]any)["password"], "input is not modified")
 }
 
+func TestMaskSecretKeys(t *testing.T) {
+	for _, key := range []string{
+		"password", "db_passwd", "smtp_pwd", "key_passphrase", "app_secret", "access_token", "credentials",
+		"api_key", "api-key", "apikey", "access_key", "accesskey", "access_key_id", "private_key", "privatekey", "API_KEY",
+	} {
+		assert.Equal(t, masked, maskSecrets(key, "s3cret"), key)
+	}
+	for _, key := range []string{"key", "prefix", "cache_key", "partition_key", "keyboard", "access_ttl", "private", "client_id", "username"} {
+		assert.Equal(t, "plain", maskSecrets(key, "plain"), key)
+	}
+}
+
+func TestMaskSecretURLs(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://app:s3cret@gw.test/api":          "https://app:******@gw.test/api",
+		"https://app:s3/cret@gw.test/api":         "https://app:******@gw.test/api",
+		"https://s3cret@gw.test/api":              "https://******@gw.test/api",
+		"https://h.test/?access_token=s3cret&x=1": "https://h.test/?access_token=******&x=1",
+		"https://h.test/?x=1&API-Key=s3cret":      "https://h.test/?x=1&API-Key=******",
+		"https://h.test/send?key=s3cret":          "https://h.test/send?key=******",
+		"https://h.test/?token=&partition_key=1":  "https://h.test/?token=&partition_key=1",
+		"https://h.test/@user?q=1":                "https://h.test/@user?q=1",
+		"wss://openws.work.weixin.qq.com":         "wss://openws.work.weixin.qq.com",
+		"mailto:app@h.test":                       "mailto:app@h.test",
+		"see https://h.test/?token=x":             "see https://h.test/?token=x", // 整个值是 URL 才算
+	} {
+		assert.Equal(t, want, maskSecrets("url", in))
+	}
+	assert.Equal(t, []any{"https://app:******@a.test"}, maskSecrets("hosts", []any{"https://app:s3cret@a.test"}))
+	// DSN 里只有用户名时照原样显示
+	assert.Equal(t, "sqlserver://sa@db:1433", maskSecrets("dsn", "sqlserver://sa@db:1433"))
+	assert.Equal(t, "postgres://app@db/shop?sslpassword=******", maskSecrets("dsn", "postgres://app@db/shop?sslpassword=s3cret"))
+}
+
 func TestLangExtract(t *testing.T) {
 	base := baseConfig(t) // languages: [en, zh-CN]，源语言 en
 

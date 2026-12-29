@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -19,7 +20,14 @@ import (
 const masked = "******"
 
 // sensitiveWords 是敏感配置 key 包含的词，这些 key 的值打码输出。
-var sensitiveWords = []string{"password", "secret", "token"}
+var sensitiveWords = []string{"password", "passwd", "pwd", "passphrase", "secret", "token", "credential",
+	"api_key", "apikey", "access_key", "accesskey", "private_key", "privatekey"}
+
+// sensitiveKey 报告 key 里有没有 sensitiveWords 中的词，不区分大小写，- 和 _ 当作一样。
+func sensitiveKey(key string) bool {
+	key = strings.ReplaceAll(strings.ToLower(key), "-", "_")
+	return slices.ContainsFunc(sensitiveWords, func(w string) bool { return strings.Contains(key, w) })
+}
 
 // configCommand 返回 config 命令及其子命令。
 func configCommand(lctx context.Context, opts *Options) *cobra.Command {
@@ -33,7 +41,8 @@ func configCommand(lctx context.Context, opts *Options) *cobra.Command {
 		Long: mlang.T(lctx, "Load the config file and env file, expand ${VAR}, check section names and validate every section;\n"+
 			"a module checks its own section when it declares CheckConfig.\n"+
 			"On success print the effective configuration (app and http with defaults filled in) as YAML;\n"+
-			"values of keys containing password, secret or token, and passwords in DSNs are masked."),
+			"values of keys that look sensitive (such as password, secret, token, api_key) and passwords and tokens\n"+
+			"in DSNs and URLs are masked."),
 		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			src, s, err := loadConfig(*opts)
@@ -87,8 +96,9 @@ func (c HTTPConfig) settings() map[string]any {
 	}
 }
 
-// maskSecrets 返回 v 打码后的副本：key 含 password、secret、token 的非空值换成 ******，
-// key 含 dsn 的字符串只把里面的密码换成 ******。列表里的元素按所在的 key 判断。
+// maskSecrets 返回 v 打码后的副本：敏感的 key（见 sensitiveKey）的非空值换成 ******，
+// key 含 dsn 的字符串只把里面的密码换成 ******，其他 URL 只把用户信息和 token 这类参数换成 ******。
+// 列表里的元素按所在的 key 判断。
 func maskSecrets(key string, v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -111,22 +121,46 @@ func maskSecrets(key string, v any) any {
 		}
 	}
 
-	k := strings.ToLower(key)
-	for _, w := range sensitiveWords {
-		if strings.Contains(k, w) {
-			return masked
-		}
+	if sensitiveKey(key) {
+		return masked
 	}
-	if s, ok := v.(string); ok && strings.Contains(k, "dsn") {
+	switch s, ok := v.(string); {
+	case ok && strings.Contains(strings.ToLower(key), "dsn"):
 		return maskDSN(s)
+	case ok && urlRe.MatchString(s):
+		return maskURL(s, true)
 	}
 	return v
 }
 
+// urlRe 匹配 URL 的开头。
+var urlRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// urlParamRe 匹配 URL 的一个查询参数，两组分别是名字和值。
+var urlParamRe = regexp.MustCompile(`[?&]([^=&]*)=([^&]*)`)
+
+// maskURL 打码 URL 里的密码（第一个 : 到最后一个 @），还有名字敏感的查询参数，包括名字就是 key 的，如 ?key=……。
+// maskUser 为 true 时，没有密码的用户信息也打码：https://<token>@host 里它就是令牌。
+func maskURL(s string, maskUser bool) string {
+	var spans []int
+	start := strings.Index(s, "://") + len("://")
+	if at := strings.LastIndex(s, "@"); at >= start {
+		if colon := strings.Index(s[start:at], ":"); colon >= 0 {
+			spans = append(spans, start+colon+1, at)
+		} else if maskUser && !strings.ContainsAny(s[start:at], "/?#") {
+			spans = append(spans, start, at)
+		}
+	}
+	for _, m := range urlParamRe.FindAllStringSubmatchIndex(s, -1) {
+		if name := s[m[2]:m[3]]; sensitiveKey(name) || strings.EqualFold(name, "key") {
+			spans = append(spans, m[4], m[5])
+		}
+	}
+	return maskSpans(s, spans)
+}
+
 // 识别 DSN 的形式用的正则表达式。
 var (
-	// dsnURLRe 匹配 URL 形式的开头。
-	dsnURLRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 	// dsnMySQLRe 匹配写了 tcp(……) 等地址的 MySQL 形式，第一组是密码：第一个 : 到最后一个 @。
 	dsnMySQLRe = regexp.MustCompile(`(?s)^(?:[^:@]*(?::(.*))?@)?(?:tcp[46]?|unix)?\([^()@]*\)/[^@]*$`)
 	// dsnMySQLNoAddrRe 匹配没写地址的 MySQL 形式，如 user:password@/dbname。
@@ -137,8 +171,6 @@ var (
 	dsnFileRe = regexp.MustCompile(`^(?:file:|:memory:|[A-Za-z]:[\\/]|[^:@]*$)`)
 	// dsnPasswordRe 匹配键值对里到密码的值之前的部分，第一组是键前面的分隔符。
 	dsnPasswordRe = regexp.MustCompile(`(?i)(^(?:\s*odbc:)?\s*|[;\s]\s*)(?:password|passwd|pwd)\s*=\s*`)
-	// dsnParamRe 匹配 URL 查询参数里的密码，第一组是值：到下一个 & 为止。
-	dsnParamRe = regexp.MustCompile(`(?i)[?&](?:password|passwd|pwd)=([^&]*)`)
 )
 
 // maskDSN 把 DSN 里的密码换成 ******，支持这些形式：
@@ -154,8 +186,8 @@ func maskDSN(dsn string) string {
 	switch {
 	case dsnMySQLRe.MatchString(dsn):
 		return maskSpans(dsn, dsnMySQLRe.FindStringSubmatchIndex(dsn)[2:])
-	case dsnURLRe.MatchString(dsn):
-		return maskURL(dsn)
+	case urlRe.MatchString(dsn):
+		return maskURL(dsn, false)
 	case dsnPairsRe.MatchString(dsn):
 		return maskPairs(dsn)
 	case dsnMySQLNoAddrRe.MatchString(dsn):
@@ -164,21 +196,6 @@ func maskDSN(dsn string) string {
 		return dsn
 	}
 	return masked
-}
-
-// maskURL 打码 URL 形式的 DSN 里的密码：第一个 : 到最后一个 @，还有查询参数里的密码。
-func maskURL(dsn string) string {
-	var spans []int
-	start := strings.Index(dsn, "://") + len("://")
-	if at := strings.LastIndex(dsn, "@"); at >= start {
-		if colon := strings.Index(dsn[start:at], ":"); colon >= 0 {
-			spans = append(spans, start+colon+1, at)
-		}
-	}
-	for _, m := range dsnParamRe.FindAllStringSubmatchIndex(dsn, -1) {
-		spans = append(spans, m[2], m[3])
-	}
-	return maskSpans(dsn, spans)
 }
 
 // maskPairs 打码键值对形式的 DSN 里的密码，引号和括号保留。值到分隔符为止：分号分隔的形式是 ;，其他形式是空白。

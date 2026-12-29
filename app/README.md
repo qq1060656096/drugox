@@ -785,8 +785,9 @@ http:
 
 打码规则：
 
-- key 里含 `password`、`secret`、`token`（不区分大小写）的非空值换成 `******`，列表按所在的 key 判断；
-- key 里含 `dsn` 的字符串只把里面的密码换成 `******`，支持 URL 形式（`redis://user:secret@host/0`，查询参数里的 `password` 也算）、MySQL 形式（`user:secret@tcp(host:3306)/db`）、键值对形式（`host=db password=secret`、`password="secret"`）和 SQL Server 的分号形式（`server=db;password=secret`）。键值对里认 `password`、`passwd`、`pwd`，不区分大小写；
+- key 里含 `password`、`passwd`、`pwd`、`passphrase`、`secret`、`token`、`credential`、`api_key`、`access_key`、`private_key` 的非空值换成 `******`，列表按所在的 key 判断。不区分大小写，`-` 和 `_` 一样，后三个不写下划线（如 `apikey`）也认。`key`、`cache_key` 这类普通的 key 不打码，所以自己加的敏感配置项，名字里要带上面的词；
+- 其他 key 的值是 URL 时，把用户信息（`https://user:secret@host`、`https://token@host`）和名字敏感的查询参数（上面这些词，还有 `key`，如 `?access_token=...`、`?key=...`）换成 `******`。令牌写在路径里的 URL（如有的机器人 webhook 地址）认不出来，把 key 取成 `webhook_secret_url` 这样的名字；
+- key 里含 `dsn` 的字符串只把里面的密码换成 `******`，支持 URL 形式（`redis://user:secret@host/0`，名字敏感的查询参数也算，如 `?password=secret`）、MySQL 形式（`user:secret@tcp(host:3306)/db`）、键值对形式（`host=db password=secret`、`password="secret"`）和 SQL Server 的分号形式（`server=db;password=secret`）。键值对里认 `password`、`passwd`、`pwd`，不区分大小写；
 - 宁可多打码也不漏出密码：URL 里没转义的密码看不出在哪里结束，打码到最后一个 `@`；认不出形式或密码的边界时（如 MySQL 的 DSN 漏写了 `tcp(...)`），整串换成 `******`。
 
 `config check` 不创建组件，不连接数据库和 Redis，适合在发布前检查配置。
