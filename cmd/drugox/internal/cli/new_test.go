@@ -393,6 +393,31 @@ func TestNewComposePorts(t *testing.T) {
 	}
 }
 
+// TestNewIgnoresEnvFiles 检查 .gitignore 忽略 .env 和它的各种变体（如 --env-file 用的 .env.prod），只提交 .env.example；
+// .dockerignore 里的写法和它一样。
+func TestNewIgnoresEnvFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	for _, p := range []string{"empty", "hello"} {
+		t.Run(p, func(t *testing.T) {
+			dir := newProject(t, "--profile", p)
+			for _, args := range [][]string{{"init", "-q"}, {"check-ignore", ".env", ".env.prod", ".env.bak", ".env.example"}} {
+				cmd := exec.CommandContext(t.Context(), "git", args...)
+				cmd.Dir = dir
+				out, err := cmd.Output()
+				require.NoError(t, err)
+				if args[0] == "check-ignore" {
+					assert.Equal(t, ".env\n.env.prod\n.env.bak\n", string(out))
+				}
+			}
+			for _, f := range []string{".gitignore", ".dockerignore"} {
+				assert.Contains(t, readText(t, dir, f), "\n.env\n.env.*\n!.env.example\n", f)
+			}
+		})
+	}
+}
+
 // TestNewDatabases 对每种数据库生成带 tenant-db 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
 // 开发用的服务和迁移都是这种数据库的，再在项目里生成一个模块，迁移也是这种数据库的。
 func TestNewDatabases(t *testing.T) {
