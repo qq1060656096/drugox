@@ -217,6 +217,38 @@ r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) {
 - 先设置这两个再挂载子路由，子路由会继承。
 - 用 `app` 包时已经设置好了。
 
+### SSE 和流式响应
+
+`http.Server` 的 `WriteTimeout`（用 `app` 包时是 `http.write_timeout`，默认 30s）从读完请求头算起，一直推送的响应到时间就断，处理器里写和 `Flush` 都不一定报错。所以先用 `http.ResponseController` 取消这个请求的写期限：
+
+```go
+r.Get("/events", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+	rc := http.NewResponseController(w)
+	if err := rc.SetWriteDeadline(time.Time{}); err != nil { // 取消写期限
+		return err
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-r.Context().Done(): // 客户端断开
+			return nil
+		case t := <-tick.C:
+			fmt.Fprintf(w, "data: %s\n\n", t.Format(time.RFC3339))
+			if err := rc.Flush(); err != nil {
+				return err
+			}
+		}
+	}
+}))
+```
+
+- 生成大文件之类有尽头的响应不要取消，改成够用的期限，如 `rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))`，客户端不收数据时才不会一直占着连接。
+- 装了 [`Timeout`](#timeout)（`http.request_timeout` 大于 0）时，`r.Context()` 到时间也会结束，上面的例子就停止推送；浏览器的 `EventSource` 会自动重连。
+- WebSocket 接管了连接，写期限已经被 `net/http` 取消，不用处理。
+
 ## 错误格式
 
 响应头 `Content-Type: application/problem+json`。`type`、`title`、`status`、`detail`、`instance` 是 RFC 9457 的标准字段，`code`、`errors`、`errors_truncated`、`request_id` 是扩展字段：
@@ -379,7 +411,7 @@ r.Use(mhttpx.Timeout(30 * time.Second))
 
 `l` 为 nil 时用 `slog.Default()`。
 
-`AccessLog` 和 `Recoverer` 包装了 `http.ResponseWriter`，包装后仍然支持 `http.Flusher`、`http.Hijacker` 和 `http.ResponseController`，SSE、WebSocket 不受影响。
+`AccessLog` 和 `Recoverer` 包装了 `http.ResponseWriter`，包装后仍然支持 `http.Flusher`、`http.Hijacker` 和 `http.ResponseController`，SSE、WebSocket 照常可用，SSE 要先取消写期限，见 [SSE 和流式响应](#sse-和流式响应)。
 
 ### WithLogAttrs
 

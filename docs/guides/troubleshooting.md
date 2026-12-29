@@ -82,6 +82,8 @@ MySQL 的连接串漏写了 `tcp(...)`：要写成 `user:password@tcp(host:port)
 
 处理时间超过了 `http.write_timeout`（默认 30s），响应发不出去，访问日志里这个请求是 WARN 级别，带 `write_timeout_exceeded=true`。处理没有被取消，写操作可能已经成功，重试前先确认。查清慢在哪里，再设一个比 `write_timeout` 小的 `http.request_timeout`，见 [http 段](../../app/README.md#http-段)。
 
+SSE 等一直推送的响应每隔 30s 断一次也是这个原因，处理器要先取消写期限，见 [SSE 和流式响应](../../mhttpx/README.md#sse-和流式响应)。
+
 ### 发布的程序报 `unknown command "migrate"`
 
 项目是用 `drugox new --commands` 生成的，发布的程序只有列出的自带命令。迁移等用 `make build-ops` 编译的程序执行；开发时 `make init` 等目标已经带上了 `-tags drugox_app_all_commands`，见[只挂需要的自带命令](../../app/README.md#只挂需要的自带命令)。
