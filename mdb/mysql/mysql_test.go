@@ -1,13 +1,14 @@
 package mysql_test
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
 	gosqlmysql "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gormmysql "gorm.io/driver/mysql"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mdb/mysql"
@@ -77,13 +78,30 @@ func TestDSNWithDatabase(t *testing.T) {
 	}
 }
 
-// TestDialector 验证 Dialector 返回带着原 DSN 的 gorm MySQL 方言，创建时不连接数据库。
+// TestDialector 验证 Dialector 返回 gorm 的 MySQL 方言，创建时不连接数据库。
 func TestDialector(t *testing.T) {
-	const dsn = "root:secret@tcp(127.0.0.1:43306)/shop?parseTime=true"
-	d := mysql.Driver{}.Dialector(dsn)
-	require.IsType(t, &gormmysql.Dialector{}, d)
+	d := mysql.Driver{}.Dialector("root:secret@tcp(127.0.0.1:43306)/shop?parseTime=true")
 	assert.Equal(t, "mysql", d.Name())
-	assert.Equal(t, dsn, d.(*gormmysql.Dialector).DSN)
+	assert.Implements(t, (*gorm.ErrorTranslator)(nil), d)
+	assert.Implements(t, (*gorm.SavePointerDialectorInterface)(nil), d)
+}
+
+// TestInvalidDSN 验证 DSN 写错时打开连接返回错误，错误里不带密码：漏写 tcp 时，密码里 @ 后面的一段会被当成网络名。
+func TestInvalidDSN(t *testing.T) {
+	const unknownNetwork = "mysql: unknown network in dsn, write it as user:password@tcp(host:port)/dbname"
+	for dsn, want := range map[string]string{
+		"root:p@s3cret(127.0.0.1:3306)/shop":  unknownNetwork,
+		"root:s3cret(127.0.0.1:3306)/shop":    unknownNetwork,
+		"root:p@s3cret/shop":                  unknownNetwork,
+		"root:s3cret@127.0.0.1:3306/shop":     unknownNetwork,
+		"root:s3cret@tcp(127.0.0.1:3306)":     "mysql: parse dsn: invalid DSN: missing the slash separating the database name",
+		"root:s3cret@tcp(127.0.0.1:3306/shop": "mysql: parse dsn: invalid DSN: network address not terminated (missing closing brace)",
+	} {
+		t.Run(dsn, func(t *testing.T) {
+			_, err := mdb.New(mdb.Config{"default": {"default": {Driver: mysql.Name, DSN: dsn}}}, mdb.WithLogger(slog.New(slog.DiscardHandler)))
+			assert.EqualError(t, err, "mdb: open default.default: "+want)
+		})
+	}
 }
 
 func TestInvalidDatabaseNames(t *testing.T) {

@@ -104,7 +104,7 @@ Your application expands environment variables, decodes the `database` section i
 | `conn_max_lifetime` | `ConnMaxLifetime` | Maximum connection lifetime in seconds | Unlimited |
 | `conn_max_idle_time` | `ConnMaxIdleTime` | Maximum idle time per connection in seconds | Unlimited |
 
-Group and connection names must be nonempty. All four pool limits must be nonnegative. `cfg.Validate()` checks the configuration and driver registrations without contacting a database. `mdb.New(cfg)` validates the entire configuration, then opens pools in order by group and connection name. If any pool fails to open, the manager closes the pools it already opened.
+Group and connection names must be nonempty. All four pool limits must be nonnegative. In URL DSNs, percent-encode special characters in the user name and password (`@` as `%40`, `/` as `%2F`, `?` as `%3F`, `#` as `%23`, `%` as `%25`); validation fails if the URL cannot be parsed. MySQL DSNs are not URLs, so write the password as is. `cfg.Validate()` checks the configuration and driver registrations without contacting a database. `mdb.New(cfg)` validates the entire configuration, then opens pools in order by group and connection name. If any pool fails to open, the manager closes the pools it already opened.
 
 ### Logging and GORM configuration
 

@@ -109,22 +109,70 @@ func TestMaskDSN(t *testing.T) {
 		{"tcp(127.0.0.1:3306)/db", "tcp(127.0.0.1:3306)/db"},
 		{"redis://user:secret@127.0.0.1:6379/0", "redis://user:******@127.0.0.1:6379/0"},
 		{"redis://:secret@127.0.0.1:6379", "redis://:******@127.0.0.1:6379"},
-		{"redis://127.0.0.1:6379/0?a=b@c", "redis://127.0.0.1:6379/0?a=b@c"},
+		{"redis://127.0.0.1:6379/0?a=b", "redis://127.0.0.1:6379/0?a=b"},
 		{"host=db user=app password=s3cret dbname=shop", "host=db user=app password=****** dbname=shop"},
 		{"host=db password = 's3 cret' dbname=shop", "host=db password = '******' dbname=shop"},
 		{`user="app" password="p@ss/w" connectString="db:1521/ORCL"`, `user="app" password="******" connectString="db:1521/ORCL"`},
 		{"server=db;user id=sa;Password=s3cret;database=shop", "server=db;user id=sa;Password=******;database=shop"},
-		{"server=db;pwd={a;b}};database=shop", "server=db;pwd={******}};database=shop"},
+		{"server=db;pwd={a;b};database=shop", "server=db;pwd={******};database=shop"},
+		{"server=db;pwd={a}};b};database=shop", "server=db;pwd={******};database=shop"}, // }} 是转义的 }
+		{"odbc:pwd=a b;server=db", "odbc:pwd=******;server=db"},
+		{"server=db;password=my s3cret;user id=sa", "server=db;password=******;user id=sa"},
 		{"sqlserver://sa@db:1433?database=shop&password=s3cret", "sqlserver://sa@db:1433?database=shop&password=******"},
 		{"postgres://app:s3cret@db/shop?sslmode=disable", "postgres://app:******@db/shop?sslmode=disable"},
 		{"host=db password= dbname=shop", "host=db password= ******"}, // libpq 允许 = 后有空白，值是 dbname=shop
 		{"host=db old_password=x dbname=shop", "host=db old_password=x dbname=shop"},
+		{"host=db user=app@server dbname=shop", "host=db user=app@server dbname=shop"},
+		{"runtime/app.db?_busy_timeout=5000", "runtime/app.db?_busy_timeout=5000"},
+		{"file:runtime/app.db?cache=shared", "file:runtime/app.db?cache=shared"},
+		{":memory:", ":memory:"},
 		{"", ""},
+
+		// URL 里的密码没有转义：打码到最后一个 @
+		{"postgres://app:Pass/w0rd@db:5432/shop", "postgres://app:******@db:5432/shop"},
+		{"postgres://app:Pass?w0rd@db:5432/shop", "postgres://app:******@db:5432/shop"},
+		{"postgres://app:Pass#w0rd@db:5432/shop", "postgres://app:******@db:5432/shop"},
+		{"postgres://app:p@ss/w0rd@db:5432/shop", "postgres://app:******@db:5432/shop"},
+		{"postgres://app:1234/w0rd@db:5432/shop?password=x", "postgres://app:******@db:5432/shop?password=******"},
+		{"sqlserver://sa:s3cret@db?password=x", "sqlserver://sa:******@db?password=******"},
+		{"redis://127.0.0.1:6379/0?a=b@c", "redis://127.0.0.1:******@c"}, // 分不清是不是密码
+
+		// 认不出密码在哪里：整串打码
+		{"root:p@ssword(127.0.0.1:3306)/db", masked},
+		{"root:password(127.0.0.1:3306)/db", masked},
+		{"root:secret@127.0.0.1:3306/db", masked},
+		{"scott/tiger@db:1521/orclpdb1", masked},
+		{"host=db password=my s3cret dbname=shop", masked},
+		{"host=db password='it\\'s s3cret' dbname=shop", "host=db password='******' dbname=shop"},
+		{"host=db password='it's s3cret' dbname=shop", masked},
+		{"host=db password='s3cret dbname=shop", masked},
+		{"server=db;password=a;s3cret;database=shop", masked},
+		{"password=my s3cret;server=db", masked},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dsn, func(t *testing.T) {
 			assert.Equal(t, tt.want, maskDSN(tt.dsn))
 		})
+	}
+}
+
+// TestMaskDSNSpecialCharacters 验证密码里有没转义的特殊字符时，后半段也不会漏出来。
+func TestMaskDSNSpecialCharacters(t *testing.T) {
+	for _, format := range []string{
+		"postgres://app:%s@db:5432/shop?sslmode=disable",
+		"root:%s@tcp(127.0.0.1:3306)/shop?parseTime=true",
+		"root:%s@/shop",
+		"root:%s(127.0.0.1:3306)/shop",
+		"root:%s@127.0.0.1:3306/shop",
+		"host=db user=app password=%s dbname=shop",
+		"host=db password='%s' dbname=shop",
+		"server=db;user id=sa;password=%s;database=shop",
+		"odbc:server=db;pwd={%s};database=shop",
+	} {
+		for _, c := range "@/?#:;&%'\"{}()\\ \t+$" {
+			dsn := fmt.Sprintf(format, "12"+string(c)+"s3cret")
+			assert.NotContains(t, maskDSN(dsn), "s3cret", dsn)
+		}
 	}
 }
 

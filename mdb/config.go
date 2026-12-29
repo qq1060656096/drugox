@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -51,8 +53,29 @@ func (cfg ConnConfig) validate(k key) error {
 		return fmt.Errorf("database.%s.driver: %w %q", k, ErrUnknownDriver, cfg.Driver)
 	case strings.TrimSpace(cfg.DSN) == "":
 		return fmt.Errorf("database.%s.dsn: required", k)
+	case cfg.Driver != "mysql" && !validURL(cfg.DSN): // MySQL 的连接串不是 URL
+		return fmt.Errorf("database.%s.dsn: not a valid URL, percent-encode special characters in the user name and password "+
+			"(@ as %%40, / as %%2F, ? as %%3F, # as %%23, %% as %%25)", k)
 	case min(cfg.MaxIdleConns, cfg.MaxOpenConns, cfg.ConnMaxLifetime, cfg.ConnMaxIdleTime) < 0:
 		return fmt.Errorf("database.%s: pool limits must not be negative", k)
 	}
 	return nil
+}
+
+// urlRe 匹配 URL 形式的连接串，如 postgres://……；file: 是 SQLite 的文件路径，不算。
+var urlRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// validURL 报告 URL 形式的 dsn 能不能解析，其他形式总是返回 true。
+// 密码里没转义的 / ? # 会让 URL 提前断开，剩下的密码、@ 和主机名落到路径、查询参数或片段里，url.Parse 有时不报错，所以也检查这一种。
+// 错误里不带 url.Parse 的原因：里面有密码。
+func validURL(dsn string) bool {
+	if !urlRe.MatchString(dsn) || strings.HasPrefix(dsn, "file:") {
+		return true
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return false
+	}
+	param, _, _ := strings.Cut(u.RawQuery, "=") // 参数的值里可以有 @
+	return !strings.Contains(u.EscapedPath()+param+u.EscapedFragment(), "@")
 }

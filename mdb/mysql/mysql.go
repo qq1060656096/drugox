@@ -10,6 +10,7 @@ package mysql
 import (
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 
 	gosqlmysql "github.com/go-sql-driver/mysql"
@@ -31,9 +32,43 @@ type Driver struct{}
 
 var _ mdb.Driver = Driver{}
 
-// Dialector 用 gorm.io/driver/mysql 创建 Dialector。
+// Dialector 用 gorm.io/driver/mysql 创建 Dialector。DSN 写错时打开连接返回的错误里不带密码，见 parseDSN。
 func (Driver) Dialector(dsn string) gorm.Dialector {
-	return gormmysql.Open(dsn)
+	return dialector{gormmysql.Open(dsn).(*gormmysql.Dialector)}
+}
+
+// dialector 在 gorm.io/driver/mysql 的 Dialector 打开连接前检查 DSN。
+type dialector struct {
+	*gormmysql.Dialector
+}
+
+// Initialize 检查 DSN 能解析，再交给 gorm.io/driver/mysql 打开连接。
+func (d dialector) Initialize(db *gorm.DB) error {
+	if _, err := parseDSN(d.DSN); err != nil {
+		return err
+	}
+	err := d.Dialector.Initialize(db)
+	var network net.UnknownNetworkError // 写了地址的网络名，连接时才发现不认识
+	if errors.As(err, &network) {
+		return errUnknownNetwork
+	}
+	return err
+}
+
+// errUnknownNetwork 表示 DSN 里 @ 后面不是认识的网络名，多半是漏写了 tcp。
+var errUnknownNetwork = errors.New("mysql: unknown network in dsn, write it as user:password@tcp(host:port)/dbname")
+
+// parseDSN 解析 dsn。漏写 tcp 时 go-sql-driver 把 @ 后面的内容当成网络名放进错误，密码里有 @ 时那是密码的后半段，
+// 所以换成 errUnknownNetwork。
+func parseDSN(dsn string) (*gosqlmysql.Config, error) {
+	cfg, err := gosqlmysql.ParseDSN(dsn)
+	switch {
+	case err == nil:
+		return cfg, nil
+	case strings.HasPrefix(err.Error(), "default addr for network"):
+		return nil, errUnknownNetwork
+	}
+	return nil, fmt.Errorf("mysql: parse dsn: %w", err)
 }
 
 // DSNWithDatabase 解析 dsn，把库名换成 database 后重新生成 DSN，其他参数保持不变。
@@ -41,9 +76,9 @@ func (Driver) DSNWithDatabase(dsn, database string) (string, error) {
 	if err := checkName(database); err != nil {
 		return "", err
 	}
-	cfg, err := gosqlmysql.ParseDSN(dsn)
+	cfg, err := parseDSN(dsn)
 	if err != nil {
-		return "", fmt.Errorf("mysql: parse dsn: %w", err)
+		return "", err
 	}
 	cfg.DBName = database
 	return cfg.FormatDSN(), nil

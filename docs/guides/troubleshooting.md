@@ -66,6 +66,14 @@ Docker 没有 compose 插件。Docker Desktop 自带；Linux 上装 `docker-comp
 
 启动时连不上数据库。MySQL 等数据库的项目先 `make up` 用 docker compose 启动服务，再检查 `config check` 打印的 DSN（密码已打码）。Redis 连不上时是 `app: ping redis: ...`。
 
+### `database.default.default.dsn: not a valid URL, percent-encode special characters ...`
+
+`postgres://`、`sqlserver://`、`oracle://` 这类 URL 形式的连接串里，密码有没转义的特殊字符。在密码里把 `@` 写成 `%40`、`/` 写成 `%2F`、`?` 写成 `%3F`、`#` 写成 `%23`、`%` 写成 `%25`，如密码 `a/b` 写成 `postgres://app:a%2Fb@db:5432/shop`。MySQL 的连接串不是 URL，密码照原样写，不要转义。
+
+### `mysql: unknown network in dsn`
+
+MySQL 的连接串漏写了 `tcp(...)`：要写成 `user:password@tcp(host:port)/dbname`，不能写成 `user:password@host:port/dbname`。
+
 ### `app: listen ...: address already in use`
 
 端口被占了。改 `.env` 里的 `HTTP_ADDR`，或者配置的 `http.addr`。

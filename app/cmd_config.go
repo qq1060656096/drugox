@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -122,103 +123,165 @@ func maskSecrets(key string, v any) any {
 	return v
 }
 
+// 识别 DSN 的形式用的正则表达式。
+var (
+	// dsnURLRe 匹配 URL 形式的开头。
+	dsnURLRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	// dsnMySQLRe 匹配写了 tcp(……) 等地址的 MySQL 形式，第一组是密码：第一个 : 到最后一个 @。
+	dsnMySQLRe = regexp.MustCompile(`(?s)^(?:[^:@]*(?::(.*))?@)?(?:tcp[46]?|unix)?\([^()@]*\)/[^@]*$`)
+	// dsnMySQLNoAddrRe 匹配没写地址的 MySQL 形式，如 user:password@/dbname。
+	dsnMySQLNoAddrRe = regexp.MustCompile(`(?s)^[^:@]*(?::(.*))?@(?:tcp[46]?|unix)?/[^@]*$`)
+	// dsnPairsRe 匹配键值对形式的开头。
+	dsnPairsRe = regexp.MustCompile(`^\s*(?i:odbc:)?[A-Za-z_][\w .-]*=`)
+	// dsnFileRe 匹配 SQLite 的数据库文件：文件路径、file: 开头的写法和 :memory:。
+	dsnFileRe = regexp.MustCompile(`^(?:file:|:memory:|[A-Za-z]:[\\/]|[^:@]*$)`)
+	// dsnPasswordRe 匹配键值对里到密码的值之前的部分，第一组是键前面的分隔符。
+	dsnPasswordRe = regexp.MustCompile(`(?i)(^(?:\s*odbc:)?\s*|[;\s]\s*)(?:password|passwd|pwd)\s*=\s*`)
+	// dsnParamRe 匹配 URL 查询参数里的密码，第一组是值：到下一个 & 为止。
+	dsnParamRe = regexp.MustCompile(`(?i)[?&](?:password|passwd|pwd)=([^&]*)`)
+)
+
 // maskDSN 把 DSN 里的密码换成 ******，支持这些形式：
 //
-//	scheme://user:password@host/...       URL 形式，userinfo 在第一个 / ? # 之前
-//	user:password@tcp(host:port)/dbname   MySQL 形式，同 go-sql-driver：最后一个 / 之前的最后一个 @
+//	scheme://user:password@host/...       URL 形式，查询参数里的密码也打码
+//	user:password@tcp(host:port)/dbname   MySQL 形式，同 go-sql-driver：第一个 : 到最后一个 @ 是密码
 //	host=h password=p dbname=d            键值对形式（PostgreSQL、Oracle），值可以带引号
-//	server=h;password=p;database=d        分号分隔形式（SQL Server），值可以用 {} 括起来
+//	server=h;password=p;database=d        分号分隔形式（SQL Server），值可以带引号或用 {} 括起来
 //
-// 键值对里有 password、passwd 或 pwd（不区分大小写，URL 的查询参数也算）时只打码这些值；
-// 否则打码 userinfo 里的密码。没有密码时原样返回。
+// 键值对里表示密码的键是 password、passwd、pwd，不区分大小写。没有密码的 DSN 和 SQLite 的文件路径原样返回。
+// 宁可多打码也不漏出密码：URL 里没转义的密码看不出在哪里结束，打码到最后一个 @；认不出形式或密码的边界时整串换成 ******。
 func maskDSN(dsn string) string {
-	if out, ok := maskPasswordParams(dsn); ok {
-		return out
-	}
-	start, end := 0, len(dsn)
-	if i := strings.Index(dsn, "://"); i >= 0 {
-		start = i + len("://")
-		if j := strings.IndexAny(dsn[start:], "/?#"); j >= 0 {
-			end = start + j
-		}
-	} else if j := strings.LastIndex(dsn, "/"); j >= 0 {
-		end = j
-	}
-	at := strings.LastIndex(dsn[start:end], "@")
-	if at < 0 {
+	switch {
+	case dsnMySQLRe.MatchString(dsn):
+		return maskSpans(dsn, dsnMySQLRe.FindStringSubmatchIndex(dsn)[2:])
+	case dsnURLRe.MatchString(dsn):
+		return maskURL(dsn)
+	case dsnPairsRe.MatchString(dsn):
+		return maskPairs(dsn)
+	case dsnMySQLNoAddrRe.MatchString(dsn):
+		return maskSpans(dsn, dsnMySQLNoAddrRe.FindStringSubmatchIndex(dsn)[2:])
+	case dsnFileRe.MatchString(dsn):
 		return dsn
 	}
-	at += start
-	colon := strings.Index(dsn[start:at], ":")
-	if colon < 0 {
-		return dsn
-	}
-	colon += start
-	return dsn[:colon+1] + masked + dsn[at:]
+	return masked
 }
 
-// passwordKeys 是键值对形式的 DSN 里表示密码的键，比较时不区分大小写。
-var passwordKeys = []string{"password", "passwd", "pwd"}
+// maskURL 打码 URL 形式的 DSN 里的密码：第一个 : 到最后一个 @，还有查询参数里的密码。
+func maskURL(dsn string) string {
+	var spans []int
+	start := strings.Index(dsn, "://") + len("://")
+	if at := strings.LastIndex(dsn, "@"); at >= start {
+		if colon := strings.Index(dsn[start:at], ":"); colon >= 0 {
+			spans = append(spans, start+colon+1, at)
+		}
+	}
+	for _, m := range dsnParamRe.FindAllStringSubmatchIndex(dsn, -1) {
+		spans = append(spans, m[2], m[3])
+	}
+	return maskSpans(dsn, spans)
+}
 
-// maskPasswordParams 把 dsn 里 passwordKeys 中的键的值换成 ******，返回结果和有没有找到这样的键。
-// 键要在开头，或者前面是空白、; & ?；键和 = 之间、= 和值之间可以有空白。
-// 值以 " 或 ' 开头时到相同的引号为止，以 { 开头时到 } 为止，引号和括号保留；否则到空白、; 或 & 为止。
-func maskPasswordParams(dsn string) (string, bool) {
-	lower := strings.ToLower(dsn)
+// maskPairs 打码键值对形式的 DSN 里的密码，引号和括号保留。值到分隔符为止：分号分隔的形式是 ;，其他形式是空白。
+// 值后面不是下一个键值对时，多半是密码里有没加引号的分隔符，这时整串打码。
+func maskPairs(dsn string) string {
+	var spans []int
+	for pos := 0; ; {
+		m := dsnPasswordRe.FindStringSubmatchIndex(dsn[pos:])
+		if m == nil {
+			return maskSpans(dsn, spans)
+		}
+		before, start := strings.ToLower(dsn[:pos+m[3]]), pos+m[1]
+		semicolons := strings.HasSuffix(strings.TrimSpace(before), ";") || strings.HasPrefix(strings.TrimSpace(before), "odbc:")
+		if strings.TrimSpace(before) == "" { // 密码是第一项，看值后面先出现哪种分隔符
+			i := strings.IndexAny(dsn[start:], "; \t\n")
+			semicolons = i >= 0 && dsn[start+i] == ';'
+		}
+		end, next := pairValue(dsn, start, semicolons)
+		if next < 0 {
+			return masked
+		}
+		if next > end { // 值带引号或括号
+			start++
+		}
+		spans = append(spans, start, end)
+		pos = next
+	}
+}
+
+// pairValue 返回 dsn 里从 start 开始的值的结尾 end（不含结尾的引号、括号），和值后面的位置 next。
+// 引号没有闭合，或者后面不是分隔符加下一个键值对时 next 是 -1。
+func pairValue(dsn string, start int, semicolons bool) (end, next int) {
+	quote := byte(0)
+	if start < len(dsn) {
+		switch c := dsn[start]; {
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '{' && semicolons:
+			quote = '}'
+		}
+	}
+	separators, keyExcludes := " \t\r\n", " \t\r\n;"
+	if semicolons {
+		separators, keyExcludes = ";", ";"
+	}
+	if quote == 0 {
+		end = len(dsn)
+		if i := strings.IndexAny(dsn[start:], separators); i >= 0 {
+			end = start + i
+		}
+		next = end
+	} else {
+		for end = start + 1; ; end++ {
+			switch {
+			case end >= len(dsn):
+				return 0, -1
+			case dsn[end] == '\\' && !semicolons, strings.HasPrefix(dsn[end:], string([]byte{quote, quote})): // 转义的字符
+				end++
+				continue
+			case dsn[end] != quote:
+				continue
+			}
+			break
+		}
+		next = end + 1
+	}
+	rest := dsn[next:]
+	if semicolons {
+		rest = strings.TrimLeft(rest, " \t\r\n")
+	}
+	if rest == "" {
+		return end, next
+	}
+	if !strings.ContainsRune(separators, rune(rest[0])) {
+		return 0, -1
+	}
+	rest = strings.Trim(rest, separators+" \t\r\n")
+	if rest == "" {
+		return end, next
+	}
+	key, _, found := strings.Cut(rest, "=")
+	if !found || strings.ContainsAny(strings.TrimSpace(key), keyExcludes) {
+		return 0, -1
+	}
+	return end, next
+}
+
+// maskSpans 把 s 里的各段换成 ******，spans 两个一组，是一段的开头和结尾；重叠的段合成一段，空的和没匹配上的（-1）跳过。
+func maskSpans(s string, spans []int) string {
+	hide := make([]bool, len(s))
+	for i := 0; i+1 < len(spans); i += 2 {
+		for j := max(spans[i], 0); j < spans[i+1]; j++ {
+			hide[j] = true
+		}
+	}
 	var b strings.Builder
-	last, found := 0, false
-	for i := 0; i < len(dsn); i++ {
-		if i > 0 && !strings.ContainsRune(" \t;&?", rune(dsn[i-1])) {
-			continue
-		}
-		key := ""
-		for _, k := range passwordKeys {
-			if strings.HasPrefix(lower[i:], k) {
-				key = k
-				break
-			}
-		}
-		if key == "" {
-			continue
-		}
-		j := skipBlank(dsn, i+len(key))
-		if j >= len(dsn) || dsn[j] != '=' {
-			continue
-		}
-		start := skipBlank(dsn, j+1)
-		end := len(dsn)
+	for i := range len(s) {
 		switch {
-		case start < len(dsn) && (dsn[start] == '"' || dsn[start] == '\''):
-			start++
-			if k := strings.IndexByte(dsn[start:], dsn[start-1]); k >= 0 {
-				end = start + k
-			}
-		case start < len(dsn) && dsn[start] == '{':
-			start++
-			if k := strings.IndexByte(dsn[start:], '}'); k >= 0 {
-				end = start + k
-			}
-		default:
-			if k := strings.IndexAny(dsn[start:], " \t;&"); k >= 0 {
-				end = start + k
-			}
-		}
-		found = true
-		if start < end {
-			b.WriteString(dsn[last:start])
+		case !hide[i]:
+			b.WriteByte(s[i])
+		case i == 0 || !hide[i-1]:
 			b.WriteString(masked)
-			last = end
 		}
-		i = end
 	}
-	b.WriteString(dsn[last:])
-	return b.String(), found
-}
-
-// skipBlank 返回 s 里从 i 开始第一个不是空格或制表符的位置。
-func skipBlank(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
-		i++
-	}
-	return i
+	return b.String()
 }
