@@ -129,8 +129,10 @@ func (w *watcher) poll(ctx context.Context, names []string, marks map[topicParti
 	if len(names) == 0 {
 		return false, nil
 	}
-	var rows []partitionRow
-	err := w.c.db.WithContext(ctx).Raw("SELECT topic, part, next_offset FROM mqueue_partitions WHERE topic IN ?", names).Scan(&rows).Error
+	rows, err := boundedQuery(ctx, w.c.timeout, func(ctx context.Context) (rows []partitionRow, err error) {
+		err = w.c.db.WithContext(ctx).Raw("SELECT topic, part, next_offset FROM mqueue_partitions WHERE topic IN ?", names).Scan(&rows).Error
+		return rows, err
+	})
 	if err != nil {
 		return false, err
 	}
@@ -157,7 +159,7 @@ func (c *conn) cleanup(ctx context.Context) {
 	if len(names) == 0 {
 		return
 	}
-	counts, err := c.partitionCounts(ctx, names)
+	counts, err := boundedQuery(ctx, cleanupTimeout, func(ctx context.Context) (map[string]int, error) { return c.partitionCounts(ctx, names) })
 	if err != nil {
 		if ctx.Err() == nil {
 			c.logger.LogAttrs(ctx, slog.LevelWarn, "delete expired messages failed", mlog.Err(err))
@@ -193,21 +195,20 @@ func (c *conn) cleanup(ctx context.Context) {
 // 删除段里过期的消息，碰到一段里一条都没过期时停止。消息按时间写入，过期的都在前面；和 Kafka 按段删除一样，
 // 只从分区前面删。返回删除的条数。
 func (c *conn) deleteExpired(ctx context.Context, tp topicPartition, cutoff int64) (int64, error) {
-	db := c.db.WithContext(ctx)
 	var total int64
 	for {
-		low, err := c.lowOffset(ctx, tp, -1)
-		if err != nil || low < 0 {
+		n, err := boundedQuery(ctx, cleanupTimeout, func(ctx context.Context) (int64, error) {
+			low, err := c.lowOffset(ctx, tp, -1)
+			if err != nil || low < 0 {
+				return 0, err
+			}
+			res := c.db.WithContext(ctx).Exec("DELETE FROM mqueue_records WHERE topic = ? AND part = ? AND msg_offset >= ? AND msg_offset < ? AND ts < ?",
+				tp.Topic, tp.Part, low, low+cleanupBatch, cutoff)
+			return res.RowsAffected, res.Error
+		})
+		total += n
+		if err != nil || n == 0 {
 			return total, err
-		}
-		res := db.Exec("DELETE FROM mqueue_records WHERE topic = ? AND part = ? AND msg_offset >= ? AND msg_offset < ? AND ts < ?",
-			tp.Topic, tp.Part, low, low+cleanupBatch, cutoff)
-		if res.Error != nil {
-			return total, res.Error
-		}
-		total += res.RowsAffected
-		if res.RowsAffected == 0 {
-			return total, nil
 		}
 	}
 }

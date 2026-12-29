@@ -35,6 +35,17 @@ const (
 // cleanupInterval 是按保留时间删除旧消息的间隔。
 const cleanupInterval = time.Minute
 
+const (
+	// statementTimeout 是消费者续期、轮询、取消息、提交位置时一次最多等数据库多久，过了记日志、换一个连接再试；
+	// 续期的间隔更短时用续期的间隔，但至少 minStatementTimeout。
+	statementTimeout    = 5 * time.Second
+	minStatementTimeout = time.Second
+	// cleanupTimeout 是删除过期消息时一批最多等多久。
+	cleanupTimeout = 30 * time.Second
+	// abandonAfter 是 ctx 结束后再等驱动多久，还不返回就不等了，见 await。
+	abandonAfter = 2 * time.Second
+)
+
 // fetchSize 是 Claim.Next 一次从库里读的最多记录数。
 const fetchSize = 100
 
@@ -177,6 +188,7 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 		name:            name,
 		pollInterval:    *o.PollInterval,
 		cleanupInterval: cleanupInterval,
+		timeout:         statementTimeout,
 		topics:          cfg.Topics,
 		logger:          log,
 	}
@@ -209,6 +221,7 @@ type conn struct {
 	group, name     string // database 段的分组名、库名，用在错误信息里
 	pollInterval    time.Duration
 	cleanupInterval time.Duration
+	timeout         time.Duration      // 见 statementTimeout
 	topics          []mqueue.TopicSpec // 声明在这个连接上的 topic
 	logger          *slog.Logger
 	clock           clock
@@ -318,13 +331,71 @@ func decodeHeaders(b []byte) ([]mqueue.Header, error) {
 // fn 返回错误后由 gorm 同步回滚，不让 database/sql 在 ctx 取消时另起 goroutine 回滚。go-mssqldb（到 v1.12.0）
 // 在事务的 ctx 已经取消时回滚，不等服务器的响应读完就返回，连接回到连接池后，下一个用这个连接的语句会和还在读响应的
 // goroutine 同时读写这个连接。fn 里只能用 tx：连接池只有一个连接时（SQLite 常这样配），再用 c.db 会一直等这个事务。
+//
+// 数据库不应答时开事务、提交、回滚都可能不返回，所以用 await 执行：ctx 结束后过一会儿就不等了，事务可能已经提交。
+// fn 在另一个 goroutine 里执行，返回错误时不能再用它改过的变量。
 func (c *conn) transaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return c.db.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
-		return fn(tx.WithContext(ctx))
-	}, c.dialect.txOptions()...)
+	txCtx := context.WithoutCancel(ctx)
+	if c.dialect != sqlserver {
+		// 不等了以后取消事务的 ctx，让卡在开事务上的驱动返回、放掉连接。go-mssqldb 这时取消了也不返回，反而会碰到上面说的问题
+		var cancel context.CancelFunc
+		txCtx, cancel = context.WithCancel(txCtx)
+		defer cancel()
+	}
+	_, err := await(ctx, func() (any, error) {
+		return nil, c.db.WithContext(txCtx).Transaction(func(tx *gorm.DB) error {
+			return fn(tx.WithContext(ctx))
+		}, c.dialect.txOptions()...)
+	})
+	return err
+}
+
+// bounded 执行 op，最多等 timeout，见 boundedQuery。
+func bounded(ctx context.Context, timeout time.Duration, op func(ctx context.Context) error) error {
+	_, err := boundedQuery(ctx, timeout, func(ctx context.Context) (any, error) { return nil, op(ctx) })
+	return err
+}
+
+// boundedQuery 执行 op，返回它的结果，最多等 timeout。连接还在、数据库不应答时，没有时间限制的语句会一直等下去：
+// 不出错，也没有日志。op 在另一个 goroutine 里执行，结果都从返回值取，不能改别处的变量，见 await。
+func boundedQuery[T any](ctx context.Context, timeout time.Duration, op func(ctx context.Context) (T, error)) (T, error) {
+	tctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	v, err := await(tctx, func() (T, error) { return op(tctx) })
+	if err != nil && ctx.Err() == nil && tctx.Err() != nil {
+		err = fmt.Errorf("no response from the database within %s: %w", timeout, err)
+	}
+	return v, err
+}
+
+// await 执行 op，ctx 结束后最多再等 abandonAfter 就返回 ctx.Err()。驱动一般在 ctx 结束时马上返回，但数据库不应答时，
+// go-mssqldb 一直等服务器确认取消，MySQL 的 COMMIT、ROLLBACK 不看 ctx。不等了的 op 留在它的 goroutine 里，
+// 占着一个连接，直到这个连接断开。
+func await[T any](ctx context.Context, op func() (T, error)) (T, error) {
+	type result struct {
+		v   T
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		v, err := op()
+		done <- result{v, err}
+	}()
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-ctx.Done():
+	}
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-time.After(abandonAfter):
+		var zero T
+		return zero, ctx.Err()
+	}
 }
 
 // Close 停止轮询和清理，不关闭数据库连接：它属于 mdb。

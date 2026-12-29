@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	// releaseTimeout 是停止时释放分区锁、退出消费组的超时，这时 Consume 的 ctx 已经结束。
+	// releaseTimeout 是停止时退出消费组的超时，这时 Consume 的 ctx 已经结束。
 	releaseTimeout = 10 * time.Second
 	// maxCheckInterval 是多久看一次消费组的成员有没有变化、等别的成员交出的分区锁放了没有；续期的间隔更短时用续期的间隔。
 	maxCheckInterval = time.Second
@@ -55,6 +55,7 @@ type member struct {
 	session   time.Duration
 	heartbeat time.Duration // 续期的间隔：session 的三分之一
 	check     time.Duration // 看成员有没有变化、等分区锁的间隔：heartbeat 和 maxCheckInterval 中较小的
+	timeout   time.Duration // 一次数据库操作最多等多久，见 statementTimeout
 	rebalance time.Duration // 交出分区时最多等 fn 多久，过了就先放掉锁；0 表示一直等
 	fn        mqueue.ClaimFunc
 
@@ -102,6 +103,7 @@ func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueu
 		session:   opts.SessionTimeout,
 		heartbeat: heartbeat,
 		check:     min(heartbeat, maxCheckInterval),
+		timeout:   min(max(heartbeat, minStatementTimeout), c.timeout),
 		rebalance: opts.RebalanceTimeout,
 		fn:        fn,
 		owned:     make(map[topicPartition]*partitionRun),
@@ -110,8 +112,10 @@ func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueu
 	c.watch.start()
 	defer c.watch.stop()
 	for {
-		err := m.join(ctx)
+		start := time.Now()
+		err := bounded(ctx, m.timeout, m.join)
 		if err == nil {
+			m.lastRenew = start
 			break
 		}
 		if ctx.Err() != nil {
@@ -156,16 +160,10 @@ func (m *member) join(ctx context.Context) error {
 	if err := m.c.clock.sync(ctx, m.c.db); err != nil {
 		return err
 	}
-	local := time.Now()
-	err := m.c.db.WithContext(ctx).Exec(
+	return m.c.db.WithContext(ctx).Exec(
 		"INSERT INTO mqueue_members (group_id, member_id, client, topics, expires_at) VALUES (?, ?, ?, ?, ?)",
 		m.group, m.id, m.client, strings.Join(m.topics, " "), m.c.clock.now().Add(m.session).UnixMilli(),
 	).Error
-	if err != nil {
-		return err
-	}
-	m.lastRenew = local
-	return nil
 }
 
 // leave 停止所有分区，等它们的 fn 返回、释放锁，再删除成员行。
@@ -176,15 +174,15 @@ func (m *member) leave(ctx context.Context) {
 	for _, r := range m.owned {
 		<-r.done
 	}
-	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
-	defer cancel()
-	db := m.c.db.WithContext(lctx)
-	err := errors.Join(
-		db.Exec("DELETE FROM mqueue_claims WHERE group_id = ? AND member_id = ?", m.group, m.id).Error,
-		db.Exec("DELETE FROM mqueue_members WHERE group_id = ? AND member_id = ?", m.group, m.id).Error,
-	)
+	err := bounded(context.WithoutCancel(ctx), releaseTimeout, func(ctx context.Context) error {
+		db := m.c.db.WithContext(ctx)
+		return errors.Join(
+			db.Exec("DELETE FROM mqueue_claims WHERE group_id = ? AND member_id = ?", m.group, m.id).Error,
+			db.Exec("DELETE FROM mqueue_members WHERE group_id = ? AND member_id = ?", m.group, m.id).Error,
+		)
+	})
 	if err != nil {
-		m.c.logger.LogAttrs(lctx, slog.LevelWarn, "leave consumer group failed, other members take over after session timeout", mlog.Err(err))
+		m.c.logger.LogAttrs(ctx, slog.LevelWarn, "leave consumer group failed, other members take over after session timeout", mlog.Err(err))
 	}
 }
 
@@ -197,7 +195,7 @@ func (m *member) tick(ctx context.Context) {
 		m.sync(ctx)
 		return
 	}
-	members, err := m.liveMembers(ctx)
+	members, err := boundedQuery(ctx, m.timeout, m.liveMembers)
 	if err != nil {
 		return // 数据库暂时不通：续期时会记日志
 	}
@@ -228,7 +226,7 @@ func (m *member) sync(ctx context.Context) {
 		}
 		return
 	}
-	members, err := m.liveMembers(ctx)
+	members, err := boundedQuery(ctx, m.timeout, m.liveMembers)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "consumer group assignment failed", mlog.Err(err))
@@ -240,7 +238,7 @@ func (m *member) sync(ctx context.Context) {
 
 // reassign 按成员 members 和分区锁现在的主人重新计算分配，停止交出去的分区、开始处理新分到的分区。
 func (m *member) reassign(ctx context.Context, members []memberTopics) {
-	target, err := m.assignment(ctx, members)
+	target, err := boundedQuery(ctx, m.timeout, func(ctx context.Context) (map[topicPartition]bool, error) { return m.assignment(ctx, members) })
 	if err != nil {
 		if ctx.Err() == nil {
 			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "consumer group assignment failed", mlog.Err(err))
@@ -263,49 +261,26 @@ func (m *member) reap() {
 }
 
 // renew 按需重新测量时钟，续期成员行和自己持有的锁，删除过期的成员。成员行被别人当成过期删掉时重新加入；
-// 持有的锁被别人抢走（续期太晚）时停止这些分区。
+// 持有的锁被别人抢走（续期太晚）时停止这些分区；已经不处理、锁却没释放成功的（如当时数据库不应答）再释放一次，
+// 不然它会随着续期一直留着，分到这个分区的成员拿不到。
 func (m *member) renew(ctx context.Context) error {
-	if err := m.c.clock.sync(ctx, m.c.db); err != nil {
-		return err
-	}
 	held := make(map[topicPartition]bool) // 续期前已经拿到锁的分区
 	for tp, r := range m.owned {
 		if r.acquired.Load() && !r.stopping {
 			held[tp] = true
 		}
 	}
-	local, now := time.Now(), m.c.clock.now()
-	expires := now.Add(m.session).UnixMilli()
-	db := m.c.db.WithContext(ctx)
-	res := db.Exec("UPDATE mqueue_members SET expires_at = ? WHERE group_id = ? AND member_id = ?", expires, m.group, m.id)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		var n int64
-		if err := db.Raw("SELECT COUNT(*) FROM mqueue_members WHERE group_id = ? AND member_id = ?", m.group, m.id).Scan(&n).Error; err != nil {
-			return err
-		}
-		if n == 0 {
-			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "consumer group member expired, rejoining")
-			if err := m.join(ctx); err != nil {
-				return err
-			}
-		}
-	}
-	if err := db.Exec("DELETE FROM mqueue_members WHERE group_id = ? AND expires_at < ?", m.group, now.UnixMilli()).Error; err != nil {
+	start := time.Now()
+	still, err := boundedQuery(ctx, m.timeout, m.renewRows)
+	if err != nil {
 		return err
 	}
-	if err := db.Exec("UPDATE mqueue_claims SET expires_at = ? WHERE group_id = ? AND member_id = ?", expires, m.group, m.id).Error; err != nil {
-		return err
-	}
-	var still []topicPartition
-	if err := db.Raw("SELECT topic, part FROM mqueue_claims WHERE group_id = ? AND member_id = ?", m.group, m.id).Scan(&still).Error; err != nil {
-		return err
-	}
-	m.lastRenew = local
+	m.lastRenew = start
 	for _, tp := range still {
 		delete(held, tp)
+		if _, ok := m.owned[tp]; !ok {
+			m.release(ctx, tp)
+		}
 	}
 	for tp := range held { // 剩下的是被抢走的
 		m.c.logger.LogAttrs(ctx, slog.LevelWarn, "partition lock lost", slog.String("topic", tp.Topic), slog.Int("partition", tp.Part))
@@ -313,6 +288,41 @@ func (m *member) renew(ctx context.Context) error {
 		m.owned[tp].cancel()
 	}
 	return nil
+}
+
+// renewRows 执行 renew 要改的几张表，返回自己还持有的锁。
+func (m *member) renewRows(ctx context.Context) ([]topicPartition, error) {
+	if err := m.c.clock.sync(ctx, m.c.db); err != nil {
+		return nil, err
+	}
+	now := m.c.clock.now()
+	expires := now.Add(m.session).UnixMilli()
+	db := m.c.db.WithContext(ctx)
+	res := db.Exec("UPDATE mqueue_members SET expires_at = ? WHERE group_id = ? AND member_id = ?", expires, m.group, m.id)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		var n int64
+		if err := db.Raw("SELECT COUNT(*) FROM mqueue_members WHERE group_id = ? AND member_id = ?", m.group, m.id).Scan(&n).Error; err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "consumer group member expired, rejoining")
+			if err := m.join(ctx); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := db.Exec("DELETE FROM mqueue_members WHERE group_id = ? AND expires_at < ?", m.group, now.UnixMilli()).Error; err != nil {
+		return nil, err
+	}
+	if err := db.Exec("UPDATE mqueue_claims SET expires_at = ? WHERE group_id = ? AND member_id = ?", expires, m.group, m.id).Error; err != nil {
+		return nil, err
+	}
+	var still []topicPartition
+	err := db.Raw("SELECT topic, part FROM mqueue_claims WHERE group_id = ? AND member_id = ?", m.group, m.id).Scan(&still).Error
+	return still, err
 }
 
 // liveMembers 返回消费组里还没过期的成员，按 ID 排序。
@@ -436,7 +446,7 @@ func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partiti
 	defer close(r.done)
 	defer r.cancel()
 	for {
-		ok, err := m.tryClaim(ctx, tp)
+		ok, err := boundedQuery(ctx, m.timeout, func(ctx context.Context) (bool, error) { return m.tryClaim(ctx, tp) })
 		if err != nil && ctx.Err() == nil {
 			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "claim partition failed",
 				slog.String("topic", tp.Topic), slog.Int("partition", tp.Part), mlog.Err(err))
@@ -451,7 +461,7 @@ func (m *member) runPartition(ctx context.Context, tp topicPartition, r *partiti
 	r.acquired.Store(true)
 	defer m.release(ctx, tp)
 
-	cl, err := m.newClaim(ctx, tp)
+	cl, err := boundedQuery(ctx, m.timeout, func(ctx context.Context) (*claim, error) { return m.newClaim(ctx, tp) })
 	if err != nil {
 		if ctx.Err() == nil {
 			m.c.logger.LogAttrs(ctx, slog.LevelWarn, "read committed offset failed",
@@ -497,14 +507,15 @@ func (m *member) holds(db *gorm.DB, tp topicPartition, lock bool) (bool, error) 
 	return len(owner) == 1 && owner[0] == m.id, err
 }
 
-// release 释放分区锁。这时 ctx 通常已经结束，换一个不会被取消的 ctx；失败时锁在 session_timeout 后过期。
+// release 释放分区锁。这时 ctx 通常已经结束，换一个不会被取消的 ctx；失败时由下次续期再释放，见 renew，
+// 成员退出了的话锁在 session_timeout 后过期。
 func (m *member) release(ctx context.Context, tp topicPartition) {
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
-	defer cancel()
-	err := m.c.db.WithContext(rctx).Exec("DELETE FROM mqueue_claims WHERE group_id = ? AND topic = ? AND part = ? AND member_id = ?",
-		m.group, tp.Topic, tp.Part, m.id).Error
+	err := bounded(context.WithoutCancel(ctx), m.timeout, func(ctx context.Context) error {
+		return m.c.db.WithContext(ctx).Exec("DELETE FROM mqueue_claims WHERE group_id = ? AND topic = ? AND part = ? AND member_id = ?",
+			m.group, tp.Topic, tp.Part, m.id).Error
+	})
 	if err != nil {
-		m.c.logger.LogAttrs(rctx, slog.LevelWarn, "release partition lock failed",
+		m.c.logger.LogAttrs(ctx, slog.LevelWarn, "release partition lock failed",
 			slog.String("topic", tp.Topic), slog.Int("partition", tp.Part), mlog.Err(err))
 	}
 }
