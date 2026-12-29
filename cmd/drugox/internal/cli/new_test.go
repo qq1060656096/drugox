@@ -698,6 +698,8 @@ func TestNewSaaS(t *testing.T) {
 		assert.NotContains(t, config, "db_names:")
 		env := readText(t, dir, ".env.example")
 		assert.NotContains(t, config, "shop_biz_01:")
+		assert.Contains(t, config, "\n      max_idle_conns: 50 ")
+		assert.Contains(t, config, "\n    max_idle_conns: 25\n    max_open_conns: 25\n")
 		assert.NotContains(t, env, "DB_BUSINESS1_DSN")
 		assert.Contains(t, config, "username: \"${DB_BUSINESS_USER}\"")
 		assert.Contains(t, config, "password: \"${DB_BUSINESS_PASSWORD}\"")
