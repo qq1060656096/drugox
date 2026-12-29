@@ -14,7 +14,7 @@
 ## 前提
 
 - 第 5 章（发件箱）：`tenant-db` 的模块和 `standard-queue` 相同。
-- 这个 profile 会补上 `--queue database`，并带上租户库和按租户选库的 `internal/infra/idb`。`drugox new` 没有租户的参数，要每个租户一个库时就从这个 profile 开始。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
+- 这个 profile 会补上 `--queue database`，并带上租户库和按租户选库的 `internal/infra/idb`。`drugox new` 没有租户的参数，要每个租户一个库时就从这个 profile 开始；已经有项目的，看[已有的单租户项目改成多租户](#已有的单租户项目改成多租户)。用 SQLite 时每个馆一个文件：`runtime/tenant_a.db`、`runtime/tenant_b.db`。
 
 ## 步骤
 
@@ -140,6 +140,73 @@
    每个分组的迁移序号要连续，所以模块一生成就改最省事；已经在共享业务库执行过的迁移不要移。
 
    改成 `idb.TenantRows` 时迁移留在 `migrations/default/`，另外要动表结构和查询，步骤在包文档的同一节。这种模块的读写都从 `data` 包的 `rows(db)` 开始，由它加上 `tenant_id = 当前租户`；后来加的查询也要从 `rows(db)` 开始：`idb` 不会替你加条件，漏掉了就会读写到别的租户的行。
+
+### 已有的单租户项目改成多租户
+
+第 7 步要用到 `internal/infra/idb`，别的 profile 生成的项目里没有。先从 `tenant-db` 的参照项目拷过来，照第 7 步改模块，再把原来的数据交给第一个租户。下面以 `lite` 项目为例：原来的图书归租户 `a`，再开一个租户 `b`。动手前先备份数据库。
+
+1. 在项目根目录生成参照项目，`--mod-path` 和 `--name` 同本项目，不是 SQLite 时加上 `--db <数据库>`。把 `idb` 拷过来：
+
+   ```bash
+   drugox new /tmp/ref --profile tenant-db --mod-path example.com/library --name library
+   cp -R /tmp/ref/internal/infra/idb internal/infra/
+   ```
+
+2. 从参照项目的 `config/config.yaml` 拷 `database` 下的 `tenant` 分组和顶层的 `tenant` 段；要分租户的模块用了缓存时，再拷 `cache.bins.tenant`。把 `translations/zh-CN.toml` 里和租户有关的 6 条译文也拷过来。不是 SQLite 时，在 `.env` 和 `.env.example` 里加上 `DB_TENANT_A_DSN`、`DB_TENANT_B_DSN`。
+
+3. 照第 7 步改每个要分租户的模块，迁移先不动。book、lending 和参照项目里的是同一个模块，可以对照着改：
+
+   ```bash
+   diff -ru internal/module/book /tmp/ref/internal/module/book
+   ```
+
+   改好后 `go vet ./...` 和 `make test` 都要通过。
+
+4. 迁移和数据。所有模块都分租户时，原来的库整个交给租户 `a`，不用搬数据：
+
+   - 迁移移到租户分组：
+
+     ```bash
+     git mv migrations/default migrations/tenant
+     ```
+
+   - 停掉所有进程，让 `tenant_a` 连到原来的库。MySQL 等把 `DB_TENANT_A_DSN` 写成原来的 DSN，连接名才决定是哪个租户，库名不用改；SQLite 复制一份文件：
+
+     ```bash
+     cp runtime/app.db runtime/tenant_a.db
+     ```
+
+   - 在租户 `a` 的库里，把迁移记录改到 `tenant` 分组。漏了这一步，`make init` 会把建表的迁移再执行一遍，报表已经存在：
+
+     ```sql
+     UPDATE mmigrate_applied SET group_name = 'tenant' WHERE group_name = 'default';
+     ```
+
+   - 其他租户的库先建好，再执行 `make init` 建表。SQLite 的文件会自动建。
+
+5. 看一下结果：原来的图书只有租户 `a` 能看到，不带租户的请求返回 400。
+
+   ```bash
+   go run ./cmd/app book list --tenant-id a
+   go run ./cmd/app book list --tenant-id b         # "total": 0
+   ```
+
+改之前先让客户端都带上 `x-tenant-id: a`：旧版本不认这个请求头，多带了没有影响；切换后没带的请求都会失败。
+
+只有一部分模块分租户时，原来的库留作共享业务库，第 4 步换成下面的做法：
+
+- `migrations/default/` 里执行过的迁移不要移动。把要分租户的模块的迁移**复制**到 `migrations/tenant/`，从 `000001` 起连续编号，执行 `make init`，在每个租户库里建出空表。
+- 停掉所有进程，把原来的行连同 ID 搬进租户 `a` 的库：
+
+  ```sql
+  -- MySQL
+  INSERT INTO tenant_a.books SELECT * FROM library.books;
+  -- SQLite：用 sqlite3 打开 runtime/tenant_a.db 执行
+  ATTACH 'runtime/app.db' AS shared;
+  INSERT INTO books SELECT * FROM shared.books;
+  ```
+
+- 确认没问题后，再给 `default` 分组新增一个迁移删掉旧表。这个模块在两个分组里都有迁移了，`migrate new` 要用 `--group` 说明加在哪一组。
 
 ## 进一步了解
 

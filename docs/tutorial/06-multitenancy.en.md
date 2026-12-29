@@ -14,7 +14,7 @@ The library opens branches, and each branch is a tenant: books, readers and lend
 ## Prerequisites
 
 - Chapter 5 (the outbox): `tenant-db` has the same modules as `standard-queue`.
-- The profile adds `--queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant. `drugox new` has no tenant flag: start from this profile when you want a database per tenant. With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
+- The profile adds `--queue database` and brings the tenant databases and `internal/infra/idb`, which chooses the database by tenant. `drugox new` has no tenant flag: start from this profile when you want a database per tenant. If you already have a project, see [Turning an existing single-tenant project into a multi-tenant one](#turning-an-existing-single-tenant-project-into-a-multi-tenant-one). With SQLite each branch is one file: `runtime/tenant_a.db` and `runtime/tenant_b.db`.
 
 ## Steps
 
@@ -140,6 +140,73 @@ The library opens branches, and each branch is a tenant: books, readers and lend
    The migrations of a group must be numbered without gaps, so it is easiest to make the change right after generating the module; do not move a migration that has already been applied to the shared business database.
 
    When changing to `idb.TenantRows` the migration stays in `migrations/default/`, and the table and the queries change as well; the steps are in the same section of the package documentation. In such a module every read and write starts from `rows(db)` in the `data` package, which adds `tenant_id = current tenant`. Queries you add later must start from `rows(db)` too: `idb` does not add the condition for you, and if you leave it out you read and write other tenants' rows.
+
+### Turning an existing single-tenant project into a multi-tenant one
+
+Step 7 needs `internal/infra/idb`, which projects generated from other profiles do not have. Copy it from a `tenant-db` reference project, change the modules as in step 7, then hand the existing data to the first tenant. The example is a `lite` project: the existing books go to tenant `a`, and a tenant `b` is opened. Back up the database first.
+
+1. In the project root, generate the reference project with the same `--mod-path` and `--name` as your project, and add `--db <database>` unless it uses SQLite. Copy `idb`:
+
+   ```bash
+   drugox new /tmp/ref --profile tenant-db --mod-path example.com/library --name library
+   cp -R /tmp/ref/internal/infra/idb internal/infra/
+   ```
+
+2. From the reference project's `config/config.yaml`, copy the `tenant` group under `database` and the top-level `tenant` section. If a module you split uses the cache, copy `cache.bins.tenant` as well. Also copy the 6 tenant messages in `translations/zh-CN.toml`. Unless the project uses SQLite, add `DB_TENANT_A_DSN` and `DB_TENANT_B_DSN` to `.env` and `.env.example`.
+
+3. Change every module you want to split as in step 7, but leave the migrations alone for now. book and lending are the same modules as in the reference project, so you can compare them:
+
+   ```bash
+   diff -ru internal/module/book /tmp/ref/internal/module/book
+   ```
+
+   `go vet ./...` and `make test` must pass afterwards.
+
+4. Migrations and data. When every module is split, the existing database goes to tenant `a` as a whole and no rows are moved:
+
+   - Move the migrations to the tenant group:
+
+     ```bash
+     git mv migrations/default migrations/tenant
+     ```
+
+   - Stop every process and point `tenant_a` at the existing database. On MySQL and the others, set `DB_TENANT_A_DSN` to the DSN you already use: the connection name decides which tenant it is, so the database keeps its name. On SQLite, copy the file:
+
+     ```bash
+     cp runtime/app.db runtime/tenant_a.db
+     ```
+
+   - In the database of tenant `a`, move the migration records to the `tenant` group. Without this, `make init` runs the migrations that create the tables again and reports that a table already exists:
+
+     ```sql
+     UPDATE mmigrate_applied SET group_name = 'tenant' WHERE group_name = 'default';
+     ```
+
+   - Create the databases of the other tenants, then run `make init` to create the tables. SQLite creates its files itself.
+
+5. Check the result: only tenant `a` sees the existing books, and a request without a tenant returns 400.
+
+   ```bash
+   go run ./cmd/app book list --tenant-id a
+   go run ./cmd/app book list --tenant-id b         # "total": 0
+   ```
+
+Before the change, make every client send `x-tenant-id: a`: the old version does not know this header, so sending it does no harm, and after the switch every request without it fails.
+
+When only some modules are split, the existing database stays as the shared business database. Replace step 4 with this:
+
+- Do not move migrations in `migrations/default/` that have been applied. **Copy** the migrations of the modules you split to `migrations/tenant/`, number them without gaps from `000001`, and run `make init` to create empty tables in every tenant's database.
+- Stop every process and copy the existing rows with their IDs into the database of tenant `a`:
+
+  ```sql
+  -- MySQL
+  INSERT INTO tenant_a.books SELECT * FROM library.books;
+  -- SQLite: open runtime/tenant_a.db with sqlite3
+  ATTACH 'runtime/app.db' AS shared;
+  INSERT INTO books SELECT * FROM shared.books;
+  ```
+
+- Once everything works, add a migration to the `default` group that drops the old table. The module now has migrations in both groups, so tell `migrate new` which one with `--group`.
 
 ## Expand your understanding
 
