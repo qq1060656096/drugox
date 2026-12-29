@@ -365,6 +365,8 @@ r.Use(mhttpx.Timeout(30 * time.Second))
 
 `AccessLog(l)` 在每个请求处理完后用 `l` 记录一条 Info 日志，消息是 `http request`，字段有 `method`、`path`、`status`、`bytes`、`duration`，还有处理请求时用 [`WithLogAttrs`](#withlogattrs) 加的字段。处理器什么都没写时 `status` 是 200。响应没写完连接就被中断时带上 `aborted=true`，这时 `status` 是已经发出的状态码，还没写响应的是 0。`l` 为 nil 时用 `slog.Default()`。
 
+处理时间超过 `http.Server` 的 `WriteTimeout` 时，写期限已经过了，客户端收不到完整的响应，`status` 却是处理器写下的状态码。这条日志因此改用 Warn 级别，带上 `write_timeout_exceeded=true`。处理器用 `http.ResponseController` 改过写期限（如 SSE）或接管了连接（如 WebSocket）的请求不判断。
+
 ### Recoverer
 
 `Recoverer(l)` 捕获处理器的 panic：

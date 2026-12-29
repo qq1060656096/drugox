@@ -66,6 +66,9 @@ func validRequestID(id string) bool {
 // 字段有 method、path、status、bytes、duration，还有处理请求时用 WithLogAttrs 加的字段。
 // 处理器 panic（包括用 http.ErrAbortHandler 中断连接）时也记录，加上 aborted=true，还没写响应的 status 是 0。
 //
+// 处理时间超过 http.Server 的 WriteTimeout 时，写期限已过，客户端收不到完整的响应，这条日志改用 Warn 级别，
+// 加上 write_timeout_exceeded=true。处理器用 http.ResponseController 改过写期限或接管了连接的除外。
+//
 // request_id 等请求字段从 ctx 里取（见 RequestID 和 mlog.WithAttrs），
 // l 要用 mlog 包创建的 logger 才会带上；AccessLog 要放在 RequestID 之后。
 // l 为 nil 时用 slog.Default()。
@@ -77,17 +80,22 @@ func AccessLog(l *slog.Logger) func(http.Handler) http.Handler {
 			r, added := collectLogAttrs(r)
 			aborted := true
 			defer func() { // 不 recover，panic 继续往上抛，由 net/http 中断连接
+				level, duration := slog.LevelInfo, time.Since(start)
 				attrs := []slog.Attr{
 					slog.String("method", r.Method),
 					slog.String("path", r.URL.Path),
 					slog.Int("status", rw.status),
 					slog.Int64("bytes", rw.bytes),
-					slog.Duration("duration", time.Since(start)),
+					slog.Duration("duration", duration),
 				}
 				if aborted {
 					attrs = append(attrs, slog.Bool("aborted", true))
 				}
-				logger(l).LogAttrs(r.Context(), slog.LevelInfo, "http request", append(attrs, added()...)...)
+				if d := writeTimeout(r); d > 0 && duration > d && !rw.ownDeadline {
+					level = slog.LevelWarn
+					attrs = append(attrs, slog.Bool("write_timeout_exceeded", true))
+				}
+				logger(l).LogAttrs(r.Context(), level, "http request", append(attrs, added()...)...)
 			}()
 			next.ServeHTTP(rw, r)
 			aborted = false
@@ -96,6 +104,15 @@ func AccessLog(l *slog.Logger) func(http.Handler) http.Handler {
 			}
 		})
 	}
+}
+
+// writeTimeout 返回处理 r 的 http.Server 的 WriteTimeout，没有经过 http.Server（如测试里直接调用）时返回 0。
+func writeTimeout(r *http.Request) time.Duration {
+	srv, ok := r.Context().Value(http.ServerContextKey).(*http.Server)
+	if !ok {
+		return 0
+	}
+	return srv.WriteTimeout
 }
 
 // Recoverer 返回 panic 恢复中间件：捕获 panic，用 l 记录 panic 值、类型和堆栈（mlog.Recovered），
@@ -184,6 +201,7 @@ type responseWriter struct {
 	status      int
 	bytes       int64
 	wroteHeader bool
+	ownDeadline bool // 处理器自己改过写期限，或者接管了连接：http.Server 的 WriteTimeout 不再起作用
 }
 
 // WriteHeader 记录第一个最终状态码（1xx 信息响应之后还会有最终状态码，101 除外）。
@@ -215,7 +233,20 @@ func (w *responseWriter) Flush() {
 
 // Hijack 实现 http.Hijacker，原始 ResponseWriter 不支持时返回 http.ErrNotSupported。
 func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(w.ResponseWriter).Hijack()
+	conn, buf, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.ownDeadline = true
+	}
+	return conn, buf, err
+}
+
+// SetWriteDeadline 供 http.ResponseController 使用，转给原始的 ResponseWriter，并记下处理器改过写期限。
+func (w *responseWriter) SetWriteDeadline(deadline time.Time) error {
+	err := http.NewResponseController(w.ResponseWriter).SetWriteDeadline(deadline)
+	if err == nil {
+		w.ownDeadline = true
+	}
+	return err
 }
 
 // Unwrap 返回原始的 ResponseWriter，供 http.ResponseController 使用。

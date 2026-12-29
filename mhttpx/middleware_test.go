@@ -149,6 +149,80 @@ func TestAccessLog(t *testing.T) {
 	}
 }
 
+// TestAccessLogWriteTimeout 用真实的 http.Server 验证：处理时间超过 WriteTimeout 时客户端收不到响应，访问日志标出来；
+// 处理器自己改过写期限（SSE）或接管了连接（WebSocket）时不标。
+func TestAccessLogWriteTimeout(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	slow := func(w http.ResponseWriter) {
+		time.Sleep(2 * timeout)
+		_, _ = w.Write([]byte("done"))
+	}
+	tests := []struct {
+		name     string
+		h        http.HandlerFunc
+		wantBody string // 为空时期望请求失败
+		wantWarn bool
+	}{
+		{name: "fast", h: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("done")) }, wantBody: "done"},
+		{name: "slow", h: func(w http.ResponseWriter, _ *http.Request) { slow(w) }, wantWarn: true},
+		{
+			name: "deadline cleared by the handler",
+			h: func(w http.ResponseWriter, _ *http.Request) {
+				assert.NoError(t, http.NewResponseController(w).SetWriteDeadline(time.Time{}))
+				slow(w)
+			},
+			wantBody: "done",
+		},
+		{
+			name: "hijacked",
+			h: func(w http.ResponseWriter, _ *http.Request) {
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if assert.NoError(t, err) {
+					time.Sleep(2 * timeout)
+					_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone")
+					_ = conn.Close()
+				}
+			},
+			wantBody: "done",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			l := newLogger(&buf)
+			done := make(chan struct{})
+			h := AccessLog(l)(Recoverer(l)(tt.h)) // Recoverer 又包了一层 ResponseWriter，也要认得出
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(done)
+				h.ServeHTTP(w, r)
+			}))
+			srv.Config.WriteTimeout = timeout
+			srv.Start()
+			defer srv.Close()
+
+			resp, err := http.Post(srv.URL, "text/plain", nil) // POST 失败时客户端不会自动重发
+			if tt.wantBody == "" {
+				assert.ErrorIs(t, err, io.EOF)
+			} else if assert.NoError(t, err) {
+				body, err := io.ReadAll(resp.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, tt.wantBody, string(body))
+				_ = resp.Body.Close()
+			}
+			<-done
+			records := logRecords(t, &buf)
+			require.Len(t, records, 1)
+			if tt.wantWarn {
+				assert.Equal(t, "WARN", records[0]["level"])
+				assert.Equal(t, true, records[0]["write_timeout_exceeded"])
+			} else {
+				assert.Equal(t, "INFO", records[0]["level"])
+				assert.NotContains(t, records[0], "write_timeout_exceeded")
+			}
+		})
+	}
+}
+
 func TestAccessLogNilLogger(t *testing.T) {
 	logs := captureDefaultLog(t)
 	h := AccessLog(nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -178,13 +252,16 @@ func TestResponseWriterInterfaces(t *testing.T) {
 	assert.Contains(t, buf.String(), `"status":200`)
 }
 
-// responseWriter 没有自己实现 SetWriteDeadline，http.ResponseController 要靠 Unwrap 找到原始 ResponseWriter。
+// http.ResponseController 设置的期限要传到原始的 ResponseWriter：SetWriteDeadline 由 responseWriter 转交，
+// SetReadDeadline 没有实现，靠 Unwrap 找到。
 func TestResponseWriterUnwrap(t *testing.T) {
 	var buf bytes.Buffer
 	srv := httptest.NewServer(AccessLog(newLogger(&buf))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, ok := w.(*responseWriter)
 		assert.True(t, ok, "the handler should get the wrapped writer")
 		assert.NoError(t, http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute)),
+			"the deadline should reach the server's writer")
+		assert.NoError(t, http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Minute)),
 			"the deadline should reach the server's writer through Unwrap")
 		w.WriteHeader(http.StatusNoContent)
 	})))

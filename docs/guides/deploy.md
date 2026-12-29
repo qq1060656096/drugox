@@ -35,6 +35,7 @@
 
 - 镜像里的配置是 `config/config.yaml`。按环境变的值（地址、密码）在配置里写成 `${VAR}` 或 `${VAR:-默认值}`，部署时用环境变量给。环境变量优先于 `.env`；`.env` 只在开发时用。规则见 [mconfig：环境变量](../../mconfig/README.md#环境变量)。
 - 生成的配置里 `app.env` 是 `${APP_ENV:-dev}`，生产环境设 `APP_ENV=prod`。
+- 设一个比 `http.write_timeout`（默认 30s）小的 `http.request_timeout`，如 `25s`，默认不设。`write_timeout` 到期不会取消处理，客户端收到空响应时数据可能已经写进去了，见 [http 段](../../app/README.md#http-段)。
 - 要整份换掉配置文件时，把文件挂进容器，用 `--config` 指定。
 - 上线前执行 `config check`：加载配置、展开变量、校验所有段（自己写的模块要设 [`CheckConfig`](../../app/README.md#模块配置) 它的段才会被查到），打印生效的配置（密码打码），出错时退出码非零。它不连数据库，可以放进流水线，见 [config check](../../app/README.md#config-check)。
 
