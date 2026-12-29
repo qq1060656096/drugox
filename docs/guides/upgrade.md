@@ -55,7 +55,7 @@ go run ./cmd/app version          # drugox 一行是新版本
 
 用数据库或 Kafka 做队列的项目，再用 `queue topic create --all --dry-run`、`queue consumer list` 看队列的配置是否还对得上；都没问题后启动 `serve` 访问 `/readyz`，并运行一次 `queue consumer run`。
 
-编译不过、配置校验不过时，按错误改项目的代码和配置；改名的地方在提交记录里能找到。
+编译不过、配置校验不过时，按错误改项目的代码和配置；改名的地方在提交记录里能找到。从 0.3 升上来的项目照[从 0.3 升级到 0.4](#从-03-升级到-04) 改。
 
 **4. 对照新版本生成的文件（按需）。** 生成的文件不会自动更新。想用新版本的 profile 里的改进（`Makefile` 的新目标、`Dockerfile` 的改动、新的配置写法）时，用新版本的命令行、同样的参数生成一个参照项目，再对比。profile 内嵌在命令行里，所以要运行新版本的 `drugox`，不能只改 `--drugox-version`：
 
@@ -76,6 +76,129 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 新的表结构在 `mqueue/database/schema/<数据库>.sql`（或者 `database.Schema("<数据库>")`），和项目里的迁移对比着写。
 
 改了列名、主键这类变化，表里还没消费的消息不能直接带过去，按这个顺序做：停掉生产者（`serve` 和发消息的任务），等消费者把积压处理完（`queue consumer lag` 为 0），停掉消费者，执行新的迁移（删掉旧表、按新结构重建，或者改列名），再 `queue topic create --all`、`queue consumer create --all`，最后用新版本启动。
+
+## 从 0.3 升级到 0.4
+
+0.4 重做了 [mdb](../../mdb/README.md)：一个连接只连一个库，配置里不再有 `db_names`，也不再有带回调的 `Manager.Use`。用 0.3 生成的项目换版本后都编译不过，报错都在 `internal/infra/bizdb`：
+
+```text
+internal/infra/bizdb/db.go:89:16: db.WithContext undefined (type *mdb.Connection has no field or method WithContext)
+internal/infra/bizdb/db.go:101:14: d.dbs.Use undefined (type *mdb.Manager has no field or method Use)
+internal/infra/bizdb/tenant.go:97:22: dbs.Targets undefined (type *mdb.Manager has no field or method Targets)
+```
+
+生成的模块都通过 `bizdb.DB` 读写，只要改好这个包，模块的代码不用动。先备份数据库，照上面的第 1、2 步换好版本，再按下面的顺序改。这里以 v0.3.1 生成的项目为准。
+
+### 改 internal/infra/bizdb
+
+`Manager.Conn`、`Default`、`MustConn`、`MustDefault` 以前直接返回 `*gorm.DB`，现在返回 `*mdb.Connection`，要再调一次 `DB()`。`bizdb` 里改三处：
+
+`db.go` 的 `Use`：
+
+```go
+func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	if d.tenancy != TenantDBs {
+		conn, err := d.dbs.Conn(Group, sharedConn)
+		if err != nil {
+			return fmt.Errorf("bizdb: %w", err)
+		}
+		return fn(conn.DB().WithContext(ctx))
+	}
+	id, err := TenantID(ctx)
+	if err != nil {
+		return err
+	}
+	conn, err := d.dbs.Conn(TenantGroup, prefix+id)
+	if errors.Is(err, mdb.ErrConnNotFound) {
+		return fmt.Errorf("%w %q: %w", ErrUnknownTenant, id, err)
+	}
+	if err != nil {
+		return fmt.Errorf("bizdb: %w", err)
+	}
+	return fn(conn.DB().WithContext(ctx))
+}
+```
+
+`tenant.go` 的 `Tenants`，开头到循环改成按连接名找租户，循环里面和后面不变：
+
+```go
+	conns, err := dbs.Conns(TenantGroup)
+	if err != nil {
+		return nil, fmt.Errorf("bizdb: %w", err)
+	}
+	var ids []string
+	for _, name := range conns {
+```
+
+不是 SQLite 的项目，`bizdbtest/<数据库>.go` 里建库、删库的两处 `admin.MustConn("admin", "default").Exec(...)`，在 `Exec` 前加上 `DB()`：`admin.MustConn("admin", "default").DB().Exec(...)`。
+
+自己的代码也用了 mdb 时，对照着改：
+
+| 0.3 | 0.4 |
+| --- | --- |
+| `dbs.MustDefault().WithContext(ctx)` | `dbs.MustDefault().DB().WithContext(ctx)`，`Default`、`Conn`、`MustConn` 一样 |
+| `dbs.Use(ctx, 分组, 库名, fn)` | 每个库一个连接，用 `dbs.Conn(分组, 连接名)` 取 |
+| `dbs.Targets(分组)` | `dbs.Conns(分组)`，返回连接名 |
+| `dbs.AddDatabase(分组, 连接名, 库名)` | `dbs.AddConn(ctx, 分组, 连接名, 配置)`，配置可以从同一个实例的连接用 `WithDatabase(库名)` 得到 |
+| `dbs.TargetDSN(目标)` | `连接.WithDatabase(库名)`，返回的配置里有 `DSN` |
+
+### 每个租户库一个连接
+
+带租户库的项目（`--tenant-dbs`、`--example saas`），SQLite 以外的数据库都用 `db_names` 列出一个连接上的租户库，换版本后 `config check` 报错：
+
+```text
+错误：database.tenant.cluster_1: mconfig: has invalid keys: db_names
+```
+
+把 `config/config.yaml` 里的 `cluster_1` 换成每个租户一个连接，名字必须是 `tenant_<租户 ID>`：
+
+```yaml
+  tenant:
+    tenant_a:
+      driver: mysql
+      dsn: "${DB_TENANT_A_DSN}"
+      max_idle_conns: 5
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+    tenant_b:
+      driver: mysql
+      dsn: "${DB_TENANT_B_DSN}"
+      max_idle_conns: 5
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+```
+
+- DSN 直接指向这个租户的库：MySQL、SQL Server 写上库名，PostgreSQL 用 `search_path`，Oracle 用 `alterSession`。每种数据库的写法见用 `drugox new --profile tenant-db --db <数据库>` 生成的项目的 `.env.example`。
+- 新的变量在 `.env` 和 `.env.example` 里都要加，`cmd/app` 的测试用 `.env.example` 检查配置。
+- `max_open_conns` 以前是一个实例上所有租户共用的上限，现在每个租户一个池，要按租户数加起来算。
+- 库和表不用动，执行过的迁移记在每个租户库里，改完后 `migrate status` 里没有待执行的。
+
+以后加租户也是加一个连接，见[新租户的库](deploy.md#新租户的库)。
+
+### 语言协商
+
+请求头只认标准的 `Accept-Language`，不再看 `X-Language`；配置里写了 `lang.header`，或 `lang.negotiation` 里有 `header` 时启动报错，删掉即可。用 `X-Language` 选语言的客户端改成发 `Accept-Language`。
+
+### 检查
+
+```bash
+go vet ./...
+go run ./cmd/app config check
+go run ./cmd/app migrate up       # 第一次执行时把旧的迁移记录搬进新的记录表，已经执行过的不会再执行
+make test
+```
+
+0.4 把迁移记录放在新的表 `mmigrate_applied` 里，按分组记；`migrate up` 的日志里有 `imported the records of mmigrate_history`，就是搬好了。旧的表留着不动。
+
+业务库和队列库是同一个库的项目（`--db mysql --queue database` 默认就是这样），0.3 的记录不分组，后执行的分组会漏掉序号相同的迁移，它的表没有建出来。0.4 的第一次 `migrate up` 会补上；如果它报 `version 000001 was applied as …_create_mqueue_tables of module mqueue`，说明当时执行的是队列的迁移，把这条记录改回队列的分组再执行一次：
+
+```sql
+UPDATE mmigrate_applied SET group_name = 'queue' WHERE module = 'mqueue';
+```
+
+SQL Server 项目的 `bizdb_test.go` 里有 `CREATE TABLE IF NOT EXISTS`，SQL Server 不认，`TestShared` 和 `TestTenantDBs` 在 0.3 就通不过，和升级无关。
 
 ## 在 0.3 和 0.4 之间回退
 
