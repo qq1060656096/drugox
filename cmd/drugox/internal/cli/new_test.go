@@ -368,6 +368,31 @@ func TestNewComposeName(t *testing.T) {
 	}
 }
 
+// TestNewComposePorts 检查 docker-compose.yml 的端口都只绑在本机：这些服务用的是示例密码或者没有密码，
+// 不能让同一个网络里的其他机器连上。
+func TestNewComposePorts(t *testing.T) {
+	for _, p := range []string{"empty", "saas", "tenant-db"} {
+		for _, db := range []string{"mysql", "postgres", "sqlserver", "oracle"} {
+			t.Run(p+"/"+db, func(t *testing.T) {
+				dir := newProject(t, "--profile", p, "--db", db, "--cache", "redis", "--queue", "kafka")
+				cfg, err := readYAML(filepath.Join(dir, "docker-compose.yml"))
+				require.NoError(t, err)
+				services, ok := lookup(cfg, "services").(map[string]any)
+				require.True(t, ok)
+				require.Len(t, services, 3)
+				for name := range services {
+					ports, ok := lookup(services, name, "ports").([]any)
+					require.True(t, ok, name)
+					require.NotEmpty(t, ports, name)
+					for _, port := range ports {
+						assert.Regexp(t, `^127\.0\.0\.1:\$\{[A-Z]+_PORT:-\d+\}:\d+$`, port, name)
+					}
+				}
+			})
+		}
+	}
+}
+
 // TestNewDatabases 对每种数据库生成带 tenant-db 示例（租户库、数据库队列）的项目，检查驱动、测试辅助、配置、
 // 开发用的服务和迁移都是这种数据库的，再在项目里生成一个模块，迁移也是这种数据库的。
 func TestNewDatabases(t *testing.T) {
