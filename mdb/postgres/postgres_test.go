@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gormpostgres "gorm.io/driver/postgres"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mdb/internal/mdbtest"
@@ -158,13 +158,23 @@ func TestDSNWithDatabaseSpecialNames(t *testing.T) {
 	}
 }
 
-// TestDialector 验证 Dialector 返回带着原 DSN 的 gorm PostgreSQL 方言，创建时不连接数据库。
+// TestDialector 验证创建 Dialector 时不连接数据库，保留 gorm 方言的可选接口，查询写明列名。
 func TestDialector(t *testing.T) {
 	const dsn = "postgres://app:secret@db.example.com:5433/shop?sslmode=disable"
 	d := postgres.Driver{}.Dialector(t.Context(), dsn)
-	require.IsType(t, &gormpostgres.Dialector{}, d)
 	assert.Equal(t, "postgres", d.Name())
-	assert.Equal(t, dsn, d.(*gormpostgres.Dialector).DSN)
+	assert.Implements(t, (*gorm.SavePointerDialectorInterface)(nil), d)
+	assert.Implements(t, (*gorm.ErrorTranslator)(nil), d)
+
+	db, err := gorm.Open(d, &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	require.NoError(t, err)
+	type product struct {
+		ID   int64
+		Name string
+	}
+	sql := db.Take(&product{}).Statement.SQL.String()
+	assert.Equal(t, `SELECT "products"."id","products"."name" FROM "products" LIMIT $1`, sql)
+	assert.Len(t, db.NamingStrategy.IndexName("products", strings.Repeat("a", 80)), 63, "PostgreSQL truncates longer identifiers")
 }
 
 // TestOpenCanceled 验证服务器不应答启动消息时，开池随 ctx 结束并断开连接。

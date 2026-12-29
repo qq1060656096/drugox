@@ -380,6 +380,8 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 支持 URL 和 keyword/value 两种连接串。schema 名按原样引用，区分大小写。`Use` 先通过 `regnamespace` 检查 schema 是否存在，再设置 `search_path`。访问其他 schema 下的表时写全名，如 `public.plans`。要访问另一数据库，需提供对应的 DSN 并另开连接池。
 
+驱动打开了 GORM 的 `QueryFields`：查询写明模型的各个列，不用 `SELECT *`，所以模型里的列都要在表里。这样迁移给表加列时，运行中的旧实例不受影响。手写的 `SELECT *` 和不带列名的 `clause.Returning{}`（`RETURNING *`）仍然会失败：pgx 在每条连接上缓存了语句，加列后每条连接报一次 `cached plan must not change result type`，在事务里失败时整个事务回滚。手写 SQL 时写明列名。
+
 ### SQL Server
 
 支持 URL、ADO 和 ODBC 三种连接串。切库执行 `USE [库名]`。插入使用 `clause.OnConflict` 时，驱动按 `Columns` 指定的列判断冲突。

@@ -380,6 +380,8 @@ A typical DSN is `user:password@tcp(localhost:3306)/shop_01?parseTime=true`. For
 
 The driver accepts both URL and keyword/value DSNs. It quotes schema names exactly as supplied, preserving case. `Use` checks that the schema exists through `regnamespace` before setting `search_path`. Qualify tables in other schemas, as in `public.plans`. To access another database, open a separate pool with that database's DSN.
 
+The driver turns on GORM's `QueryFields`: queries name each column of the model instead of using `SELECT *`, so every column in the model must exist in the table. Running instances therefore keep working when a migration adds a column. Handwritten `SELECT *` and `clause.Returning{}` without columns (`RETURNING *`) still fail. pgx caches statements per connection, so after a column is added each connection reports `cached plan must not change result type` once, and a transaction that hits it rolls back. Name the columns in handwritten SQL.
+
 ### SQL Server
 
 The driver accepts URL, ADO, and ODBC connection strings. It runs `USE [database]` to switch databases. For inserts with `clause.OnConflict`, the driver checks the columns specified in `Columns` for conflicts.

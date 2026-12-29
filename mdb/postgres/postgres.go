@@ -40,9 +40,23 @@ type Driver struct{}
 
 var _ mdb.Driver = Driver{}
 
-// Dialector 用 gorm.io/driver/postgres 创建 Dialector。
+// Dialector 用 gorm.io/driver/postgres 创建 Dialector，并打开 GORM 的 QueryFields，见 dialector。
 func (Driver) Dialector(_ context.Context, dsn string) gorm.Dialector {
-	return gormpostgres.Open(dsn)
+	return dialector{gormpostgres.Open(dsn).(*gormpostgres.Dialector)}
+}
+
+// dialector 让查询写明列名，不用 SELECT *。
+//
+// pgx 在每条连接上缓存预编译的语句。表加了列以后，SELECT * 的结果列跟着变，
+// 缓存的语句会报 cached plan must not change result type：先执行迁移、后换实例时，还在运行的旧实例就会失败。
+type dialector struct {
+	*gormpostgres.Dialector
+}
+
+// Apply 在 gorm.Open 时打开 QueryFields，其余的照 gorm 的驱动设置，如标识符最长 63 个字符。
+func (d dialector) Apply(cfg *gorm.Config) error {
+	cfg.QueryFields = true
+	return d.Dialector.Apply(cfg)
 }
 
 // DSNWithDatabase 在 dsn 上加 search_path 参数，连上之后 search_path 就是 schema database，其他参数保持不变。
