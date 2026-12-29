@@ -132,6 +132,11 @@ func loadConfig(opts Options) (*mconfig.Source, *settings, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if opts.PrepareConnections != nil {
+		if err := opts.PrepareConnections(s.database); err != nil {
+			return nil, nil, err
+		}
+	}
 	return src, s, nil
 }
 

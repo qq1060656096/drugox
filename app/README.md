@@ -511,6 +511,8 @@ article: { ... }              # 模块自己的配置段，段名是模块名
 
 没有任何值的段（如 `tenant: {}`）视为没配。
 
+`database` 统一按 `mdb.Config` 解码和校验。需要根据登记表决定实际地址的项目可以在 `Options.PrepareConnections` 中从启动列表移除相应的连接，在模块的 `Boot` 中打开。原始配置仍可通过 `a.Config` 读取。`config check` 也会调用这个回调，回调中不要访问数据库。
+
 ### http 段
 
 | key | 默认值 | 说明 |
@@ -1200,7 +1202,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
 | `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue status`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
 | `New(opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
-| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`Migrations`、`BuiltinCommands`、`LookupEnv` |
+| `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`PrepareConnections`、`Migrations`、`PrepareMigrations`、`MigrationOptions`、`BuiltinCommands`、`LookupEnv` |
 | `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |
 | `(*App).Boot(ctx) error` | Ping 依赖服务，按注册顺序调用模块的 `Boot` 和 `Routes` |
 | `(*App).Run(ctx) error` | 启动 HTTP 服务并阻塞到 ctx 取消 |

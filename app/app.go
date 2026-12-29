@@ -88,6 +88,10 @@ type Options struct {
 	EnvFile string
 	// Modules 是要注册的模块，按注册顺序 Boot、注册路由，按倒序 Shutdown。
 	Modules []Module
+	// PrepareConnections 在 database 按 mdb.Config 解码并通过校验后调用。
+	// 可以从启动列表移除需要在 Boot 中按实际地址打开的连接，原始配置保留在 App.Config。
+	// config check 也会调用此回调，不能访问数据库。
+	PrepareConnections func(mdb.Config) error
 	// Migrations 是项目的迁移目录，每个子目录是 database 配置里的一个分组（如 default），放这个分组的迁移文件
 	// <序号>_<日期>_<名字>.<模块>.<驱动>.sql，见 mmigrate 包；通常是项目的 migrations 包用 embed 嵌入的 FS。
 	// 迁移由 migrate up 命令执行，应用启动时不执行。为 nil 时没有迁移。

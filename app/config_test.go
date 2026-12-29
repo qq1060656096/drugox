@@ -9,7 +9,29 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/mconfig"
+	"github.com/qq1060656096/drugox/mdb"
 )
+
+// TestPrepareConnections 检查启动列表只在标准解码和校验后调整，原始配置仍保留。
+func TestPrepareConnections(t *testing.T) {
+	cfg, env := writeConfig(t, baseConfig(t)+"database:\n  dynamic:\n    default: {driver: sqlite, dsn: tenant.db}\n")
+	opts := Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv}
+	opts.PrepareConnections = func(dbs mdb.Config) error {
+		require.Equal(t, "tenant.db", dbs["dynamic"]["default"].DSN)
+		delete(dbs, "dynamic")
+		return nil
+	}
+	src, settings, err := loadConfig(opts)
+	require.NoError(t, err)
+	assert.True(t, src.Has("database.dynamic.default.dsn"))
+	assert.NotContains(t, settings.database, "dynamic")
+	opts.PrepareConnections = func(mdb.Config) error { return assert.AnError }
+	_, _, err = loadConfig(opts)
+	require.ErrorIs(t, err, assert.AnError)
+	opts.ConfigFile, opts.EnvFile = writeConfig(t, baseConfig(t)+"database:\n  dynamic:\n    default: {driver: sqlite}\n")
+	_, _, err = loadConfig(opts)
+	require.ErrorContains(t, err, "database.dynamic.default.dsn: required")
+}
 
 func TestLoadSettingsErrors(t *testing.T) {
 	tests := []struct {
