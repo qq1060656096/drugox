@@ -27,7 +27,7 @@ go install github.com/qq1060656096/drugox/cmd/drugox@latest
 - [第 7 章 上线](tutorial/07-ship.md)：构建镜像，检查配置，执行迁移，启动服务，优雅关闭。
 - [第 8 章 接入老系统：消费已有的 Kafka](tutorial/08-existing-kafka.md)：从空项目（profile `empty`）生成一个只消费消息的模块，调用内网接口，重试、死信和重放。
 - [第 9 章 企业微信机器人：用本机的 agent CLI 回答问题](tutorial/09-wecom-bot.md)：在终端里问，接进企业微信，换资料，换 agent CLI，上线时换账号执行 CLI。
-- [第 10 章 从小项目到大项目](grow/README.md)：跟着一家小店，遇到什么问题就加什么，自己写的业务代码大约 70 行。单独的示例，第一次来可以先看：
+- [第 10 章 从小项目到大项目](grow/README.md)：跟着一家小店，遇到什么问题就加什么，自己写的业务代码大约 100 行。单独的示例，第一次来可以先看：
   - [1. 小店开张](grow/01-small.md)：生成项目和第一个模块，增删改查不用写。
   - [2. 有了老用户](grow/02-versions.md)：加 `/v2` 接口，老接口照常能用。
   - [3. 逛的人多了](grow/03-cache.md)：给项目加上缓存，查商品先读缓存。

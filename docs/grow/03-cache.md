@@ -36,30 +36,42 @@ svc = service.NewProductService(uc)
 svc.AfterUpdate = repo.Invalidate
 ```
 
-回到 `data/product.go`，把 `FindByID` 换成先读缓存、没有时才查库。
+回到 `data/product.go`，把 `FindByID` 换成先读缓存、没有时才查库。缓存出错时记日志，直接查库。
 
 ```go
 func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, error) {
 	rec, err := mcache.Remember(ctx, r.cache, cacheKey(id), 0, func(ctx context.Context) (record, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		db, err := mdb.Default.DB(ctx)
-		if err != nil {
-			return record{}, err
-		}
-		return find(db, id) // 缓存里没有时才查库
+		return load(ctx, id) // 缓存里没有时才查库
 	})
+	if err != nil && !errors.Is(err, biz.ErrNotFound) && ctx.Err() == nil {
+		// 缓存坏了只是慢一点，商品照样能看
+		slog.WarnContext(ctx, "product: cache failed, reading the database", "id", id, "error", err)
+		rec, err = load(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return rec.toBiz(), nil
 }
 
+// load 直接从库里读商品 id。
+func load(ctx context.Context, id uint64) (record, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return record{}, err
+	}
+	return find(db, id)
+}
+
 // cacheKey 返回商品 id 的缓存 key。
 func cacheKey(id uint64) string { return fmt.Sprintf("product:%d", id) }
 ```
 
-本例只缓存事务外的商品详情。`Remember` 会合并并发的缓存未命中，所以查询函数单独设置了 3 秒超时。以后如果要在事务里读刚改过的商品，用 `mdb.Default.DB(txCtx)` 和 `find` 直接读库，避免读到旧缓存或把未提交的内容写进缓存。
+本例只缓存事务外的商品详情。`Remember` 会合并并发的缓存未命中，所以查询函数单独设置了 3 秒超时。以后如果要在事务里读刚改过的商品，用 `load(txCtx, id)` 直接读库，避免读到旧缓存或把未提交的内容写进缓存。
+
+现在的缓存在进程里，不会连不上；第 5 步换成 Redis 后，断开时就靠这一段。
 
 ## 写库成功后清除缓存
 

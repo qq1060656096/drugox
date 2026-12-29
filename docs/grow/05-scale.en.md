@@ -107,5 +107,7 @@ This page uses a new directory so that you can see what changes and what does no
   ```
 
   On SQL Server new IDs also continue, but it refuses explicit IDs until you run `SET IDENTITY_INSERT products ON` for the table. Turn it `OFF` again after the import.
+- **When Redis is down**. A product read logs a warning, goes to the database and still returns 200, about half a second slower each time. If Redis accepts connections but does not answer, every read waits for the timeout, 5 seconds or more by default: lower `dial_timeout` and `read_timeout` under `redis.default`, for example to `200ms`. A product changed during the outage may be served with its old value afterwards, until the cache entry expires (10 minutes at most).
+- **Readiness probe**. `/readyz` checks Redis too and still returns 503 while it is down, whether or not products can be read. If it decides which instances get requests, all of them are taken out at once. To keep serving, point the probe at `/healthz` and only alert on `/readyz`.
 
 The small shop has grown into a big project: three modules and four processes, which can run on several machines, with more added when needed. For what may come up next, see [Keep growing](README.en.md#keep-growing).

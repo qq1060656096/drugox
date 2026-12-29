@@ -31,7 +31,7 @@ The [tutorial](docs/tutorial/README.en.md) follows a library in its first seven 
 - [Chapter 7 Going live](docs/tutorial/07-ship.en.md): building the image, checking the configuration, running migrations, starting the service, graceful shutdown.
 - [Chapter 8 Connecting a legacy system: consuming an existing Kafka](docs/tutorial/08-existing-kafka.en.md): generating a module that only consumes messages in an empty project (the `empty` profile), calling an internal API, retries, dead letters and replays.
 - [Chapter 9 A WeCom bot: answering questions with an agent CLI on your machine](docs/tutorial/09-wecom-bot.en.md): asking in the terminal, connecting to WeCom, switching the documents and the agent CLI, running the CLI as another user when you go live.
-- [Chapter 10 From a small project to a big one](docs/grow/README.en.md): follow a small shop and add what is needed whenever a problem comes up, writing about 70 lines of business code yourself. It is an example of its own and a good first read:
+- [Chapter 10 From a small project to a big one](docs/grow/README.en.md): follow a small shop and add what is needed whenever a problem comes up, writing about 100 lines of business code yourself. It is an example of its own and a good first read:
   - [1. The shop opens](docs/grow/01-small.en.md): generate the project and its first module; create, read, update and delete come for free.
   - [2. Existing callers](docs/grow/02-versions.en.md): add a `/v2` API while the old one keeps working.
   - [3. More visitors](docs/grow/03-cache.en.md): add a cache to the project and read products from it first.

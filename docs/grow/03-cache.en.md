@@ -36,30 +36,42 @@ svc = service.NewProductService(uc)
 svc.AfterUpdate = repo.Invalidate
 ```
 
-In `data/product.go`, replace `FindByID` so it only queries the database on a cache miss.
+In `data/product.go`, replace `FindByID` so it only queries the database on a cache miss. If the cache itself fails, log it and read the database.
 
 ```go
 func (r *productRepo) FindByID(ctx context.Context, id uint64) (*biz.Product, error) {
 	rec, err := mcache.Remember(ctx, r.cache, cacheKey(id), 0, func(ctx context.Context) (record, error) {
 		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		db, err := mdb.Default.DB(ctx)
-		if err != nil {
-			return record{}, err
-		}
-		return find(db, id) // only when it is not in the cache
+		return load(ctx, id) // only when it is not in the cache
 	})
+	if err != nil && !errors.Is(err, biz.ErrNotFound) && ctx.Err() == nil {
+		// a broken cache only makes this slower, the product is still served
+		slog.WarnContext(ctx, "product: cache failed, reading the database", "id", id, "error", err)
+		rec, err = load(ctx, id)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return rec.toBiz(), nil
 }
 
+// load reads a product straight from the database.
+func load(ctx context.Context, id uint64) (record, error) {
+	db, err := mdb.Default.DB(ctx)
+	if err != nil {
+		return record{}, err
+	}
+	return find(db, id)
+}
+
 // cacheKey returns the cache key of a product.
 func cacheKey(id uint64) string { return fmt.Sprintf("product:%d", id) }
 ```
 
-This example caches single-product reads outside transactions. `Remember` can combine concurrent misses, so the loader has its own three-second timeout. If a later feature reads a product inside a transaction, use `mdb.Default.DB(txCtx)` and `find` directly to see uncommitted changes without exposing them through the cache.
+This example caches single-product reads outside transactions. `Remember` can combine concurrent misses, so the loader has its own three-second timeout. If a later feature reads a product inside a transaction, use `load(txCtx, id)` to see uncommitted changes without exposing them through the cache.
+
+The cache is in the process for now, so it cannot be unreachable. Step 5 changes it to Redis, and then this fallback keeps products available when Redis is down.
 
 ## Invalidate after a successful write
 
