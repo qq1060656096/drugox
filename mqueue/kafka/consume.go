@@ -26,6 +26,13 @@ const (
 // pollRecords 是一次 poll 最多取的记录数。
 const pollRecords = 1000
 
+// fetchMaxWait 是 broker 上没有新消息时，一次拉取请求最多等多久（fetch.max.wait.ms），franz-go 默认是 5 秒。
+//
+// 一个分区积压时会反复暂停、恢复拉取（见 pauseAt）。同一个 broker 上还有没有新消息的分区时，那时正有一个只带着空闲分区的
+// 请求在等，恢复的分区要等它返回才能接着拉：这个等待就是每批（最多 pollRecords 条）之间的间隔。新消息一到 broker 就返回，
+// 调短不影响收到消息的快慢，只是空闲时每秒多几个空请求。
+const fetchMaxWait = 200 * time.Millisecond
+
 // maxHeartbeatInterval 是消费组心跳间隔的上限，同 Kafka 客户端的默认值；session_timeout 短时取它的三分之一。
 const maxHeartbeatInterval = 3 * time.Second
 
@@ -51,6 +58,7 @@ func (c *conn) Consume(ctx context.Context, opts mqueue.ConsumeOptions, fn mqueu
 		kgo.ConsumeTopics(opts.Topics...),
 		kgo.ConsumeResetOffset(reset),
 		kgo.DisableAutoCommit(),
+		kgo.FetchMaxWait(fetchMaxWait),
 		kgo.BlockRebalanceOnPoll(),
 		kgo.OnPartitionsAssigned(g.assigned),
 		kgo.OnPartitionsRevoked(g.revoked),
