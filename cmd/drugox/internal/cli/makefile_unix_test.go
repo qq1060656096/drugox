@@ -59,3 +59,45 @@ chmod +x "$GOBIN/$name"
 		})
 	}
 }
+
+// TestMakefileTestDSN 检查 make test 给连数据库的测试的连接串：端口跟着 .env（没有时用默认的），
+// 已经设置的同名环境变量优先，设成空也算设置了。
+func TestMakefileTestDSN(t *testing.T) {
+	// 代替 go test：打印收到的连接串
+	const script = `for v in MYSQL POSTGRES SQLSERVER ORACLE; do eval "echo dsn=\"\$IDB_TEST_${v}_DSN\""; done | grep . `
+	tests := []struct {
+		name, db, dotEnv string // dotEnv 为空时没有 .env
+		env              []string
+		want             string
+	}{
+		{"mysql without .env", "mysql", "", nil, "root:drugox@tcp(127.0.0.1:13306)/?parseTime=true"},
+		{"mysql", "mysql", "MYSQL_PORT=23306\n", nil, "root:drugox@tcp(127.0.0.1:23306)/?parseTime=true"},
+		{"postgres", "postgres", "POSTGRES_PORT=25432\n", nil, "postgres://postgres:drugox@127.0.0.1:25432/postgres?sslmode=disable"},
+		{"sqlserver", "sqlserver", "MSSQL_PORT=21433\n", nil, "sqlserver://sa:Drugox_2026@127.0.0.1:21433?encrypt=disable"},
+		{"oracle", "oracle", "ORACLE_PORT=21521\n", nil, "oracle://system:drugox@127.0.0.1:21521/FREEPDB1"},
+		{"commented out", "mysql", "# MYSQL_PORT=23306\n", nil, "root:drugox@tcp(127.0.0.1:13306)/?parseTime=true"},
+		{"quoted, the last one wins", "mysql", "MYSQL_PORT=1\nMYSQL_PORT = \"23306\" # taken\r\n", nil, "root:drugox@tcp(127.0.0.1:23306)/?parseTime=true"},
+		{"not a port", "mysql", "MYSQL_PORT=$(shell echo 1)\n", nil, "root:drugox@tcp(127.0.0.1:13306)/?parseTime=true"},
+		{"port from the environment", "mysql", "MYSQL_PORT=23306\n", []string{"MYSQL_PORT=33306"}, "root:drugox@tcp(127.0.0.1:33306)/?parseTime=true"},
+		{"explicit DSN", "mysql", "MYSQL_PORT=23306\n", []string{"IDB_TEST_MYSQL_DSN=root:x@tcp(db:1)/"}, "root:x@tcp(db:1)/"},
+		{"explicitly empty", "mysql", "MYSQL_PORT=23306\n", []string{"IDB_TEST_MYSQL_DSN="}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, name := range []string{"IDB_TEST_MYSQL_DSN", "IDB_TEST_POSTGRES_DSN", "IDB_TEST_SQLSERVER_DSN", "IDB_TEST_ORACLE_DSN", "MYSQL_PORT", "POSTGRES_PORT", "MSSQL_PORT", "ORACLE_PORT"} {
+				t.Setenv(name, "") // 测试结束时恢复
+				require.NoError(t, os.Unsetenv(name))
+			}
+			dir := newProject(t, "--db", tt.db)
+			if tt.dotEnv != "" {
+				writeText(t, dir, ".env", tt.dotEnv)
+			}
+			out, err := runMake(t, dir, script, tt.env, "test")
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "dsn="+tt.want+"\n")
+			if tt.want == "" {
+				assert.NotContains(t, out, "dsn=r")
+			}
+		})
+	}
+}

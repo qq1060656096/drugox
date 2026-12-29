@@ -16,15 +16,22 @@ export CGO_ENABLED := 1
 {{- if .TestDSNEnv}}
 
 # make test、make check 里连数据库的测试用 make up 启动的 {{.DBName}}，每个测试建自己的临时库，不动开发库。
-# 没启动时测试失败，不会悄悄跳过。改过密码、端口或者要连别的实例时，设置同名的环境变量；设成空的就跳过这些测试。
+# 没启动时测试失败，不会悄悄跳过。端口和 make up 一样取自 .env，没设时用默认的；密码只用示例里的。
+# 改过密码或者要连别的实例时，设置同名的环境变量；设成空的就跳过这些测试。
+# env_port 取 .env 里变量 $(1) 的端口号，只认数字；没有 .env 或没设时是空的
+env_port = $(shell sed -n 's/^ *$(1) *= *[^0-9]\{0,1\}\([0-9][0-9]*\).*/\1/p' .env 2>/dev/null | tail -n 1)
 {{- if eq .DB "mysql"}}
-export {{.TestDSNEnv}} ?= root:drugox@tcp(127.0.0.1:13306)/?parseTime=true
+TEST_DB_PORT := $(or $(MYSQL_PORT),$(call env_port,MYSQL_PORT),13306)
+export {{.TestDSNEnv}} ?= root:drugox@tcp(127.0.0.1:$(TEST_DB_PORT))/?parseTime=true
 {{- else if eq .DB "postgres"}}
-export {{.TestDSNEnv}} ?= postgres://postgres:drugox@127.0.0.1:15432/postgres?sslmode=disable
+TEST_DB_PORT := $(or $(POSTGRES_PORT),$(call env_port,POSTGRES_PORT),15432)
+export {{.TestDSNEnv}} ?= postgres://postgres:drugox@127.0.0.1:$(TEST_DB_PORT)/postgres?sslmode=disable
 {{- else if eq .DB "sqlserver"}}
-export {{.TestDSNEnv}} ?= sqlserver://sa:Drugox_2026@127.0.0.1:11433?encrypt=disable
+TEST_DB_PORT := $(or $(MSSQL_PORT),$(call env_port,MSSQL_PORT),11433)
+export {{.TestDSNEnv}} ?= sqlserver://sa:Drugox_2026@127.0.0.1:$(TEST_DB_PORT)?encrypt=disable
 {{- else if eq .DB "oracle"}}
-export {{.TestDSNEnv}} ?= oracle://system:drugox@127.0.0.1:11521/FREEPDB1
+TEST_DB_PORT := $(or $(ORACLE_PORT),$(call env_port,ORACLE_PORT),11521)
+export {{.TestDSNEnv}} ?= oracle://system:drugox@127.0.0.1:$(TEST_DB_PORT)/FREEPDB1
 {{- end}}
 {{- end}}
 {{- if .Filtered}}
