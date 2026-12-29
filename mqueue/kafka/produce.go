@@ -64,9 +64,8 @@ func largest(records []mqueue.Record) int {
 // produce 用客户端 cl 同步写入 records。先确认 topic 在 broker 里存在：不存在时马上返回 ErrTopicNotFound，
 // 一条都不写；否则 franz-go 要反复查几次元数据才放弃。
 //
-// ctx 结束时马上返回错误，这时消息可能已经写进去了。不用 ProduceSync：它只等每条记录的结果，而 franz-go 判断
-// 一批记录要不要因为 ctx 结束而失败时只看这一批第一条记录的 ctx，并发发送时排在前面的是别人的，可能比这次的晚到期。
-// 返回之后还没有结果的记录由 franz-go 在可以判失败时判失败，或者照常写入。
+// ctx 结束时马上返回错误，这时消息可能已经写进去了，也可能还在 franz-go 的缓冲里等着发，之后才写进去：
+// 见 produceAll。
 func (c *conn) produce(ctx context.Context, cl *kgo.Client, records []mqueue.Record) error {
 	if len(records) == 0 {
 		return nil
@@ -110,20 +109,32 @@ func (c *conn) produce(ctx context.Context, cl *kgo.Client, records []mqueue.Rec
 
 // produceAll 用 cl 写入 krs，等到每条都有了结果或者 ctx 结束：都写入成功返回 nil，否则返回第一个错误；
 // ctx 先结束时返回 ctx.Err()，不再等。只有返回 nil 时 krs 的分区、offset 才可以读。
+//
+// 记录不带着 ctx 的取消交给 franz-go：同一个分区里排在最前面的记录的 ctx 一结束，franz-go 就让这个分区缓冲着的记录
+// 全部失败，Kafka 变慢或短暂断开时，一个客户端断开会连累别的请求的消息。所以 ctx 结束后，已经交给 franz-go 的记录
+// 照常发，最多到客户端的 RecordDeliveryTimeout；还没交给它的不再发。
+//
+// 交给 franz-go 放在另一个 goroutine 里做：缓冲满了时 Produce 一直阻塞到有空位，ctx 结束也不返回。
 func produceAll(ctx context.Context, cl *kgo.Client, krs []*kgo.Record) error {
-	errs := make([]error, len(krs))
-	var wg sync.WaitGroup
-	wg.Add(len(krs))
-	for i, kr := range krs {
-		cl.Produce(ctx, kr, func(_ *kgo.Record, err error) {
-			errs[i] = err
-			wg.Done()
-		})
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	errs := make([]error, len(krs))
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for i, kr := range krs {
+			if errs[i] = ctx.Err(); errs[i] != nil {
+				break
+			}
+			wg.Add(1)
+			cl.Produce(context.WithoutCancel(ctx), kr, func(_ *kgo.Record, err error) {
+				errs[i] = err
+				wg.Done()
+			})
+		}
 		wg.Wait()
-		close(done)
 	}()
 	select {
 	case <-done:

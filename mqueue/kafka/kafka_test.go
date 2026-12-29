@@ -54,7 +54,8 @@ func producerOpts(acks string, idempotence bool) map[string]any {
 	return map[string]any{"acks": acks, "enable_idempotence": idempotence, "compression_type": "none"}
 }
 
-// openConn 打开一个连到 brokers 的连接，上面有生产者 default（acks 是 all、幂等）和 fast（acks 是 1）；测试结束时关闭。
+// openConn 打开一个连到 brokers 的连接，上面有生产者 default（acks 是 all、幂等）、fast（acks 是 1）和
+// short（同 default，delivery_timeout 只有 1 秒）；测试结束时关闭。
 func openConn(t *testing.T, brokers []string) *conn {
 	t.Helper()
 	c, err := driver{}.Open(mqueue.DriverConfig{
@@ -63,6 +64,7 @@ func openConn(t *testing.T, brokers []string) *conn {
 		Producers: []mqueue.ProducerSpec{
 			{Name: "default", DeliveryTimeout: 10 * time.Second, Options: producerOpts("all", true)},
 			{Name: "fast", DeliveryTimeout: 10 * time.Second, Options: producerOpts("1", false)},
+			{Name: "short", DeliveryTimeout: time.Second, Options: producerOpts("all", true)},
 		},
 		Logger: slog.New(slog.DiscardHandler),
 	})

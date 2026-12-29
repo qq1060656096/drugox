@@ -195,7 +195,8 @@ res, err := q.MustProducer("order").Send(ctx, "order.created", msgs...)
 - 同一个 key 进同一个分区（Kafka 默认的 murmur2，见 `KeyPartition`），分区内按发送的顺序处理；没有 key 的由后端分散。
 - 发送前先检查，有一项不过就一条都不发：topic 没有在这个连接上声明或者是死信 topic（`ErrTopicNotAllowed`）、用了 mqueue 自己的 header（`ErrReservedHeader`）、单条超过 1000 KiB（`ErrMessageTooLarge`，key、内容和 header 合计）。
 - topic 在后端里不存在时返回 `ErrTopicNotFound`，不会把它建出来。
-- 最多等 `delivery_timeout`。超时或出错时不知道写没写进去，mqueue 不自动重发：写库和发送之间不丢由业务的本地消息表兜底，重复由处理函数去重。
+- 最多等 `delivery_timeout`，ctx 更早结束（如客户端断开）时马上返回错误。超时或出错时不知道写没写进去，mqueue 不自动重发：写库和发送之间不丢由业务的本地消息表兜底，重复由处理函数去重。
+- Kafka 连接上，返回错误的消息可能过一会儿才写进去：Kafka 变慢或短暂断开时，消息还在客户端的缓冲里，ctx 结束只让 `Send` 返回，不撤回它们，否则同一个分区里别的请求的消息也会跟着失败。它们在后台接着发，从发送算起满 `delivery_timeout` 才放弃，细节见 [kafka](kafka/doc.go)。
 
 ## 消费
 

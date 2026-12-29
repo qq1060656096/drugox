@@ -40,7 +40,8 @@ func (p *Producer) Name() string { return p.name }
 // ctx 里的租户 ID 不合法，返回包装 mtenant.ErrInvalidID 的错误。
 // topic 在后端里不存在时返回 ErrTopicNotFound，一条都不发，也不会把它建出来。
 //
-// 因为超时、后端不通返回错误时没有结果，消息可能已经写进了任意几条。mqueue 不替调用方重发：要不要重发由调用方定，
+// 因为超时、ctx 结束、后端不通返回错误时没有结果，消息可能已经写进了任意几条，Kafka 上还可能过一会儿才写进去，
+// 从发送算起最多 delivery_timeout。mqueue 不替调用方重发：要不要重发由调用方定，
 // 重发造成的重复由处理函数去重。msgs 为空时什么都不做，返回 nil, nil。
 func (p *Producer) Send(ctx context.Context, topic string, msgs ...Message) ([]SendResult, error) {
 	c := p.conn

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -242,18 +243,25 @@ func compression(name string) (kgo.CompressionCodec, bool) {
 	return kgo.CompressionCodec{}, false
 }
 
-// clientOpts 返回这个生产者的客户端的参数。o 已经通过校验。
-func (o producerOptions) clientOpts() []kgo.Opt {
+// minRecordTimeout 是 franz-go 允许的最短的 RecordDeliveryTimeout。
+const minRecordTimeout = time.Second
+
+// clientOpts 返回这个生产者的客户端的参数，timeout 是它的 delivery_timeout。o 已经通过校验。
+func (o producerOptions) clientOpts(timeout time.Duration) []kgo.Opt {
 	codec, _ := compression(o.CompressionType)
-	opts := []kgo.Opt{kgo.ProducerBatchCompression(codec)}
+	opts := []kgo.Opt{
+		kgo.ProducerBatchCompression(codec),
+		// 调用方提前返回后，记录还在后台发（见 produceAll），从发送算起过了 delivery_timeout 就放弃
+		kgo.RecordDeliveryTimeout(max(timeout, minRecordTimeout)),
+	}
 	if o.Acks == "1" {
 		opts = append(opts, kgo.RequiredAcks(kgo.LeaderAck()))
 	} else {
 		opts = append(opts, kgo.RequiredAcks(kgo.AllISRAcks()))
 	}
 	if *o.EnableIdempotence {
-		// 幂等写入时 franz-go 默认不让取消已经发出去的请求：ctx 到期后还要一直等结果。打开这一项，
-		// delivery_timeout 一到就返回；代价是之后调用方自己重发的那一条 broker 去不了重，这本来就由处理函数去重
+		// 幂等写入时 franz-go 默认不肯放弃已经发出去过的记录，Kafka 一直不恢复就一直重试。打开这一项，
+		// 过了 delivery_timeout 就放弃；代价是之后调用方自己重发的那一条 broker 去不了重，这本来就由处理函数去重
 		opts = append(opts, kgo.AllowIdempotentProduceCancellation())
 	} else {
 		opts = append(opts, kgo.DisableIdempotentWrite())
@@ -333,7 +341,7 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 			c.Close()
 			return nil, fmt.Errorf("producer %s: %w", p.Name, err)
 		}
-		cl, err := newProducer(base, po.clientOpts()...)
+		cl, err := newProducer(base, po.clientOpts(p.DeliveryTimeout)...)
 		if err != nil {
 			c.Close()
 			return nil, fmt.Errorf("producer %s: %w", p.Name, err)
@@ -354,10 +362,15 @@ func newProducer(base []kgo.Opt, opts ...kgo.Opt) (*kgo.Client, error) {
 	return kgo.NewClient(append(all, opts...)...)
 }
 
+// deadLetterRecordTimeout 是一条死信在客户端里最多留多久，和 mqueue 写一次死信最多等的时间一样：
+// 过了就放弃，不和 mqueue 重新写的那一条都写进去。
+const deadLetterRecordTimeout = time.Minute
+
 // newDeadLetterProducer 创建一个写死信用的客户端，一个批次最多 maxBytes 字节。固定等所有同步副本确认，
 // 不要求幂等写入的权限（RR-051）。
 func newDeadLetterProducer(base []kgo.Opt, maxBytes int32) (*kgo.Client, error) {
-	return newProducer(base, kgo.RequiredAcks(kgo.AllISRAcks()), kgo.DisableIdempotentWrite(), kgo.ProducerBatchMaxBytes(maxBytes))
+	return newProducer(base, kgo.RequiredAcks(kgo.AllISRAcks()), kgo.DisableIdempotentWrite(),
+		kgo.ProducerBatchMaxBytes(maxBytes), kgo.RecordDeliveryTimeout(deadLetterRecordTimeout))
 }
 
 // conn 实现 mqueue.Conn。管理（查看和建 topic、消费组的位置）用一个客户端，每个生产者、写死信各用一个，

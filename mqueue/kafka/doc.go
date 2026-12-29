@@ -28,7 +28,7 @@
 //
 //	producers:
 //	  - name: order
-//	    delivery_timeout: 120s       # delivery.timeout.ms：一次发送最多等多久
+//	    delivery_timeout: 120s       # delivery.timeout.ms：一次发送最多等多久，也是消息在后台最多再试多久
 //	    acks: all                    # acks：all 等所有同步副本，1 只等 leader
 //	    enable_idempotence: true     # enable.idempotence：为 true 时 acks 必须是 all
 //	    compression_type: zstd       # compression.type：none、gzip、snappy、lz4 或 zstd
@@ -42,8 +42,13 @@
 // broker 自动建 topic，broker 开着 auto.create.topics.enable 也不会被建出来。查到存在的 topic 记下来，之后不再查；
 // 之后被删了，发送失败时同样返回 mqueue.ErrTopicNotFound。
 //
-// delivery_timeout（或者更早的 ctx 截止时间）一到，Send 马上返回错误，这时消息可能已经写进去了。幂等写入时
-// franz-go 默认要等已经发出的请求有了结果才肯放弃，这里打开了 AllowIdempotentProduceCancellation：到时间就放弃，
+// delivery_timeout 一到或者 ctx 更早结束时，Send 马上返回错误，这时消息可能已经写进去了，也可能还没有发出去。ctx 结束
+// （如客户端断开）不取消已经交给 franz-go 的消息：franz-go 取消一条时，同一个分区里缓冲着的消息全部失败，会连累别的请求。
+// 它们在后台接着发，从发送算起满 delivery_timeout（不到 1 秒的算 1 秒）还没写进去才放弃；这时已经发给 broker、在等应答的
+// 要等这个请求有了结果或者超时。所以返回了错误的消息可能过一会儿才写进去。放弃一条时，同一个分区里排在它后面的也一起失败：
+// franz-go 不会跳过一条去写后面的。
+//
+// 幂等写入时 franz-go 默认要等已经发出的请求有了结果才肯放弃，这里打开了 AllowIdempotentProduceCancellation：到时间就放弃，
 // 代价是调用方随后自己重发的那一条 broker 去不了重，这种重复本来就由处理函数去重。
 //
 // 写死信不经过配置里的生产者，用一个单独的客户端：固定 acks=all，不开幂等写入（不要求 IdempotentWrite 权限）。
