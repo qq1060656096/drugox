@@ -240,6 +240,8 @@ func TestMigrations(t *testing.T) {
 - **PostgreSQL、SQLite、SQL Server**：DDL 能放进事务，每个迁移文件和它的记录在一个事务里执行，失败时整个回滚。改好迁移文件后重新 `Up` 即可。
 - **MySQL、Oracle**：DDL 会自动提交，逐条执行。失败时前面执行过的语句已经生效，这个迁移的记录不插入。先根据错误手工修好数据库，再改好迁移文件重新 `Up`，会从失败的那个迁移接着执行。
 
+执行到一半时进程被强杀（SIGKILL，如 Kubernetes 的宽限时间到了）或者和数据库断开，能放进事务的整个回滚，重新 `Up` 即可。MySQL、Oracle 和写了 `NoTransaction` 的文件没有事务，正在执行的语句可能已经生效、甚至还在数据库里执行，这个迁移却没有记录：先确认它结束了（MySQL 用 `SHOW PROCESSLIST`），再核对文件里的语句哪些生效了，手工撤销或补齐后才重新 `Up`，否则 `INSERT`、`UPDATE` 会执行两遍。
+
 注意：
 
 - 迁移在业务连接上执行，DSN 里的超时设置（如 MySQL 的 `readTimeout`）也会作用到迁移上，给大表加列这类慢的 DDL 要留够时间。
@@ -277,7 +279,7 @@ m := mmigrate.New(db, migrations.FS,
 err := m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_6"})
 ```
 
-`ctx` 在两个迁移之间检查，正在执行的语句由数据库驱动按 `ctx` 取消。
+`ctx` 取消后（`migrate up` 收到 SIGINT、SIGTERM 时）不再开始新的迁移，正在执行的那个照常执行完、记进记录表，然后返回 `ctx` 的错误；等的时候记一条 warn（`mmigrate stopping: waiting for the running migration`）。所以 `ctx` 的超时不会打断卡住的语句，要限制语句的时间用 DSN 或数据库的设置。还没开始执行迁移时（取连接、建记录表、读记录）立即取消。
 
 ## 没有配置的分组
 

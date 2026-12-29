@@ -893,7 +893,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 - 出错就停，错误里带目标库、序号、文件名和第几条语句，退出码非零；修好后重新执行，会从失败的那个迁移接着执行。
 - 执行过的迁移换成了别的、或者改了语句时报 `mmigrate: applied migration does not match its file`，这个库一个迁移都不执行，处理办法见 [mmigrate：只能往前](../mmigrate/README.md#只能往前)。
 - **不加锁**：几个进程同时执行同一个库会互相冲突。在部署流程里单独执行一次，不要写进每个副本的启动命令。
-- 收到 SIGINT、SIGTERM 时，在两个迁移之间停下。
+- 收到 SIGINT、SIGTERM 时，把正在执行的迁移执行完、记好记录再停，不开始下一个；等的时候在 `migrate` 日志通道记一条 `mmigrate stopping: waiting for the running migration`。再收到一次信号时直接退出，和被 SIGKILL 强杀一样，MySQL、Oracle 上要先核对正在执行的迁移生效了没有，再重新执行，见 [mmigrate：执行过程](../mmigrate/README.md#执行过程)。
 - 新增独立连接后，可以只迁移该连接，执行 `migrate up --group tenant --conn tenant_6`。共享连接用 `Options.MigrationOptions` 传入 `mmigrate.WithDatabases`，再用 `--database` 选择库名。
 - 业务库登记在表里的项目，可以在 `Options.PrepareMigrations` 中按 `mmigrate.Filter` 读取目标并用 `a.DB.AddConn` 添加连接。命令在应用创建后、规划目标前调用它，此时还没执行模块的 `Boot`。预览和状态查询也走这里，回调只读，首次迁移时需处理登记表还不存在的情况。
 - `Options.Migrations` 为 `nil` 时在标准错误打印 `no migrations registered`，不读配置；没配 `database` 段时返回错误。

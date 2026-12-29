@@ -37,6 +37,9 @@ type Status struct {
 // Up 在 f 选中的每个目标库上执行序号比已执行到的序号大的迁移；已经是最新版本不算错误。
 // 迁移只能往前，没有回退：要撤销某个改动，新增一个迁移。
 //
+// ctx 取消后不再开始新的迁移，正在执行的那个照常执行完、记进记录表，然后返回 ctx 的错误；所以 ctx 的超时不会打断卡住的
+// 语句，要限制语句的时间用 DSN 或数据库的设置。还没开始执行迁移时（取连接、建记录表、读记录）立即取消。
+//
 // 不加锁：多个进程同时 Up 同一个库会互相冲突，只从一个地方执行迁移，如部署时单独跑一次。
 // 出错就停下并返回错误，不再处理后面的迁移和目标库；已执行完的迁移都已记进记录表，
 // 修好后重新 Up 会从失败的那个迁移接着执行。某个库执行过的迁移和现在的文件对不上时返回 ErrMismatch，
@@ -132,7 +135,7 @@ func (m *Migrator) up(ctx context.Context, tk task) error {
 				return fmt.Errorf("mmigrate: up %s: %w", tk, err)
 			}
 			start := time.Now()
-			if err := apply(tx, transactional[tk.driver] && !s.noTransaction, t.Group, s); err != nil {
+			if err := m.applyWhole(ctx, tx, tk, s); err != nil {
 				return fmt.Errorf("mmigrate: up %s version %0*d (%s): %w", tk, versionDigits, s.version, s.file, err)
 			}
 			m.logger.InfoContext(ctx, "mmigrate applied",
@@ -141,6 +144,22 @@ func (m *Migrator) up(ctx context.Context, tk task) error {
 		}
 		return nil
 	})
+}
+
+// applyWhole 执行一个迁移并插入记录，中途 ctx 取消也做完：MySQL、Oracle 上打断到一半的迁移已经生效、却没有记录，
+// 重新执行会重复。这时记一条 warn，让人知道还在等哪个迁移，由 up 在下一个迁移之前停下。
+func (m *Migrator) applyWhole(ctx context.Context, tx *gorm.DB, tk task, s step) error {
+	logged := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(logged)
+		m.logger.WarnContext(ctx, "mmigrate stopping: waiting for the running migration",
+			"group", tk.target.Group, "conn", tk.target.Conn, "database", tk.target.Database, "version", s.version, "file", s.file)
+	})
+	err := apply(tx.WithContext(context.WithoutCancel(ctx)), transactional[tk.driver] && !s.noTransaction, tk.target.Group, s)
+	if !stop() {
+		<-logged
+	}
+	return err
 }
 
 // apply 逐条执行分组 group 的迁移 s 的语句，再插入记录。inTx 为 true 时把这些放在一个事务里，失败时整个回滚；

@@ -2,6 +2,7 @@ package mmigrate
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/qq1060656096/drugox/mdb"
 )
@@ -252,6 +254,33 @@ func TestUpCanceled(t *testing.T) {
 	err := m.Up(ctx, Filter{})
 	require.ErrorIs(t, err, context.Canceled)
 	assertTables(t, testContext(t), sqliteBackend, mgr, defaultTarget, nil, []string{"users"})
+}
+
+// TestUpCanceledDuringMigration 验证迁移执行到一半时 ctx 取消：这个迁移剩下的语句和记录照常执行完，在下一个迁移之前停下。
+func TestUpCanceledDuringMigration(t *testing.T) {
+	for _, directive := range []string{"", "-- +mmigrate NoTransaction\n"} {
+		t.Run(fmt.Sprintf("no transaction %t", directive != ""), func(t *testing.T) {
+			mgr := singleDatabase(t, sqliteBackend)
+			m, logs := newMigrator(mgr, mapMigrations(map[string]string{
+				"000001_20261210_create_users.user._.sql":   directive + "CREATE TABLE users (id INTEGER);\nCREATE TABLE user_logs (id INTEGER);\n",
+				"000002_20261211_create_orders.order._.sql": "CREATE TABLE orders (id INTEGER);\n",
+			}))
+			ctx, cancel := context.WithCancel(testContext(t))
+			defer cancel()
+			require.NoError(t, mgr.MustDefault().DB().Callback().Raw().Before("gorm:raw").Register("test:cancel", func(tx *gorm.DB) {
+				if strings.HasPrefix(tx.Statement.SQL.String(), "CREATE TABLE users") {
+					cancel()
+				}
+			}))
+
+			require.ErrorIs(t, m.Up(ctx, Filter{}), context.Canceled)
+			ctx = testContext(t)
+			assertTables(t, ctx, sqliteBackend, mgr, defaultTarget, []string{"users", "user_logs"}, []string{"orders"})
+			assertHistory(t, ctx, sqliteBackend, mgr, defaultTarget, "user 20261210_create_users")
+			assert.Equal(t, 1, strings.Count(logs.String(), `msg="mmigrate applied"`))
+			assert.Contains(t, logs.String(), `level=WARN msg="mmigrate stopping: waiting for the running migration" group=default conn=default database="" version=1 file=000001_`)
+		})
+	}
 }
 
 // TestNoTransaction 验证 NoTransaction：能用事务的数据库上也不把文件放进事务，失败时前面的语句已经生效。

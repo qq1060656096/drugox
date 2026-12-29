@@ -76,7 +76,8 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
   `terminationGracePeriodSeconds` 默认也是 30s，和 `shutdown_timeout` 的默认值一样，不改时请求没处理完进程就被 SIGKILL。要么调大宽限时间，要么调小 `shutdown_timeout`。
 - 消费者收到 SIGTERM 后不再取新消息，等正在处理的那条返回，再用最多 10s 提交处理到的位置，最后用 `http.shutdown_timeout` 关闭模块。mqueue 不强行中断处理函数，所以宽限时间要比 `handle_timeout + 10s + http.shutdown_timeout` 长，`handle_timeout` 取各消费组里最大的。没处理完的消息下次重新处理（至少一次），处理函数要能重复执行。
-- `job run` 收到信号时取消任务的 ctx，任务应该尽快返回；`migrate up` 在两个迁移之间停下。
+- `job run` 收到信号时取消任务的 ctx，任务应该尽快返回。
+- `migrate up` 收到信号时把正在执行的迁移执行完、记好记录再停，不开始下一个。放在 K8s Job 里时，`terminationGracePeriodSeconds` 要比最慢的一个迁移长：宽限时间到了会被 SIGKILL 强杀，MySQL、Oracle 上正在执行的语句可能已经生效却没有记录，先核对再重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。Job 会自动重试，这时要先停掉它（`backoffLimit: 0` 可以不让它重试）。
 
 ## 多实例
 

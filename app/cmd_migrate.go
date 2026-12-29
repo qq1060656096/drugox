@@ -78,7 +78,8 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 			"on the migrate channel. Migrations only go forward; to undo a change, add a new migration.\n"+
 			"It stops at the first error; fix it and run again to continue from the failed migration.\n"+
 			"Databases are not locked: run it from one place, such as one step of a deployment,\n"+
-			"not on every replica at startup. SIGINT and SIGTERM stop it between migrations.\n"+
+			"not on every replica at startup. On SIGINT or SIGTERM the running migration is finished and\n"+
+			"recorded first; a second signal exits at once.\n"+
 			"With --dry-run nothing is changed: the files that would be applied on each target database\n"+
 			"are printed in order, and databases ahead of the files are noted on stderr."),
 		Example: "  migrate up\n  migrate up --group tenant --database tenant_6\n  migrate up --dry-run",
@@ -86,6 +87,7 @@ func migrateUpCommand(lctx context.Context, opts *Options, f *mmigrate.Filter) *
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			context.AfterFunc(ctx, stop) // 等正在执行的迁移时再收到信号，按默认行为直接退出
 			cmd.SetContext(ctx)
 			return withMigrator(lctx, cmd, opts, *f, func(m *mmigrate.Migrator) error {
 				if dryRun {

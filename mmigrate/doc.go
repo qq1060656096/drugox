@@ -123,7 +123,7 @@
 //	err = m.Up(ctx, mmigrate.Filter{Group: "business", Database: "tenant_2"}) // 只处理一个租户库
 //	statuses, err := m.Status(ctx, mmigrate.Filter{Group: "business"})
 //
-// ctx 在两个迁移之间检查，正在执行的语句由数据库驱动按 ctx 取消。
+// ctx 取消后不再开始新的迁移，正在执行的那个照常执行完、记进记录表，然后返回 ctx 的错误。
 //
 // # 没有配置的分组
 //
