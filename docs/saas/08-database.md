@@ -50,7 +50,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## 用 MySQL 时怎么写
 
-[第 9 章](09-ship.md) 的 MySQL 项目在 `.env` 中用 `DB_DSN` 连接公共库，用 `DB_BUSINESS_DSN` 连接默认业务库。后者的示例是 `root:drugox@tcp(127.0.0.1:13306)/shop_biz_01?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s`。新增业务库沿用这个连接串的凭据和驱动选项。先在目标实例执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`，并给这个账号授权。不同主机的库名也要唯一。把示例地址换成所有服务实例都能访问的主机和端口。
+[第 9 章](09-ship.md) 的 MySQL 项目在 `.env` 中用 `DB_DSN` 连接公共库，用 `DB_BUSINESS_DSN` 连接默认业务库。后者的示例是 `root:drugox@tcp(127.0.0.1:13306)/shop_biz_01?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s`。新增业务库沿用这个连接串的凭据和驱动选项，要用别的账号见[给业务库配单独的账号](#给业务库配单独的账号)。先在目标实例执行 `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`，并给这个账号授权。不同主机的库名也要唯一。把示例地址换成所有服务实例都能访问的主机和端口。
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_03 --host 127.0.0.1 --port 13306
@@ -87,7 +87,7 @@ database:
       max_open_conns: 20
   business:
     default:
-      # driver、dsn 不变，所有业务库都用这里的池参数
+      # driver、dsn 不变，没有单独配置的业务库都用这里的池参数
       max_idle_conns: 20
       max_open_conns: 20
 ```
@@ -112,6 +112,55 @@ WHERE name = 'shop_biz_03';
 ```
 
 提交后，各服务进程在下一次选库时使用新地址，无需重启。并发选库时，如果查询期间同名池已换到另一个地址，服务会重新查表确认。已选库的请求和事务继续使用旧池，最后一个请求结束后旧池关闭。新池打开失败时本次请求报错，后续请求会重试，不会回到旧地址写入。确认所有实例都已切换、旧请求都已结束且数据同步完成后，再下线旧地址。
+
+## 给业务库配单独的账号
+
+所有业务库默认共用 `DB_BUSINESS_DSN` 里的账号。想让一个账号只能访问一个库时，把这个库单独写进配置。下面在 MySQL 上加业务库 `shop_biz_05`。
+
+先建库和账号。执行迁移也用这个账号，所以要能建表：
+
+```sql
+CREATE DATABASE shop_biz_05 CHARACTER SET utf8mb4;
+CREATE USER 'shop_biz_05'@'%' IDENTIFIED BY '<密码>';
+GRANT ALL ON shop_biz_05.* TO 'shop_biz_05'@'%';
+```
+
+在 `.env` 加上它的连接串，`.env.example` 也加一行示例，缺了 `make test` 会失败：
+
+```bash
+DB_SHOP_BIZ_05_DSN=shop_biz_05:<密码>@tcp(127.0.0.1:13306)/shop_biz_05?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s
+```
+
+在 `config/config.yaml` 的 `database.business` 下加一项，名字就是库名：
+
+```yaml
+database:
+  business:
+    default:
+      # 不变
+    shop_biz_05:
+      driver: mysql
+      dsn: "${DB_SHOP_BIZ_05_DSN}"
+      max_idle_conns: 25          # 连接池参数不沿用 default 的，要写全
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+```
+
+重启所有实例，再登记。**登记时不带 `--host` 和 `--port`**：
+
+```bash
+go run ./cmd/app tenants database add shop_biz_05
+go run ./cmd/app migrate up --group business --conn shop_biz_05
+go run ./cmd/app tenants database open shop_biz_05
+```
+
+这样配有几个限制：
+
+- **登记里有地址时，配置里的这一项不起作用**，也没有提示：程序连登记的地址，用 `DB_BUSINESS_DSN` 的账号。库已经带着地址登记过时，先让所有实例用上新配置，再在公共库执行 `UPDATE business_database SET host = NULL, port = NULL WHERE name = 'shop_biz_05'`。
+- **换地址要改配置，再重启所有实例**，不能像上一节那样只改登记表。
+- **启动时就会连接它**。它连不上时，`serve` 和 `tenants` 这些命令都启动不了；运行中连不上时，`/readyz` 返回 503，按它摘流量的话，别家也会受影响。没写进配置的业务库用到时才连接，出问题只影响自己库里的商家。
+- **默认业务库不能这样配**。它的账号就是 `DB_BUSINESS_DSN` 里的那个，登记时必须带地址；把它的库名再写进配置，启动时报 `duplicate business connection`。
 
 ## 把一家商家搬到另一个业务库
 

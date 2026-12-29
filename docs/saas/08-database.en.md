@@ -50,7 +50,7 @@ curl -s localhost:8080/customers -H "Authorization: Bearer $A"
 
 ## What to write with MySQL
 
-The MySQL project in [chapter 9](09-ship.en.md) uses `DB_DSN` for the shared database and `DB_BUSINESS_DSN` for the default business database. The example in `.env` uses `root:drugox@tcp(127.0.0.1:13306)/shop_biz_01?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s` for the latter. Additional databases inherit its credentials and driver options. On the target server run `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4` and grant that account access. Use a unique database name across hosts. Replace the address below with one reachable from all instances.
+The MySQL project in [chapter 9](09-ship.en.md) uses `DB_DSN` for the shared database and `DB_BUSINESS_DSN` for the default business database. The example in `.env` uses `root:drugox@tcp(127.0.0.1:13306)/shop_biz_01?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s` for the latter. Additional databases inherit its credentials and driver options; to use another account, see [a separate account for a business database](#a-separate-account-for-a-business-database). On the target server run `CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4` and grant that account access. Use a unique database name across hosts. Replace the address below with one reachable from all instances.
 
 ```bash
 go run ./cmd/app tenants database add shop_biz_03 --host 127.0.0.1 --port 13306
@@ -87,7 +87,7 @@ database:
       max_open_conns: 20
   business:
     default:
-      # driver and dsn stay the same, every business database uses these pool settings
+      # driver and dsn stay the same, used by every business database without its own entry
       max_idle_conns: 20
       max_open_conns: 20
 ```
@@ -112,6 +112,55 @@ WHERE name = 'shop_biz_03';
 ```
 
 After commit, each service process picks up the new address on its next lookup without restarting. If a concurrent request switches the named pool to a different address during a lookup, the service reads the registry again. Requests and transactions that already selected the database finish on the old pool. It closes after the last user releases it. If the new pool fails to open, the request fails and later requests retry. Writes never fall back to the previous address. Keep the old endpoint available until every instance has switched, in-flight requests have finished and replication has caught up.
+
+## A separate account for a business database
+
+By default all business databases share the account in `DB_BUSINESS_DSN`. If an account should reach one database only, give that database its own entry in the configuration. The example adds the business database `shop_biz_05` on MySQL.
+
+Create the database and the account first. Migrations run with this account too, so it must be able to create tables:
+
+```sql
+CREATE DATABASE shop_biz_05 CHARACTER SET utf8mb4;
+CREATE USER 'shop_biz_05'@'%' IDENTIFIED BY '<password>';
+GRANT ALL ON shop_biz_05.* TO 'shop_biz_05'@'%';
+```
+
+Add its connection string to `.env`, and an example line to `.env.example`, otherwise `make test` fails:
+
+```bash
+DB_SHOP_BIZ_05_DSN=shop_biz_05:<password>@tcp(127.0.0.1:13306)/shop_biz_05?parseTime=true&loc=UTC&charset=utf8mb4&timeout=5s
+```
+
+Add an entry under `database.business` in `config/config.yaml`, named after the database:
+
+```yaml
+database:
+  business:
+    default:
+      # unchanged
+    shop_biz_05:
+      driver: mysql
+      dsn: "${DB_SHOP_BIZ_05_DSN}"
+      max_idle_conns: 25          # the pool settings of default do not apply here, write them all
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+```
+
+Restart every instance, then register the database **without `--host` and `--port`**:
+
+```bash
+go run ./cmd/app tenants database add shop_biz_05
+go run ./cmd/app migrate up --group business --conn shop_biz_05
+go run ./cmd/app tenants database open shop_biz_05
+```
+
+This has some limits:
+
+- **An address in the registry overrides the entry**, without a message: the application connects to the registered address with the account in `DB_BUSINESS_DSN`. If the database is already registered with an address, first roll out the new configuration to every instance, then run `UPDATE business_database SET host = NULL, port = NULL WHERE name = 'shop_biz_05'` in the shared database.
+- **To change the address, change the configuration and restart every instance.** Updating the registry as in the previous section is not enough.
+- **It is connected at startup.** If it is unreachable, `serve` and commands such as `tenants` do not start. If it goes down later, `/readyz` returns 503, and if that takes instances out of service, other shops are affected too. Business databases that are not in the configuration are connected on first use, and a failure only affects the shops in them.
+- **The default business database cannot be set up this way.** Its account is the one in `DB_BUSINESS_DSN` and it has to be registered with an address. If you add an entry with its name, startup fails with `duplicate business connection`.
 
 ## Moving a shop to another business database
 

@@ -8,7 +8,7 @@
 
 | 能力 | 本项目 | 说明 |
 | --- | --- | --- |
-| 数据库 | {{.DBName}}，一个公共库和两个结构一样的业务库 | 公共库是{{if eq .DB "sqlite"}} `runtime/app.db`，业务库是 `runtime/shop_biz_01.db`、`runtime/shop_biz_02.db`{{else}} `.env` 里的 `DB_DSN`；业务库是{{if .TenantSchemas}} schema{{end}} `shop_biz_01`、`shop_biz_02`，共用 `.env` 的 `DB_BUSINESS_DSN` 中的凭据和驱动参数{{end}} |
+| 数据库 | {{.DBName}}，一个公共库和两个结构一样的业务库 | 公共库是{{if eq .DB "sqlite"}} `runtime/app.db`，业务库是 `runtime/shop_biz_01.db`、`runtime/shop_biz_02.db`{{else}} `.env` 里的 `DB_DSN`；业务库是{{if .TenantSchemas}} schema{{end}} `shop_biz_01`、`shop_biz_02`，默认共用 `.env` 的 `DB_BUSINESS_DSN` 中的凭据和驱动参数{{end}} |
 | 缓存 | {{if eq .Cache "none"}}不缓存{{else if eq .Cache "memory"}}进程内{{else}}Redis{{end}} | `config/config.yaml` 的 `cache.bins`。项目里的模块都不用缓存，模块要缓存时用 `default`{{if eq .Cache "none"}}：先执行 `go tool drugox cache add memory`（多个实例共享时写 `redis`）{{end}} |
 | 消息队列 | {{if eq .Queue "none"}}无{{else if eq .Queue "database"}}数据库队列（{{if eq .DB "sqlite"}}`runtime/queue.db`{{else}}`DB_QUEUE_DSN`{{end}}）{{else}}Kafka{{end}} | {{if eq .Queue "none"}}要用时执行 `go tool drugox queue add database`（或 `kafka`）{{else}}`config/config.yaml` 的 `queue` 段，连接名 `main`{{end}} |
 {{- if .Filtered}}
@@ -558,6 +558,8 @@ go run ./cmd/app tenants database open shop_biz_03
 {{- if ne .DB "sqlite"}}
 
 每个进程的公共库池默认最多保留 50 条空闲连接，每个业务库池最多保留 25 条。两个实例、两个业务库就是 200 条，超过 MySQL 和 PostgreSQL 默认的上限，算法和怎么调小见[连接数怎么算](https://github.com/qq1060656096/drugox/blob/main/docs/saas/08-database.md#连接数怎么算)。
+
+想让一个业务库用自己的账号，在 `config/config.yaml` 的 `database.business.<库名>` 写上它的完整连接配置，重启后登记，不带 `--host` 和 `--port`。登记里有地址时，这一项不起作用。写进配置的业务库启动时就会连接：连不上时应用启动不了，运行中连不上时 `/readyz` 返回 503。换它的地址要改配置再重启。默认业务库不能这样配。步骤见[给业务库配单独的账号](https://github.com/qq1060656096/drugox/blob/main/docs/saas/08-database.md#给业务库配单独的账号)。
 {{- end}}
 
 业务库都是按需打开的，不影响 `/readyz`：一个业务库连不上时，只有库里那些租户的请求失败，其他租户照常使用。执行 `go run{{.Tags}} ./cmd/app migrate status --group business` 检查全部业务库，连不上时报错并写明是哪个库，加 `--conn shop_biz_03` 只检查一个。

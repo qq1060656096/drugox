@@ -46,7 +46,7 @@ The first `make init` creates tables in both the shared database and the default
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 
-All business databases share the credentials in `DB_BUSINESS_DSN`. Use a dedicated account in production. For a new host, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
+By default all business databases share the credentials in `DB_BUSINESS_DSN`. Use a dedicated account in production. A database can also have its own account, see [a separate account for a business database](08-database.en.md#a-separate-account-for-a-business-database). For a new host, see [chapter 8](08-database.en.md#what-to-write-with-mysql).
 
 ## Replace the secret
 

@@ -137,7 +137,7 @@ app migrate status --group "$group"           # 一个库都没查到时也以�
 3. 执行 `app migrate up --group business --conn shop_biz_03`，确认迁移成功。
 4. 执行 `app tenants database open shop_biz_03`，允许分配新租户。
 
-所有实例从公共库读取登记信息。使用相同的业务库凭据时，加库或加主机都不用重启。第一次部署先执行 `app migrate up --group default`，建好公共库的表，再登记业务库。
+所有实例从公共库读取登记信息。使用相同的业务库凭据时，加库或加主机都不用重启。要用不同的账号，见[给业务库配单独的账号](../saas/08-database.md#给业务库配单独的账号)。第一次部署先执行 `app migrate up --group default`，建好公共库的表，再登记业务库。
 
 新项目在公共库迁移 `000004` 中一次建好 `business_database` 表。旧项目已经执行过的迁移不会重跑。如果缺少 `host` 和 `port` 列，请在原项目中新增迁移补齐缺失的列，再按各业务库的实际地址填值。SQLite 也需要这两列，值可留空。
 
