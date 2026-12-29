@@ -37,7 +37,7 @@ func zhContext(t *testing.T) context.Context {
 func runCommand(t *testing.T, dbs *mdb.Manager, args ...string) (string, error) {
 	t.Helper()
 	repo := data.NewDatabaseRepo()
-	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, data.Configured(dbs, idb.BusinessConfig{Driver: "mysql", Username: "app", Password: "secret"})))
+	svc := service.NewDatabaseService(biz.NewDatabaseUsecase(repo, data.Configured(dbs, idb.BusinessConfig{Driver: "mysql", DSN: "app:secret@tcp(127.0.0.1:3306)/shop_biz_01?parseTime=true"})))
 	cmd := Command(t.Context(), func() *service.DatabaseService {
 		return svc
 	})
@@ -119,7 +119,7 @@ func TestDatabaseCommandErrors(t *testing.T) {
 		want string
 	}{
 
-		{"not configured", []string{"add", "shop_biz_99"}, "无法配置业务库 shop_biz_99，请检查 --host、--port 和 tenants.business"},
+		{"not configured", []string{"add", "shop_biz_99"}, "无法配置业务库 shop_biz_99，请检查 --host、--port 和 database.business.default"},
 		{"already registered", []string{"add", "shop_biz_01", "--accept-new-tenant"}, "这个业务库已经登记过，要改收不收新租户用 open 或 close"},
 		{"open not registered", []string{"open", "shop_biz_02"}, "这个业务库没有登记过，先用 add 登记"},
 		{"close not registered", []string{"close", "shop_biz_02"}, "这个业务库没有登记过，先用 add 登记"},

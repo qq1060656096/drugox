@@ -95,7 +95,7 @@ func TestRegisterPickDatabase(t *testing.T) {
 // TestRegisterDynamicDatabase 验证在现有进程中登记新地址后，注册会选中新库，但不会在公共库事务中打开业务库。
 func TestRegisterDynamicDatabase(t *testing.T) {
 	dbs, db := idbtest.Open(t)
-	cfg := idb.BusinessConfig{Driver: "mysql", Username: "shop", Password: "secret"}
+	cfg := idb.BusinessConfig{Driver: "mysql", DSN: "shop:secret@tcp(127.0.0.1:3306)/shop_biz_01?parseTime=true"}
 	rt := registerTest{db: db, dbs: dbs, repo: NewRegisterRepo(Configured(dbs, cfg)).(*registerRepo)}
 	const mobile = "13800000001"
 	_, err := rt.create(t, mobile)

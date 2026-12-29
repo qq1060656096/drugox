@@ -4,6 +4,7 @@ package main
 import (
 	"github.com/qq1060656096/drugox/app"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/apps"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees"
@@ -34,7 +35,8 @@ func options() app.Options {
 			apps.Module(),
 			goods.Module(),
 		},
-		Migrations:        migrations.FS,
-		PrepareMigrations: tenants.PrepareMigrations,
+		PrepareConnections: idb.PrepareConnections,
+		Migrations:         migrations.FS,
+		PrepareMigrations:  tenants.PrepareMigrations,
 	}
 }

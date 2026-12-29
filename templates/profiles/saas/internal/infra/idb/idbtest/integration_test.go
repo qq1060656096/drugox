@@ -299,45 +299,43 @@ func public(ctx context.Context, dbs *mdb.Manager) context.Context {
 	return idb.Public.WithDB(ctx, dbs.MustDefault().DB())
 }
 
-// businessAddress 把测试环境的连接串拆成登记表和配置各自需要的部分。
-func businessAddress(t *testing.T, first mdb.ConnConfig) (idb.BusinessConfig, string, int) {
-	t.Helper()
-	var host, rawPort string
-	cfg := idb.BusinessConfig{Driver: first.Driver}
-	switch first.Driver {
-	case "sqlite":
+// TestDynamicPools 用两个真实库检查默认连接、动态扩库及数据隔离。
+func TestDynamicPools(t *testing.T) {
+	first := plain.Conn(t, "first")
+	if first.Driver == "sqlite" {
 		t.Skip("SQLite uses local files")
-	case "mysql":
+	}
+	one, two := currentDatabase(t, first), currentDatabase(t, plain.Conn(t, "second"))
+	cfg := idb.BusinessConfig(first)
+	var host, rawPort string
+	if first.Driver == "mysql" {
 		base, err := mysql.ParseDSN(first.DSN)
 		require.NoError(t, err)
 		host, rawPort, err = net.SplitHostPort(base.Addr)
 		require.NoError(t, err)
-		cfg.Username, cfg.Password = base.User, base.Passwd
-	default:
-		// Oracle 测试库的连接串已由驱动改写，取创建测试库之前的 URL。
+	} else {
+		// Oracle 测试库使用 godror 的本地格式，改用和模板相同的 URL。
 		u, err := url.Parse(os.Getenv("IDB_TEST_" + strings.ToUpper(first.Driver) + "_DSN"))
 		if err != nil || u.Hostname() == "" || u.Port() == "" || u.User == nil {
 			t.Skip("requires a test URL with a host, port and credentials")
 		}
 		host, rawPort = u.Hostname(), u.Port()
-		cfg.Username = u.User.Username()
-		cfg.Password, _ = u.User.Password()
-		cfg.Database = strings.TrimPrefix(u.Path, "/")
-		cfg.Options = u.RawQuery
+		if first.Driver == "oracle" {
+			q := u.Query()
+			q.Set("alterSession", "CURRENT_SCHEMA="+one)
+			q.Set("standaloneConnection", "1")
+			u.RawQuery = q.Encode()
+			cfg.DSN = u.String()
+		}
 	}
 	port, err := strconv.Atoi(rawPort)
 	require.NoError(t, err)
-	return cfg, host, port
-}
-
-// TestDynamicPools 用两个真实库检查同一套业务库凭据、不同库名的连接池及数据隔离。
-func TestDynamicPools(t *testing.T) {
-	first := plain.Conn(t, "first")
-	cfg, host, port := businessAddress(t, first)
-	one, two := currentDatabase(t, first), currentDatabase(t, plain.Conn(t, "second"))
 	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": plain.Conn(t, "default")}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
+	// 登记表还没创建时就能连接默认业务库，登记同一地址后继续使用这个池。
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
+	started := dbs.MustConn(idb.BusinessGroup, one)
 	migrate := mmigrate.New(dbs, migrations.FS)
 	require.NoError(t, migrate.Up(t.Context(), mmigrate.Filter{Group: idb.Group}))
 	idbtest.Seed(t, dbs)
@@ -345,8 +343,9 @@ func TestDynamicPools(t *testing.T) {
 		now := time.Now().UTC()
 		require.NoError(t, dbs.MustDefault().DB().Exec("INSERT INTO business_database (name,host,port,created_at,updated_at) VALUES (?,?,?,?,?)", name, host, port, now, now).Error)
 	}
-	// 独立迁移进程只加载指定目标，服务仍可在首次请求中打开另一个库。
+	// 指定默认库时不连接其他业务库，首次请求仍能打开另一个库。
 	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, one))
+	require.Same(t, started, dbs.MustConn(idb.BusinessGroup, one))
 	names, err := dbs.Conns(idb.BusinessGroup)
 	require.NoError(t, err)
 	assert.Equal(t, []string{one}, names)

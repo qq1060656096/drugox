@@ -112,7 +112,7 @@ func cmdError(ctx context.Context, err error) error {
 		return errors.New(strings.Join(msgs, "; "))
 	}
 	if nc, ok := errors.AsType[*biz.DatabaseNotConfiguredError](err); ok {
-		return errors.New(mlang.T(ctx, "Cannot configure business database {{.Name}}, check --host, --port and tenants.business", map[string]any{"Name": nc.Name}))
+		return errors.New(mlang.T(ctx, "Cannot configure business database {{.Name}}, check --host, --port and database.business.default", map[string]any{"Name": nc.Name}))
 	}
 	switch {
 	case errors.Is(err, biz.ErrDatabaseExists):

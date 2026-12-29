@@ -8,9 +8,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -18,100 +18,158 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 )
 
-// BusinessConfig 是 tenants.business 的公共连接参数。地址和库名只从公共库读取。
-type BusinessConfig struct {
-	// Driver 是业务库驱动，留空时只使用已配置的直连。
-	Driver string `mapstructure:"driver"`
-	// Username 是业务库账号。
-	Username string `mapstructure:"username"`
-	// Password 是业务库密码。
-	Password string `mapstructure:"password"`
-	// Database 是 PostgreSQL 的数据库名或 Oracle 的服务名。
-	Database string `mapstructure:"database"`
-	// Directory 是 SQLite 业务库文件所在的目录。
-	Directory string `mapstructure:"directory"`
-	// MaxIdleConns 是每个业务库的最大空闲连接数。
-	MaxIdleConns int `mapstructure:"max_idle_conns"`
-	// MaxOpenConns 是每个业务库的最大连接数。
-	MaxOpenConns int `mapstructure:"max_open_conns"`
-	// ConnMaxLifetime 是连接的最大生命周期，单位为秒。
-	ConnMaxLifetime int `mapstructure:"conn_max_lifetime"`
-	// ConnMaxIdleTime 是连接的最大空闲时间，单位为秒。
-	ConnMaxIdleTime int `mapstructure:"conn_max_idle_time"`
-	// Options 是驱动的连接参数，如 tls=true。
-	Options string `mapstructure:"options"`
+// BusinessConfig 使用 mdb 的标准连接配置。扩库只替换 DSN 中的库名和地址。
+type BusinessConfig mdb.ConnConfig
+
+type address struct {
+	Name, Host string
+	Port       int
 }
 
-// Validate 检查公共参数，不连接业务库。
-func (c BusinessConfig) Validate() error {
-	if min(c.MaxOpenConns, c.MaxIdleConns, c.ConnMaxLifetime, c.ConnMaxIdleTime) < 0 {
-		return errors.New("tenants.business: pool limits must not be negative")
-	}
-	switch c.Driver {
-	case "":
-		if c != (BusinessConfig{}) {
-			return errors.New("tenants.business.driver: required")
-		}
+// PrepareConnections 将默认业务库留到公共库可用后再打开，避免切库后重启时先连接旧地址。
+func PrepareConnections(dbs mdb.Config) error {
+	group := dbs[BusinessGroup]
+	cfg, ok := group["default"]
+	if !ok {
 		return nil
-	case "sqlite":
-		if c.Directory == "" {
-			return errors.New("tenants.business.directory: required")
-		}
-		return nil
-	case "postgres", "oracle":
-		if c.Database == "" {
-			return errors.New("tenants.business.database: required")
-		}
-	case "mysql", "sqlserver":
-	default:
-		return errors.New("tenants.business.driver: unsupported driver")
 	}
-	if strings.TrimSpace(c.Username) == "" || c.Password == "" {
-		return errors.New("tenants.business: username and password are required")
+	first, err := BusinessConfig(cfg).defaultAddress()
+	if err != nil {
+		return err
 	}
-	if _, err := url.ParseQuery(c.Options); err != nil {
-		return errors.New("tenants.business.options: invalid query string")
+	if first.Name != "default" {
+		if _, exists := group[first.Name]; exists {
+			return errors.New("database.business.default.dsn: duplicate business connection")
+		}
+	}
+	delete(group, "default")
+	if len(group) == 0 {
+		delete(dbs, BusinessGroup)
 	}
 	return nil
+}
+
+var errInvalidDSN = errors.New("database.business.default.dsn: invalid business database connection string")
+
+// defaultAddress 提取登记前使用的真实库名和地址。驱动的解析错误可能携带密码，不能直接返回。
+func (c BusinessConfig) defaultAddress() (address, error) {
+	var a address
+	var port string
+	switch c.Driver {
+	case "sqlite":
+		file, _, _ := strings.Cut(c.DSN, "?")
+		if !strings.HasSuffix(file, ".db") {
+			return address{}, errInvalidDSN
+		}
+		a.Name = strings.TrimSuffix(filepath.Base(file), ".db")
+	case "mysql":
+		d, err := mysql.ParseDSN(c.DSN)
+		if err != nil || d.Net != "tcp" || d.User == "" || d.Passwd == "" {
+			return address{}, errInvalidDSN
+		}
+		a.Name = d.DBName
+		a.Host, port, err = net.SplitHostPort(d.Addr)
+		if err != nil {
+			return address{}, errInvalidDSN
+		}
+	case "postgres", "oracle", "sqlserver":
+		u, err := url.Parse(c.DSN)
+		if err != nil || (u.Scheme != c.Driver && !(c.Driver == "postgres" && u.Scheme == "postgresql")) || u.User.Username() == "" || u.Fragment != "" {
+			return address{}, errInvalidDSN
+		}
+		if p, _ := u.User.Password(); p == "" {
+			return address{}, errInvalidDSN
+		}
+		a.Host, port = u.Hostname(), u.Port()
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return address{}, errInvalidDSN
+		}
+		switch c.Driver {
+		case "postgres":
+			if strings.Trim(u.Path, "/") == "" || len(q["search_path"]) != 1 {
+				return address{}, errInvalidDSN
+			}
+			a.Name = q.Get("search_path")
+			if strings.Contains(a.Name, ",") {
+				return address{}, errInvalidDSN
+			}
+		case "oracle":
+			if strings.Trim(u.Path, "/") == "" || len(q["alterSession"]) != 1 {
+				return address{}, errInvalidDSN
+			}
+			key, value, ok := strings.Cut(q.Get("alterSession"), "=")
+			if !ok || !strings.EqualFold(key, "CURRENT_SCHEMA") {
+				return address{}, errInvalidDSN
+			}
+			a.Name = value
+		case "sqlserver":
+			if len(q["database"]) != 1 {
+				return address{}, errInvalidDSN
+			}
+			a.Name = q.Get("database")
+		}
+		if c.Driver != "sqlserver" && len(a.Name) >= 2 && strings.HasPrefix(a.Name, `"`) && strings.HasSuffix(a.Name, `"`) {
+			a.Name = strings.ReplaceAll(a.Name[1:len(a.Name)-1], `""`, `"`)
+		}
+	default:
+		return address{}, errInvalidDSN
+	}
+	if c.Driver != "sqlite" {
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			return address{}, errInvalidDSN
+		}
+		a.Port = n
+	}
+	if _, err := c.connectionConfig(a.Name, a.Host, a.Port); err != nil {
+		return address{}, errInvalidDSN
+	}
+	return a, nil
 }
 
 // sqliteName 限制动态生成的文件名，不能越出业务库目录或指向公共库和队列库。
 var sqliteName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$`)
 
-// connectionConfig 只生成连接配置，不开池。登记表里的内容不得改变连接参数或凭据。
+// connectionConfig 复制默认连接的池参数和 DSN。地址和库名不能改变凭据或驱动参数。
 func (c BusinessConfig) connectionConfig(name, host string, port int) (mdb.ConnConfig, error) {
-	if name == "" || strings.ContainsRune(name, 0) || len([]rune(name)) > 64 || c.Validate() != nil {
+	if strings.TrimSpace(name) == "" || strings.ContainsRune(name, 0) || len([]rune(name)) > 64 || c.DSN == "" {
 		return mdb.ConnConfig{}, ErrDatabaseNotConfigured
 	}
+	cfg := mdb.ConnConfig(c)
 	if c.Driver == "sqlite" {
 		if host != "" || port != 0 || !sqliteName.MatchString(name) || strings.EqualFold(name, "app") || strings.EqualFold(name, "queue") {
 			return mdb.ConnConfig{}, ErrDatabaseNotConfigured
 		}
-		return mdb.ConnConfig{Driver: "sqlite", DSN: filepath.Join(c.Directory, name+".db") + "?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate", MaxOpenConns: 1}, nil
+		file, options, hasOptions := strings.Cut(c.DSN, "?")
+		cfg.DSN = filepath.Join(filepath.Dir(file), name+".db")
+		if hasOptions {
+			cfg.DSN += "?" + options
+		}
+		return cfg, nil
 	}
-	if c.Driver == "" || port < 1 || port > 65535 || mvalid.Validator().Var(host, "required,max=253,ip|hostname_rfc1123") != nil {
+	if port < 1 || port > 65535 || mvalid.Validator().Var(host, "required,max=253,ip|hostname_rfc1123") != nil {
 		return mdb.ConnConfig{}, ErrDatabaseNotConfigured
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	cfg := mdb.ConnConfig{
-		Driver:          c.Driver,
-		MaxOpenConns:    c.MaxOpenConns,
-		MaxIdleConns:    c.MaxIdleConns,
-		ConnMaxLifetime: c.ConnMaxLifetime,
-		ConnMaxIdleTime: c.ConnMaxIdleTime,
-	}
 	if c.Driver == "mysql" {
-		d, err := mysql.ParseDSN("tcp(" + addr + ")/?" + c.Options)
-		if err != nil {
+		d, err := mysql.ParseDSN(c.DSN)
+		if err != nil || d.Net != "tcp" {
 			return mdb.ConnConfig{}, ErrDatabaseNotConfigured
 		}
-		d.User, d.Passwd, d.DBName = c.Username, c.Password, name
-		d.ParseTime, d.Loc = true, time.UTC
+		d.Addr, d.DBName = addr, name
 		cfg.DSN = d.FormatDSN()
 		return cfg, nil
 	}
-	u := url.URL{Scheme: c.Driver, User: url.UserPassword(c.Username, c.Password), Host: addr, Path: c.Database}
-	q, _ := url.ParseQuery(c.Options)
+	u, err := url.Parse(c.DSN)
+	if err != nil {
+		return mdb.ConnConfig{}, ErrDatabaseNotConfigured
+	}
+	u.Host = addr
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return mdb.ConnConfig{}, ErrDatabaseNotConfigured
+	}
 	switch c.Driver {
 	case "postgres":
 		if len(name) > 63 {
@@ -123,9 +181,10 @@ func (c BusinessConfig) connectionConfig(name, host string, port int) (mdb.ConnC
 			return mdb.ConnConfig{}, ErrDatabaseNotConfigured
 		}
 		q.Set("alterSession", `CURRENT_SCHEMA="`+strings.ToUpper(name)+`"`)
-		q.Set("standaloneConnection", "1")
 	case "sqlserver":
 		q.Set("database", name)
+	default:
+		return mdb.ConnConfig{}, ErrDatabaseNotConfigured
 	}
 	u.RawQuery = q.Encode()
 	cfg.DSN = u.String()
@@ -153,32 +212,65 @@ func (c BusinessConfig) poolConfig(dbs *mdb.Manager, name, host string, port int
 	return c.connectionConfig(name, host, port)
 }
 
-// LoadConnections 在迁移进程里按登记表打开业务库。只迁一个库时不访问其他业务库。
+// OpenDefaultConnection 只打开默认业务库，不改变登记和新租户分配状态。
+func (c BusinessConfig) OpenDefaultConnection(ctx context.Context, dbs *mdb.Manager) error {
+	if c.Driver == "" {
+		return nil
+	}
+	first, err := c.defaultAddress()
+	if err != nil {
+		return err
+	}
+	return c.loadConnections(ctx, dbs, first.Name, first)
+}
+
+// LoadConnections 在迁移时打开默认业务库和已登记的业务库。指定库名时只打开该库。
 func (c BusinessConfig) LoadConnections(ctx context.Context, dbs *mdb.Manager, name string) error {
+	var first address
+	if c.Driver != "" {
+		var err error
+		first, err = c.defaultAddress()
+		if err != nil {
+			return err
+		}
+	}
+	return c.loadConnections(ctx, dbs, name, first)
+}
+
+func (c BusinessConfig) loadConnections(ctx context.Context, dbs *mdb.Manager, name string, first address) error {
 	public, err := dbs.Default()
 	if err != nil {
 		return err
 	}
 	db := public.DB().WithContext(ctx)
-	// 首次建库或旧项目尚未补齐地址列时，先跳过业务库。
+	var entries []address
 	table, column := "business_database", "host"
 	if db.Name() == "oracle" {
 		// Oracle 数据字典中不带引号的标识符用大写。
 		table, column = "BUSINESS_DATABASE", "HOST"
 	}
-	if !db.Migrator().HasColumn(table, column) {
-		return nil
+	hasRegistry := db.Migrator().HasColumn(table, column)
+	if !hasRegistry {
+		// HasColumn 无法区分未建表和查询失败。只有确认表不存在时才可以使用初始地址。
+		tables, err := db.Migrator().GetTables()
+		if err != nil {
+			return fmt.Errorf("idb: check business database registry: %w", err)
+		}
+		hasRegistry = slices.Contains(tables, table)
 	}
-	var entries []struct {
-		Name, Host string
-		Port       int
+	if hasRegistry {
+		query := db.Table("business_database").Select("name", "host", "port").Order("name")
+		if name != "" {
+			query = query.Where("name = ?", name)
+		}
+		if err := query.Find(&entries).Error; err != nil {
+			return fmt.Errorf("idb: list business databases: %w", err)
+		}
 	}
-	query := db.Table("business_database").Select("name", "host", "port").Order("name")
-	if name != "" {
-		query = query.Where("name = ?", name)
-	}
-	if err := query.Find(&entries).Error; err != nil {
-		return fmt.Errorf("idb: list business databases: %w", err)
+	// 首次迁移时登记表还不存在，默认连接也能独立建表。登记后绝不回退到配置地址。
+	includeDefault := first.Name != "" && (name == "" || name == first.Name)
+	if includeDefault && !slices.ContainsFunc(entries, func(d address) bool { return d.Name == first.Name }) {
+		entries = append(entries, first)
 	}
 	for _, d := range entries {
 		cfg, err := c.poolConfig(dbs, d.Name, d.Host, d.Port)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -111,6 +112,83 @@ func TestNativeTransaction(t *testing.T) {
 	assert.Zero(t, n)
 }
 
+func sqliteBusiness(dir, name string) idb.BusinessConfig {
+	return idb.BusinessConfig{Driver: "sqlite", DSN: filepath.Join(dir, name+".db") + "?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate", MaxOpenConns: 1}
+}
+
+// TestDefaultConnection 检查未建表时默认库已连接，登记后仍然复用同一个池。
+func TestDefaultConnection(t *testing.T) {
+	dbs := memory(t)
+	public := dbs.MustDefault().DB()
+	cfg := sqliteBusiness(t.TempDir(), "data_1")
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
+	first := dbs.MustConn(idb.BusinessGroup, "data_1")
+	require.NoError(t, public.Exec("CREATE TABLE business_database (name TEXT, host TEXT, port INTEGER)").Error)
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
+	var count int64
+	require.NoError(t, public.Table("business_database").Count(&count).Error)
+	require.Zero(t, count)
+	require.NoError(t, public.Exec("INSERT INTO business_database (name) VALUES ('data_2'), ('data_1')").Error)
+	require.NoError(t, cfg.OpenDefaultConnection(t.Context(), dbs))
+	names, err := dbs.Conns(idb.BusinessGroup)
+	require.NoError(t, err)
+	require.Equal(t, []string{"data_1"}, names)
+	require.Same(t, first, dbs.MustConn(idb.BusinessGroup, "data_1"))
+	require.NoError(t, first.DB().Exec("CREATE TABLE first_only (id INTEGER)").Error)
+	require.NoError(t, public.Exec("CREATE TABLE tenant (tenant_id INTEGER, db_name TEXT)").Error)
+	require.NoError(t, public.Exec("INSERT INTO tenant VALUES (1, 'data_1'), (2, 'data_2'), (3, 'unknown')").Error)
+	ctx := idb.Public.WithDB(t.Context(), public)
+	for _, id := range []string{"1", "2"} {
+		child, err := idb.WithBusiness(mtenant.WithID(ctx, id), dbs, cfg)
+		require.NoError(t, err)
+		db, err := idb.Business.DB(child)
+		require.NoError(t, err)
+		assert.Equal(t, id == "1", db.Migrator().HasTable("first_only"))
+	}
+	assert.Same(t, first, dbs.MustConn(idb.BusinessGroup, "data_1"))
+	_, err = idb.WithBusiness(mtenant.WithID(ctx, "3"), dbs, cfg)
+	require.ErrorIs(t, err, idb.ErrDatabaseNotConfigured)
+	names, err = dbs.Conns(idb.BusinessGroup)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"data_1", "data_2"}, names)
+}
+
+// TestRegistryUnavailable 检查登记表读取失败时不会误用配置中的旧地址。
+func TestRegistryUnavailable(t *testing.T) {
+	dbs := memory(t)
+	cfg := sqliteBusiness(t.TempDir(), "data_1")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, cfg.OpenDefaultConnection(ctx, dbs), context.Canceled)
+	require.NoError(t, dbs.MustDefault().DB().Exec("CREATE TABLE business_database (name TEXT)").Error)
+	require.Error(t, cfg.LoadConnections(t.Context(), dbs, ""))
+	_, err := dbs.Conns(idb.BusinessGroup)
+	require.ErrorIs(t, err, mdb.ErrGroupNotFound)
+}
+
+// TestDefaultMigrationTargets 检查定向迁移只连接指定库，全量迁移每库只有一个目标。
+func TestDefaultMigrationTargets(t *testing.T) {
+	dbs := memory(t)
+	public := dbs.MustDefault().DB()
+	cfg := sqliteBusiness(t.TempDir(), "data_2")
+	require.NoError(t, public.Exec("CREATE TABLE business_database (name TEXT, host TEXT, port INTEGER)").Error)
+	require.NoError(t, public.Exec("INSERT INTO business_database (name) VALUES ('data_1')").Error)
+	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, "data_1"))
+	names, err := dbs.Conns(idb.BusinessGroup)
+	require.NoError(t, err)
+	require.Equal(t, []string{"data_1"}, names)
+	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, ""))
+	first := dbs.MustConn(idb.BusinessGroup, "data_2")
+	require.NoError(t, public.Exec("INSERT INTO business_database (name, host, port) VALUES ('data_2', 'invalid', 0)").Error)
+	require.ErrorIs(t, cfg.OpenDefaultConnection(t.Context(), dbs), idb.ErrDatabaseNotConfigured)
+	require.NoError(t, public.Exec("UPDATE business_database SET host = NULL WHERE name = 'data_2'").Error)
+	require.NoError(t, cfg.LoadConnections(t.Context(), dbs, ""))
+	require.Same(t, first, dbs.MustConn(idb.BusinessGroup, "data_2"))
+	names, err = dbs.Conns(idb.BusinessGroup)
+	require.NoError(t, err)
+	require.Equal(t, []string{"data_1", "data_2"}, names)
+}
+
 // TestConcurrentFirstUse 验证同一库的两家租户并发首次访问时共用一个池。
 func TestConcurrentFirstUse(t *testing.T) {
 	dbs := memory(t)
@@ -126,7 +204,7 @@ func TestConcurrentFirstUse(t *testing.T) {
 	ctx := idb.Public.WithDB(t.Context(), db)
 	_, err := idb.WithBusiness(mtenant.WithID(ctx, "3"), dbs, idb.BusinessConfig{})
 	require.ErrorIs(t, err, idb.ErrDatabaseNotConfigured)
-	cfg := idb.BusinessConfig{Driver: "sqlite", Directory: t.TempDir()}
+	cfg := sqliteBusiness(t.TempDir(), "shop")
 	var wg sync.WaitGroup
 	var pools [16]gorm.ConnPool
 	for i := range pools {
@@ -165,7 +243,7 @@ func TestBusinessMiddlewareSwitch(t *testing.T) {
 	ctx := idb.Public.WithDB(mtenant.WithID(t.Context(), "1"), public)
 	serve := func(directory string, fn func(context.Context)) {
 		t.Helper()
-		cfg := idb.BusinessConfig{Driver: "sqlite", Directory: directory}
+		cfg := sqliteBusiness(directory, "shop")
 		handler := idb.BusinessMiddleware(dbs, cfg)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fn(r.Context())
 			w.WriteHeader(http.StatusNoContent)

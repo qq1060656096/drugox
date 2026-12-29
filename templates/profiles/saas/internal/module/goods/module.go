@@ -55,7 +55,7 @@ func Module() app.Module {
 				return err
 			}
 			requireLogin = mw
-			if err := a.Config.Decode("tenants.business", &business); err != nil {
+			if err := a.Config.Decode("database.business.default", &business); err != nil {
 				return err
 			}
 

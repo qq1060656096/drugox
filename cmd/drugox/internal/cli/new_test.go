@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
+	"github.com/qq1060656096/drugox/mconfig"
+	"github.com/qq1060656096/drugox/mdb"
 	"github.com/qq1060656096/drugox/mmigrate"
 	"github.com/qq1060656096/drugox/mqueue/database"
 )
@@ -648,9 +650,10 @@ func TestNewSaaS(t *testing.T) {
 	}
 
 	config := readText(t, dir, "config/config.yaml")
-	assert.Contains(t, config, "\n  business:\n    shop_biz_01:\n")
+	assert.Contains(t, config, "\n  business:\n")
+	assert.Contains(t, config, "\n    default:\n      driver: sqlite\n      dsn: \"runtime/shop_biz_01.db?")
+	assert.NotContains(t, config, "\n    shop_biz_01:\n", "the default business database is configured only once")
 	assert.Contains(t, config, "\n    shop_biz_02:\n")
-	assert.Contains(t, config, "runtime/shop_biz_01.db?")
 	assert.Contains(t, config, "runtime/shop_biz_02.db?")
 	assert.Equal(t, 3, strings.Count(config, "\n      driver: sqlite"), "one shared database and two business databases")
 	assert.Contains(t, config, "\nverification:\n  overseas_codes: []")
@@ -699,15 +702,30 @@ func TestNewSaaS(t *testing.T) {
 		env := readText(t, dir, ".env.example")
 		assert.NotContains(t, config, "shop_biz_01:")
 		assert.Contains(t, config, "\n      max_idle_conns: 50 ")
-		assert.Contains(t, config, "\n    max_idle_conns: 25\n    max_open_conns: 25\n")
+		assert.Contains(t, config, "\n      max_idle_conns: 25\n      max_open_conns: 25\n")
 		assert.NotContains(t, env, "DB_BUSINESS1_DSN")
-		assert.Contains(t, config, "username: \"${DB_BUSINESS_USER}\"")
-		assert.Contains(t, config, "password: \"${DB_BUSINESS_PASSWORD}\"")
-		assert.Contains(t, env, "DB_BUSINESS_USER=root")
-		assert.Contains(t, env, "DB_BUSINESS_PASSWORD=drugox")
-		assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "tenants.PrepareMigrations")
+		assert.Contains(t, config, `dsn: "${DB_BUSINESS_DSN}"`)
+		assert.NotContains(t, env, "DB_BUSINESS_USER=")
+		assert.NotContains(t, env, "DB_BUSINESS_PASSWORD=")
+		src, err := mconfig.Load(filepath.Join(dir, "config/config.yaml"),
+			mconfig.WithEnvFile(filepath.Join(dir, ".env.example")),
+			mconfig.WithLookupEnv(func(string) (string, bool) { return "", false }),
+		)
+		require.NoError(t, err)
+		var dbs mdb.Config
+		require.NoError(t, src.Decode("database", &dbs))
+		assert.Contains(t, dbs["default"]["default"].DSN, "/demo?")
+		require.Len(t, dbs["business"], 1)
+		first := dbs["business"]["default"]
+		assert.Equal(t, "mysql", first.Driver)
+		assert.Contains(t, first.DSN, "@tcp(127.0.0.1:13306)/shop_biz_01?")
+		assert.Equal(t, 25, first.MaxIdleConns)
+		assert.False(t, src.Has("tenants.business"))
+		main := readText(t, dir, "cmd/app/main.go")
+		assert.Contains(t, main, "idb.PrepareConnections")
+		assert.Contains(t, main, "tenants.PrepareMigrations")
 		assert.Contains(t, env, "\nOAUTH_SIGNING_SECRET=")
-		assert.Equal(t, 1, strings.Count(env, "&loc=UTC&"), "the public database keeps times in UTC")
+		assert.Equal(t, 2, strings.Count(env, "&loc=UTC&"), "the public and business databases keep times in UTC")
 		assert.NotContains(t, env, "loc=Local")
 	})
 }

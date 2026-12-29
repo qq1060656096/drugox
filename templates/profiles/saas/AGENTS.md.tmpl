@@ -74,7 +74,7 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 **事务由 `service` 控制。`biz` 不关心数据库，原样传递 `ctx`。`data` 从 `ctx` 取库，普通读写和事务内读写共用同一套仓储方法。** 这条规则适用于 SaaS 自带的八个模块及按此结构扩展的模块，包括只用公共库的模块。
 
-`app` 在 HTTP 入口自动绑定公共库。登录后，只有读写业务库的路由再挂 `idb.BusinessMiddleware(a.DB, business)`。租户来自 token，`idb.WithBusiness` 按 `tenant.db_name` 找到业务库。声明 `business` 为 `idb.BusinessConfig`，在 `Boot` 中用 `a.Config.Decode("tenants.business", &business)` 读取并检查错误。公共库的 `business_database` 记录库名、主机和端口，凭据只放配置。多个租户可以共用一个业务库。
+`app` 在 HTTP 入口自动绑定公共库。登录后，只有读写业务库的路由再挂 `idb.BusinessMiddleware(a.DB, business)`。租户来自 token，`idb.WithBusiness` 按 `tenant.db_name` 找到业务库。声明 `business` 为 `idb.BusinessConfig`，在 `Boot` 中用 `a.Config.Decode("database.business.default", &business)` 读取并检查错误。`database.business.default` 与公共库使用同样的 `mdb.ConnConfig`，默认业务库的 DSN 包含库名和初始地址。`app.Options.PrepareConnections` 用 `idb.PrepareConnections` 推迟默认业务库的开池时间。`tenants` 在 `Boot` 中用 `OpenDefaultConnection` 按实际库名开池。默认库尚未登记时用配置地址，登记后启动、迁移和请求均以登记地址为准。其他业务库按需开池。始终按租户选库。公共库的 `business_database` 记录库名、主机和端口，凭据只放配置。多个租户可以共用一个业务库。
 
 | 数据库 | 入口绑定 | `service` 事务 | `data` 取库 |
 | --- | --- | --- | --- |

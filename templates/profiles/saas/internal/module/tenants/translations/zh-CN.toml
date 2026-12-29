@@ -1,5 +1,5 @@
-["Cannot configure business database {{.Name}}, check --host, --port and tenants.business"]
-other = "无法配置业务库 {{.Name}}，请检查 --host、--port 和 tenants.business"
+["Cannot configure business database {{.Name}}, check --host, --port and database.business.default"]
+other = "无法配置业务库 {{.Name}}，请检查 --host、--port 和 database.business.default"
 
 ["database host name or IP address"]
 other = "数据库主机名或 IP 地址"

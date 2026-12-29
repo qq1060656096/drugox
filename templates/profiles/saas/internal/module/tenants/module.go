@@ -59,8 +59,6 @@ var errNoDatabase = errors.New("tenants: database must be configured (see config
 type Config struct {
 	// DefaultTimeZone 是注册时没填时区用的时区，写地区名，不写时是 Asia/Shanghai；读不出来时启动失败。
 	DefaultTimeZone string `mapstructure:"default_time_zone"`
-	// Business 是所有业务库共用的连接配置。
-	Business idb.BusinessConfig `mapstructure:"business"`
 }
 
 // Module 返回 tenants 模块，在 cmd/app/main.go 的 app.Options 的 Modules 里注册。
@@ -79,7 +77,7 @@ func Module() app.Module {
 			_, err := readConfig(a)
 			return err
 		},
-		Boot: func(_ context.Context, a *app.App) error {
+		Boot: func(ctx context.Context, a *app.App) error {
 			if a.DB == nil {
 				return errNoDatabase
 			}
@@ -95,7 +93,15 @@ func Module() app.Module {
 				return err
 			}
 
-			configured := data.Configured(a.DB, cfg.Business)
+			var business idb.BusinessConfig
+			if err := a.Config.Decode("database.business.default", &business); err != nil {
+				return err
+			}
+			// 默认业务库不可用时，其他租户仍能按登记表访问自己的库，运维命令也能继续使用。
+			if err := business.OpenDefaultConnection(ctx, a.DB); err != nil {
+				a.Log.Channel(moduleName).WarnContext(ctx, "could not open default business database", "error", err)
+			}
+			configured := data.Configured(a.DB, business)
 			databases = service.NewDatabaseService(biz.NewDatabaseUsecase(data.NewDatabaseRepo(), configured))
 			repo := data.NewRegisterRepo(configured)
 			register = service.NewRegisterService(
@@ -137,9 +143,6 @@ func readConfig(a *app.App) (Config, error) {
 	if err := biz.CheckTimeZone(cfg.DefaultTimeZone); err != nil {
 		return Config{}, fmt.Errorf("tenants.default_time_zone: %w", err)
 	}
-	if err := cfg.Business.Validate(); err != nil {
-		return Config{}, err
-	}
 	return cfg, nil
 }
 
@@ -148,9 +151,9 @@ func PrepareMigrations(ctx context.Context, a *app.App, filter mmigrate.Filter) 
 	if filter.Group != "" && filter.Group != idb.BusinessGroup || filter.Database != "" {
 		return nil
 	}
-	cfg, err := readConfig(a)
-	if err != nil {
+	var business idb.BusinessConfig
+	if err := a.Config.Decode("database.business.default", &business); err != nil {
 		return err
 	}
-	return cfg.Business.LoadConnections(ctx, a.DB, filter.Conn)
+	return business.LoadConnections(ctx, a.DB, filter.Conn)
 }

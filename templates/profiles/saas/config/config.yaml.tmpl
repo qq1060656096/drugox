@@ -35,7 +35,7 @@ lang:
   languages: [en, zh-CN]        # 支持的语言，必须包含 default_language
   # 协商顺序默认是：查询参数 ?lang= → cookie lang → 请求头 Accept-Language
 
-# 数据库：分组 → 连接，每个连接一个连接池。
+# 数据库：分组 → 连接。公共库和默认业务库在启动时打开。
 # default 分组的 default 连接是公共库，只有一个：租户、账号、验证码和它们用的号段都在这里，go tool drugox module new 生成的模块的表也在这里。
 # 业务库各自有发号表，领号和用号的记录在同一个库的同一个事务中写入。
 # 自带模块从上下文取公共库。迁移在 migrations/default/。
@@ -61,13 +61,23 @@ database:
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
 {{- end}}
-{{- if eq .DB "sqlite"}}
-  # SQLite 示例预先建两个文件，其他业务库在登记后按 tenants.business.directory 和库名打开。
+  # 默认业务库的 DSN 包含库名和初始地址。登记后主机和端口以 business_database 为准。
+  # 其他库按需连接，沿用这个 DSN 的凭据和驱动选项，各自使用相同的连接池参数。
   business:
-    shop_biz_01:
-      driver: sqlite
+    default:
+      driver: {{.DB}}
+{{- if eq .DB "sqlite"}}
       dsn: "runtime/shop_biz_01.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
       max_open_conns: 1
+{{- else}}
+      dsn: "${DB_BUSINESS_DSN}"
+      max_idle_conns: 25
+      max_open_conns: 25
+      conn_max_lifetime: 3600
+      conn_max_idle_time: 600
+{{- end}}
+{{- if eq .DB "sqlite"}}
+    # SQLite 示例还预先创建第二个库，方便直接运行注册示例。
     shop_biz_02:
       driver: sqlite
       dsn: "runtime/shop_biz_02.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
@@ -145,30 +155,6 @@ verification:
 # 租户（tenants 模块）
 tenants:
   default_time_zone: Asia/Shanghai  # 注册时没填时区的租户用它；写地区名，不能写 Local
-  # 业务库各自有一个连接池。先用 tenants database add 登记库名和地址，再执行迁移、开放注册。
-  # 账号密码由所有业务库共用，存放在 .env 或部署环境中。扩库时无需重启服务。
-  business:
-    driver: {{.DB}}
-{{- if eq .DB "sqlite"}}
-    directory: runtime
-{{- else}}
-    username: "${DB_BUSINESS_USER}"
-    password: "${DB_BUSINESS_PASSWORD}"
-    max_idle_conns: 25
-    max_open_conns: 25
-    conn_max_lifetime: 3600
-    conn_max_idle_time: 600
-{{- if eq .DB "mysql"}}
-    options: "charset=utf8mb4&timeout=5s"
-{{- else if eq .DB "postgres"}}
-    database: "{{.Lib}}"      # 每个业务库是这个数据库里的一个 schema
-    options: "sslmode=disable"
-{{- else if eq .DB "sqlserver"}}
-    options: "encrypt=disable"
-{{- else if eq .DB "oracle"}}
-    database: "FREEPDB1"      # 服务名，每个业务库是一个 schema
-{{- end}}
-{{- end}}
 
 # 登录（oauth 模块）
 oauth:
