@@ -34,8 +34,9 @@ func SetJSON(ctx context.Context, c Cache, key string, v any, ttl time.Duration)
 }
 
 // GetMultiJSON 读取 keys，把命中的值按 JSON 解码成 T，结果同 Cache.GetMulti。
-// 解码不了的值（比如 T 的结构改了）当作没命中，不在结果里，和 Remember 一样；
+// 解码不了的值（比如字段的类型改了）当作没命中，不在结果里，和 Remember 一样；
 // 调用方照常把没命中的重新计算、写回，就会覆盖掉旧数据。
+// 加字段、改字段名时旧的值照样能解码，新字段是零值，这时要换 key。
 func GetMultiJSON[T any](ctx context.Context, c Cache, keys ...string) (map[string]T, error) {
 	raw, err := c.GetMulti(ctx, keys...)
 	if err != nil {
@@ -88,8 +89,9 @@ func SetMultiTTLJSON[T any](ctx context.Context, c Cache, items map[string]T, tt
 // Remember 先读缓存，没有就调用 fn 并写入缓存。值用 JSON 编码，ttl 的含义同 Cache.Set。
 //
 //   - 命中时直接返回缓存里的值，不调用 fn。
-//   - 没有（ErrMiss），或者缓存里的值解码不了（比如 T 的结构改了），就调用 fn，
+//   - 没有（ErrMiss），或者缓存里的值解码不了（比如字段的类型改了），就调用 fn，
 //     把结果写入缓存后返回；fn 出错时直接返回错误，不写缓存。
+//   - T 加了字段、改了字段名时，旧的值照样能解码，新字段是零值，这时要换 key。
 //   - 读缓存出错（ErrMiss 以外的错误，如 ErrNoTenant、Redis 连不上）时直接返回错误，不调用 fn。
 //   - fn 的结果编码不了（如 NaN）时返回零值和错误；写缓存失败时返回 fn 的结果和写入的错误。
 //   - 返回值总是从 JSON 解码出来的，命中和没命中时一样：json:"-" 的字段和未导出的字段是零值。

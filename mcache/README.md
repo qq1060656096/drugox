@@ -221,7 +221,7 @@ redis 驱动的 `DeleteAll` 用 `SCAN` 遍历整个 Redis 节点，耗时取决�
 | --- | --- | --- |
 | `GetJSON[T](ctx, c, key)` | `Get` | 不存在时返回 `ErrMiss`，解码失败返回错误 |
 | `SetJSON(ctx, c, key, v, ttl)` | `Set` | |
-| `GetMultiJSON[T](ctx, c, keys...)` | `GetMulti` | 解码不了的值（比如 `T` 的结构改了）当作没命中，不在结果里 |
+| `GetMultiJSON[T](ctx, c, keys...)` | `GetMulti` | 解码不了的值当作没命中，不在结果里，见[缓存的结构改了](#缓存的结构改了) |
 | `SetMultiJSON[T](ctx, c, items)` | `SetMulti` | `items` 是 `map[string]JSONItem[T]`，每项单独的过期时间 |
 | `SetMultiTTLJSON[T](ctx, c, items, ttl)` | `SetMultiTTL` | 整批同一个过期时间 |
 
@@ -236,6 +236,21 @@ if err != nil {
 missed := loadMissing(ctx, keys, got)                  // 查库补上没命中的，返回 map[string]User
 err = mcache.SetMultiTTLJSON(ctx, c, missed, time.Hour) // 写回缓存，整批同一个过期时间
 ```
+
+### 缓存的结构改了
+
+缓存里的值按 JSON 的规则解码，只有字段的类型对不上时才解码不了、当作没命中。给结构体加字段、改字段名时，旧的值照样能解码，新字段是零值，也不报错，直到这个 key 过期。
+
+所以改了缓存的结构体要换一个 key，旧的值就读不到了：
+
+```go
+// 加字段、改名以后，user:1 换成 user:v2:1
+func cacheKey(id uint64) string { return fmt.Sprintf("user:v2:%d", id) }
+```
+
+- 改得多时换 `prefix`，所有缓存一起失效。发布后的一段时间都要查库，避开高峰。
+- 滚动更新时新旧两个版本同时在跑，旧版本改了数据只会删旧的 key，新的 key 里的值要到过期才更新。不能接受时，等旧版本都下线后再清一次缓存。
+- 换下来的旧 key 到时间自己过期；写入时设成不过期的，要自己删。
 
 ## Remember
 
@@ -252,7 +267,7 @@ u, err := mcache.Remember(ctx, c, "user:1", time.Hour, func(ctx context.Context)
 | 情况 | 结果 |
 | --- | --- |
 | 命中 | 直接返回缓存里的值，不调用 `fn` |
-| 没有（`ErrMiss`），或缓存里的值解码不了 | 调用 `fn`，写入缓存后返回 |
+| 没有（`ErrMiss`），或缓存里的值解码不了（字段的类型改了） | 调用 `fn`，写入缓存后返回 |
 | `fn` 出错 | 返回错误，不写缓存 |
 | 读缓存出错（`ErrMiss` 以外，如 `ErrNoTenant`、Redis 连不上） | 返回错误，不调用 `fn` |
 | `fn` 的结果编码不了（如 `NaN`） | 返回零值和错误 |

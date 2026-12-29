@@ -51,6 +51,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 - **迁移只执行一次。** `migrate up` 不加锁，几个进程同时执行会互相冲突；放在流水线的一步或只有一个实例的 K8s Job 里，不要写进每个副本的启动命令。出错就停：PostgreSQL、SQLite、SQL Server 上失败的迁移整个回滚；MySQL、Oracle 的 DDL 自动提交，要先手工修好数据库再重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。
 - **迁移要和正在运行的旧版本兼容。** 滚动更新时新旧两个版本同时在跑，迁移只能往前（[mmigrate：只能往前](../../mmigrate/README.md#只能往前)）。加列、加表可以先上；删列、改名等旧版本都下线后，再在下一次部署里做。
+- **缓存的结构变了要换 key。** 共用一个 Redis 时，新版本会读到旧版本写的缓存：加了字段或改了字段名，读出来是零值，也不报错，直到过期。发布前把 key 换掉（如 `product:1` 换成 `product:v2:1`）或者换 `cache.prefix`，见 [mcache：缓存的结构改了](../../mcache/README.md#缓存的结构改了)。
 - **topic 和消费组每次部署都建。** 两个 `create` 已有的不动，可以每次执行。先建消费组再启动消费者，`auto_offset_reset: latest` 的消费组才不会漏掉启动前那段时间的消息。数据库做后端时，队列的表由迁移建，所以 `migrate up` 在前。
 - **先看再做。** `migrate up --dry-run` 列出要执行的文件；`queue topic create --dry-run`、`queue consumer create --dry-run` 打印数据库后端要执行的 SQL，可以交给 DBA 执行。
 
