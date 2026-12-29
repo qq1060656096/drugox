@@ -68,6 +68,7 @@ func TestE2ESaaS(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "--profile", "saas")
 	p.moduleNew("product")
+	p.publicProducts()
 	p.check()
 	p.write(".env", p.read(".env.example")) // 签名密钥是必填的环境变量
 	p.init()

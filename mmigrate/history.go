@@ -1,17 +1,24 @@
 package mmigrate
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
 
+// ErrMismatch 表示某个目标库上执行过的迁移和现在的文件对不上：同一个序号换成了别的迁移，或者文件里的语句改过。
+// 执行过的迁移不会再执行，照常往下走的话，改动会悄悄丢掉，所以 Up 遇到它就停下，这个库一个迁移都不执行。
+var ErrMismatch = errors.New("mmigrate: applied migration does not match its file")
+
 // historyTable 是记录表名，每个目标库一张，几个分组的目标是同一个库时共用。
 const historyTable = "mmigrate_applied"
 
 // legacyTable 是早先的记录表名：那张表不分组，一个库只能有一个分组的迁移。只在 importLegacy 和
-// appliedVersion 里读，不再写。
+// appliedRows 里读，不再写。
 const legacyTable = "mmigrate_history"
 
 // historyRow 是记录表的一行：一个分组执行完的一个迁移。只插入，不更新。
@@ -21,12 +28,14 @@ type historyRow struct {
 	Group string `gorm:"column:group_name;primaryKey;size:128"`
 	// Version 是迁移序号，一个分组里不重复。
 	Version int `gorm:"primaryKey;autoIncrement:false"`
-	// Module 是迁移文件名里的模块，只写不读，让人看出是哪个模块的迁移。
+	// Module 是迁移文件名里的模块，用来核对这个序号还是不是同一个迁移。
 	Module string `gorm:"size:64;not null"`
-	// Name 是迁移文件名里的 <日期>_<名字>，只写不读，让人看出执行的是哪个迁移。
+	// Name 是迁移文件名里的 <日期>_<名字>，用来核对这个序号还是不是同一个迁移。
 	Name string `gorm:"size:255;not null"`
+	// Checksum 是执行过的语句的校验值，见 script.checksum。为空时不核对内容。
+	Checksum string `gorm:"size:64"`
 	// AppliedAt 是执行完的时间（UTC），只写不读：MySQL 的 DSN 没开 parseTime 时读不出 time.Time。
-	AppliedAt time.Time `gorm:"not null"`
+	AppliedAt time.Time `gorm:"->:false;<-:create;not null"`
 }
 
 // TableName 返回记录表名。
@@ -44,8 +53,19 @@ func hasTable(tx *gorm.DB, driver, table string) (bool, error) {
 	return tx.Migrator().HasTable(table), nil
 }
 
-// ensureHistory 在当前库里没有记录表时建表，表结构由 gorm 按方言生成；再把早先的记录表里的记录搬过来
-// （importLegacy），返回搬了几条。
+// hasChecksum 判断方言为 driver 的当前库的记录表有没有 checksum 列：早先建的没有。Oracle 要自己查的原因见 hasTable。
+func hasChecksum(tx *gorm.DB, driver string) (bool, error) {
+	if driver == "oracle" {
+		var n int64
+		err := tx.Raw("SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND TABLE_NAME = '" +
+			strings.ToUpper(historyTable) + "' AND COLUMN_NAME = 'CHECKSUM'").Row().Scan(&n)
+		return n > 0, err
+	}
+	return tx.Migrator().HasColumn(&historyRow{}, "checksum"), nil
+}
+
+// ensureHistory 在当前库里没有记录表时建表，表结构由 gorm 按方言生成，早先建的表缺 checksum 列时加上；
+// 再把早先的记录表里的记录搬过来（importLegacy），返回搬了几条。
 func ensureHistory(tx *gorm.DB, driver, group string) (imported int64, err error) {
 	ok, err := hasTable(tx, driver, historyTable)
 	if err != nil {
@@ -53,6 +73,12 @@ func ensureHistory(tx *gorm.DB, driver, group string) (imported int64, err error
 	}
 	if !ok {
 		if err := tx.Migrator().CreateTable(&historyRow{}); err != nil {
+			return 0, err
+		}
+	} else if ok, err := hasChecksum(tx, driver); err != nil {
+		return 0, err
+	} else if !ok {
+		if err := tx.Migrator().AddColumn(&historyRow{}, "Checksum"); err != nil {
 			return 0, err
 		}
 	}
@@ -78,40 +104,68 @@ func importLegacy(tx *gorm.DB, driver, group string) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
-// appliedVersion 返回分组 group 在当前库已执行到的序号，即它的记录里最大的序号，0 表示还没执行过。
-// 没有记录表，或者记录表还是空的、而库里有早先的记录表时（升级后还没执行过 Up），按早先的表算，
-// 所以 Status 不用先建表、搬记录也能看到进度。
-func appliedVersion(tx *gorm.DB, driver, group string) (int, error) {
+// appliedRows 返回分组 group 在当前库的记录，不排序，没有时还没执行过。
+// 没有记录表，或者记录表还是空的、而库里有早先的记录表时（升级后还没执行过 Up），返回早先的表的序号，
+// 所以 Status 不用先建表、搬记录也能看到进度；那张表不分组，分不清是哪个分组的迁移，不带名字，也就不核对。
+func appliedRows(tx *gorm.DB, driver, group string) ([]historyRow, error) {
 	ok, err := hasTable(tx, driver, historyTable)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var rows []historyRow
 	if ok {
 		// 列名交给 gorm 加引号；表不大（一个迁移一行），整张读出来再挑
-		if err := tx.Select("group_name", "version").Find(&rows).Error; err != nil {
-			return 0, err
+		cols := []string{"group_name", "version", "module", "name"}
+		if ok, err := hasChecksum(tx, driver); err != nil {
+			return nil, err
+		} else if ok {
+			cols = append(cols, "checksum")
+		}
+		if err := tx.Select(cols).Find(&rows).Error; err != nil {
+			return nil, err
 		}
 	}
 	if len(rows) == 0 {
 		if ok, err := hasTable(tx, driver, legacyTable); err != nil || !ok {
-			return 0, err
+			return nil, err
 		}
-		if err := tx.Table(legacyTable).Select("version").Find(&rows).Error; err != nil {
-			return 0, err
-		}
-		group = "" // 早先的表没有分组列，读出来的 Group 都是空的
+		err := tx.Table(legacyTable).Select("version").Find(&rows).Error
+		return rows, err
 	}
+	return slices.DeleteFunc(rows, func(r historyRow) bool { return r.Group != group }), nil
+}
+
+// appliedVersion 返回 rows 里最大的序号，即已执行到的序号，0 表示还没执行过。
+func appliedVersion(rows []historyRow) int {
 	version := 0
 	for _, r := range rows {
-		if r.Group == group {
-			version = max(version, r.Version)
+		version = max(version, r.Version)
+	}
+	return version
+}
+
+// checkApplied 核对记录 rows 和现在的迁移 steps，返回序号最小的一处对不上（ErrMismatch），都对得上时返回 nil。
+// 序号比文件多的记录不核对：数据库比代码新。
+func checkApplied(rows []historyRow, steps []step) error {
+	applied := make(map[int]historyRow, len(rows))
+	for _, r := range rows {
+		applied[r.Version] = r
+	}
+	for _, s := range steps {
+		r, ok := applied[s.version]
+		switch {
+		case !ok || r.Name == "":
+		case r.Name != s.name || r.Module != s.module:
+			return fmt.Errorf("%w: version %0*d was applied as %s of module %s, but the file is now %s; "+
+				"restore the applied file and give the new migration the next number", ErrMismatch, versionDigits, s.version, r.Name, r.Module, s.file)
+		case r.Checksum != "" && r.Checksum != s.checksum():
+			return fmt.Errorf("%w: %s was changed after it was applied; restore it and put the change in a new migration", ErrMismatch, s.file)
 		}
 	}
-	return version, nil
+	return nil
 }
 
 // record 在记录表里插入分组 group 执行完的迁移 s。
 func record(tx *gorm.DB, group string, s step) error {
-	return tx.Create(&historyRow{Group: group, Version: s.version, Module: s.module, Name: s.name, AppliedAt: time.Now().UTC()}).Error
+	return tx.Create(&historyRow{Group: group, Version: s.version, Module: s.module, Name: s.name, Checksum: s.checksum(), AppliedAt: time.Now().UTC()}).Error
 }

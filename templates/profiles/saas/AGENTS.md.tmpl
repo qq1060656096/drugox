@@ -230,7 +230,7 @@ func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, c
 - 公开接口按需开放。访问登录租户数据必须挂 `oauth.RequireLogin`：`module.go` 的 `Requires` 写上 `oauth`，`Boot` 里取中间件，`Routes` 里先 `r.Use` 再注册路由，照 `internal/module/goods/module.go`。当前租户只从 token 来，由这个中间件放进 ctx，不要从请求头、路径或请求体里取；命令行{{if .Has "job"}}和后台任务{{end}}的 ctx 默认没有租户。
 - 只给管理员的接口：`Requires` 再写上 `roles`，`Boot` 里取 `roles.RequireAdmin(a)`，挂在 `oauth.RequireLogin` 后面，不是管理员返回 403 `ADMIN_REQUIRED`。整个模块都只给管理员时在 `Routes` 里接着 `r.Use`，照 `internal/module/employees/module.go`；只有几个接口要时把中间件交给 `entry.NewHTTP`，只挂在那几个路由上，照 `apps` 模块（安装、启用、停用应用）。管理员是分到系统角色 `admin` 的账号；自定义角色暂时不控制任何接口。
 - 租户管理自己账户的接口（如 `employees` 的员工、`apps` 的应用商店和开通记录）路径放在 `/tenant/` 下，当前租户仍然只从 token 来，路径里不带租户 ID；业务数据的接口（如 `goods`）不加这个前缀。
-- `internal/module/goods/module_test.go` 的 `TestRoutesRequireLogin` 检查接口有没有漏挂登录：新模块加进那里 `newFixture` 的 `modules`，不用登录的接口写进 `publicRoutes`。
+- `cmd/app/routes_test.go` 的 `TestRoutesRequireLogin` 检查 `cmd/app/main.go` 里注册的全部模块有没有漏挂登录。`module new` 刚生成的模块没有登录，这个测试不通过：照下面的“新增模块”加上登录；确实不用登录的接口写进那里的 `publicRoutes`。
 - `Commands`{{if and (ne .Queue "none") (.Has "queue")}}、`Consumers`{{end}} 在 `Boot` 之前调用，那时 `service` 还没创建：交给入口的是取它的函数，如 `func() *service.XxxService { return svc }`，不要直接传 `svc`。
 {{- if and (ne .Queue "none") (.Has "queue")}}
 - 消费者用的 topic、生产者和消费组在 `config/config.yaml` 的 `queue` 段声明，名字和 `module.go` 里的常量一致。
@@ -308,5 +308,5 @@ func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, c
 ## 开发与验证
 
 - 在项目根目录执行命令。第一次：`cp .env.example .env`（里面有必填的签名密钥）、{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
-- 提交前执行 `make check`：格式、vet、lint、测试。
+- 提交前执行 `make check`：格式、vet、lint、测试。{{if .TestDSNEnv}}先 `make up`：连数据库的测试要用它。直接执行 `go test` 时没设置 `{{.TestDSNEnv}}` 会跳过这些测试，照样显示 `ok`，不能当作通过。{{end}}
 - 密码等敏感值不写进 `config/config.yaml`：配置里写成 `${VAR}`，值放在 `.env`，`.env` 不提交。

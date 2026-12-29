@@ -133,5 +133,5 @@ HTTP 请求   ─ entry/http.go ─────┐
 
 - 在项目根目录执行 `cp .env.example .env`，{{if .Compose}}执行 `make up`，{{end}}再执行 `make init`。先用 `go run ./cmd/app bot ask "周一开门吗？"` 检查本地 CLI 和资料。
 - 接入企业微信时在 `.env` 填写 BotID、Secret，执行 `go run ./cmd/app bot run`，另开终端执行 `make consumer`。每个机器人只运行一个长连接进程。
-- 提交前执行 `make check`：格式、vet、lint、测试。
+- 提交前执行 `make check`：格式、vet、lint、测试。{{if .TestDSNEnv}}先 `make up`：连数据库的测试要用它。直接执行 `go test` 时没设置 `{{.TestDSNEnv}}` 会跳过这些测试，照样显示 `ok`，不能当作通过。{{end}}
 - 密码等敏感值不写进 `config/config.yaml`：配置里写成 `${VAR}`，值放在 `.env`，`.env` 不提交。

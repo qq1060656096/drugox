@@ -881,7 +881,7 @@ tenant.cluster_1.tenant_1  mysql   -        000001  000001
 | `DRIVER` | 目标库的方言，决定用哪个 `.<驱动>.sql` |
 | `VERSION` | 已执行到的序号，还没执行过写 `-` |
 | `LATEST` | 迁移文件里最大的序号 |
-| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files` |
+| `PENDING` | 待执行的序号；数据库比代码新（`VERSION` 比 `LATEST` 大）时写 `ahead of files`；执行过的迁移和现在的文件对不上时写 `mismatch`，原因打到标准错误 |
 
 `migrate up` 按顺序执行所有待执行的迁移，每执行完一个在 `migrate` 日志通道记一条；某个库没有要执行的迁移时记一条 `msg="mmigrate up to date"`，重复执行时也能看出已是最新：
 
@@ -891,6 +891,7 @@ time=... level=INFO msg="mmigrate applied" channel=migrate group=business conn=d
 ```
 
 - 出错就停，错误里带目标库、序号、文件名和第几条语句，退出码非零；修好后重新执行，会从失败的那个迁移接着执行。
+- 执行过的迁移换成了别的、或者改了语句时报 `mmigrate: applied migration does not match its file`，这个库一个迁移都不执行，处理办法见 [mmigrate：只能往前](../mmigrate/README.md#只能往前)。
 - **不加锁**：几个进程同时执行同一个库会互相冲突。在部署流程里单独执行一次，不要写进每个副本的启动命令。
 - 收到 SIGINT、SIGTERM 时，在两个迁移之间停下。
 - 新增独立连接后，可以只迁移该连接，执行 `migrate up --group tenant --conn tenant_6`。共享连接用 `Options.MigrationOptions` 传入 `mmigrate.WithDatabases`，再用 `--database` 选择库名。

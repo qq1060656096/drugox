@@ -14,16 +14,18 @@ drugox module new customer
 
 它生成 `internal/module/customer/`，带着增删改查、校验、分页和测试，并在 `cmd/app/main.go` 里注册好了。
 
-生成的模块不分租户：表在公共库里，不用登录就能调。下面依次改表、数据层、服务层、登录和测试。
+生成的模块不分租户：表在公共库里，不用登录就能调。下面依次改表、数据层、服务层、登录和测试。改完之前 `make test` 不通过：`cmd/app/routes_test.go` 检查每个注册了的模块，发现客户接口不用登录就报错。
 
 ## 表：放进业务库
 
-本章刚生成的公共库迁移还没执行，可以删除它，在业务库分组里新建迁移。已经执行过的迁移要保留。
+刚生成的公共库迁移还没执行，删掉它，在业务库分组里新建迁移：
 
 ```bash
 rm migrations/default/*.customer.sqlite.sql
 drugox migrate new customer create_customers --group business --driver sqlite
 ```
+
+> 生成之后已经执行过 `make init` 的话不要删：删掉执行过的迁移，下次 `make init` 会报错。留着它，再执行 `drugox migrate new customer drop_customers --driver sqlite`，在新文件里写 `DROP TABLE customers;`。
 
 它打印出新文件的名字，在 `migrations/business/` 下。把内容换成下面的，比生成的多了 `tenant_id` 列和它的索引：
 
@@ -215,9 +217,10 @@ func TestTenantIsolation(t *testing.T) {
 			_, err = repo.Update(ctx, &biz.Customer{ID: id, Name: "stolen", Status: biz.StatusActive})
 			assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d updates", tenant)
 			assert.ErrorIs(t, repo.Delete(ctx, id), biz.ErrNotFound, "tenant %d deletes", tenant)
-			_, total, err := repo.List(ctx, 1, 20)
+			items, total, err := repo.List(ctx, 1, 20)
 			require.NoError(t, err)
-			assert.Zero(t, total, "tenant %d lists", tenant)
+			assert.Empty(t, items, "tenant %d lists", tenant)
+			assert.Zero(t, total, "tenant %d counts", tenant)
 		})
 	}
 	idbtest.Business(t, dbs, 1, func(ctx context.Context) {

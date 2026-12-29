@@ -458,7 +458,7 @@ curl -s localhost:8080/products/1   # make run 运行时
 | `--with-queue` | 新建记录后发一条新建事件，模块自己的消费组处理它，失败时重试，次数用完进死信；topic、生产者和消费组加进 `config/config.yaml` 的 `queue` 段{{if eq .Queue "none"}}（项目要有消息队列，本项目没有：先执行 `go tool drugox queue add database`）{{else if not (.Has "queue")}}（发布的程序要有 `queue` 命令运行消费者，本项目没有）{{end}} |
 | `--with-job` | 后台任务 `<名字>:purge_inactive`：分批删除停用超过 30 天的记录，用 `go run ./cmd/app job run <名字>:purge_inactive` 执行，定时交给 crontab 或 K8s CronJob{{if not (.Has "job")}}（发布的程序要有 `job` 命令，本项目没有）{{end}} |
 
-生成的模块不分租户：表在公共库里，接口不用登录就能调。要放进业务库见下面的“租户”。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
+生成的模块不分租户：表在公共库里，接口不用登录就能调，所以刚生成时 `make test` 不通过：`cmd/app/routes_test.go` 要求除了 `publicRoutes` 以外的接口都登录。要放进业务库、加上登录见下面的“租户”。它不改其他模块和已有的迁移，只有 `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} 和 `--consume`{{end}} 会改配置。
 生成后的代码属于项目，可以随意修改；以后再生成别的模块不会覆盖它。中途中断时，再执行一次会先清掉上次留下的文件。
 
 `module new` 只生成新模块。给已有的模块再加一个资源（一张表的增删改查）用 `go tool drugox module resource add <模块> <资源>`，如 `go tool drugox module resource add order order_item`，加 `--dry-run` 先看会新建和修改哪些文件。给已有的模块加 HTTP 接口、命令行、后台任务、消息时，让 AI 编程助手（Claude Code、Codex 等）按 `docs/agent/` 里的说明做：它先用 `module new` 生成一个临时的参照模块，照着改目标模块，再删掉参照。`AGENTS.md` 里有这些说明的索引。
@@ -573,7 +573,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | 命令 | 说明 |
 | --- | --- |
-| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idbtest`），没设置时跳过{{end}} |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；连数据库的测试用 `make up` 启动的 {{.DBName}}，没启动时失败，要连别的实例时设置 `{{.TestDSNEnv}}`（见 `internal/infra/idbtest`）。直接执行 `go test` 时没设置它就跳过这些测试，照样显示 `ok`{{end}} |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
 | `make migrate-status` | 查看迁移状态 |
 {{- if .Has "serve"}}

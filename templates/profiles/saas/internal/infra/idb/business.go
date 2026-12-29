@@ -74,7 +74,7 @@ func (c BusinessConfig) defaultAddress() (address, error) {
 		}
 	case "postgres", "oracle", "sqlserver":
 		u, err := url.Parse(c.DSN)
-		if err != nil || (u.Scheme != c.Driver && !(c.Driver == "postgres" && u.Scheme == "postgresql")) || u.User.Username() == "" || u.Fragment != "" {
+		if err != nil || (u.Scheme != c.Driver && (c.Driver != "postgres" || u.Scheme != "postgresql")) || u.User.Username() == "" || u.Fragment != "" {
 			return address{}, errInvalidDSN
 		}
 		if p, _ := u.User.Password(); p == "" {

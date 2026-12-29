@@ -478,8 +478,9 @@ Flags add features and can be combined, e.g. `make module name=order with="queue
 | `--with-queue` | after a record is created, a created event is sent and the module's own consumer group handles it, retrying on failure and moving it to a dead letter topic when the attempts run out; the topics, the producer and the consumer group are added to the `queue` section of `config/config.yaml`{{if eq .Queue "none"}} (the project needs a message queue; this one has none: run `go tool drugox queue add database` first){{else if not (.Has "queue")}} (the app you ship needs the `queue` command to run the consumers; this one has none){{end}} |
 | `--with-job` | the job `<name>:purge_inactive` deletes the records inactive for more than 30 days in batches; run it with `go run ./cmd/app job run <name>:purge_inactive`, schedule it with crontab or a Kubernetes CronJob{{if not (.Has "job")}} (the app you ship needs the `job` command; this one has none){{end}} |
 
-The generated module is not split by tenant: its table is in the shared database and its API needs no login;
-to move it into the business databases, see Tenants below. It does not change other modules or existing
+The generated module is not split by tenant: its table is in the shared database and its API needs no login,
+so `make test` fails at first: `cmd/app/routes_test.go` requires a login on every route outside `publicRoutes`.
+To add the login and move it into the business databases, see Tenants below. It does not change other modules or existing
 migrations, and only `--with-queue`{{if and (ne .Queue "none") (.Has "queue")}} and `--consume`{{end}} change the configuration. The generated code belongs to
 the project; change it freely, generating other modules later never overwrites it. If a run
 is interrupted, running it again first removes what the last run left.
@@ -614,7 +615,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | Command | Description |
 | --- | --- |
-| `make test` | unit tests{{if eq .DB "sqlite"}}, on temporary SQLite files{{else}}; data layer tests need `{{.TestDSNEnv}}` (see `internal/infra/idbtest`) and are skipped without it{{end}} |
+| `make test` | unit tests{{if eq .DB "sqlite"}}, on temporary SQLite files{{else}}; tests that use the database run on the {{.DBName}} started by `make up` and fail when it is down; set `{{.TestDSNEnv}}` to use another instance (see `internal/infra/idbtest`). A plain `go test` without it skips them and still prints `ok`{{end}} |
 | `make check` | checks before committing: format, vet, lint, tests |
 | `make migrate-status` | migration status |
 {{- if .Has "serve"}}

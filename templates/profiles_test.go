@@ -110,6 +110,8 @@ var only = map[string][]string{
 	"docker/mysql/01-business.sql.tmpl":    {"saas"},
 	"docker/oracle/01-business.sql.tmpl":   {"saas"},
 	"docker/postgres/01-business.sql.tmpl": {"saas"},
+	// 检查全部接口有没有漏挂登录：别的 profile 没有登录
+	"cmd/app/routes_test.go": {"saas"},
 	// 公共库和业务库的约束、默认值的测试
 	"migrations/schema_test.go": {"saas"},
 	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库

@@ -42,7 +42,7 @@ make up
 make init
 ```
 
-The first `make init` creates tables in both the shared database and the default business database `shop_biz_01`. If port 13306 is taken, update `MYSQL_PORT`, `DB_DSN` and `DB_BUSINESS_DSN` together in `.env` before starting MySQL.
+The first `make init` creates tables in both the shared database and the default business database `shop_biz_01`. Run the tests with `make test`, which lets them create temporary databases in this MySQL; a plain `go test` skips the tests that need a database and still prints `ok`. If port 13306 is taken, update `MYSQL_PORT`, `DB_DSN` and `DB_BUSINESS_DSN` together in `.env` before starting MySQL, and `export IDB_TEST_MYSQL_DSN='root:drugox@tcp(127.0.0.1:<port>)/?parseTime=true'` before running the tests.
 
 This page uses a new directory so that you can see what changes and what does not. In a real project, work on a branch in the existing repository, and overwrite the files outside `internal/module`. Overwriting does not remove the files that only SQLite has, so delete `cmd/app/driver.go`, `internal/infra/idbtest/sqlite.go` and the `*.sqlite.sql` files under `migrations/` yourself. The build fails while they are there. Then check with `git diff`, and put back the configuration you changed. Import the data in SQLite into MySQL yourself.
 

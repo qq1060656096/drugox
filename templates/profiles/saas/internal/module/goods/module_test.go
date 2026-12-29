@@ -44,7 +44,8 @@ import (
 )
 
 // 这里把项目的模块都装起来，用真的登录接口拿 token，测鉴权挂到商品接口上以后的样子。
-// 商品接口自己的各种情况在 entry 包的测试里，鉴权的各种情况在 oauth 模块的测试里。
+// 商品接口自己的各种情况在 entry 包的测试里，鉴权的各种情况在 oauth 模块的测试里，
+// 全部接口有没有漏挂登录由 cmd/app 的 TestRoutesRequireLogin 检查。
 
 const (
 	// mobile 是三家租户里各自那个账号的登录名：不同租户的登录名可以一样。
@@ -191,60 +192,6 @@ func TestModule(t *testing.T) {
 	require.ErrorContains(t, m.Boot(t.Context(), &app.App{}), "goods: database must be configured")
 	a := &app.App{DB: new(mdb.Manager), Config: source(t, "oauth:\n  signing_secret: short\n")}
 	require.ErrorContains(t, m.Boot(t.Context(), a), "oauth.signing_secret")
-}
-
-// publicRoutes 是不登录就能调的全部接口，别的接口都要登录。加了不用登录的接口时写进来。
-var publicRoutes = []string{
-	"POST /public/sms/send-code",
-	"POST /public/tenant/register",
-	"POST /oauth/token",
-	"POST /oauth/revoke",
-}
-
-// pathParam 匹配路由里的路径参数，如 {id}。
-var pathParam = regexp.MustCompile(`\{[^}]+\}`)
-
-// TestRoutesRequireLogin 把项目的接口一个个试一遍：除了 publicRoutes 里的，不带 token、token 不对都是 401，没有漏挂的。
-func TestRoutesRequireLogin(t *testing.T) {
-	f := newFixture(t)
-	var routes []string
-	require.NoError(t, chi.Walk(f.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		routes = append(routes, method+" "+route)
-		return nil
-	}))
-	require.Subset(t, routes, publicRoutes)
-	require.Subset(t, routes, []string{"GET /goods", "POST /goods", "GET /goods/{id}", "PUT /goods/{id}", "DELETE /goods/{id}"})
-	require.Subset(t, routes, []string{
-		"GET /tenant/app-store", "GET /tenant/app-store/{code}", "POST /tenant/app-store/{code}/install",
-		"GET /tenant/installed-apps", "POST /tenant/installed-apps/{code}/enable", "POST /tenant/installed-apps/{code}/disable",
-	})
-	require.Subset(t, routes, []string{
-		"GET /tenant/roles", "POST /tenant/roles", "GET /tenant/roles/{id}", "PUT /tenant/roles/{id}", "DELETE /tenant/roles/{id}",
-	})
-	require.Subset(t, routes, []string{
-		"GET /tenant/employees", "POST /tenant/employees", "GET /tenant/employees/{id}", "PUT /tenant/employees/{id}",
-		"DELETE /tenant/employees/{id}", "POST /tenant/employees/{id}/disable", "POST /tenant/employees/{id}/enable",
-		"PUT /tenant/employees/{id}/roles",
-	})
-
-	public := make(map[string]bool, len(publicRoutes))
-	for _, route := range publicRoutes {
-		public[route] = true
-	}
-	for _, route := range routes {
-		t.Run(route, func(t *testing.T) {
-			method, path, _ := strings.Cut(route, " ")
-			target := pathParam.ReplaceAllString(path, "1")
-			for _, token := range []string{"", "not-a-token"} {
-				rec := f.serve(method, target, token, "")
-				if public[route] {
-					assert.NotEqual(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
-				} else {
-					assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
-				}
-			}
-		})
-	}
 }
 
 // TestTenantFromToken 检查租户只从 token 来：1 号租户的 token 加上写着 3 号的请求头、地址里的参数，

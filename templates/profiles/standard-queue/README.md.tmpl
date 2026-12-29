@@ -204,7 +204,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | 命令 | 说明 |
 | --- | --- |
-| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；数据层测试要设置 `{{.TestDSNEnv}}`（说明见 `internal/infra/idbtest`），没设置时跳过{{end}} |
+| `make test` | 单元测试{{if eq .DB "sqlite"}}，用临时 SQLite 文件{{else}}；连数据库的测试用 `make up` 启动的 {{.DBName}}，没启动时失败，要连别的实例时设置 `{{.TestDSNEnv}}`（见 `internal/infra/idbtest`）。直接执行 `go test` 时没设置它就跳过这些测试，照样显示 `ok`{{end}} |
 | `make check` | 提交前检查：格式、vet、lint、测试 |
 | `make migrate-status` | 查看迁移状态 |
 {{- if .Has "serve"}}

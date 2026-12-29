@@ -266,7 +266,7 @@ go run -tags drugox_app_all_commands ./cmd/app config check
 
 | Command | Description |
 | --- | --- |
-| `make test` | unit tests{{if eq .DB "sqlite"}}, on temporary SQLite files{{else}}; data layer tests need `{{.TestDSNEnv}}` (see `internal/infra/idbtest`) and are skipped without it{{end}} |
+| `make test` | unit tests{{if eq .DB "sqlite"}}, on temporary SQLite files{{else}}; tests that use the database run on the {{.DBName}} started by `make up` and fail when it is down; set `{{.TestDSNEnv}}` to use another instance (see `internal/infra/idbtest`). A plain `go test` without it skips them and still prints `ok`{{end}} |
 | `make check` | checks before committing: format, vet, lint, tests |
 | `make migrate-status` | migration status |
 {{- if .Has "serve"}}

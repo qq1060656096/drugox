@@ -38,7 +38,9 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 		Use:   "status",
 		Short: mlang.T(lctx, "Show the migration status of each target database"),
 		Long: mlang.T(lctx, "For each target database, show the number of the last applied migration (VERSION),\n"+
-			"the largest number in the files (LATEST) and the pending numbers. It only reads the databases."),
+			"the largest number in the files (LATEST) and the pending numbers. It only reads the databases.\n"+
+			"PENDING is mismatch when an applied migration no longer matches its file: migrate up refuses\n"+
+			"to run on that database, and the reason is printed on stderr."),
 		Args: clilang.NoArgs(lctx),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return withMigrator(lctx, cmd, opts, f, func(m *mmigrate.Migrator) error {
@@ -50,7 +52,15 @@ func migrateCommand(lctx context.Context, opts *Options) *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no matching target databases"))
 					return nil
 				}
-				return writeMigrations(cmd.OutOrStdout(), statuses)
+				if err := writeMigrations(cmd.OutOrStdout(), statuses); err != nil {
+					return err
+				}
+				for _, s := range statuses {
+					if s.Mismatch != nil {
+						fmt.Fprintln(cmd.ErrOrStderr(), s.Mismatch)
+					}
+				}
+				return nil
 			})
 		},
 	}, migrateUpCommand(lctx, opts, &f))
@@ -118,13 +128,16 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filte
 
 // previewMigrations 实现 migrate up 的 --dry-run：用只读的 Status 算出 f 选中的每个目标库待执行的迁移，
 // 按执行顺序在 stdout 打印每个目标库要执行的文件，什么都不执行，也不建记录表。没有待执行的迁移时和真的执行一样什么都不打印；
-// 数据库比代码新的目标库真的执行时会跳过，在 stderr 提示。
+// 数据库比代码新的目标库真的执行时会跳过，在 stderr 提示；执行过的迁移和文件对不上时和真的执行一样停下报错。
 func previewMigrations(lctx context.Context, cmd *cobra.Command, m *mmigrate.Migrator, f mmigrate.Filter) error {
 	statuses, err := m.Status(cmd.Context(), f)
 	if err != nil {
 		return err
 	}
 	for _, s := range statuses {
+		if s.Mismatch != nil {
+			return s.Mismatch
+		}
 		target := migrationTarget(s.Target)
 		if s.Version > s.Latest {
 			fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "would skip {{.Target}}: the database is ahead of the files (version {{.Version}}, latest {{.Latest}})",
@@ -145,7 +158,8 @@ func previewMigrations(lctx context.Context, cmd *cobra.Command, m *mmigrate.Mig
 }
 
 // writeMigrations 把迁移状态按执行顺序写成对齐的表格：目标库 <分组>.<连接>[.<库>]、驱动、
-// 执行到的序号、最大序号和待执行的序号。还没执行过的序号写 "-"，数据库比代码新时待执行一栏写 ahead of files。
+// 执行到的序号、最大序号和待执行的序号。还没执行过的序号写 "-"，数据库比代码新时待执行一栏写 ahead of files，
+// 执行过的迁移和文件对不上时写 mismatch。
 func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TARGET\tDRIVER\tVERSION\tLATEST\tPENDING")
@@ -155,7 +169,10 @@ func writeMigrations(w io.Writer, statuses []mmigrate.Status) error {
 			pending[i] = migrationNumber(v)
 		}
 		p := joinOrDash(pending)
-		if s.Version > s.Latest {
+		switch {
+		case s.Mismatch != nil:
+			p = "mismatch"
+		case s.Version > s.Latest:
 			p = "ahead of files"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", migrationTarget(s.Target), s.Driver, migrationNumber(s.Version), migrationNumber(s.Latest), p)

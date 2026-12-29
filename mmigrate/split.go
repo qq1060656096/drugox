@@ -1,6 +1,8 @@
 package mmigrate
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -20,6 +22,21 @@ const (
 type script struct {
 	statements    []string
 	noTransaction bool
+}
+
+// checksum 返回语句的校验值（SHA-256 的十六进制），记在记录表里，用来发现执行过的迁移又被改了。
+// 只看 SQL：-- 注释、空行、行尾的空白和换行符（Windows 的 \r\n）不同都不影响。
+func (s script) checksum() string {
+	h := sha256.New()
+	for _, stmt := range s.statements {
+		for line := range strings.SplitSeq(stmt, "\n") {
+			if code := stripComment(line); code != "" {
+				h.Write([]byte(code + "\n"))
+			}
+		}
+		h.Write([]byte{0}) // 隔开语句：几条合成一条也算改过
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // parseSQL 把迁移文件内容 src 按行拆成逐条执行的语句：
@@ -98,14 +115,17 @@ func directive(line string) (name string, ok bool) {
 }
 
 // endsStatement 判断 line 是否结束一条语句：去掉行尾的 -- 注释后以分号结尾，是时返回分号前面的内容。
-// 行首或空白后面的 -- 才算注释开始，和 goose 一样。
 func endsStatement(line string) (code string, ok bool) {
-	code = line
+	return strings.CutSuffix(stripComment(line), ";")
+}
+
+// stripComment 去掉 line 行尾的 -- 注释和空白。行首或空白后面的 -- 才算注释开始，和 goose 一样。
+func stripComment(line string) string {
 	for i := 0; i+1 < len(line); i++ {
 		if line[i] == '-' && line[i+1] == '-' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
-			code = line[:i]
+			line = line[:i]
 			break
 		}
 	}
-	return strings.CutSuffix(strings.TrimRight(code, " \t\r"), ";")
+	return strings.TrimRight(line, " \t\r")
 }

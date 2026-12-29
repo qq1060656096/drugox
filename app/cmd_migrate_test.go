@@ -101,6 +101,25 @@ func TestMigrate(t *testing.T) {
 	assert.Empty(t, out)
 	assert.Equal(t, "would skip local.default: the database is ahead of the files (version 000002, latest 000001)\n", errOut)
 
+	// 执行过的迁移和文件对不上：status 看得出来，up 和它的 --dry-run 都报错
+	replaced := migrations(map[string]string{
+		"local/000001_20261212_create_orders.order._.sql": "CREATE TABLE orders (id INTEGER PRIMARY KEY);",
+	})
+	const mismatch = "sqlite local.default: mmigrate: applied migration does not match its file: version 000001 was applied as " +
+		"20261210_create_users of module user, but the file is now 000001_20261212_create_orders.order._.sql; " +
+		"restore the applied file and give the new migration the next number"
+	out, errOut, err = run(t, replaced, "status")
+	require.NoError(t, err)
+	assert.Equal(t, ""+
+		"TARGET         DRIVER  VERSION  LATEST  PENDING\n"+
+		"local.default  sqlite  000002   000001  mismatch\n", out)
+	assert.Equal(t, "mmigrate: "+mismatch+"\n", errOut)
+	out, _, err = run(t, replaced, "up", "--dry-run")
+	require.EqualError(t, err, "mmigrate: "+mismatch)
+	assert.Empty(t, out)
+	_, _, err = run(t, replaced, "up")
+	require.EqualError(t, err, "mmigrate: up "+mismatch)
+
 	// 过滤后没有目标库：报错，部署脚本不会以为执行成功了
 	for _, args := range [][]string{{"status"}, {"up"}, {"up", "--dry-run"}} {
 		out, _, err = run(t, all, append(args, "--group", "missing")...)

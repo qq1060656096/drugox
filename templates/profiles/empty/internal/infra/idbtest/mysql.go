@@ -31,7 +31,7 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	db := fmt.Sprintf("idbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
 	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: mysql.Name, DSN: dsn}}})
 	require.NoError(tb, err)
-	defer admin.Close()
+	defer func() { _ = admin.Close() }()
 	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE DATABASE `"+db+"`").Error)
 	tb.Cleanup(func() {
 		admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: mysql.Name, DSN: dsn}}})

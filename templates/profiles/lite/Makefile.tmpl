@@ -13,6 +13,20 @@ export CGO_ENABLED := 1
 # 运行（包括 make test 里连数据库的测试）还要装 Oracle Instant Client，见 README。
 export CGO_ENABLED := 1
 {{- end}}
+{{- if .TestDSNEnv}}
+
+# make test、make check 里连数据库的测试用 make up 启动的 {{.DBName}}，每个测试建自己的临时库，不动开发库。
+# 没启动时测试失败，不会悄悄跳过。改过密码、端口或者要连别的实例时，设置同名的环境变量；设成空的就跳过这些测试。
+{{- if eq .DB "mysql"}}
+export {{.TestDSNEnv}} ?= root:drugox@tcp(127.0.0.1:13306)/?parseTime=true
+{{- else if eq .DB "postgres"}}
+export {{.TestDSNEnv}} ?= postgres://postgres:drugox@127.0.0.1:15432/postgres?sslmode=disable
+{{- else if eq .DB "sqlserver"}}
+export {{.TestDSNEnv}} ?= sqlserver://sa:Drugox_2026@127.0.0.1:11433?encrypt=disable
+{{- else if eq .DB "oracle"}}
+export {{.TestDSNEnv}} ?= oracle://system:drugox@127.0.0.1:11521/FREEPDB1
+{{- end}}
+{{- end}}
 {{- if .Filtered}}
 
 # 发布的程序只有 cmd/app/main.go 里 BuiltinCommands 列出的自带命令。init、lang 等开发、运维用的目标

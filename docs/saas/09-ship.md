@@ -42,7 +42,7 @@ make up
 make init
 ```
 
-首次 `make init` 会在公共库和默认业务库 `shop_biz_01` 建表。端口 13306 被占用时，启动前在 `.env` 里同步修改 `MYSQL_PORT`、`DB_DSN` 和 `DB_BUSINESS_DSN`。
+首次 `make init` 会在公共库和默认业务库 `shop_biz_01` 建表。跑测试用 `make test`：它让测试在这个 MySQL 里建自己的临时库；直接执行 `go test` 会跳过连数据库的测试，照样显示 `ok`。端口 13306 被占用时，启动前在 `.env` 里同步修改 `MYSQL_PORT`、`DB_DSN` 和 `DB_BUSINESS_DSN`，跑测试前再 `export IDB_TEST_MYSQL_DSN='root:drugox@tcp(127.0.0.1:<端口>)/?parseTime=true'`。
 
 这里新建了一个目录，是为了看清楚什么变了、什么没变。真实的项目在原来的仓库里开一个分支，把 `internal/module` 以外的文件覆盖过来。覆盖不会删掉只有 SQLite 才有的文件，要自己删掉 `cmd/app/driver.go`、`internal/infra/idbtest/sqlite.go` 和 `migrations/` 里的 `*.sqlite.sql`，留着会编译不过。然后用 `git diff` 检查，把自己改过的配置补回去。SQLite 里已有的数据要自己导进 MySQL。
 

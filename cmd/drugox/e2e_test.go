@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,6 +91,24 @@ func (p *project) check() {
 func (p *project) moduleNew(name string, args ...string) string {
 	p.t.Helper()
 	return run(p.t, p.dir, "go", append([]string{"tool", "drugox", "module", "new", name}, args...)...)
+}
+
+// publicProducts 确认 saas 项目的登录检查发现了刚生成的模块 product 不用登录，再把它的接口写进 publicRoutes。
+func (p *project) publicProducts() {
+	p.t.Helper()
+	stdout, stderr, err := runIn(p.dir, "go", "test", "./cmd/app")
+	require.Error(p.t, err, "the routes of a new module need no login")
+	require.Contains(p.t, stdout+stderr, "GET /products/{id} works without login")
+
+	const list = "var publicRoutes = []string{\n"
+	src := p.read("cmd/app/routes_test.go")
+	require.Contains(p.t, src, list)
+	p.write("cmd/app/routes_test.go", strings.Replace(src, list, list+`	"GET /products",
+	"POST /products",
+	"GET /products/{id}",
+	"PUT /products/{id}",
+	"DELETE /products/{id}",
+`, 1))
 }
 
 // build 编译项目的应用。
@@ -430,6 +449,9 @@ func TestE2EMatrix(t *testing.T) {
 			p := newProject(t, c.args...)
 			for _, m := range c.modules {
 				p.moduleNew(m[0], m[1:]...)
+			}
+			if slices.Contains(c.args, "saas") {
+				p.publicProducts()
 			}
 			p.check()
 		})

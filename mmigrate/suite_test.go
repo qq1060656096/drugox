@@ -73,6 +73,7 @@ func runSuite(t *testing.T, b backend) {
 	t.Run("failure and rerun", func(t *testing.T) { testFailureAndRerun(t, b) })
 	t.Run("groups sharing a database", func(t *testing.T) { testSharedDatabase(t, b) })
 	t.Run("legacy history", func(t *testing.T) { testLegacyHistory(t, b) })
+	t.Run("applied migration mismatch", func(t *testing.T) { testMismatch(t, b) })
 }
 
 // testContext 返回一分钟后超时的 ctx，避免测试卡住。
@@ -544,4 +545,82 @@ func testLegacyHistory(t *testing.T, b backend) {
 	require.NoError(t, m.Up(ctx, Filter{}))
 	assert.Equal(t, 2, strings.Count(logs.String(), "mmigrate up to date"), logs)
 	assert.NotContains(t, logs.String(), "imported")
+}
+
+// testMismatch 验证执行过的迁移和现在的文件对不上时，Up 报错、一个迁移都不执行，Status 也看得出来：
+// 序号换成了别的迁移、换了模块、语句改过。只改注释、空行和换行符不算。
+func testMismatch(t *testing.T, b backend) {
+	const (
+		first    = "000001_20261210_create_notes.note._.sql"
+		applied  = "CREATE TABLE notes (\n  id INTEGER -- 编号\n);\n"
+		next     = "000002_20261211_create_labels.note._.sql"
+		nextSQL  = "CREATE TABLE labels (id INTEGER);\n"
+		replaced = "000001_20261211_create_orders.order._.sql"
+	)
+	ctx := testContext(t)
+	mgr := singleDatabase(t, b)
+	m, _ := newMigrator(mgr, mapMigrations(map[string]string{first: applied}))
+	require.NoError(t, m.Up(ctx, Filter{}))
+
+	for _, tt := range []struct {
+		name  string
+		files map[string]string
+		want  string // 错误信息里要有的
+	}{
+		{"number reused", map[string]string{replaced: "CREATE TABLE orders (id INTEGER);", next: nextSQL},
+			"version 000001 was applied as 20261210_create_notes of module note, but the file is now " + replaced},
+		{"number reused without new migrations", map[string]string{replaced: "CREATE TABLE orders (id INTEGER);"}, "but the file is now " + replaced},
+		{"module changed", map[string]string{"000001_20261210_create_notes.memo._.sql": applied, next: nextSQL}, "of module note"},
+		{"statement changed", map[string]string{first: "CREATE TABLE notes (\n  id INTEGER,\n  title INTEGER\n);\n", next: nextSQL},
+			first + " was changed after it was applied"},
+		{"statement added", map[string]string{first: applied + "CREATE TABLE more (id INTEGER);\n"}, first + " was changed after it was applied"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, _ := newMigrator(mgr, mapMigrations(tt.files))
+			err := m.Up(ctx, Filter{})
+			require.ErrorIs(t, err, ErrMismatch)
+			assert.ErrorContains(t, err, "mmigrate: up "+b.driver+" default.default: ")
+			assert.ErrorContains(t, err, tt.want)
+			assertTables(t, ctx, b, mgr, defaultTarget, []string{"notes"}, []string{"orders", "labels", "more"})
+			assertHistory(t, ctx, b, mgr, defaultTarget, "note 20261210_create_notes")
+
+			statuses, err := m.Status(ctx, Filter{})
+			require.NoError(t, err)
+			require.Len(t, statuses, 1)
+			require.ErrorIs(t, statuses[0].Mismatch, ErrMismatch)
+			assert.ErrorContains(t, statuses[0].Mismatch, tt.want)
+			assert.Len(t, statuses[0].Pending, len(tt.files)-1)
+		})
+	}
+
+	// 只改注释、空行、换行符：照常执行后面的迁移
+	same := "-- 便签\r\n\r\nCREATE TABLE notes (\r\n\r\n  id INTEGER  -- 便签的编号\r\n);\r\n"
+	m, _ = newMigrator(mgr, mapMigrations(map[string]string{first: same, next: nextSQL}))
+	require.NoError(t, m.Up(ctx, Filter{}))
+	assertHistory(t, ctx, b, mgr, defaultTarget, "note 20261210_create_notes", "note 20261211_create_labels")
+
+	// 数据库比代码新时，文件里还有的那些照样核对
+	m, _ = newMigrator(mgr, mapMigrations(map[string]string{replaced: "CREATE TABLE orders (id INTEGER);"}))
+	require.ErrorIs(t, m.Up(ctx, Filter{}), ErrMismatch)
+
+	// 早先建的记录表没有 checksum 列：Status 照样能看，也不改表；Up 加上这一列。以前的记录只核对名字，新的两样都核对
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		require.NoError(t, tx.Migrator().DropColumn(&historyRow{}, "Checksum"))
+	})
+	const third = "000003_20261212_create_tags.note._.sql"
+	files := map[string]string{first: "CREATE TABLE notes (id INTEGER, title INTEGER);", next: nextSQL, third: "CREATE TABLE tags (id INTEGER);"}
+	m, _ = newMigrator(mgr, mapMigrations(files))
+	statuses, err := m.Status(ctx, Filter{})
+	require.NoError(t, err)
+	assert.Equal(t, []Status{{Target: defaultTarget, Driver: b.driver, Version: 2, Latest: 3, Pending: []int{3}, PendingFiles: []string{third}}}, statuses)
+	require.NoError(t, m.Up(ctx, Filter{}))
+	files[third] = "CREATE TABLE tags (id INTEGER, name INTEGER);"
+	m, _ = newMigrator(mgr, mapMigrations(files))
+	require.ErrorContains(t, m.Up(ctx, Filter{}), third+" was changed after it was applied")
+
+	// 校验值清空后不核对内容，只核对名字
+	in(t, ctx, mgr, defaultTarget, func(tx *gorm.DB) {
+		require.NoError(t, tx.Model(&historyRow{}).Where(&historyRow{Group: "default", Version: 3}).UpdateColumn("checksum", nil).Error)
+	})
+	require.NoError(t, m.Up(ctx, Filter{}))
 }

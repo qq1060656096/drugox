@@ -145,5 +145,5 @@ HTTP 请求   ─ entry/http.go ─────┐
 ## 开发与验证
 
 - 在项目根目录执行命令。第一次：{{if or .Compose (ne .DB "sqlite")}}`cp .env.example .env`、{{end}}{{if .Compose}}`make up`、{{end}}`make init`{{if .Has "serve"}}，再 `make run`{{end}}。
-- 提交前执行 `make check`：格式、vet、lint、测试。
+- 提交前执行 `make check`：格式、vet、lint、测试。{{if .TestDSNEnv}}先 `make up`：连数据库的测试要用它。直接执行 `go test` 时没设置 `{{.TestDSNEnv}}` 会跳过这些测试，照样显示 `ok`，不能当作通过。{{end}}
 - 密码等敏感值不写进 `config/config.yaml`：配置里写成 `${VAR}`，值放在 `.env`，`.env` 不提交。

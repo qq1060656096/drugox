@@ -14,16 +14,18 @@ drugox module new customer
 
 It generates `internal/module/customer/` with create, read, update and delete, validation, pagination and tests, and registers it in `cmd/app/main.go`.
 
-A generated module knows nothing of tenants: its table is in the shared database, and its API needs no login. You will change the table, data layer, service, login and tests.
+A generated module knows nothing of tenants: its table is in the shared database, and its API needs no login. You will change the table, data layer, service, login and tests. Until you are done, `make test` fails: `cmd/app/routes_test.go` checks every registered module and reports that the customer API works without a login.
 
 ## The table: into the business databases
 
-The migration you just generated has not run yet. Remove it and create one in the business group. Keep any migrations you have already applied.
+The migration you just generated has not run yet. Remove it and create one in the business group:
 
 ```bash
 rm migrations/default/*.customer.sqlite.sql
 drugox migrate new customer create_customers --group business --driver sqlite
 ```
+
+> If you have already run `make init` since generating the module, do not remove it: the next `make init` fails when an applied migration is gone. Keep it, run `drugox migrate new customer drop_customers --driver sqlite`, and write `DROP TABLE customers;` in the new file.
 
 It prints the name of the new file, which is in `migrations/business/`. Replace its contents with the following, which has a column `tenant_id` and its index on top of the generated table:
 
@@ -217,9 +219,10 @@ func TestTenantIsolation(t *testing.T) {
 			_, err = repo.Update(ctx, &biz.Customer{ID: id, Name: "stolen", Status: biz.StatusActive})
 			assert.ErrorIs(t, err, biz.ErrNotFound, "tenant %d updates", tenant)
 			assert.ErrorIs(t, repo.Delete(ctx, id), biz.ErrNotFound, "tenant %d deletes", tenant)
-			_, total, err := repo.List(ctx, 1, 20)
+			items, total, err := repo.List(ctx, 1, 20)
 			require.NoError(t, err)
-			assert.Zero(t, total, "tenant %d lists", tenant)
+			assert.Empty(t, items, "tenant %d lists", tenant)
+			assert.Zero(t, total, "tenant %d counts", tenant)
 		})
 	}
 	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
