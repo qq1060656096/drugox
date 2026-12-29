@@ -4,6 +4,7 @@ package mmigrate
 
 import (
 	"database/sql"
+	"fmt"
 	"net/url"
 	"testing"
 	"time"
@@ -128,6 +129,51 @@ func TestIntegrationOracle(t *testing.T) {
 			return name
 		},
 	})
+}
+
+// TestIntegrationOracleCompileErrors 验证编译有错的存储过程、触发器让迁移报错、不写记录：Oracle 照样建出对象，只返回一个警告。
+// 独立库和共享连接上的库都验证；改好后重新 Up 从这个迁移接着执行。
+func TestIntegrationOracleCompileErrors(t *testing.T) {
+	dsn := testutil.OracleDSN(t)
+	admin := openAdmin(t, "godror", dsn)
+	b := backend{driver: "oracle", dsn: dsn, newDatabase: func(t *testing.T) string {
+		name := testutil.RandomName(t, "drugox_mmigrate")
+		adminExec(t, admin, "CREATE USER "+name+" NO AUTHENTICATION QUOTA UNLIMITED ON USERS", "DROP USER "+name+" CASCADE")
+		return name
+	}}
+	block := func(body string) string {
+		return "-- +mmigrate StatementBegin\n" + body + "\n-- +mmigrate StatementEnd\n"
+	}
+	const first, second = "000001_20261210_create_notes.note._.sql", "000002_20261211_create_code.note._.sql"
+	tests := []struct{ name, broken, fixed string }{
+		{"procedure", "CREATE OR REPLACE PROCEDURE touch_notes AS BEGIN UPDATE missing SET id = 1; END;", "CREATE OR REPLACE PROCEDURE touch_notes AS BEGIN UPDATE notes SET id = 1; END;"},
+		{"trigger", "CREATE OR REPLACE TRIGGER notes_id BEFORE INSERT ON notes FOR EACH ROW BEGIN missing; END;", "CREATE OR REPLACE TRIGGER notes_id BEFORE INSERT ON notes FOR EACH ROW BEGIN :NEW.id := 7; END;"},
+	}
+	for _, tt := range tests {
+		for _, shared := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s shared %t", tt.name, shared), func(t *testing.T) {
+				ctx := testContext(t)
+				database := b.newDatabase(t)
+				tg, conn := defaultTarget, mdb.ConnConfig{Driver: "oracle", DSN: dsn}
+				var opts []Option
+				if shared {
+					tg.Database = database
+					opts = append(opts, WithDatabases(tg.Group, tg.Conn, database))
+				} else {
+					conn.DSN = targetDSN(t, b, database)
+				}
+				mgr := openManager(t, mdb.Config{tg.Group: {tg.Conn: conn}})
+				up := func(code string) error {
+					return New(mgr, mapMigrations(map[string]string{first: "CREATE TABLE notes (id INTEGER);\nINSERT INTO notes (id) VALUES (1);\n", second: block(code)}), opts...).Up(ctx, Filter{})
+				}
+				err := up(tt.broken)
+				require.ErrorContains(t, err, "version 000002 ("+second+"): statement 1: ORA-24344")
+				assertHistory(t, ctx, b, mgr, tg, "note 20261210_create_notes")
+				require.NoError(t, up(tt.fixed))
+				assertHistory(t, ctx, b, mgr, tg, "note 20261210_create_notes", "note 20261211_create_code")
+			})
+		}
+	}
 }
 
 // openAdmin 用 database/sql 打开一个建库、删库用的连接，测试结束时关闭。

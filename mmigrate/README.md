@@ -162,6 +162,15 @@ END;
 
 PostgreSQL 的 `$$ … $$` 函数、Oracle 的 PL/SQL 块也一样要标出来。MySQL 命令行的 `DELIMITER`、SQL Server 的 `GO` 不是 SQL，不支持，用 `StatementBegin`/`StatementEnd` 代替。
 
+Oracle 上存储过程、触发器、包编译有错时，对象照样建出来，但是不能用。迁移这时报 `ORA-24344: A compilation error occurred while creating an object.`，不写记录。具体的错误到库里查：
+
+```sql
+SELECT name, type, line, text FROM all_errors
+WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') ORDER BY name, sequence;
+```
+
+改好文件后重新 `Up`。有错的对象还在，所以用 `CREATE OR REPLACE` 写，只写 `CREATE` 时重新执行会报 `ORA-00955`。`CREATE FORCE VIEW` 引用还没有的表也会报这个错，先建它引用的对象。
+
 单独一行写 `-- +mmigrate NoTransaction` 时，这个文件不放进事务，用于 PostgreSQL 的 `CREATE INDEX CONCURRENTLY` 等不能在事务里执行的语句。
 
 ### 检查
@@ -328,7 +337,7 @@ go test ./mmigrate/...
 ```
 
 - 单元测试覆盖文件名和序号检查、`Check`、按行拆分语句、`Create`、过滤、`NoTransaction`。`example_test.go` 里的 `ExampleParseFile`、`ExampleCreate` 带 `// Output:`，会作为测试运行；`ExampleMigrator` 要连 MySQL，只编译不运行。
-- `suite_test.go` 是在真实数据库上跑的同一套用例：单库、多租户库、`Status` 和新加的迁移、数据库比代码新、迁移文件不合法时什么都不执行、没有配置的分组、各数据库的 `StatementBegin`/`StatementEnd` 块（触发器、函数、PL/SQL）、失败后修好重跑。迁移目录在 `testdata` 里，每种数据库一份建表文件，加列、加索引用通用文件。
+- `suite_test.go` 是在真实数据库上跑的同一套用例：单库、多租户库、`Status` 和新加的迁移、数据库比代码新、迁移文件不合法时什么都不执行、没有配置的分组、各数据库的 `StatementBegin`/`StatementEnd` 块（触发器、函数、PL/SQL）、失败后修好重跑。Oracle 另外验证编译有错的存储过程和触发器会报错。迁移目录在 `testdata` 里，每种数据库一份建表文件，加列、加索引用通用文件。
 - SQLite 的套件在单元测试里运行，每个用例一个临时数据库文件（需要 cgo）；SQLite 不能切库，多库用例跳过。
 
 MySQL、PostgreSQL、SQL Server、Oracle 的套件是集成测试，环境变量和 [mdb](../mdb/README.md#测试) 的一样，没有设置时跳过：
@@ -341,4 +350,4 @@ go test -race -tags integration ./mmigrate/...
 ```
 
 - DSN 不带库名。每个用例建自己的库（PostgreSQL、Oracle 是 schema），名字形如 `drugox_mmigrate_1a2b3c4d`，测试结束后删除。
-- 已在 MySQL 9.7、PostgreSQL 18、SQL Server 2022 上验证。Oracle 的套件需要 Oracle Instant Client 和 `DRUGOX_TEST_ORACLE_DSN`，还没有在真实的 Oracle 上验证过。
+- 已在 MySQL 9.7、PostgreSQL 18、SQL Server 2022、Oracle Free 23.26 上验证。Oracle 的套件需要 Oracle Instant Client 和 `DRUGOX_TEST_ORACLE_DSN`。

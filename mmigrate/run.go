@@ -3,8 +3,10 @@ package mmigrate
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -166,8 +168,9 @@ func (m *Migrator) applyWhole(ctx context.Context, tx *gorm.DB, tk task, s step)
 // 否则（MySQL、Oracle 或文件写了 NoTransaction）失败时前面执行过的语句已经生效，记录不插入。
 func apply(tx *gorm.DB, inTx bool, group string, s step) error {
 	run := func(tx *gorm.DB) error {
+		stmts := withMigrationArgs(tx)
 		for i, stmt := range s.statements {
-			if err := tx.Exec(stmt).Error; err != nil {
+			if err := stmts.Exec(stmt).Error; err != nil {
 				return fmt.Errorf("statement %d: %w", i+1, err)
 			}
 		}
@@ -180,6 +183,35 @@ func apply(tx *gorm.DB, inTx bool, group string, s step) error {
 		return tx.Transaction(run)
 	}
 	return run(tx)
+}
+
+// argsDialector 由要在迁移语句上多带驱动选项的方言实现，见 mdb/oracle：Oracle 上编译失败的存储过程、触发器只有带上选项
+// 才报错。放在接口里，本包就不用依赖要 cgo 的驱动。
+type argsDialector interface {
+	MigrationArgs() []any
+}
+
+// withMigrationArgs 返回执行迁移语句用的会话：方言实现了 argsDialector 时，每条语句都多带它的参数，tx 本身不变。
+// 不能用 Exec 的参数传：GORM 会拿它替换语句里的 ? 和 @。
+func withMigrationArgs(tx *gorm.DB) *gorm.DB {
+	d, ok := tx.Dialector.(argsDialector)
+	if !ok {
+		return tx
+	}
+	stmts := tx.Session(&gorm.Session{NewDB: true, Context: tx.Statement.Context})
+	stmts.Statement.ConnPool = argsPool{ConnPool: tx.Statement.ConnPool, args: d.MigrationArgs()}
+	return stmts
+}
+
+// argsPool 在 ConnPool 的每次执行后面多带 args。
+type argsPool struct {
+	gorm.ConnPool
+	args []any
+}
+
+// ExecContext 执行 query，参数是 args 后面加上 p.args。
+func (p argsPool) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return p.ConnPool.ExecContext(ctx, query, slices.Concat(args, p.args)...)
 }
 
 // pin 为独立库和共享库借用固定连接，一个文件里的语句都在同一会话上执行。

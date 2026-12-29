@@ -66,6 +66,8 @@
 // 单独一行写 -- +mmigrate NoTransaction 时，这个文件不放进事务，用于 PostgreSQL 的 CREATE INDEX CONCURRENTLY
 // 等不能在事务里执行的语句。不支持 SQL Server 的 GO，用 StatementBegin/End 代替。
 //
+// Oracle 上存储过程、触发器、包编译有错时报 ORA-24344，不写记录；有错的对象已经建出来，所以用 CREATE OR REPLACE 写。
+//
 // # 检查
 //
 // 每次操作（包括 Status）开始时、还没连数据库就检查所有选中的迁移，有问题就返回错误，一个库都不动：
