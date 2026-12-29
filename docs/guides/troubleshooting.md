@@ -94,6 +94,8 @@ SSE 等一直推送的响应每隔 30s 断一次也是这个原因，处理器�
 
 `migrate up` 出错就停。PostgreSQL、SQLite、SQL Server 上失败的迁移整个回滚，改好迁移文件重新执行即可；MySQL、Oracle 的 DDL 自动提交，失败前执行过的语句已经生效，先手工修好数据库，再改好迁移文件重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。已经执行过的迁移不要改，改表结构用 `go tool drugox migrate new` 新增迁移。
 
+文件里写了 `-- +mmigrate NoTransaction` 时，PostgreSQL、SQLite、SQL Server 上也不回滚，要和 MySQL 一样先手工撤销已经生效的语句，直接重新执行会报 `column "…" of relation "…" already exists` 这类错误。PostgreSQL 的 `CREATE INDEX CONCURRENTLY` 失败后还会留下无效的索引，要先 `DROP INDEX CONCURRENTLY`，不能只加 `IF NOT EXISTS`，步骤也在上面的链接里。
+
 ### 迁移报 `applied migration does not match its file`
 
 执行过的迁移被删掉、换掉或者改过。迁移只执行一次，再改也不会生效，所以 `migrate up` 停下，这个库一个迁移都不执行。错误里写着是哪个序号：

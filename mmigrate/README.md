@@ -16,6 +16,8 @@ import "github.com/qq1060656096/drugox/mmigrate"
 | SQLite | `sqlite` | 整个文件回滚 |
 | Oracle | `oracle` | 前面的语句已经生效 |
 
+写了 [`NoTransaction`](#不放进事务) 的文件在哪种数据库上都不回滚，前面的语句已经生效。
+
 在 drugox 应用里不用直接调用本包：项目用 `app.Options` 的 `Migrations` 字段提供迁移目录，用应用的 `migrate up`、`migrate status` 命令执行，见 [app](../app/README.md#数据库迁移)；`drugox migrate new` 生成新的迁移文件。下面是本包本身的用法。
 
 ## 特点
@@ -171,7 +173,15 @@ WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') ORDER BY name, sequence;
 
 改好文件后重新 `Up`。有错的对象还在，所以用 `CREATE OR REPLACE` 写，只写 `CREATE` 时重新执行会报 `ORA-00955`。`CREATE FORCE VIEW` 引用还没有的表也会报这个错，先建它引用的对象。
 
-单独一行写 `-- +mmigrate NoTransaction` 时，这个文件不放进事务，用于 PostgreSQL 的 `CREATE INDEX CONCURRENTLY` 等不能在事务里执行的语句。
+### 不放进事务
+
+单独一行写 `-- +mmigrate NoTransaction` 时，这个文件不放进事务，用于 PostgreSQL 的 `CREATE INDEX CONCURRENTLY` 等不能在事务里执行的语句。失败时前面的语句不回滚（恢复步骤见[执行过程](#执行过程)），所以别的改动放到另外的文件里，这个文件写成可以重新执行的，失败后处理好数据直接重新 `Up`：
+
+```sql
+-- +mmigrate NoTransaction
+DROP INDEX CONCURRENTLY IF EXISTS uk_books_isbn;
+CREATE UNIQUE INDEX CONCURRENTLY uk_books_isbn ON books (isbn);
+```
 
 ### 检查
 
@@ -248,6 +258,16 @@ func TestMigrations(t *testing.T) {
 
 - **PostgreSQL、SQLite、SQL Server**：DDL 能放进事务，每个迁移文件和它的记录在一个事务里执行，失败时整个回滚。改好迁移文件后重新 `Up` 即可。
 - **MySQL、Oracle**：DDL 会自动提交，逐条执行。失败时前面执行过的语句已经生效，这个迁移的记录不插入。先根据错误手工修好数据库，再改好迁移文件重新 `Up`，会从失败的那个迁移接着执行。
+- **写了 `NoTransaction` 的文件**：和 MySQL 一样，PostgreSQL、SQLite、SQL Server 上也不回滚。错误里写着是第几条语句，先手工撤销它前面的，再重新 `Up`，不然会报列、表已经存在。
+
+PostgreSQL 的 `CREATE INDEX CONCURRENTLY` 失败时（如唯一索引遇到重复的数据），还会留下一个同名的无效索引：查询不用它，写入却照样要维护它。先查出来删掉，处理好数据再重新 `Up`：
+
+```sql
+SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;
+DROP INDEX CONCURRENTLY uk_books_isbn;
+```
+
+不要只加 `IF NOT EXISTS`：无效的索引也算存在，重新 `Up` 会跳过建索引、记成执行过，索引仍然无效，唯一索引也不保证不重复。
 
 执行到一半时进程被强杀（SIGKILL，如 Kubernetes 的宽限时间到了）或者和数据库断开，能放进事务的整个回滚，重新 `Up` 即可。MySQL、Oracle 和写了 `NoTransaction` 的文件没有事务，正在执行的语句可能已经生效、甚至还在数据库里执行，这个迁移却没有记录：先确认它结束了（MySQL 用 `SHOW PROCESSLIST`），再核对文件里的语句哪些生效了，手工撤销或补齐后才重新 `Up`，否则 `INSERT`、`UPDATE` 会执行两遍。
 
