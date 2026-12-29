@@ -469,6 +469,30 @@ return a.Run(ctx)
 - 某一步出错不影响后面的步骤，所有错误用 `errors.Join` 汇总。
 - 多次调用安全，之后的调用返回第一次的结果。
 
+### 长连接怎么退出
+
+`Shutdown` 等正在处理的请求自己结束，不取消请求的 ctx。SSE、长轮询这类一直不结束的处理器不会知道服务要关了：`serve` 等满 `http.shutdown_timeout` 才强制断开，报 `app: shutdown http server: context deadline exceeded`，退出码是 1。让处理器自己监听退出信号，收到后返回：
+
+```go
+r.Get("/events", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) error {
+	ctx, stop := signal.NotifyContext(r.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// ……取消写期限，写响应头
+	for {
+		select {
+		case <-ctx.Done(): // 客户端断开，或者服务要关了
+			return nil
+		case e := <-events:
+			// ……写一条事件
+		}
+	}
+}))
+```
+
+- 和 `serve` 监听的是同样的两个信号，各收各的，互不影响。发信号后处理器马上返回，`serve` 接着正常退出，退出码是 0；浏览器的 `EventSource` 会自动重连到别的实例。
+- 完整的 SSE 处理器见 [SSE 和流式响应](../mhttpx/README.md#sse-和流式响应)。
+- WebSocket 接管了连接，`Shutdown` 不等它，进程退出时直接断开；要先发关闭帧的也这样监听。
+
 ## 配置
 
 配置文件默认是 `config/config.yaml`，`.env` 默认是项目根目录下的 `.env`（不存在时忽略），都可以用命令行的 `--config`、`--env-file` 或 `Options` 改。配置文件里可以写 `${VAR}`、`${VAR:-默认值}`，读取规则见 [mconfig](../mconfig/README.md#环境变量)。

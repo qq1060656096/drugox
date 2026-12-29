@@ -248,6 +248,7 @@ r.Get("/events", mhttpx.Handle(func(w http.ResponseWriter, r *http.Request) erro
 - 生成大文件之类有尽头的响应不要取消，改成够用的期限，如 `rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))`，客户端不收数据时才不会一直占着连接。
 - 装了 [`Timeout`](#timeout)（`http.request_timeout` 大于 0）时，`r.Context()` 到时间也会结束，上面的例子就停止推送；浏览器的 `EventSource` 会自动重连。
 - WebSocket 接管了连接，写期限已经被 `net/http` 取消，不用处理。
+- 用 `app` 包时，服务关停不会取消 `r.Context()`，处理器还要监听退出信号，否则每次发布都要等满 `http.shutdown_timeout`，见[长连接怎么退出](../app/README.md#长连接怎么退出)。
 
 ## 错误格式
 
