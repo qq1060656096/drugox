@@ -181,6 +181,32 @@ func (d *DB) Use(ctx context.Context, fn func(tx *gorm.DB) error) error {
 
 请求头只认标准的 `Accept-Language`，不再看 `X-Language`；配置里写了 `lang.header`，或 `lang.negotiation` 里有 `header` 时启动报错，删掉即可。用 `X-Language` 选语言的客户端改成发 `Accept-Language`。
 
+### 要用 module new 时：分组 business 改名为 default
+
+0.4 的 `module new` 把模块放在 `default` 分组里，测试用 `internal/infra/idbtest`，这两样 0.3 生成的项目都没有。不改的话，项目原有的模块照常运行，但 `module new` 会报 `config/config.yaml 的 database.default 里没有连接`。以后还要生成模块的，在升级后第一次执行 `migrate up` 之前改好名：
+
+1. 迁移目录改名。只有租户库模块的项目没有 `migrations/business/`，跳过这一步：
+
+   ```bash
+   git mv migrations/business migrations/default
+   ```
+
+2. `config/config.yaml` 的 `database.business` 改成 `database.default`，下面的连接不变。
+3. `internal/infra/bizdb/doc.go` 的 `Group = "business"` 改成 `Group = "default"`，`bizdb_test.go` 的 `TestTenancy` 里两处 `"business"` 也改成 `"default"`。
+4. 部署脚本里的 `--group business` 改成 `--group default`。
+5. 用新版本、同样的数据库生成一个参照项目，把 `idbtest` 拷过来：
+
+   ```bash
+   go tool drugox new /tmp/ref --mod-path <本项目的模块路径> --name <本项目的名字> --db <本项目的数据库>
+   cp -R /tmp/ref/internal/infra/idbtest internal/infra/
+   go mod tidy
+   ```
+
+然后做下面的[检查](#检查)，通过后就能用 `go tool drugox module new <名字>` 生成模块了。新模块和原有的有两点不同：
+
+- 不分租户，直接用 `mdb.Default` 读写，不经过 `bizdb`：`--with-tenant-rows`、`--with-tenant-dbs` 两个参数已经删掉。
+- 不是 SQLite 的项目，新模块的测试读环境变量 `IDB_TEST_<数据库>_DSN`，原有模块的测试读 `BIZDB_TEST_<数据库>_DSN`，两个都要设，值一样；没设置时跳过用到数据库的测试。
+
 ### 检查
 
 ```bash
