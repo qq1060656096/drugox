@@ -191,9 +191,9 @@ func moduleMigrations(src fs.FS, group, module, driver string) ([]templateMigrat
 	return slices.DeleteFunc(list, func(tm templateMigration) bool { return tm.module != module }), err
 }
 
-// migrationName 返回迁移文件名：序号 version、日期是 now 的 UTC 日期。
+// migrationName 返回迁移文件名：序号 version、日期是 now 的日期（now 是 time.Now()，就是本地日期）。
 func migrationName(version int, now time.Time, name, module, driver string) string {
-	return mmigrate.File{Version: version, Date: now.UTC().Format("20060102"), Name: name, Module: module, Driver: driver}.String()
+	return mmigrate.File{Version: version, Date: now.Format("20060102"), Name: name, Module: module, Driver: driver}.String()
 }
 
 // lastMigration 返回目录 dir 里迁移的最大序号，目录不存在时是 0。

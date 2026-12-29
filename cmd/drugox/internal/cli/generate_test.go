@@ -189,7 +189,7 @@ func TestModuleMigrations(t *testing.T) {
 
 func TestMigrationName(t *testing.T) {
 	now := time.Date(2026, 12, 15, 23, 30, 0, 0, time.FixedZone("UTC-8", -8*3600))
-	assert.Equal(t, "000012_20261216_create_products.product.sqlite.sql", migrationName(12, now, "create_products", "product", "sqlite"), "the date is in UTC")
+	assert.Equal(t, "000012_20261215_create_products.product.sqlite.sql", migrationName(12, now, "create_products", "product", "sqlite"), "the date is the local one")
 }
 
 func TestLastMigration(t *testing.T) {

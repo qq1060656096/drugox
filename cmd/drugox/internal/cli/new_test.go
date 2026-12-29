@@ -458,8 +458,8 @@ func TestNewDatabases(t *testing.T) {
 	}
 }
 
-// today 返回今天（UTC）的日期，迁移文件名里的格式。
-func today() string { return time.Now().UTC().Format("20060102") }
+// today 返回今天（本地时区）的日期，迁移文件名里的格式。
+func today() string { return time.Now().Format("20060102") }
 
 func TestNewProfiles(t *testing.T) {
 	for _, ex := range profiles[1:] {

@@ -12,7 +12,7 @@ import (
 )
 
 func TestCreate(t *testing.T) {
-	// 12 月 12 日 07:30 +08:00 即 UTC 12 月 11 日 23:30，日期按 UTC 算
+	// 12 月 12 日 07:30 +08:00 即 UTC 12 月 11 日 23:30，日期按 now 自己的时区算
 	now := time.Date(2026, 12, 12, 7, 30, 0, 0, time.FixedZone("CST", 8*3600))
 	tests := []struct {
 		name     string
@@ -22,14 +22,14 @@ func TestCreate(t *testing.T) {
 		drivers  []string
 		want     []string
 	}{
-		{name: "dir is created", dir: "migrations/default", migName: "create_orders", want: []string{"000001_20261211_create_orders.order._.sql"}},
-		{name: "empty dir", dir: ".", migName: "add_order_note_2", want: []string{"000001_20261211_add_order_note_2.order._.sql"}},
+		{name: "dir is created", dir: "migrations/default", migName: "create_orders", want: []string{"000001_20261212_create_orders.order._.sql"}},
+		{name: "empty dir", dir: ".", migName: "add_order_note_2", want: []string{"000001_20261212_add_order_note_2.order._.sql"}},
 		{
 			name:    "one file per driver",
 			dir:     ".",
 			migName: "create_users",
 			drivers: []string{"postgres", "mysql"},
-			want:    []string{"000001_20261211_create_users.order.postgres.sql", "000001_20261211_create_users.order.mysql.sql"},
+			want:    []string{"000001_20261212_create_users.order.postgres.sql", "000001_20261212_create_users.order.mysql.sql"},
 		},
 		{
 			// 专用文件加一个通用文件，给其他数据库用
@@ -37,7 +37,7 @@ func TestCreate(t *testing.T) {
 			dir:     ".",
 			migName: "add_note",
 			drivers: []string{"mysql", "_"},
-			want:    []string{"000001_20261211_add_note.order.mysql.sql", "000001_20261211_add_note.order._.sql"},
+			want:    []string{"000001_20261212_add_note.order.mysql.sql", "000001_20261212_add_note.order._.sql"},
 		},
 		{
 			// 序号接着分组里最大的编，和已有文件的日期、模块、驱动无关
@@ -45,7 +45,7 @@ func TestCreate(t *testing.T) {
 			dir:      ".",
 			existing: []string{"000001_20261201_create_orders.order.mysql.sql", "000001_20261201_create_orders.order.postgres.sql", "000002_20261215_add_note.user._.sql"},
 			migName:  "add_index",
-			want:     []string{"000003_20261211_add_index.order._.sql"},
+			want:     []string{"000003_20261212_add_index.order._.sql"},
 		},
 		{
 			// 序号有缺口时也只取最大的加 1；缺口在执行时报错
@@ -53,7 +53,7 @@ func TestCreate(t *testing.T) {
 			dir:      ".",
 			existing: []string{"000001_20261201_a.user._.sql", "000009_20261201_b.user._.sql"},
 			migName:  "c",
-			want:     []string{"000010_20261211_c.order._.sql"},
+			want:     []string{"000010_20261212_c.order._.sql"},
 		},
 		{
 			name: "other files are ignored",
@@ -63,7 +63,7 @@ func TestCreate(t *testing.T) {
 				"000005_20261201_old.mysql.sql", "000002_20261201_a.user._.sql",
 			},
 			migName: "b",
-			want:    []string{"000003_20261211_b.order._.sql"},
+			want:    []string{"000003_20261212_b.order._.sql"},
 		},
 	}
 	for _, tt := range tests {
@@ -89,7 +89,7 @@ func TestCreate(t *testing.T) {
 			// 新文件能被读进同一个序号
 			f, ok := ParseFile(names[0])
 			require.True(t, ok)
-			assert.Equal(t, File{Version: f.Version, Date: "20261211", Name: tt.migName, Module: "order", Driver: f.Driver}, f)
+			assert.Equal(t, File{Version: f.Version, Date: "20261212", Name: tt.migName, Module: "order", Driver: f.Driver}, f)
 
 			// 只多了这些文件，已有文件不变
 			entries, err := os.ReadDir(dir)
@@ -152,7 +152,7 @@ func TestCreateInvalidName(t *testing.T) {
 
 func TestCreateNoVersionLeft(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "999999_20261211_last.order._.sql"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "999999_20261212_last.order._.sql"), nil, 0o644))
 
 	paths, err := Create(dir, "order", "one_more", time.Now())
 	require.EqualError(t, err, "mmigrate: no version left after 999999 in "+dir)

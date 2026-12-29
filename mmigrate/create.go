@@ -14,8 +14,8 @@ import (
 // 传了时每个驱动生成一个 <序号>_<日期>_<name>.<module>.<驱动>.sql，共用同一个序号，路径按 drivers 的顺序返回。
 // drivers 里可以有 Generic（_），表示同时生成通用文件，给没有专用文件的数据库用。
 //
-// 序号是 dir 里已有迁移的最大序号加 1，6 位数字，第一个是 000001；日期是 now 换算成 UTC 后的 YYYYMMDD，
-// 只用来看文件是哪天建的，不影响执行顺序。迁移只能往前，没有回退用的文件。
+// 序号是 dir 里已有迁移的最大序号加 1，6 位数字，第一个是 000001；日期是 now 在自己时区里的 YYYYMMDD
+// （传 time.Now() 就是本地日期），只用来看文件是哪天建的，不影响执行顺序。迁移只能往前，没有回退用的文件。
 // dir 不存在时会创建。name 只能是小写字母、数字、下划线；module 小写字母开头，只能是小写字母、数字、下划线，
 // 最长 64 个字符；驱动名只能是小写字母、数字或者 _，重复时也返回 ErrInvalidName。驱动名是否认识要到执行时才检查。
 // 文件已存在时返回包装了 fs.ErrExist 的错误，这次已经建好的文件会删掉，不覆盖任何文件。
@@ -73,7 +73,7 @@ func PlanCreate(dir, module, name string, now time.Time, drivers ...string) ([]s
 		return nil, fmt.Errorf("mmigrate: no version left after %0*d in %s", versionDigits, last, dir)
 	}
 
-	f := File{Version: last + 1, Date: now.UTC().Format(dateLayout), Name: name, Module: module}
+	f := File{Version: last + 1, Date: now.Format(dateLayout), Name: name, Module: module}
 	paths := make([]string, 0, len(drivers))
 	for _, d := range drivers {
 		f.Driver = d

@@ -15,19 +15,19 @@ import (
 
 func TestMigrateNew(t *testing.T) {
 	dir := newProject(t, "--profile", "lite")
-	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.FixedZone("CST", 8*3600)) // UTC 12 月 20 日
+	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.FixedZone("CST", 8*3600)) // UTC 还是 12 月 20 日，文件名用本地日期
 
 	// 不传 --driver：一个所有数据库通用的文件，接在 book 的建表迁移后面
 	var out bytes.Buffer
 	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "book", Name: "add_books_slug", Group: "default"}, now))
 	assert.Equal(t, ""+
 		"Created migration files:\n"+
-		"  migrations/default/000002_20261220_add_books_slug.book._.sql\n"+
+		"  migrations/default/000002_20261221_add_books_slug.book._.sql\n"+
 		"\n"+
 		"Next steps:\n"+
 		"  - write the SQL in the files, ending every statement with a semicolon\n"+
 		"  - run make init (or go run -tags drugox_app_all_commands ./cmd/app migrate up) to apply the migrations\n", out.String())
-	data, err := os.ReadFile(filepath.Join(dir, "migrations/default/000002_20261220_add_books_slug.book._.sql"))
+	data, err := os.ReadFile(filepath.Join(dir, "migrations/default/000002_20261221_add_books_slug.book._.sql"))
 	require.NoError(t, err)
 	assert.Empty(t, data, "the file is empty")
 
@@ -36,14 +36,14 @@ func TestMigrateNew(t *testing.T) {
 	opts := migrateNewOptions{Module: "report", Name: "create_reports", Group: "default", Drivers: []string{"mysql", "postgres", "_"}}
 	require.NoError(t, runMigrateNew(t.Context(), &out, dir, opts, now))
 	assert.Contains(t, out.String(), ""+
-		"  migrations/default/000003_20261220_create_reports.report.mysql.sql\n"+
-		"  migrations/default/000003_20261220_create_reports.report.postgres.sql\n"+
-		"  migrations/default/000003_20261220_create_reports.report._.sql\n")
+		"  migrations/default/000003_20261221_create_reports.report.mysql.sql\n"+
+		"  migrations/default/000003_20261221_create_reports.report.postgres.sql\n"+
+		"  migrations/default/000003_20261221_create_reports.report._.sql\n")
 
 	// 新分组从 000001 开始
 	out.Reset()
 	require.NoError(t, runMigrateNew(t.Context(), &out, dir, migrateNewOptions{Module: "audit", Name: "create_audit_logs", Group: "audit"}, now))
-	assert.FileExists(t, filepath.Join(dir, "migrations/audit/000001_20261220_create_audit_logs.audit._.sql"))
+	assert.FileExists(t, filepath.Join(dir, "migrations/audit/000001_20261221_create_audit_logs.audit._.sql"))
 }
 
 func TestMigrateNewEmbedHint(t *testing.T) {

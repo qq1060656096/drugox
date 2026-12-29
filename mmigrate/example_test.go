@@ -24,7 +24,7 @@ func ExampleParseFile() {
 	// 000003_20261211_add_order_note.order._.sql
 }
 
-// Create 在分组目录里生成空的迁移文件，序号是目录里已有的最大序号加 1，日期是 now 的 UTC 日期。
+// Create 在分组目录里生成空的迁移文件，序号是目录里已有的最大序号加 1，日期是 now 的日期。
 // 不传驱动名时生成通用的 ._.sql，传了时每种数据库一个文件。
 func ExampleCreate() {
 	root, err := os.MkdirTemp("", "mmigrate-example")

@@ -30,7 +30,7 @@ const versionDigits = 6
 // maxVersion 是最大的迁移序号。
 const maxVersion = 999999
 
-// dateLayout 是迁移文件名里日期的格式 YYYYMMDD（UTC）。
+// dateLayout 是迁移文件名里日期的格式 YYYYMMDD。
 const dateLayout = "20060102"
 
 // fileFormat 是迁移文件名的格式说明，用在错误信息里。
@@ -53,7 +53,7 @@ var (
 type File struct {
 	// Version 是序号，决定执行顺序，1 到 999999。
 	Version int
-	// Date 是建文件那天的 UTC 日期 YYYYMMDD，只给人看，不影响执行顺序。
+	// Date 是建文件那天的本地日期 YYYYMMDD，只给人看，不影响执行顺序。
 	Date string
 	// Name 是迁移名，说明这个迁移做什么，如 add_order_note。
 	Name string

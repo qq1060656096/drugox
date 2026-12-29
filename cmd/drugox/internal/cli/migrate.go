@@ -73,7 +73,7 @@ func migrateNewCommand(ctx context.Context) *cobra.Command {
 		Long: mlang.T(ctx, `Run it in the project root (the directory with go.mod). It creates empty migration files in
 migrations/<--group>/ (by default the group that already has the module's migrations, else default), named
 <number>_<date>_<name>.<module>.<driver>.sql: the number is the largest
-number in the group plus 1, the date is today (UTC), and the module only labels the file.
+number in the group plus 1, the date is today (local time), and the module only labels the file.
 
 Without --driver it creates one file for every database, with _ as the driver. With --driver it creates
 one file per driver sharing the number; add _ to also create a file for the other databases.
@@ -103,7 +103,7 @@ created: it prints the file names it would create.`),
 	return cmd
 }
 
-// runMigrateNew 在项目根目录 root 的 migrations/<分组>/ 下生成迁移文件，日期是 now 的 UTC 日期，提示写到 out。
+// runMigrateNew 在项目根目录 root 的 migrations/<分组>/ 下生成迁移文件，日期是 now 的日期，提示写到 out。
 // 项目没有数据库（.drugox.yaml 里 db: none）时返回包装 errNoDatabase 的错误。
 func runMigrateNew(ctx context.Context, out io.Writer, root string, opts migrateNewOptions, now time.Time) error {
 	if !migrationModuleRe.MatchString(opts.Module) || len(opts.Module) > maxMigrationModule {
