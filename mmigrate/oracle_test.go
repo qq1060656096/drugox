@@ -30,7 +30,7 @@ func (p *recordPool) ExecContext(_ context.Context, query string, args ...any) (
 // TestOracleMigrationArgs 验证从 mdb 的 Oracle 连接派生的会话上，迁移语句都带着 godror 的 WarningAsError，语句原样执行；
 // 写记录表的语句和之后同一个会话上的语句不带。不连数据库；编译失败真的会报错由集成测试验证。
 func TestOracleMigrationArgs(t *testing.T) {
-	mgr, err := mdb.New(mdb.Config{"default": {"default": {Driver: "oracle", DSN: `user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"`}}},
+	mgr, err := mdb.New(t.Context(), mdb.Config{"default": {"default": {Driver: "oracle", DSN: `user="scott" password="tiger" connectString="dbhost:1521/orclpdb1"`}}},
 		mdb.WithGormConfig(func(c *gorm.Config) { c.DisableAutomaticPing = true }))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, mgr.Close()) })

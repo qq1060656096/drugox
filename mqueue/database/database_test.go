@@ -61,7 +61,7 @@ func (db testDB) newEnv(t *testing.T, migrate bool) mqueue.Env {
 // openEnv 用 dsn 开一个连接池，分组 queue、连接 default，migrate 为 true 时执行队列的迁移。
 func (db testDB) openEnv(t *testing.T, dsn string, migrate bool) mqueue.Env {
 	t.Helper()
-	dbm, err := mdb.New(mdb.Config{"queue": {"default": {Driver: db.name, DSN: dsn}}})
+	dbm, err := mdb.New(t.Context(), mdb.Config{"queue": {"default": {Driver: db.name, DSN: dsn}}})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, dbm.Close()) })
 	if migrate {

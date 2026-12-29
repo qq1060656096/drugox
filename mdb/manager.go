@@ -48,8 +48,8 @@ type opening struct {
 	err     error
 }
 
-// New 先校验全部配置，再按组名和连接名开池。失败时关闭已经打开的池。
-func New(cfg Config, opts ...Option) (*Manager, error) {
+// New 先校验全部配置，再按组名和连接名开池。失败时关闭已经打开的池。ctx 只限制开池，不影响已经打开的池。
+func New(ctx context.Context, cfg Config, opts ...Option) (*Manager, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func New(cfg Config, opts ...Option) (*Manager, error) {
 	}
 	for _, group := range slices.Sorted(maps.Keys(cfg)) {
 		for _, name := range slices.Sorted(maps.Keys(cfg[group])) {
-			if _, err := m.AddConn(context.Background(), group, name, cfg[group][name]); err != nil {
+			if _, err := m.AddConn(ctx, group, name, cfg[group][name]); err != nil {
 				return nil, errors.Join(err, m.Close())
 			}
 		}
@@ -165,9 +165,13 @@ func (m *Manager) AddConn(ctx context.Context, group, name string, cfg ConnConfi
 
 // start 在持有 mu 写锁时开始开池。发起的调用取消后，其他调用还能等到结果，所以不随 ctx 取消。
 func (m *Manager) start(ctx context.Context, k key, cfg ConnConfig, fixed bool) *opening {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	timeout := cfg.openTimeout()
+	ctx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), timeout,
+		fmt.Errorf("no response within %s (open_timeout): %w", timeout, context.DeadlineExceeded))
 	o := &opening{cfg: cfg, fixed: fixed, cancel: cancel, done: make(chan struct{})}
 	m.openings[k] = o
+	// 驱动可能不响应 ctx。超时后不再等它，晚到的池由 finish 关闭。
+	context.AfterFunc(ctx, func() { m.finish(k, o, nil, openError(ctx, k, nil)) })
 	go func() {
 		c, err := m.open(ctx, k, cfg)
 		m.finish(k, o, c, err)
@@ -186,7 +190,7 @@ func (m *Manager) wait(ctx context.Context, k key, o *opening) error {
 		if o.conn != nil {
 			return nil // 已经登记，不能再报告失败
 		}
-		err := fmt.Errorf("mdb: open %s: %w", k, ctx.Err())
+		err := openError(ctx, k, nil)
 		if o.waiters--; o.waiters == 0 {
 			m.settle(k, o, err)
 		}
@@ -200,7 +204,9 @@ func (m *Manager) settle(k key, o *opening, err error) {
 		return
 	}
 	delete(m.openings, k)
-	o.err = err
+	if o.conn == nil { // 已经登记的池不再报告失败
+		o.err = err
+	}
 	o.cancel()
 	close(o.done)
 }
@@ -234,9 +240,20 @@ func (m *Manager) open(ctx context.Context, k key, cfg ConnConfig) (*Connection,
 	}
 	c, err := m.opts.open(ctx, k, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("mdb: open %s: %w", k, err)
+		return nil, openError(ctx, k, err)
 	}
 	return c, nil
+}
+
+// openError 给开池错误带上连接名。ctx 已经结束时返回结束的原因，驱动此时的错误只说明连接被断开。
+func openError(ctx context.Context, k key, err error) error {
+	if ctx.Err() != nil {
+		err = context.Cause(ctx)
+		if !errors.Is(err, ctx.Err()) {
+			err = fmt.Errorf("%w: %w", ctx.Err(), err)
+		}
+	}
+	return fmt.Errorf("mdb: open %s: %w", k, err)
 }
 
 // publish 在持有 mu 写锁时登记新池。

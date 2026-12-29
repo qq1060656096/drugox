@@ -43,7 +43,7 @@ const (
 // SQLite 以外的项目没设置测试用的 DSN（见包文档）时跳过测试。
 func Open(tb testing.TB) *mdb.Manager {
 	tb.Helper()
-	dbs, err := mdb.New(mdb.Config{
+	dbs, err := mdb.New(tb.Context(), mdb.Config{
 		idb.Group: {"default": plain.Conn(tb, "default")},
 		idb.BusinessGroup: {
 			database1: plain.Conn(tb, database1),

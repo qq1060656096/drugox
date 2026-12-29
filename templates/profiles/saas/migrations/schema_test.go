@@ -33,7 +33,7 @@ type row map[string]any
 // open 建一个临时的公共库和一个临时的业务库，执行两个分组的迁移，返回两个库的连接。
 func open(t *testing.T) (shared, business *gorm.DB) {
 	t.Helper()
-	dbs, err := mdb.New(mdb.Config{
+	dbs, err := mdb.New(t.Context(), mdb.Config{
 		sharedGroup:   {"default": idbtest.Conn(t, "default")},
 		businessGroup: {"shop_biz_01": idbtest.Conn(t, "shop_biz_01")},
 	})

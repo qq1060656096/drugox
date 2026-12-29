@@ -163,7 +163,7 @@ func TestRouterRequestTimeout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg, env := writeConfig(t, tt.content)
-			a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{Name: "demo", Routes: route}}})
+			a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{Name: "demo", Routes: route}}})
 			require.NoError(t, err)
 			cleanupShutdown(t, a)
 			require.NoError(t, a.Boot(t.Context()))
@@ -201,7 +201,7 @@ func TestTranslationOrder(t *testing.T) {
 				m.Translations = moduleFS
 			}
 			cfg, env := writeConfig(t, base)
-			a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{m}})
+			a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{m}})
 			require.NoError(t, err)
 			cleanupShutdown(t, a)
 
@@ -218,7 +218,7 @@ func TestRouterErrorLog(t *testing.T) {
 	cfg := strings.Replace(baseConfig(t), "    - driver: console\n      stream: stderr\n",
 		fmt.Sprintf("    - driver: file\n      path: %q\n", logFile), 1)
 	file, env := writeConfig(t, cfg)
-	a, err := New(Options{ConfigFile: file, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
+	a, err := New(t.Context(), Options{ConfigFile: file, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
 		Name: "demo",
 		Routes: func(r chi.Router, _ *App) {
 			r.Get("/fail", mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("db down") }))
@@ -244,7 +244,7 @@ func TestRouterTenantLog(t *testing.T) {
 		fmt.Sprintf("    - driver: file\n      path: %q\n", logFile), 1)
 	cfg = strings.Replace(cfg, "level: error", "level: info", 1) // 访问日志是 Info
 	file, env := writeConfig(t, cfg+"tenant:\n  resolvers: [header]\n")
-	a, err := New(Options{ConfigFile: file, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
+	a, err := New(t.Context(), Options{ConfigFile: file, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{
 		Name: "demo",
 		Routes: func(r chi.Router, _ *App) {
 			r.Get("/fail", mhttpx.Handle(func(http.ResponseWriter, *http.Request) error { return errors.New("db down") }))

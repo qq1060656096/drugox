@@ -30,7 +30,7 @@ func Unresponsive(t *testing.T, driver string, dsn func(addr string) string) {
 		close(disconnected)
 	}()
 
-	m, err := mdb.New(nil, mdb.WithLogger(slog.New(slog.DiscardHandler)))
+	m, err := mdb.New(t.Context(), nil, mdb.WithLogger(slog.New(slog.DiscardHandler)))
 	require.NoError(t, err)
 	defer m.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)

@@ -13,7 +13,7 @@ import (
 
 // 一个连接对应一个池，普通读写和事务都用原生 GORM。
 func ExampleNew() {
-	m, err := mdb.New(mdb.Config{
+	m, err := mdb.New(context.Background(), mdb.Config{
 		"account": {"master": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}},
 	})
 	if err != nil {
@@ -35,7 +35,7 @@ func ExampleNew() {
 
 // 运行中添加连接池，成功后可以直接使用返回的连接。
 func ExampleManager_AddConn() {
-	m, err := mdb.New(nil)
+	m, err := mdb.New(context.Background(), nil)
 	if err != nil {
 		panic(err)
 	}
@@ -51,7 +51,7 @@ func ExampleManager_AddConn() {
 
 // 通过驱动从已有连接派生独立配置。这个例子需要能连接 MySQL。
 func ExampleConnection_WithDatabase() {
-	m, err := mdb.New(mdb.Config{"business": {"default": {
+	m, err := mdb.New(context.Background(), mdb.Config{"business": {"default": {
 		Driver: "mysql", DSN: "root@tcp(localhost:3306)/?parseTime=true", MaxOpenConns: 10,
 	}}})
 	if err != nil {
@@ -70,7 +70,7 @@ func ExampleConnection_WithDatabase() {
 
 // 在调用方已固定的连接上切库，再使用原生事务。这个例子需要能连接 MySQL。
 func ExampleConnection_Use() {
-	m, err := mdb.New(mdb.Config{"business": {"cluster_1": {
+	m, err := mdb.New(context.Background(), mdb.Config{"business": {"cluster_1": {
 		Driver: "mysql", DSN: "root@tcp(localhost:3306)/?parseTime=true",
 	}}})
 	if err != nil {
@@ -94,7 +94,7 @@ func ExampleConnection_Use() {
 
 // 同一个仓储方法可以参与事务，也可以直接使用入口绑定的默认库。
 func ExampleDatabase_Transaction() {
-	m, err := mdb.New(mdb.Config{"default": {"default": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}}})
+	m, err := mdb.New(context.Background(), mdb.Config{"default": {"default": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}}})
 	if err != nil {
 		panic(err)
 	}

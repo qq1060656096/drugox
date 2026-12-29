@@ -62,7 +62,7 @@ func ExampleCreate() {
 // 在 database 配置的目标库上执行迁移：登记了库的连接每个库各执行一遍，
 // 配置里没有的分组跳过并记一条 warn。需要能连上 MySQL，所以本示例只编译、不运行。
 func ExampleMigrator() {
-	db, err := mdb.New(mdb.Config{
+	db, err := mdb.New(context.Background(), mdb.Config{
 		"default": {"default": {Driver: "mysql", DSN: "root:secret@tcp(127.0.0.1:3306)/shop"}},
 		"business": {"cluster_1": {
 			Driver: "mysql",

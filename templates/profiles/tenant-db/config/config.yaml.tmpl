@@ -59,6 +59,7 @@ database:
       max_open_conns: 50        # 最大打开连接数
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
+      open_timeout: 10          # 打开连接池时等待数据库应答的时间（秒），超时启动失败
 {{- end}}
   # tenant 分组是租户库：多库多租户的模块（示例的图书模块）每个租户一个库，库名是 tenant_<租户 ID>，
   # 模块通过 internal/infra/idb 按 ctx 里的租户选库；迁移在 migrations/tenant/，对每个租户库各执行一遍。

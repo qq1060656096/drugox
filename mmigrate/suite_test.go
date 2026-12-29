@@ -88,7 +88,7 @@ func testContext(t *testing.T) context.Context {
 // openManager 按 cfg 创建 mdb.Manager，测试结束时关闭。
 func openManager(t *testing.T, cfg mdb.Config) *mdb.Manager {
 	t.Helper()
-	m, err := mdb.New(cfg, mdb.WithLogger(slog.New(slog.DiscardHandler)))
+	m, err := mdb.New(t.Context(), cfg, mdb.WithLogger(slog.New(slog.DiscardHandler)))
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, m.Close()) })
 	return m

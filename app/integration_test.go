@@ -46,7 +46,7 @@ cache:
 
 func TestIntegrationReady(t *testing.T) {
 	cfg, env := writeConfig(t, integrationConfig(t, ""))
-	a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{Name: "items"}}})
+	a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{{Name: "items"}}})
 	require.NoError(t, err)
 	cleanupShutdown(t, a)
 	require.NotNil(t, a.DB)
@@ -76,7 +76,7 @@ func TestIntegrationRedisUnreachable(t *testing.T) {
 	require.NoError(t, ln.Close())
 
 	cfg, env := writeConfig(t, integrationConfig(t, addr))
-	a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
+	a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
 	require.NoError(t, err, "creating clients does not connect to redis")
 	cleanupShutdown(t, a)
 

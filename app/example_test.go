@@ -80,7 +80,7 @@ func ExampleMain() {
 // 测试里不经过命令行：New → Boot → 用 Handler 处理请求 → Shutdown。
 // 需要 config/config.yaml，所以本示例只编译、不运行。
 func ExampleNew() {
-	a, err := app.New(app.Options{
+	a, err := app.New(context.Background(), app.Options{
 		ConfigFile: "config/config.yaml",
 		EnvFile:    ".env.example",
 		Modules:    []app.Module{helloModule()},

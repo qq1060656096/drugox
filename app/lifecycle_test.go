@@ -73,7 +73,7 @@ func TestShutdownErrors(t *testing.T) {
 		return func(context.Context) error { return err }
 	}
 	cfg, env := writeConfig(t, baseConfig(t))
-	a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{
+	a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{
 		{Name: "a", Shutdown: shutdown(errA)},
 		{Name: "b", Shutdown: shutdown(errB)},
 	}})
@@ -95,7 +95,7 @@ func TestShutdownCloseErrors(t *testing.T) {
 		unreachableRedis(t) +
 		"cache:\n  bins:\n    default: {driver: " + closeErrDriver + "}\n"
 	cfg, env := writeConfig(t, content)
-	a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
+	a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
 	require.NoError(t, err)
 	// 先关掉 redis 客户端，Shutdown 再关闭时返回 redis.ErrClosed
 	require.NoError(t, a.Redis.MustClient("default").Close())
@@ -254,7 +254,7 @@ func TestShutdownTimeout(t *testing.T) {
 		},
 	}
 	cfg, env := writeConfig(t, baseConfig(t))
-	a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{slow}})
+	a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: []Module{slow}})
 	require.NoError(t, err)
 	// 测试中途失败时兜底关闭；Shutdown 只执行一次，正常流程里这里什么也不做
 	t.Cleanup(func() { _ = a.Shutdown(context.Background()) })

@@ -27,6 +27,7 @@ func TestConfig(t *testing.T) {
 		{"open", "a", "master", mdb.ConnConfig{Driver: sqlite.Name, DSN: ":memory:", MaxOpenConns: -1}},
 		{"lifetime", "a", "master", mdb.ConnConfig{Driver: sqlite.Name, DSN: ":memory:", ConnMaxLifetime: -1}},
 		{"idle time", "a", "master", mdb.ConnConfig{Driver: sqlite.Name, DSN: ":memory:", ConnMaxIdleTime: -1}},
+		{"open timeout", "a", "master", mdb.ConnConfig{Driver: sqlite.Name, DSN: ":memory:", OpenTimeout: -1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := mdb.Config{tt.group: {tt.conn: tt.cfg}}.Validate()

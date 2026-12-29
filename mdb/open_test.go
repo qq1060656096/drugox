@@ -241,3 +241,33 @@ func TestAcquireConnAfterAddressChange(t *testing.T) {
 	defer got.release()
 	assert.Same(t, m.MustConn("business", "shop"), got.conn)
 }
+
+// TestOpenTimeout 验证调用方没有期限时，数据库一直不应答也会按 open_timeout 失败，晚到的池被关闭。
+func TestOpenTimeout(t *testing.T) {
+	server, cfg := newStuckServer(t, "shop")
+	cfg.OpenTimeout = 1
+	start := time.Now()
+	m, err := mdb.New(t.Context(), mdb.Config{"business": {"shop": cfg}})
+	require.Nil(t, m)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.EqualError(t, err, "mdb: open business.shop: no response within 1s (open_timeout): context deadline exceeded")
+	require.Less(t, time.Since(start), 3*time.Second)
+	server.requireLatePoolClosed(t)
+}
+
+// TestOpenCancelCause 验证错误带上调用方给出的取消原因，仍能识别为取消。
+func TestOpenCancelCause(t *testing.T) {
+	server, cfg := newStuckServer(t, "shop")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	result := make(chan error, 1)
+	go func() {
+		_, err := mdb.New(ctx, mdb.Config{"business": {"shop": cfg}})
+		result <- err
+	}()
+	server.waitOpens(t, 1)
+	cancel(assert.AnError)
+	err := receive(t, result)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, assert.AnError)
+	server.requireLatePoolClosed(t)
+}

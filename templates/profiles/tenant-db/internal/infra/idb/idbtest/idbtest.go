@@ -46,7 +46,7 @@ func Config(tb testing.TB, tenancy idb.Tenancy) mdb.Config {
 // 测试结束时关闭。
 func Open(tb testing.TB, tenancy idb.Tenancy) *mdb.Manager {
 	tb.Helper()
-	dbs, err := mdb.New(Config(tb, tenancy))
+	dbs, err := mdb.New(tb.Context(), Config(tb, tenancy))
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
 	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: tenancy.Group()}))

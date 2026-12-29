@@ -108,7 +108,7 @@ func withMigrator(lctx context.Context, cmd *cobra.Command, opts *Options, filte
 		fmt.Fprintln(cmd.ErrOrStderr(), mlang.T(lctx, "no migrations registered"))
 		return nil
 	}
-	a, err := newWithoutHandlers(*opts)
+	a, err := newWithoutHandlers(cmd.Context(), *opts)
 	if err != nil {
 		return err
 	}

@@ -94,7 +94,7 @@ func moduleRoutes(t *testing.T) chi.Router {
 		}
 		return nil
 	}
-	a, err := app.New(opts)
+	a, err := app.New(t.Context(), opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, a.Shutdown(context.Background())) })
 

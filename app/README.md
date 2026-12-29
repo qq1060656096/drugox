@@ -426,7 +426,7 @@ func main() {
 `serve` 命令就是依次调用这四步。不经过命令行时（比如测试）自己调用：
 
 ```go
-a, err := app.New(app.Options{
+a, err := app.New(ctx, app.Options{
 	ConfigFile: "config/config.yaml",
 	Modules:    []app.Module{article.Module()},
 })
@@ -446,7 +446,7 @@ return a.Run(ctx)
 - `New` 之后、`Boot` 之前就可以使用所有组件。
 - 不改 `slog` 的默认 logger：各组件和 HTTP 的日志都用 `a.Log` 的通道，一个进程里 `New` 几个 `App`、关掉哪一个都不影响别的和宿主程序。模块或第三方库里 `slog.Info` 这类全局调用写到默认 logger；要让它们也写进 `log` 段配置的输出，自己调用 `slog.SetDefault(a.Log.Slog())`，这是整个进程的设置，`Shutdown` 不会恢复。
 - 中途失败时关闭已经创建的组件，返回的 `*App` 为 nil，不用再调用 `Shutdown`。
-- 数据库在 `New` 时就连接（打开连接时会 ping），连不上 `New` 直接返回错误；Redis 客户端创建时不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
+- 数据库在 `New` 时就连接（打开连接时会 ping），连不上 `New` 直接返回错误。数据库接受连接却不应答时，每个连接最多等 [`open_timeout`](../mdb/README.md#配置)（默认 10 秒），等待期间 `serve`、`migrate up`、`job run` 等命令收到 SIGINT、SIGTERM 会马上退出。Redis 客户端创建时不连接服务，连不上要到 `Boot` 的 Ping 才发现。创建队列也不连后端、不检查 topic，`queue consumer run` 运行消费者前才检查。
 
 ### Boot
 
@@ -1188,7 +1188,7 @@ import (
 都用 `errors.Is` 判断。`New` 返回的配置错误用 `errors.Join` 汇总，可能同时包含多个：
 
 ```go
-_, err := app.New(opts)
+_, err := app.New(ctx, opts)
 if errors.Is(err, app.ErrUnknownSection) {
 	// 配置里有拼错的段名
 }
@@ -1204,7 +1204,7 @@ if errors.Is(err, app.ErrUnknownSection) {
 | --- | --- |
 | `Main(opts)` | 执行根命令，出错时打印错误并以状态码 1 退出 |
 | `Command(opts) *cobra.Command` | 根命令：`serve`、`lang extract`、`config check`、`module list`、`route list`、`job list`、`job run`、`migrate status`、`migrate up`、`queue status`、`queue topic list`、`queue topic create`、`queue consumer list`、`queue consumer create`、`queue consumer lag`、`queue consumer run`、`queue dead-letter list`、`show`、`replay`、`skip`、`version` 和模块的命令 |
-| `New(opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
+| `New(ctx, opts) (*App, error)` | 读取配置、按需创建组件并装配路由，返回还没有 `Boot` 的 `App` |
 | `Options` | `Main`、`Command`、`New` 的参数：`ConfigFile`、`EnvFile`（`Command` 里是 `--config`、`--env-file` 的默认值）、`Modules`、`PrepareConnections`、`Migrations`、`PrepareMigrations`、`MigrationOptions`、`BuiltinCommands`、`LookupEnv` |
 | `App` | 应用内核：`Name`、`Env`、`Config`、`Log`、`Lang`、`DB`、`Redis`、`Cache`、`Queue`、`Router`、`Modules` |
 | `(*App).Boot(ctx) error` | Ping 依赖服务，按注册顺序调用模块的 `Boot` 和 `Routes` |
@@ -1247,7 +1247,7 @@ go test -tags integration ./app/...
 
 ```go
 func TestArticle(t *testing.T) {
-	a, err := app.New(app.Options{
+	a, err := app.New(t.Context(), app.Options{
 		ConfigFile: "testdata/config.yaml",
 		EnvFile:    "testdata/.env",
 		Modules:    []app.Module{article.Module()},

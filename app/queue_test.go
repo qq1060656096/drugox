@@ -129,7 +129,7 @@ func (f *queueFixture) mustRun(t *testing.T, args ...string) (stdout, stderr str
 // send 用连接 main 的生产者 order 把 values 发到 order.created，都用同一个 key，所以在同一个分区里按顺序处理。
 func (f *queueFixture) send(t *testing.T, values ...string) []mqueue.SendResult {
 	t.Helper()
-	a, err := New(f.opts)
+	a, err := New(t.Context(), f.opts)
 	require.NoError(t, err)
 	cleanupShutdown(t, a)
 	msgs := make([]mqueue.Message, len(values))
@@ -205,7 +205,7 @@ func TestNewQueue(t *testing.T) {
 	newApp := func(t *testing.T, extra string, modules ...Module) (*App, error) {
 		t.Helper()
 		cfg, env := writeConfig(t, baseConfig(t)+extra)
-		a, err := New(Options{ConfigFile: cfg, EnvFile: env, Modules: modules, LookupEnv: noEnv})
+		a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, Modules: modules, LookupEnv: noEnv})
 		if err == nil {
 			cleanupShutdown(t, a)
 		}

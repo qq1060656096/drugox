@@ -3,6 +3,7 @@
 package idbtest
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -49,12 +50,12 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	dsn, err := withRetry(dsn)
 	require.NoError(tb, err)
 	schema := fmt.Sprintf("idbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
-	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: oracle.Name, DSN: dsn}}})
+	admin, err := mdb.New(tb.Context(), mdb.Config{"admin": {"default": {Driver: oracle.Name, DSN: dsn}}})
 	require.NoError(tb, err)
 	defer func() { _ = admin.Close() }()
 	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE USER "+schema+" NO AUTHENTICATION QUOTA UNLIMITED ON USERS").Error)
 	tb.Cleanup(func() {
-		admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: oracle.Name, DSN: dsn}}})
+		admin, err := mdb.New(context.Background(), mdb.Config{"admin": {"default": {Driver: oracle.Name, DSN: dsn}}})
 		if err == nil {
 			admin.MustConn("admin", "default").DB().Exec("DROP USER " + schema + " CASCADE")
 			_ = admin.Close()

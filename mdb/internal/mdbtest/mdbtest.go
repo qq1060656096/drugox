@@ -80,7 +80,7 @@ func newDatabases(t *testing.T, b Backend, n int) []string {
 // gorm 日志丢弃，避免预期中的错误刷屏。测试结束时关闭。
 func open(t *testing.T, b Backend, maxOpen int) *mdb.Manager {
 	t.Helper()
-	m, err := mdb.New(mdb.Config{group: {conn: {
+	m, err := mdb.New(t.Context(), mdb.Config{group: {conn: {
 		Driver:       b.Driver,
 		DSN:          b.DSN,
 		MaxOpenConns: maxOpen,
@@ -151,7 +151,7 @@ func countOwner(t *testing.T, m *mdb.Manager, database, o string) int64 {
 	t.Helper()
 	cfg, err := m.MustConn(group, conn).WithDatabase(database)
 	require.NoError(t, err)
-	single, err := mdb.New(mdb.Config{"target": {"default": cfg}},
+	single, err := mdb.New(t.Context(), mdb.Config{"target": {"default": cfg}},
 		mdb.WithLogger(slog.New(slog.DiscardHandler)))
 	require.NoError(t, err)
 	defer single.Close()

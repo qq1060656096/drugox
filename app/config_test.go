@@ -104,7 +104,7 @@ typo: {a: 1}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg, env := writeConfig(t, tt.content)
-			_, err := New(Options{ConfigFile: cfg, EnvFile: env, Modules: tt.modules, LookupEnv: noEnv})
+			_, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, Modules: tt.modules, LookupEnv: noEnv})
 			require.Error(t, err)
 			if tt.is != nil {
 				assert.ErrorIs(t, err, tt.is)
@@ -236,10 +236,10 @@ func TestValidateModulesRequires(t *testing.T) {
 
 func TestNewInvalidModule(t *testing.T) {
 	cfg, env := writeConfig(t, baseConfig(t))
-	_, err := New(Options{ConfigFile: cfg, EnvFile: env, Modules: []Module{{Name: "Bad"}}, LookupEnv: noEnv})
+	_, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, Modules: []Module{{Name: "Bad"}}, LookupEnv: noEnv})
 	assert.ErrorIs(t, err, ErrInvalidModule)
 
-	_, err = New(Options{ConfigFile: cfg, EnvFile: env, Modules: []Module{{Name: "order_item", Requires: []string{"order"}}}, LookupEnv: noEnv})
+	_, err = New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, Modules: []Module{{Name: "order_item", Requires: []string{"order"}}}, LookupEnv: noEnv})
 	assert.ErrorIs(t, err, ErrUnmetRequirement)
 }
 
@@ -282,13 +282,13 @@ func TestNewComponents(t *testing.T) {
 
 	t.Run("redis cache without redis section", func(t *testing.T) {
 		cfg, env := writeConfig(t, baseConfig(t)+"cache:\n  bins:\n    default: {driver: redis, connection: default}\n")
-		_, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
+		_, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "redis is not configured")
 	})
 
 	t.Run("missing config file", func(t *testing.T) {
-		_, err := New(Options{ConfigFile: "testdata/missing.yaml", LookupEnv: noEnv})
+		_, err := New(t.Context(), Options{ConfigFile: "testdata/missing.yaml", LookupEnv: noEnv})
 		assert.ErrorIs(t, err, mconfig.ErrNotFound)
 	})
 }

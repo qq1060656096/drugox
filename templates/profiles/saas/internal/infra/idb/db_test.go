@@ -33,7 +33,7 @@ func init() { mdb.Register("idb_test", routingDriver{}) }
 func memory(t *testing.T) *mdb.Manager {
 	t.Helper()
 	cfg := mdb.ConnConfig{Driver: "idb_test", DSN: ":memory:", MaxOpenConns: 1}
-	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": cfg}, "test": {"pinned": cfg}})
+	dbs, err := mdb.New(t.Context(), mdb.Config{idb.Group: {"default": cfg}, "test": {"pinned": cfg}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
 	return dbs

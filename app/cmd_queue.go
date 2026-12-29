@@ -382,7 +382,7 @@ func consumerRunCommand(lctx context.Context, opts *Options, a *App) *cobra.Comm
 // withQueue 创建 App（见 newWithoutHandlers，不 Boot）后用 a.Queue 调用 fn，结束后用 http.shutdown_timeout 调用 Shutdown。
 // 没配 queue 段时返回包装 errQueueNotConfigured 的错误，消息用 lctx 翻译。
 func withQueue(lctx context.Context, cmd *cobra.Command, opts *Options, fn func(*mqueue.Manager) error) (err error) {
-	a, err := newWithoutHandlers(*opts)
+	a, err := newWithoutHandlers(cmd.Context(), *opts)
 	if err != nil {
 		return err
 	}

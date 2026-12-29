@@ -104,7 +104,7 @@ func noEnv(string) (string, bool) { return "", false }
 func newTestApp(t *testing.T, extra string, modules ...Module) *App {
 	t.Helper()
 	cfg, env := writeConfig(t, baseConfig(t)+extra)
-	a, err := New(Options{ConfigFile: cfg, EnvFile: env, Modules: modules, LookupEnv: noEnv})
+	a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, Modules: modules, LookupEnv: noEnv})
 	require.NoError(t, err)
 	cleanupShutdown(t, a)
 	return a

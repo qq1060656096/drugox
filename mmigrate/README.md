@@ -62,7 +62,7 @@ var FS embed.FS
 ```go
 import _ "github.com/qq1060656096/drugox/mdb/mysql" // mdb 的驱动，迁移不需要另外的驱动
 
-db, err := mdb.New(cfg) // cfg 是 database 配置段，见 mdb
+db, err := mdb.New(ctx, cfg) // cfg 是 database 配置段，见 mdb
 if err != nil {
 	return err
 }

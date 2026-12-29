@@ -238,7 +238,7 @@ func serveCommand(lctx context.Context, opts *Options) *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			a, err := New(*opts)
+			a, err := New(ctx, *opts)
 			if err != nil {
 				return err
 			}
@@ -312,7 +312,7 @@ func bindApp(c *cobra.Command, a *App, opts *Options) {
 // 命令里 mlang.T(cmd.Context(), ...) 因此按 lang.default_language 翻译，和 HTTP 请求没协商出语言时一致。
 func withApp(cmd *cobra.Command, a *App, opts Options, fn func() error) (err error) {
 	ctx := cmd.Context()
-	if err := a.init(opts, true); err != nil {
+	if err := a.init(ctx, opts, true); err != nil {
 		return err
 	}
 	defer func() {

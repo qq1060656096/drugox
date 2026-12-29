@@ -72,7 +72,7 @@ func TestNewErrors(t *testing.T) {
 				tt.setup(t)
 			}
 			cfg, env := writeConfig(t, cmp.Or(tt.content, base))
-			a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: tt.modules})
+			a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv, Modules: tt.modules})
 			require.Error(t, err)
 			assert.Nil(t, a)
 			for _, w := range tt.want {
@@ -96,7 +96,7 @@ func TestNewBuiltinTranslationsErrors(t *testing.T) {
 
 			t.Chdir(t.TempDir()) // 不受当前目录下项目 translations/ 的影响
 			cfg, env := writeConfig(t, base)
-			a, err := New(Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
+			a, err := New(t.Context(), Options{ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv})
 			require.Error(t, err)
 			assert.Nil(t, a)
 			assert.ErrorContains(t, err, "app: load "+b.name+" translations")

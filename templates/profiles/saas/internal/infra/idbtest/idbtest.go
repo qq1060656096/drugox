@@ -28,7 +28,7 @@ const (
 // SQLite 以外的项目没设置测试用的 DSN（见包文档）时跳过测试。
 func Open(tb testing.TB) (*mdb.Manager, *gorm.DB) {
 	tb.Helper()
-	dbs, err := mdb.New(mdb.Config{group: {connName: Conn(tb, connName)}})
+	dbs, err := mdb.New(tb.Context(), mdb.Config{group: {connName: Conn(tb, connName)}})
 	require.NoError(tb, err)
 	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
 	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: group}))

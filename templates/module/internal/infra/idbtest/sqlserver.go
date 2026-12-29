@@ -3,6 +3,7 @@
 package idbtest
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sync/atomic"
@@ -29,12 +30,12 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 		tb.Skipf("set %s to run tests against SQL Server", envDSN)
 	}
 	db := fmt.Sprintf("idbtest_%d_%d_%s", os.Getpid(), seq.Add(1)+time.Now().UnixNano()%1000000, name)
-	admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
+	admin, err := mdb.New(tb.Context(), mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
 	require.NoError(tb, err)
 	defer func() { _ = admin.Close() }()
 	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE DATABASE ["+db+"]").Error)
 	tb.Cleanup(func() {
-		admin, err := mdb.New(mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
+		admin, err := mdb.New(context.Background(), mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
 		if err == nil {
 			// 先断开还连着这个库的会话，否则删不掉
 			admin.MustConn("admin", "default").DB().Exec("IF DB_ID(N'" + db + "') IS NOT NULL BEGIN " +

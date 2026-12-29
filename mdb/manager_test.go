@@ -26,7 +26,7 @@ func memory() mdb.ConnConfig {
 func newManager(t *testing.T, cfg mdb.Config, opts ...mdb.Option) *mdb.Manager {
 	t.Helper()
 	quiet := mdb.WithLogger(slog.New(slog.DiscardHandler))
-	m, err := mdb.New(cfg, append([]mdb.Option{quiet}, opts...)...)
+	m, err := mdb.New(t.Context(), cfg, append([]mdb.Option{quiet}, opts...)...)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, m.Close()) })
 	return m
@@ -69,7 +69,7 @@ func TestNewValidatesBeforeOpening(t *testing.T) {
 		"account": {"master": memory()},
 		"b":       {"one": {Driver: "unregistered", DSN: "private"}, "two": {Driver: sqlite.Name}},
 	}
-	m, err := mdb.New(cfg, mdb.WithGormConfig(func(*gorm.Config) { t.Fatal("opened a pool before validating all entries") }))
+	m, err := mdb.New(t.Context(), cfg, mdb.WithGormConfig(func(*gorm.Config) { t.Fatal("opened a pool before validating all entries") }))
 	require.Nil(t, m)
 	require.ErrorIs(t, err, mdb.ErrUnknownDriver)
 	require.ErrorContains(t, err, "database.b.one.driver")
@@ -82,7 +82,7 @@ func TestNewRollsBack(t *testing.T) {
 	bad := memory()
 	bad.DSN = filepath.Join(t.TempDir(), "missing", "shop.db")
 	var configs []*gorm.Config
-	m, err := mdb.New(mdb.Config{"business": {"a": memory(), "b": bad}},
+	m, err := mdb.New(t.Context(), mdb.Config{"business": {"a": memory(), "b": bad}},
 		mdb.WithLogger(slog.New(slog.DiscardHandler)),
 		mdb.WithGormConfig(func(c *gorm.Config) { configs = append(configs, c) }))
 	require.Nil(t, m)
@@ -202,7 +202,7 @@ func TestPingClose(t *testing.T) {
 
 // TestPoolLookupFailure 模拟开池后插件无法再解析连接池，检查报错和关闭行为。
 func TestPoolLookupFailure(t *testing.T) {
-	m, err := mdb.New(mdb.Config{"biz": {"a": memory(), "b": memory()}})
+	m, err := mdb.New(t.Context(), mdb.Config{"biz": {"a": memory(), "b": memory()}})
 	require.NoError(t, err)
 	a := m.MustConn("biz", "a")
 	first, second := pool(t, a), pool(t, m.MustConn("biz", "b"))

@@ -99,7 +99,7 @@ func TestInvalidDSN(t *testing.T) {
 		"root:s3cret@tcp(127.0.0.1:3306/shop": "mysql: parse dsn: invalid DSN: network address not terminated (missing closing brace)",
 	} {
 		t.Run(dsn, func(t *testing.T) {
-			_, err := mdb.New(mdb.Config{"default": {"default": {Driver: mysql.Name, DSN: dsn}}}, mdb.WithLogger(slog.New(slog.DiscardHandler)))
+			_, err := mdb.New(t.Context(), mdb.Config{"default": {"default": {Driver: mysql.Name, DSN: dsn}}}, mdb.WithLogger(slog.New(slog.DiscardHandler)))
 			assert.EqualError(t, err, "mdb: open default.default: "+want)
 		})
 	}

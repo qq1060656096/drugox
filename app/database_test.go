@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -98,5 +101,65 @@ func TestConsumerDefaultDatabase(t *testing.T) {
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("consumer did not run")
+	}
+}
+
+// TestInterruptOpeningDatabase 验证数据库接受连接但不应答时，各命令在启动阶段都能随 ctx 退出，并指明是哪个连接。
+func TestInterruptOpeningDatabase(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	accepted := make(chan net.Conn, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	cfg, env := writeConfig(t, baseConfig(t)+fmt.Sprintf(`
+database:
+  default:
+    default: {driver: mysql, dsn: "app:secret@tcp(%s)/shop"}
+`, ln.Addr()))
+	opts := Options{
+		ConfigFile: cfg, EnvFile: env, LookupEnv: noEnv,
+		Migrations: fstest.MapFS{"default/000001_20261230_create_item.item.mysql.sql": {Data: []byte("SELECT 1;")}},
+		Modules: []Module{{
+			Name: "orders",
+			Jobs: func(*App) []mjob.Job {
+				return []mjob.Job{{Name: "sync", Run: func(context.Context) error { return nil }}}
+			},
+			Commands: func(context.Context, *App) []*cobra.Command {
+				return []*cobra.Command{{Use: "orders", RunE: func(*cobra.Command, []string) error { return nil }}}
+			},
+		}},
+	}
+	for _, args := range [][]string{{"serve"}, {"migrate", "up"}, {"job", "run", "orders:sync"}, {"orders"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := executeOptions(t, ctx, opts, args...)
+				done <- err
+			}()
+			select {
+			case c := <-accepted:
+				defer c.Close()
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command did not connect")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				require.ErrorIs(t, err, context.Canceled)
+				require.ErrorContains(t, err, "mdb: open default.default")
+			case <-time.After(5 * time.Second):
+				t.Fatal("the command is still waiting for the database")
+			}
+		})
 	}
 }

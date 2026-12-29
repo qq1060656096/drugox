@@ -8,12 +8,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Config 按分组名、连接名两级组织连接池配置。
 type Config map[string]map[string]ConnConfig
 
-// ConnConfig 配置一个连接池。时长单位为秒，数值为零时沿用 database/sql 默认值。
+// ConnConfig 配置一个连接池。时长单位为秒，没有另外说明时，数值为零沿用 database/sql 默认值。
 type ConnConfig struct {
 	// Driver 是通过 Register 注册的驱动名。
 	Driver string `mapstructure:"driver"`
@@ -27,6 +28,17 @@ type ConnConfig struct {
 	ConnMaxLifetime int `mapstructure:"conn_max_lifetime"`
 	// ConnMaxIdleTime 限制空闲时长。
 	ConnMaxIdleTime int `mapstructure:"conn_max_idle_time"`
+	// OpenTimeout 限制打开连接池时等待数据库应答的时间，为零时是 10 秒。
+	OpenTimeout int `mapstructure:"open_timeout"`
+}
+
+const defaultOpenTimeout = 10 * time.Second
+
+func (cfg ConnConfig) openTimeout() time.Duration {
+	if cfg.OpenTimeout <= 0 { // 负数由 validate 报错
+		return defaultOpenTimeout
+	}
+	return time.Duration(cfg.OpenTimeout) * time.Second
 }
 
 type key struct{ group, name string }
@@ -56,8 +68,8 @@ func (cfg ConnConfig) validate(k key) error {
 	case cfg.Driver != "mysql" && !validURL(cfg.DSN): // MySQL 的连接串不是 URL
 		return fmt.Errorf("database.%s.dsn: not a valid URL, percent-encode special characters in the user name and password "+
 			"(@ as %%40, / as %%2F, ? as %%3F, # as %%23, %% as %%25)", k)
-	case min(cfg.MaxIdleConns, cfg.MaxOpenConns, cfg.ConnMaxLifetime, cfg.ConnMaxIdleTime) < 0:
-		return fmt.Errorf("database.%s: pool limits must not be negative", k)
+	case min(cfg.MaxIdleConns, cfg.MaxOpenConns, cfg.ConnMaxLifetime, cfg.ConnMaxIdleTime, cfg.OpenTimeout) < 0:
+		return fmt.Errorf("database.%s: pool limits and open_timeout must not be negative", k)
 	}
 	return nil
 }

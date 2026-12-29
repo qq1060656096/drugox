@@ -25,6 +25,7 @@
 package main
 
 import (
+    "context"
     "fmt"
 
     "github.com/qq1060656096/drugox/mdb"
@@ -44,7 +45,7 @@ type Order struct {
 }
 
 func main() {
-    m, err := mdb.New(mdb.Config{
+    m, err := mdb.New(context.Background(), mdb.Config{
         "business": {
             "master": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1},
         },
@@ -91,6 +92,7 @@ database:
       max_idle_conns: 5
       conn_max_lifetime: 3600
       conn_max_idle_time: 300
+      open_timeout: 5
 ```
 
 应用负责替换环境变量，把 `database` 段解码为 `mdb.Config`，并空导入所需的[驱动](#驱动)。上例需要 `import _ "github.com/qq1060656096/drugox/mdb/mysql"`。连接串可能包含密码，避免把它写入日志。
@@ -103,16 +105,19 @@ database:
 | `max_idle_conns` | `MaxIdleConns` | 最多保留的空闲连接数 | 沿用 `database/sql` 默认值 |
 | `conn_max_lifetime` | `ConnMaxLifetime` | 物理连接的最长寿命，单位秒 | 不限制 |
 | `conn_max_idle_time` | `ConnMaxIdleTime` | 物理连接的最长空闲时间，单位秒 | 不限制 |
+| `open_timeout` | `OpenTimeout` | 打开连接池时等待数据库应答的时间，单位秒 | 10 秒 |
 
-分组名和连接名不能为空，四个池参数均不能为负数。URL 形式的 DSN 里，用户名和密码的特殊字符要做百分号编码（`@` 写成 `%40`、`/` 写成 `%2F`、`?` 写成 `%3F`、`#` 写成 `%23`、`%` 写成 `%25`），解析不了时校验不通过；MySQL 的 DSN 不是 URL，密码照原样写。`cfg.Validate()` 校验配置和驱动注册情况，不访问数据库。`mdb.New(cfg)` 先校验全部配置，再按分组名和连接名依次开池。任何一个池打开失败，管理器都会关闭此前打开的池。
+分组名和连接名不能为空，各项数值均不能为负数。URL 形式的 DSN 里，用户名和密码的特殊字符要做百分号编码（`@` 写成 `%40`、`/` 写成 `%2F`、`?` 写成 `%3F`、`#` 写成 `%23`、`%` 写成 `%25`），解析不了时校验不通过；MySQL 的 DSN 不是 URL，密码照原样写。`cfg.Validate()` 校验配置和驱动注册情况，不访问数据库。`mdb.New(ctx, cfg)` 先校验全部配置，再按分组名和连接名依次开池。任何一个池打开失败，管理器都会关闭此前打开的池。
+
+数据库接受连接却不应答时，开池最多等 `open_timeout`，报错带有分组名和连接名，如 `mdb: open business.cluster_1: no response within 5s (open_timeout): context deadline exceeded`。取消 `ctx` 可以提前结束等待。池打开后，后续语句由各次调用自己的 `ctx` 限制。
 
 ### 日志和 GORM 配置
 
 `New` 的选项对整个管理器生效，包括后续用 `AddConn`、`AcquireConn` 或 `ResolveConn` 打开的连接。
 
 ```go
-func openManager(cfg mdb.Config) (*mdb.Manager, error) {
-    return mdb.New(cfg,
+func openManager(ctx context.Context, cfg mdb.Config) (*mdb.Manager, error) {
+    return mdb.New(ctx, cfg,
         mdb.WithLogger(slog.Default().With("component", "mdb")),
         mdb.WithGormConfig(func(c *gorm.Config) {
             c.TranslateError = true
@@ -234,7 +239,7 @@ func buyThree(ctx context.Context, db *gorm.DB, productID uint) error {
 
 `WaitGroup` 只负责等三个任务完成。三个事务独立提交或回滚，某一个失败不会撤销另外两个已经提交的订单。如果要求三笔订单一起成功，就在一个事务里依次写入。
 
-要在[快速开始](#快速开始)里试跑，把 `buyOne` 和 `buyThree` 加到 `main.go`，补充导入 `context`、`errors`、`sync` 和 `gorm.io/gorm`。在 `var saved Product` 前插入下面的调用。
+要在[快速开始](#快速开始)里试跑，把 `buyOne` 和 `buyThree` 加到 `main.go`，补充导入 `errors`、`sync` 和 `gorm.io/gorm`。在 `var saved Product` 前插入下面的调用。
 
 ```go
 if err := buyThree(context.Background(), db, p.ID); err != nil {
@@ -246,7 +251,7 @@ if err := buyThree(context.Background(), db, p.ID); err != nil {
 
 ## 动态添加连接
 
-运行时拿到完整的连接配置后，调用 `m.AddConn(ctx, group, name, cfg)` 即可打开并登记独立的池。如果所有连接都来自业务登记表，可以先用 `mdb.New(nil)` 创建空管理器。
+运行时拿到完整的连接配置后，调用 `m.AddConn(ctx, group, name, cfg)` 即可打开并登记独立的池。如果所有连接都来自业务登记表，可以先用 `mdb.New(ctx, nil)` 创建空管理器。
 
 假设新库 `shop_02` 位于 `cluster_1`，使用相同的账号，但需要单独限制连接数。可以用 `WithDatabase` 复制配置，只改库名和连接数上限。
 
@@ -418,7 +423,7 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 | --- | --- | --- |
 | `mdb.Register(name, driver)` | 无 | 注册驱动，空名、nil 驱动或重名时 panic |
 | `cfg.Validate()` | `error` | 校验配置 |
-| `mdb.New(cfg, opts...)` | `*Manager, error` | 创建管理器并打开配置中的池 |
+| `mdb.New(ctx, cfg, opts...)` | `*Manager, error` | 创建管理器并打开配置中的池 |
 | `mdb.WithLogger(l)` | `Option` | 指定 SQL 日志接收者 |
 | `mdb.WithGormConfig(fn)` | `Option` | 自定义每个池的 GORM 配置 |
 | `m.Default()` | `*Connection, error` | 获取默认连接 |

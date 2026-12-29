@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -51,10 +52,10 @@ var builtinTranslations = []struct {
 //  7. 配了 queue 段时创建队列，调用各模块的 Consumers 注册消费者，并对照配置里的消费组；
 //  8. 装配路由和中间件，注册 /healthz、/readyz。
 //
-// 中途失败时关闭已经创建的组件。
-func New(opts Options) (*App, error) {
+// ctx 取消时停止打开数据库连接并返回错误。中途失败时关闭已经创建的组件。
+func New(ctx context.Context, opts Options) (*App, error) {
 	a := new(App)
-	if err := a.init(opts, true); err != nil {
+	if err := a.init(ctx, opts, true); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -62,9 +63,9 @@ func New(opts Options) (*App, error) {
 
 // newWithoutHandlers 同 New，但配置里的消费组可以还没有模块注册处理函数。给只 New 不 Boot、不调用处理函数的管理命令
 // （migrate、queue 的大部分子命令）用：queue consumer create --save-config 先把消费组加进配置，处理函数写好之前还能用它们。
-func newWithoutHandlers(opts Options) (*App, error) {
+func newWithoutHandlers(ctx context.Context, opts Options) (*App, error) {
 	a := new(App)
-	if err := a.init(opts, false); err != nil {
+	if err := a.init(ctx, opts, false); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -72,7 +73,7 @@ func newWithoutHandlers(opts Options) (*App, error) {
 
 // init 按 New 的步骤初始化 a，失败时关闭已经创建的组件。needHandlers 为 false 时不检查配置里的消费组都有处理函数。
 // 模块命令先拿到未初始化的 *App，执行时才调用 init。
-func (a *App) init(opts Options, needHandlers bool) (err error) {
+func (a *App) init(ctx context.Context, opts Options, needHandlers bool) (err error) {
 	src, s, err := loadConfig(opts)
 	if err != nil {
 		return err
@@ -92,7 +93,7 @@ func (a *App) init(opts Options, needHandlers bool) (err error) {
 		return err
 	}
 	if len(s.database) > 0 {
-		if a.DB, err = mdb.New(s.database, mdb.WithLogger(a.Log.Channel("database"))); err != nil {
+		if a.DB, err = mdb.New(ctx, s.database, mdb.WithLogger(a.Log.Channel("database"))); err != nil {
 			return err
 		}
 	}

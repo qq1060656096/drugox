@@ -25,6 +25,7 @@ Save this example as `main.go` in a Go module that already depends on drugox. Ru
 package main
 
 import (
+    "context"
     "fmt"
 
     "github.com/qq1060656096/drugox/mdb"
@@ -44,7 +45,7 @@ type Order struct {
 }
 
 func main() {
-    m, err := mdb.New(mdb.Config{
+    m, err := mdb.New(context.Background(), mdb.Config{
         "business": {
             "master": {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1},
         },
@@ -91,6 +92,7 @@ database:
       max_idle_conns: 5
       conn_max_lifetime: 3600
       conn_max_idle_time: 300
+      open_timeout: 5
 ```
 
 Your application expands environment variables, decodes the `database` section into an `mdb.Config`, and registers the [drivers](#drivers) it needs through blank imports. The example requires `import _ "github.com/qq1060656096/drugox/mdb/mysql"`. Keep connection strings (DSNs) out of logs because they can contain passwords.
@@ -103,16 +105,19 @@ Your application expands environment variables, decodes the `database` section i
 | `max_idle_conns` | `MaxIdleConns` | Maximum idle connections to keep | Default from `database/sql` |
 | `conn_max_lifetime` | `ConnMaxLifetime` | Maximum connection lifetime in seconds | Unlimited |
 | `conn_max_idle_time` | `ConnMaxIdleTime` | Maximum idle time per connection in seconds | Unlimited |
+| `open_timeout` | `OpenTimeout` | How long to wait for the database when opening a pool, in seconds | 10 seconds |
 
-Group and connection names must be nonempty. All four pool limits must be nonnegative. In URL DSNs, percent-encode special characters in the user name and password (`@` as `%40`, `/` as `%2F`, `?` as `%3F`, `#` as `%23`, `%` as `%25`); validation fails if the URL cannot be parsed. MySQL DSNs are not URLs, so write the password as is. `cfg.Validate()` checks the configuration and driver registrations without contacting a database. `mdb.New(cfg)` validates the entire configuration, then opens pools in order by group and connection name. If any pool fails to open, the manager closes the pools it already opened.
+Group and connection names must be nonempty. All numeric settings must be nonnegative. In URL DSNs, percent-encode special characters in the user name and password (`@` as `%40`, `/` as `%2F`, `?` as `%3F`, `#` as `%23`, `%` as `%25`); validation fails if the URL cannot be parsed. MySQL DSNs are not URLs, so write the password as is. `cfg.Validate()` checks the configuration and driver registrations without contacting a database. `mdb.New(ctx, cfg)` validates the entire configuration, then opens pools in order by group and connection name. If any pool fails to open, the manager closes the pools it already opened.
+
+If a database accepts connections but never responds, opening a pool waits at most `open_timeout`. The error names the group and connection, as in `mdb: open business.cluster_1: no response within 5s (open_timeout): context deadline exceeded`. Cancel `ctx` to stop waiting earlier. Once a pool is open, each statement is limited by the `ctx` of its own call.
 
 ### Logging and GORM configuration
 
 Options passed to `New` apply to every pool the manager opens, including pools opened later with `AddConn`, `AcquireConn` or `ResolveConn`.
 
 ```go
-func openManager(cfg mdb.Config) (*mdb.Manager, error) {
-    return mdb.New(cfg,
+func openManager(ctx context.Context, cfg mdb.Config) (*mdb.Manager, error) {
+    return mdb.New(ctx, cfg,
         mdb.WithLogger(slog.Default().With("component", "mdb")),
         mdb.WithGormConfig(func(c *gorm.Config) {
             c.TranslateError = true
@@ -234,7 +239,7 @@ func buyThree(ctx context.Context, db *gorm.DB, productID uint) error {
 
 The `WaitGroup` only waits for the three tasks to finish. Each transaction commits or rolls back independently. A failed order leaves previously committed orders intact. If all three orders must succeed together, write them sequentially in one transaction.
 
-To try this with the [quick start](#quick-start), add `buyOne` and `buyThree` to `main.go`. Import `context`, `errors`, `sync`, and `gorm.io/gorm`. Insert this call just before `var saved Product`.
+To try this with the [quick start](#quick-start), add `buyOne` and `buyThree` to `main.go`. Import `errors`, `sync`, and `gorm.io/gorm`. Insert this call just before `var saved Product`.
 
 ```go
 if err := buyThree(context.Background(), db, p.ID); err != nil {
@@ -246,7 +251,7 @@ Run `go run main.go` again. The stock level drops from `3` to `0`. The three gor
 
 ## Adding connections at runtime
 
-Once you have a complete configuration, call `m.AddConn(ctx, group, name, cfg)` to open and register a dedicated pool. If your application loads every connection from a registry table, start with an empty manager using `mdb.New(nil)`.
+Once you have a complete configuration, call `m.AddConn(ctx, group, name, cfg)` to open and register a dedicated pool. If your application loads every connection from a registry table, start with an empty manager using `mdb.New(ctx, nil)`.
 
 Suppose `shop_02` runs on `cluster_1` and uses the same credentials, but needs its own connection limit. Use `WithDatabase` to copy the configuration and change only the database name and pool limit.
 
@@ -418,7 +423,7 @@ Use checks such as `errors.Is(err, mdb.ErrConnNotFound)` to identify errors. Bot
 | --- | --- | --- |
 | `mdb.Register(name, driver)` | Nothing | Register a driver. An empty name, a nil driver, or a duplicate name causes a panic |
 | `cfg.Validate()` | `error` | Validate the configuration |
-| `mdb.New(cfg, opts...)` | `*Manager, error` | Create a manager and open the configured pools |
+| `mdb.New(ctx, cfg, opts...)` | `*Manager, error` | Create a manager and open the configured pools |
 | `mdb.WithLogger(l)` | `Option` | Set the SQL logger |
 | `mdb.WithGormConfig(fn)` | `Option` | Customize the GORM configuration for each pool |
 | `m.Default()` | `*Connection, error` | Look up the default connection |

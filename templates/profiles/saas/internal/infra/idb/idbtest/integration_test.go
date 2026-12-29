@@ -286,7 +286,7 @@ func currentDatabase(t *testing.T, cfg mdb.ConnConfig) string {
 		"oracle":    "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL",
 	}[cfg.Driver]
 	require.True(t, ok, "unexpected driver %s", cfg.Driver)
-	dbs, err := mdb.New(mdb.Config{"probe": {"default": cfg}})
+	dbs, err := mdb.New(t.Context(), mdb.Config{"probe": {"default": cfg}})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, dbs.Close()) }()
 	var name string
@@ -330,7 +330,7 @@ func TestDynamicPools(t *testing.T) {
 	}
 	port, err := strconv.Atoi(rawPort)
 	require.NoError(t, err)
-	dbs, err := mdb.New(mdb.Config{idb.Group: {"default": plain.Conn(t, "default")}})
+	dbs, err := mdb.New(t.Context(), mdb.Config{idb.Group: {"default": plain.Conn(t, "default")}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, dbs.Close()) })
 	// 登记表还没创建时就能连接默认业务库，登记同一地址后继续使用这个池。

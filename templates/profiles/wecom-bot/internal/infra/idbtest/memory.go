@@ -16,7 +16,7 @@ import (
 // 验证数据库写入和回滚时用 Open 和真实仓储。
 func MemoryDB(t testing.TB) *gorm.DB {
 	t.Helper()
-	m, err := mdb.New(mdb.Config{group: {connName: {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}}})
+	m, err := mdb.New(t.Context(), mdb.Config{group: {connName: {Driver: "sqlite", DSN: ":memory:", MaxOpenConns: 1}}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	return m.MustDefault().DB()

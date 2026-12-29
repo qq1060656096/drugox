@@ -97,7 +97,7 @@ func run(file string, lookup func(string) (string, bool)) error {
 		return err
 	}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil)) // 示例不看日志
-	dbs, err := mdb.New(dbCfg, mdb.WithLogger(quiet))
+	dbs, err := mdb.New(context.Background(), dbCfg, mdb.WithLogger(quiet))
 	if err != nil {
 		return err
 	}

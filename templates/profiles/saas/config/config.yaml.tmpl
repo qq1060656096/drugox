@@ -60,6 +60,7 @@ database:
       max_open_conns: 50        # 最大打开连接数
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
+      open_timeout: 10          # 打开连接池时等待数据库应答的时间（秒），超时启动失败
 {{- end}}
   # 默认业务库的 DSN 包含库名和初始地址。登记后主机和端口以 business_database 为准。
   # 其他库按需连接，沿用这个 DSN 的凭据和驱动选项，各自使用相同的连接池参数。

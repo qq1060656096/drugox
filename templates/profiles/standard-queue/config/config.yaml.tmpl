@@ -58,6 +58,7 @@ database:
       max_open_conns: 50        # 最大打开连接数
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
+      open_timeout: 10          # 打开连接池时等待数据库应答的时间（秒），超时启动失败
 {{- end}}
 {{- if eq .Queue "database"}}
   # 数据库队列的消息和消费进度，和业务库分开，业务模块不读写这里；迁移在 migrations/queue/。
