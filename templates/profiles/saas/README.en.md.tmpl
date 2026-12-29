@@ -542,8 +542,8 @@ command show.
 
 - The shared database is `database.default` in `config/config.yaml`, with its migrations in `migrations/default/`. The shared table `business_database` lists the business databases. They all have the same tables, and the migrations in `migrations/business/` are applied to each of them. One business database holds several tenants.
 - A tenant's business database is chosen at sign-up and kept in the column `db_name` of the table `tenant` in the shared database. On each request the authentication middleware takes the tenant from the token, and `internal/infra/idb` finds its business database.
-- `app` binds the public database for HTTP handlers, commands, jobs and consumers. In `Boot`, load an `idb.BusinessConfig` with `a.Config.Decode("tenants.business", &business)` and check the error. Install `idb.BusinessMiddleware(a.DB, business)` after login on routes that need the business database. At other entry points, verify the tenant identity before calling `idb.WithBusiness(ctx, a.DB, business)` and check the error.
-- Pass `ctx` through the service and use case. Repositories call `idb.Public.DB(ctx)` or `idb.Business.DB(ctx)`. The application closes the pools at shutdown. Each request can reuse the root handles without reserving a physical connection.
+- `app` binds the public database for HTTP handlers, commands, jobs and consumers. In `Boot`, load an `idb.BusinessConfig` with `a.Config.Decode("tenants.business", &business)` and check the error. Install `idb.BusinessMiddleware(a.DB, business)` after login on routes that need the business database. At other entry points, verify the tenant identity before calling `idb.WithBusiness(ctx, a.DB, business)` with a cancellable context scoped to the task. Check the error and cancel the context when the task ends.
+- Pass `ctx` through the service and use case. Repositories call `idb.Public.DB(ctx)` or `idb.Business.DB(ctx)`. The HTTP middleware releases its reference to the pool when the request ends. Each request can reuse the root handles without reserving a physical connection.
 - Group writes with `idb.Public.Transaction` or `idb.Business.Transaction`. Pass the callback context to all participating calls. In a native GORM transaction, bind its handle explicitly with `txCtx := idb.Business.WithDB(ctx, tx)`. The parent context and the other database are unaffected. Keep the transaction inside the callback.
 - Pass the transaction context and the same database role to the sequence functions, for example `isequence.Next(ctx, idb.Public, 0, name, now)`. A failed write rolls the counter back with the record.
 - Tables with tenants have a `tenant_id` column in both kinds of database. `idb` only chooses the database and adds no conditions to queries: every read and write in the `data` package starts from `rows()`, which filters by `tenant_id`. Queries, joins and raw SQL you add later must start from it too, or they reach other shops' data.
@@ -570,7 +570,11 @@ go run{{.Tags}} ./cmd/app migrate up --group business --conn shop_biz_03
 go run ./cmd/app tenants database open shop_biz_03
 ```
 
-Each business database needs a unique name across all hosts. The shared registry stores `name`, `host` and `port`. SQLite uses the name alone. Each process opens its own pool on first access. Only trusted operators should be able to edit the registry. Keep credentials in configuration.
+Each business database needs a unique name across all hosts. The shared registry stores `name`, `host` and `port`. SQLite uses the name alone. Each process opens its own pool on first access. Changing the host or port takes effect on the next lookup. Bound requests keep their original pool until they finish, then the old pool closes. Arrange data synchronization before switching. The application does not copy the data. Only trusted operators should be able to edit the registry. Keep credentials in configuration.
+{{- if ne .DB "sqlite"}}
+
+By default, each process can keep up to 50 idle connections in its shared pool and 25 in each business pool. Include all processes and any old pools still in use during a switch when sizing the database connection limit.
+{{- end}}
 
 Run `go run ./cmd/app tenants database close shop_biz_01` to stop assigning new tenants to an old database. Existing tenants stay there.
 {{- if ne .Queue "none"}}

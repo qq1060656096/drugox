@@ -60,4 +60,18 @@ go run ./cmd/app tenants database open shop_biz_03
 
 The shared table `business_database` stores the name, host and port. Each running process opens a pool on first access using the configured credentials. Restrict writes to the registry to trusted operators. Adding a new host requires no configuration change or restart.
 
+## Changing the address of an existing business database
+
+Check that the new address serves the same logical database and that the configured credentials work there. Switching endpoints does not copy data. If the instances have independent storage, arrange replication first, including writes committed by in-flight requests after the switch.
+
+Run this MySQL statement on the shared database. Keep the name and update the host and port together.
+
+```sql
+UPDATE business_database
+SET host = 'db4.example.com', port = 3307, updated_at = UTC_TIMESTAMP(6)
+WHERE name = 'shop_biz_03';
+```
+
+After commit, each service process picks up the new address on its next lookup without restarting. If a concurrent request switches the named pool to a different address during a lookup, the service reads the registry again. Requests and transactions that already selected the database finish on the old pool. It closes after the last user releases it. If the new pool fails to open, the request fails and later requests retry. Writes never fall back to the previous address. Keep the old endpoint available until every instance has switched, in-flight requests have finished and replication has caught up.
+
 Next: [9. Go live](09-ship.en.md)

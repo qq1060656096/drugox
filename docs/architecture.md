@@ -152,7 +152,7 @@ profile `hello` 的项目没有数据库，没有 `database` 段，也没有迁�
 | `idb.TenantShards` | `goods`，手工改的模块 | 当前租户的业务库（`business` 分组），表有 `tenant_id` 列，仓储按当前租户过滤 |
 
 1. **请求入口**由 `app` 绑定默认库，`idb.Public` 与 `mdb.Default` 表示同一角色。`oauth.RequireLogin` 验证 access token，查租户和账号状态，用 `mtenant.WithID` 把 token 里的租户 ID 放进 ctx。没有登录或 token 过期返回 401，租户、账号停用或租户到期返回 403。
-2. **业务库路由**只挂在读写业务库的接口上。鉴权通过后，`idb.BusinessMiddleware(a.DB, business)` 调用 `idb.WithBusiness`，用 `tenant.db_name` 在公共库的 `business_database` 查主机和端口。每个服务进程首次访问时，用 `tenants.business` 的凭据和登记的地址创建同名连接池。SQLite 按库名和目录定位文件。多个租户可复用同一个池，应用退出时统一关闭。
+2. **业务库路由**只挂在读写业务库的接口上。鉴权通过后，`idb.BusinessMiddleware(a.DB, business)` 用 `tenant.db_name` 在公共库的 `business_database` 查主机和端口。每个服务进程首次访问时，用 `tenants.business` 的凭据和登记的地址创建同名连接池。SQLite 按库名和目录定位文件。多个租户可复用同一个池。如果查询期间其他请求已更换同名池，且新池地址与查询结果不一致，`ResolveConn` 会重新查表，避免按过期地址开池。主机或端口改变时，新请求使用新池，进行中的请求继续用旧池，最后一个使用者释放后关闭旧池。
 3. **读写和事务**都用同一套仓储。普通操作直接传 `ctx`，仓储用 `idb.Public.DB(ctx)` 或 `idb.Business.DB(ctx)` 取库，按 `tenant_id` 隔离租户。`service` 调用对应角色的 `Transaction`，用回调的子上下文传递事务。直接开 GORM 事务时，调用方需用 `WithDB(ctx, tx)` 显式绑定。父上下文和另一个库不受影响。
 4. **日志**：`oauth.RequireLogin` 用 `mhttpx.WithLogAttrs` 加上 `x-tenant-id`，登录后这次请求的日志（错误、SQL、访问日志等）都带着它。没通过登录检查的请求（401、403）日志里没有租户。
 

@@ -113,7 +113,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 
 将业务库账号密码放入 `tenants.business`，移除对应的旧直连配置，部署新版程序。已有租户的 `tenant.db_name` 保持不变。原表里如果有 `connection_name`，新版不再读写该列。
 
-每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库。每个进程、每个连接都有自己的 `max_open_conns`，规划实例容量时要加总所有池的上限。见 [SaaS 教程](../saas/08-database.md)。
+每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库。迁移同名库时，先安排数据同步，再[更换已有业务库的地址](../saas/08-database.md#更换已有业务库的地址)。除 SQLite 外，SaaS 模板默认每个进程的公共库池最多保留 50 条空闲连接，每个业务库池最多保留 25 条，空闲上限与打开上限相同。切换期间新旧池可能同时存在。每个进程、每个连接都有自己的 `max_open_conns`，规划实例容量时要加总所有池的上限。见 [SaaS 教程](../saas/08-database.md)。
 
 ## 日常运维
 
