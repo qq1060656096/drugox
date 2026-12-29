@@ -84,7 +84,7 @@ if err != nil {
 r.Use(mtenant.Middleware(resolvers, mtenant.Required(cfg.Required)))
 ```
 
-`Validate`（`FromConfig` 会调用）检查识别方式的名字、用了 `subdomain` 时的 `base_domain`、用了 `path` 时的 `path_segment`，所有错误用 `errors.Join` 一次返回。
+`Validate`（`FromConfig` 会调用）检查识别方式的名字、用了 `subdomain` 时的 `base_domain`（必须是纯域名，不带协议、端口、路径和通配符，中文域名写成 `xn--` 开头的形式）、用了 `path` 时的 `path_segment`，所有错误用 `errors.Join` 一次返回。
 
 ## 取出租户 ID
 

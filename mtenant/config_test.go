@@ -1,6 +1,7 @@
 package mtenant
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestConfigValidateBaseDomain(t *testing.T) {
+	validate := func(domain string) error {
+		return Config{Resolvers: []string{"subdomain"}, BaseDomain: domain}.Validate()
+	}
+	for _, domain := range []string{"localhost", "a-1.example.com", "Example.COM", ".example.com", "example.com.", "xn--fiqs8s.example"} {
+		assert.NoError(t, validate(domain), domain)
+	}
+	for _, domain := range []string{
+		"example.com:8080", "https://example.com", "*.example.com", "example.com/", "example.com/shop",
+		" example.com", "example.com ", "example..com", ".", "中国.example",
+	} {
+		assert.EqualError(t, validate(domain), fmt.Sprintf("tenant.base_domain: mtenant: must be a plain domain such as example.com, "+
+			"without scheme, port, path or wildcard, got %q", domain))
+	}
+	assert.NoError(t, Config{Resolvers: []string{"header"}, BaseDomain: "example.com:8080"}.Validate(), "unused without the subdomain resolver")
+}
 
 func TestConfigValidate(t *testing.T) {
 	tests := []struct {

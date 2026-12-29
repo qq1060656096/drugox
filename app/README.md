@@ -674,7 +674,7 @@ tenant:
   resolvers: [subdomain]           # 按顺序尝试：header、subdomain、query、path，见下面的说明
   required: true                   # 识别不出租户时返回 400
   header: x-tenant-id              # 默认 x-tenant-id，不区分大小写
-  base_domain: example.com         # 用了 subdomain 时必填
+  base_domain: example.com         # 用了 subdomain 时必填，只写域名，不带协议、端口和通配符
 ```
 
 - 识别出的租户 ID 放进请求的 ctx（用 `mtenant.ID` 取），同时加到这次请求的日志里（`x-tenant-id`），包括访问日志。

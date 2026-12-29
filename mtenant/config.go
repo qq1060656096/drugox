@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 )
 
 // 可以在配置里使用的识别方式名。
@@ -26,7 +28,7 @@ type Config struct {
 	Required bool `mapstructure:"required"`
 	// Header 是 header 方式使用的请求头名，默认 Key（x-tenant-id）。
 	Header string `mapstructure:"header"`
-	// BaseDomain 是 subdomain 方式的基础域名，用了 subdomain 时必填。
+	// BaseDomain 是 subdomain 方式的基础域名，如 example.com，用了 subdomain 时必填。
 	BaseDomain string `mapstructure:"base_domain"`
 	// QueryParam 是 query 方式使用的查询参数名，默认 Key（x-tenant-id）。
 	QueryParam string `mapstructure:"query_param"`
@@ -34,7 +36,10 @@ type Config struct {
 	PathSegment int `mapstructure:"path_segment"`
 }
 
-// Validate 校验配置：识别方式名合法，用了 subdomain 时 base_domain 不能为空，
+// domainRe 匹配纯域名。带端口、协议、通配符时，去掉了端口的请求主机名永远对不上，子域名全都识别不出来。
+var domainRe = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`)
+
+// Validate 校验配置：识别方式名合法，用了 subdomain 时 base_domain 必须是纯域名（不带协议、端口、路径、通配符），
 // 用了 path 时 path_segment 不能小于 1。所有错误用 errors.Join 一次返回，每条以配置路径开头，
 // 如 tenant.resolvers[0]: mtenant: unknown resolver "cookie"。
 func (c Config) Validate() error {
@@ -43,8 +48,12 @@ func (c Config) Validate() error {
 		switch name {
 		case resolverHeader, resolverQuery:
 		case resolverSubdomain:
-			if c.BaseDomain == "" {
+			switch {
+			case c.BaseDomain == "":
 				errs = append(errs, errors.New("tenant.base_domain: mtenant: required by the subdomain resolver"))
+			case !domainRe.MatchString(strings.Trim(c.BaseDomain, ".")): // 首尾的点 Subdomain 会去掉
+				errs = append(errs, fmt.Errorf("tenant.base_domain: mtenant: must be a plain domain such as example.com, "+
+					"without scheme, port, path or wildcard, got %q", c.BaseDomain))
 			}
 		case resolverPath:
 			if c.PathSegment < 1 {
