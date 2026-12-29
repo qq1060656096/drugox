@@ -89,9 +89,14 @@ func (o *options) open(ctx context.Context, k key, cfg ConnConfig) (*Connection,
 	// GORM 自带的检查不收 ctx，换成下面的 PingContext。
 	ping := !opts.DisableAutomaticPing
 	opts.DisableAutomaticPing = true
+	customNow := opts.NowFunc != nil
 	db, openErr := gorm.Open(d.Dialector(ctx, cfg.DSN), opts)
 	if db == nil {
 		return nil, openErr
+	}
+	// GORM 默认用本地时间。只换时区，保留驱动自己的精度（MySQL 取整到毫秒）。
+	if now := db.NowFunc; !customNow && now != nil {
+		db.NowFunc = func() time.Time { return now().UTC() }
 	}
 	pool, poolErr := db.DB()
 	if err := cmp.Or(openErr, poolErr); err != nil {

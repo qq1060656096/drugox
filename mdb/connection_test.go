@@ -268,3 +268,29 @@ func TestDebugLogger(t *testing.T) {
 	require.NoError(t, c.DB().Debug().Exec("SELECT 1").Error) // 单次打开，仍是 INFO
 	assert.Equal(t, "INFO", last()["level"])
 }
+
+// TestNowFunc 验证 GORM 自动写的时间默认用 UTC，不随进程的时区变化，可以被 WithGormConfig 覆盖。
+// SQLite 把时间存成带时区的文本，时区不同就不能比较。
+func TestNowFunc(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("UTC+8", 8*60*60)
+	t.Cleanup(func() { time.Local = local })
+	type note struct {
+		ID        uint
+		DeletedAt gorm.DeletedAt
+	}
+
+	m := newManager(t, mdb.Config{"biz": {"a": memory()}})
+	db := m.MustConn("biz", "a").DB()
+	require.NoError(t, db.AutoMigrate(&note{}))
+	require.NoError(t, db.Create(&note{ID: 1}).Error)
+	require.NoError(t, db.Delete(&note{ID: 1}).Error)
+	var n int64
+	require.NoError(t, db.Unscoped().Model(&note{}).Where("deleted_at <= ?", time.Now().UTC()).Count(&n).Error)
+	require.EqualValues(t, 1, n)
+
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.Local)
+	m = newManager(t, mdb.Config{"biz": {"a": memory()}},
+		mdb.WithGormConfig(func(cfg *gorm.Config) { cfg.NowFunc = func() time.Time { return fixed } }))
+	require.Equal(t, fixed, m.MustConn("biz", "a").DB().NowFunc())
+}

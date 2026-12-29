@@ -64,6 +64,7 @@ func Run(t *testing.T, b Backend) {
 	t.Run("AddConn", func(t *testing.T) { testAddConn(t, b) })
 	t.Run("InsertIfAbsent", func(t *testing.T) { testInsertIfAbsent(t, b) })
 	t.Run("PingClose", func(t *testing.T) { testPingClose(t, b) })
+	t.Run("NowFunc", func(t *testing.T) { testNowFunc(t, b) })
 }
 
 // newDatabases 新建 n 个库，返回库名。
@@ -498,4 +499,16 @@ func withDatabase(ctx context.Context, m *mdb.Manager, name string, fn func(*gor
 		}
 		return fn(db)
 	})
+}
+
+// testNowFunc 验证自动写的时间用 UTC。MySQL 的列默认精确到毫秒，驱动的取整要保留下来。
+func testNowFunc(t *testing.T, b Backend) {
+	now := open(t, b, 1).MustConn(group, conn).DB().NowFunc
+	for range 20 {
+		got := now()
+		require.Equal(t, time.UTC, got.Location())
+		if b.Driver == "mysql" {
+			require.Zero(t, got.Nanosecond()%int(time.Millisecond))
+		}
+	}
 }
