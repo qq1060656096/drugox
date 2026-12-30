@@ -399,6 +399,8 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 使用 godror，编译需要 cgo，运行需要 Oracle Instant Client。连接串示例为 `user="app" password="secret" connectString="localhost:1521/FREEPDB1"`。驱动把 schema 名转成大写，例如 `shop_01` 对应 `SHOP_01`。切换 schema 不会授予额外权限。使用 OCI 会话池时，要避免复用带有其他租户 schema 状态的会话。
 
+让 `max_idle_conns` 等于 `max_open_conns`。超过空闲上限的连接一归还就断开，下一批请求又要重新登录；Oracle 每条连接对应一个服务器进程，并发高时反复登录会被监听器拒绝，报 `ORA-12516`。生成的 Oracle 项目已经这样配置。
+
 ### SQLite
 
 需要 cgo。文件库的父目录必须已存在。要打开另一文件，使用新 DSN 调用 `AddConn`。使用 `:memory:` 时，每条物理连接都有自己的内存库，因此快速开始把 `MaxOpenConns` 设为 1。

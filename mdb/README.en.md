@@ -399,6 +399,8 @@ When `ctx` expires, the driver asks the server to cancel and waits for it to con
 
 The driver uses godror and requires cgo at build time and Oracle Instant Client at runtime. A typical DSN is `user="app" password="secret" connectString="localhost:1521/FREEPDB1"`. The driver converts schema names to uppercase, so `shop_01` selects `SHOP_01`. Switching schemas grants no additional privileges. When using an OCI session pool, guard against reusing sessions that still have another tenant's schema selected.
 
+Set `max_idle_conns` equal to `max_open_conns`. A connection returned beyond the idle limit is closed, so the next burst of requests has to log in again. Each Oracle connection has its own server process, and the listener rejects repeated logins under high concurrency with `ORA-12516`. Generated Oracle projects are already configured this way.
+
 ### SQLite
 
 SQLite requires cgo. The parent directory of a database file must already exist. To open another file, call `AddConn` with a new DSN. With `:memory:`, each physical connection gets its own database. This is why the quick start sets `MaxOpenConns` to 1.

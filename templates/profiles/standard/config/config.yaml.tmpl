@@ -54,7 +54,11 @@ database:
 {{- else}}
       dsn: "${DB_DSN}"          # 带库名，值在 .env 里
 {{- end}}
+{{- if eq .DB "oracle"}}
+      max_idle_conns: 50        # 最大空闲连接数，和 max_open_conns 相同：并发高时反复新建连接会报 ORA-12516
+{{- else}}
       max_idle_conns: 10        # 最大空闲连接数
+{{- end}}
       max_open_conns: 50        # 最大打开连接数
       conn_max_lifetime: 3600   # 连接最大生命周期（秒）
       conn_max_idle_time: 600   # 连接最大空闲时间（秒）
@@ -72,7 +76,7 @@ database:
 {{- else}}
       driver: {{.DB}}
       dsn: "${DB_QUEUE_DSN}"    # {{if eq .DB "oracle"}}登录用户的 schema 就是队列库{{else}}带库名{{end}}，值在 .env 里
-      max_idle_conns: 10
+      max_idle_conns: {{if eq .DB "oracle"}}20{{else}}10{{end}}
       max_open_conns: 20
       conn_max_lifetime: 3600
       conn_max_idle_time: 600

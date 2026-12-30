@@ -799,6 +799,30 @@ func TestNewSaaS(t *testing.T) {
 	})
 }
 
+// TestNewOraclePools 检查 Oracle 项目的每个连接池都留住全部连接：反复新建连接会超过监听器的处理速度，报 ORA-12516。
+func TestNewOraclePools(t *testing.T) {
+	for _, profile := range []string{"empty", "lite", "standard", "queue", "standard-queue", "tenant-db", "saas", "wecom-bot"} {
+		t.Run(profile, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "demo")
+			_, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--profile", profile, "--db", "oracle", "--queue", "database", "--no-tidy")
+			require.NoError(t, err)
+			src, err := mconfig.Load(filepath.Join(dir, "config/config.yaml"),
+				mconfig.WithEnvFile(filepath.Join(dir, ".env.example")),
+				mconfig.WithLookupEnv(func(string) (string, bool) { return "", false }))
+			require.NoError(t, err)
+			var dbs mdb.Config
+			require.NoError(t, src.Decode("database", &dbs))
+			require.Contains(t, dbs, "queue")
+			for group, conns := range dbs {
+				for name, c := range conns {
+					assert.NotZero(t, c.MaxOpenConns, "%s.%s", group, name)
+					assert.Equal(t, c.MaxOpenConns, c.MaxIdleConns, "%s.%s", group, name)
+				}
+			}
+		})
+	}
+}
+
 // TestNewHello 检查 profile hello：只有 HTTP、配置、日志、多语言和 hello 模块，没有数据库、缓存、队列和迁移，
 // 在生成的项目里 module new、migrate new 都拒绝。
 func TestNewHello(t *testing.T) {

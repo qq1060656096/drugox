@@ -96,7 +96,7 @@ database:
 {{- else}}
       driver: {{.DB}}
       dsn: "${DB_QUEUE_DSN}"    # {{if eq .DB "oracle"}}登录用户的 schema 就是队列库{{else}}带库名{{end}}，值在 .env 里
-      max_idle_conns: 10
+      max_idle_conns: {{if eq .DB "oracle"}}20{{else}}10{{end}}
       max_open_conns: 20
       conn_max_lifetime: 3600
       conn_max_idle_time: 600
