@@ -860,6 +860,8 @@ func printModule(ctx context.Context, out io.Writer, p *modulePlan, opts moduleN
 		return
 	}
 	if opts.Queue {
+		fmt.Fprintf(out, "  %s\n", mlang.T(ctx, "if other apps or environments use the same Kafka or queue database, first prefix the topic and consumer group names with the app name, in {{.File}} and {{.Dir}}/module.go",
+			map[string]any{"File": templates.ConfigFile, "Dir": p.dir}))
 		fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "apply the new migration, create the topics and the consumer group"))
 	} else {
 		fmt.Fprintf(out, "  make init      # %s\n", mlang.T(ctx, "apply the new migration"))

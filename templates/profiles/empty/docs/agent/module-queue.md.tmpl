@@ -26,7 +26,7 @@ go tool drugox module new order_ref --no-register --with-queue
 | `entry/consumer.go`：`Consumer`、`NewConsumer`、方法 `OrderRefCreated`、`consumeError` | `entry/consumer.go`；目标已有 `Consumer` 时只加方法 |
 | `service/event_test.go`、`entry/consumer_test.go` | 对应的测试文件 |
 
-- 名字的规则：topic 是 `<模块>.<事件>`（过去式，如 `order.created`、`order.paid`），生产者是模块名，消费组是 `<模块>.<用途>`，死信 topic 是 `<消费组>.dlq`，读死信的消费组是 `<消费组>.dead-letter`。消费组上线后不要改名，改名相当于换一个新的消费组。
+- 名字的规则：topic 是 `<模块>.<事件>`（过去式，如 `order.created`、`order.paid`），生产者是模块名，消费组是 `<模块>.<用途>`，死信 topic 是 `<消费组>.dlq`，读死信的消费组是 `<消费组>.dead-letter`。多个应用或环境共用一个 Kafka 或队列库时，这些名字前面都加上应用名（生产者除外），配置和 `module.go` 的常量一起改。消费组上线后不要改名，改名相当于换一个新的消费组。
 - 消息的 key 用记录 ID：同一条记录的消息在同一个分区里按顺序处理。value 用 JSON。
 - 分层：消息的格式是 service 里的事件类型（如 `OrderCreatedEvent`），和接口返回的 Output 分开；事件的校验规则写在事件类型的 `validate` 标签上，由 service 的 `Handle<事件>` 校验，不挪到 `biz`；entry 的方法解码消息、调用 service 的 `Handle<事件>`，再用 `consumeError` 把再试也不会成功的错误（校验失败、记录不存在）包成 `mqueue.Permanent`，直接进死信，校验失败时错误后面接上各字段的提示语，死信里能看到原因；无法解码的消息也直接进死信。service 不引用 `mqueue.TopicMessage`。
 - 处理函数要能重复执行：同一条消息可能处理不止一次。

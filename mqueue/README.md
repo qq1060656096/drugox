@@ -317,11 +317,13 @@ topic 是别的系统建的、消息是别的系统写的，也照常消费：mq
 
 ## 多个应用共用一个后端
 
-几个项目可以共用一个队列库：`database` 段 `queue` 分组的 DSN 填同一个库，业务库照旧各用各的，每个项目都执行 `migrate up`、`queue topic create --all`、`queue consumer create --all`。建表的迁移各项目文件名和内容都一样，第一个执行的建表，后面的显示 `up to date`。有这几条限制：
+几个应用，或者一个应用的几个环境（如测试和预发），连同一个 Kafka 或队列库时，**topic 和消费组的名字不能相同**。后端里只有名字，不知道是哪个应用的：两个项目都用 `drugox module new order --with-queue` 时，topic 都叫 `order.created`、消费组都叫 `order.audit`，两边的消费者成了同一个消费组的成员，一个应用发的消息会被另一个应用处理掉，不报错。唯一的线索是第二个应用执行 `queue topic create` 时说 topic 已经有了。
 
-- **topic 和消费组的名字不能相同**。队列的表里没有应用名：topic 重名时两个应用读写的是同一个 topic，消费组也重名时一个应用发的消息会被另一个应用的消费者处理掉，不报错。用应用名做前缀，如 `shop.order.created`、`shop.order.inventory`，死信 topic 和死信消费组也一样；配置和代码里的名字（模块样板在 `module.go` 的常量）一起改。
-- **`migrations/queue/` 里的文件要一致**，不往里加自己的迁移：执行记录也是共用的，序号相同、文件名或内容不同时 `migrate up` 报 `applied migration does not match its file`。drugox 升级要改队列的表时，各项目加同一个文件。
+- 名字前面加上应用名，环境也共用时再加环境名，如 `shop.order.created`、`shop.order.audit`、`shop.staging.order.created`；死信 topic 和死信消费组也一样，生产者的名字只在应用里用，不用改。
+- `config/config.yaml` 和代码里的名字（生成的模块在 `module.go` 的常量）两处一起改，只改一处时启动或发送报错。上线后再改，等于换了新的 topic 和消费组，积压在旧 topic 里的消息要先处理完。
 - 有意让一个应用收另一个应用的消息时，两边声明同一个 topic，`partitions`、`retention` 写一样，消费组各用各的。
+
+共用一个队列库时，`database` 段 `queue` 分组的 DSN 填同一个库，业务库照旧各用各的，每个项目都执行 `migrate up`。建表的迁移各项目文件名和内容都一样，第一个执行的建表，后面的显示 `up to date`。不往 `migrations/queue/` 里加自己的迁移：执行记录也是共用的，序号相同、文件名或内容不同时 `migrate up` 报 `applied migration does not match its file`；drugox 升级要改队列的表时，各项目加同一个文件。
 
 ## 命令行
 

@@ -133,6 +133,8 @@ cache:
 # 消息队列，全部配置项见 https://pkg.go.dev/github.com/qq1060656096/drugox/mqueue
 # 一个连接一项，每一项都必填，没写或拼错都启动失败。代码里总是先取连接：a.Queue.MustConnection("main")。
 # 新增普通模块不用改这里；要发消息、加消费者时再加 topic、生产者和消费组。
+# 多个应用或环境共用一个 Kafka 或队列库时，topic、消费组的名字要不同：前面加上应用名，如 {{.Name}}.order.created，
+# 模块里 module.go 的常量一起改。
 queue:
   - name: main                              # 连接名：按用途起名，代码、命令行（--connection）、日志里用它
     connection:

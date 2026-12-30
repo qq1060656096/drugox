@@ -29,7 +29,7 @@ import (
 // moduleName 是模块名，也是配置段和日志通道的名字。
 const moduleName = "bot"
 
-// 队列里的名字，和 config/config.yaml 的 queue 段一一对应。
+// 队列里的名字，和 config/config.yaml 的 queue 段一一对应，改名时两处一起改。
 const (
 	connection    = "main"         // queue 段里的连接
 	producer      = "bot"          // 发送问题的生产者

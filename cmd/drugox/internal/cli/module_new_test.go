@@ -460,6 +460,7 @@ func TestModuleNewQueue(t *testing.T) {
 
 	after := readText(t, dir, "config/config.yaml")
 	require.True(t, strings.HasPrefix(after, strings.Split(config, "    poll_interval")[0]), "the config before the queue connection is kept")
+	assert.Contains(t, after, "\n# 多个应用或环境共用一个 Kafka 或队列库时，topic、消费组的名字要不同：前面加上应用名，如 demo.order.created，\n")
 	assert.Contains(t, after, "    topics:\n      - name: order.created                 # ")
 	assert.Contains(t, after, "    consumers:\n      - group_id: order.audit               # ")
 	assert.NotContains(t, after, "acks:", "a database queue has no Kafka settings")
@@ -473,7 +474,9 @@ func TestModuleNewQueue(t *testing.T) {
 	assert.Contains(t, out, "Generated module order in internal/module/order (24 files)\n")
 	assert.Contains(t, out, "Added to the queue connection main in config/config.yaml:\n"+
 		"  + topics: order.created, order.audit.dlq\n  + producers: order\n  + consumers: order.audit\n")
-	assert.Contains(t, out, "  make init      # apply the new migration, create the topics and the consumer group\n")
+	assert.Contains(t, out, "Next steps:\n  if other apps or environments use the same Kafka or queue database, first prefix the topic and consumer group names "+
+		"with the app name, in config/config.yaml and internal/module/order/module.go\n"+
+		"  make init      # apply the new migration, create the topics and the consumer group\n")
 	assert.Contains(t, out, "  make consumer  # in another terminal: handle the created events\n")
 
 	// 第二个模块接在已有的列表后面；不带 --with-queue 时不改配置

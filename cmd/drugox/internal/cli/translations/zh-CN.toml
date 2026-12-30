@@ -500,6 +500,9 @@ other = "go mod tidy 失败：{{.Err}}"
 ["go.mod not found in the current directory; run this command in the project root"]
 other = "当前目录下没有 go.mod，请在项目根目录执行这条命令"
 
+["if other apps or environments use the same Kafka or queue database, first prefix the topic and consumer group names with the app name, in {{.File}} and {{.Dir}}/module.go"]
+other = "别的应用或环境也用这个 Kafka 或队列库时，先在 {{.File}} 和 {{.Dir}}/module.go 里给 topic、消费组的名字加上应用名做前缀"
+
 ["ignoring the saved default language {{.Value}} in {{.Path}}: unsupported language; run drugox lang set to change it"]
 other = "忽略 {{.Path}} 里保存的默认语言 {{.Value}}：不支持这种语言，用 drugox lang set 修改"
 

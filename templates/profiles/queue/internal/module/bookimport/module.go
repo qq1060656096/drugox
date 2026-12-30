@@ -18,7 +18,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/queue/internal/module/bookimport/service"
 )
 
-// 队列里的名字，和 config/config.yaml 的 queue 段一一对应。
+// 队列里的名字，和 config/config.yaml 的 queue 段一一对应，改名时两处一起改。
 const (
 	connection    = "main"          // queue 段里的连接
 	producer      = "bookimport"    // 发送导入请求的生产者

@@ -68,7 +68,7 @@ var translations embed.FS
 
 //drugox:if queue
 
-// 队列里的名字，和 config/config.yaml 的 queue 段一一对应，make init 建出 topic 和消费组。
+// 队列里的名字，和 config/config.yaml 的 queue 段一一对应，改名时两处一起改；make init 建出 topic 和消费组。
 // 新建记录后发一条新建事件，本模块的消费组处理它。服务（make run）只发送；消费者另开进程运行（make consumer），
 // 没运行时事件积压在队列里。
 const (
@@ -80,7 +80,7 @@ const (
 
 //drugox:elif consume
 
-// // 队列里的名字，和 config/config.yaml 的 queue 段一一对应。
+// // 队列里的名字，和 config/config.yaml 的 queue 段一一对应，改名时两处一起改。
 // const (
 // 	connection    = "main"             // queue 段里的连接
 // 	groupConsumer = "product.consumer" // 处理 shop.product.changed 的消费组
