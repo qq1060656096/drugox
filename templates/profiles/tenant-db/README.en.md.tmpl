@@ -258,6 +258,9 @@ command show.
 {{- end}}
 - To add a tenant, create its database or schema and add a `tenant_<id>` connection under `database.tenant` in `config/config.yaml`. Set its DSN to that database. For SQLite, specify a new file. Run `make init` and restart the application.
 - A module with tenants that needs a cache uses `cache.bins.tenant`, whose keys carry the tenant ID automatically{{if ne .Queue "none"}}; queue messages carry `x-tenant-id`, which is put back into the context when consuming and replaying{{end}}.
+{{- if eq .DB "postgres"}}
+- Every tenant's database is a schema and the only one in the `search_path` of its connection, while an extension can be installed only once per PostgreSQL database. To use an extension such as `pg_trgm` in a migration, write `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;` and qualify what you use from it with `public`: `USING gin (name public.gin_trgm_ops)`, `public.similarity(...)`, `OPERATOR(public.%)`. Without `WITH SCHEMA public` it goes into the first tenant's database and migrating the second fails with `operator class "gin_trgm_ops" does not exist`. Do not add `public` to the `search_path` of a tenant connection: if you forget to create the schema, the tables of that tenant silently go to `public`. The temporary schemas of the tests can see `public`: when you forget `public.` the tests pass and only `migrate up` fails.
+{{- end}}
 {{- if ne .Queue "none"}}
 
 ## Message queue

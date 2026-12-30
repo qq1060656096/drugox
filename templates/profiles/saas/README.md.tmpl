@@ -532,6 +532,9 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 - 发号时传入事务回调的上下文和保存记录的库，例如 `isequence.Next(ctx, idb.Public, 0, name, now)`。写入失败时返回错误，记录和号段计数一起回滚。
 - 两种库里分租户的表都有 `tenant_id` 列。`idb` 只选库，不替查询加条件：`data` 包的每条读写都从 `rows()` 开始，它带着 `tenant_id` 的条件。以后加的查询、Join 和原生 SQL 也要从它开始，漏了就会读到别家的数据。
 - 停用一家租户、给它设到期时间，现在没有命令，直接改公共库的表 `tenant`：`status` 改成 2 是停用，`expires_at` 是到期时间（UTC）。下一次请求就进不来，返回 403。
+{{- if eq .DB "postgres"}}
+- 每个业务库是一个 schema，连接的 `search_path` 里只有它，而一个库里同一个扩展只能装一份。迁移要用扩展（如 `pg_trgm`）时，写 `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;`，用到的地方都带上 `public`：`USING gin (name public.gin_trgm_ops)`、`public.similarity(...)`、`OPERATOR(public.%)`。不写 `WITH SCHEMA public` 时它装进第一个业务库，迁移到第二个时报 `operator class "gin_trgm_ops" does not exist`。测试的临时 schema 看得到 `public`，漏写 `public.` 时测试能过，执行 `migrate up` 才报错。
+{{- end}}
 
 一个模块的数据怎么分租户，由它的 `data` 包里的常量 `Tenancy` 声明：
 

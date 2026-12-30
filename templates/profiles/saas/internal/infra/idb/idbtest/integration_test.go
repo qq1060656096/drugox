@@ -316,16 +316,20 @@ func TestDynamicPools(t *testing.T) {
 		host, rawPort, err = net.SplitHostPort(base.Addr)
 		require.NoError(t, err)
 	} else {
-		// Oracle 测试库使用 godror 的本地格式，改用和模板相同的 URL。
 		u, err := url.Parse(os.Getenv("IDB_TEST_" + strings.ToUpper(first.Driver) + "_DSN"))
 		if err != nil || u.Hostname() == "" || u.Port() == "" || u.User == nil {
 			t.Skip("requires a test URL with a host, port and credentials")
 		}
 		host, rawPort = u.Hostname(), u.Port()
-		if first.Driver == "oracle" {
+		// Oracle 测试库使用 godror 的本地格式，PostgreSQL 测试库的 search_path 多一个 public，都改用和模板相同的 URL。
+		if first.Driver != "sqlserver" {
 			q := u.Query()
-			q.Set("alterSession", "CURRENT_SCHEMA="+one)
-			q.Set("standaloneConnection", "1")
+			if first.Driver == "oracle" {
+				q.Set("alterSession", "CURRENT_SCHEMA="+one)
+				q.Set("standaloneConnection", "1")
+			} else {
+				q.Set("search_path", one)
+			}
 			u.RawQuery = q.Encode()
 			cfg.DSN = u.String()
 		}

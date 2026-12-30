@@ -8,7 +8,7 @@
 // 每个测试建自己的库（PostgreSQL、Oracle 是 schema），结束后删掉：
 //
 //   - MySQL：IDB_TEST_MYSQL_DSN，不带库名、能建库删库，如 root:secret@tcp(127.0.0.1:3306)/?parseTime=true
-//   - PostgreSQL：IDB_TEST_POSTGRES_DSN，连到一个库、能在里面建删 schema，
+//   - PostgreSQL：IDB_TEST_POSTGRES_DSN，连到一个库、能在里面建删 schema，它的 public 里不要有业务表（原因见 Conn），
 //     如 postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable
 //   - SQL Server：IDB_TEST_SQLSERVER_DSN，不带库名、能建库删库，如 sqlserver://sa:secret@127.0.0.1:1433?encrypt=disable
 //   - Oracle：IDB_TEST_ORACLE_DSN，能建删用户、在别的 schema 里建表读写，如 oracle://system:secret@127.0.0.1:1521/FREEPDB1

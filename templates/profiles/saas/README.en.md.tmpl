@@ -574,6 +574,9 @@ command show.
 - Pass the transaction context and the same database role to the sequence functions, for example `isequence.Next(ctx, idb.Public, 0, name, now)`. A failed write rolls the counter back with the record.
 - Tables with tenants have a `tenant_id` column in both kinds of database. `idb` only chooses the database and adds no conditions to queries: every read and write in the `data` package starts from `rows()`, which filters by `tenant_id`. Queries, joins and raw SQL you add later must start from it too, or they reach other shops' data.
 - There is no command yet to disable a tenant or set when it expires; change the table `tenant` in the shared database: `status` 2 is disabled, and `expires_at` is the expiry time (UTC). The tenant's next request is refused with 403.
+{{- if eq .DB "postgres"}}
+- Every business database is a schema and the only one in the `search_path` of its connection, while an extension can be installed only once per PostgreSQL database. To use an extension such as `pg_trgm` in a migration, write `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;` and qualify what you use from it with `public`: `USING gin (name public.gin_trgm_ops)`, `public.similarity(...)`, `OPERATOR(public.%)`. Without `WITH SCHEMA public` it goes into the first business database and migrating the second fails with `operator class "gin_trgm_ops" does not exist`. The temporary schemas of the tests can see `public`: when you forget `public.` the tests pass and only `migrate up` fails.
+{{- end}}
 
 A module says how its data is split by tenant with the constant `Tenancy` in its `data` package:
 
