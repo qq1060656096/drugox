@@ -223,6 +223,35 @@ drugox migrate new order_item add_status
 
 这只会创建空 SQL 文件，不会连接数据库：放在已经有这个模块的迁移的分组（多库多租户的模块是 `migrations/tenant/`），都没有时放在 `migrations/default/`。默认文件名以 `.order_item._.sql` 结尾，适用于所有驱动。用 `--group` 指定数据库分组；需要为不同驱动分别写 SQL 时，可重复传 `--driver`，如 `--driver mysql --driver sqlite`。填好 SQL 后运行 `make init`（或 `go run ./cmd/app migrate up`；`cmd/app/main.go` 的 `BuiltinCommands` 没列 `migrate` 时加上 `-tags drugox_app_all_commands`，这个构建标签会挂上它）。
 
+### 换主键类型
+
+生成的模块主键是数据库自增的 `uint64`，命令没有换类型的参数，要手工改。刚生成、迁移还没执行时就改，下面以模块 `post` 为例。
+
+**改成字符串**（UUID、cuid 等），逐处改：
+
+| 位置 | 改什么 |
+| --- | --- |
+| 建表迁移 | `id` 列去掉自增：SQLite、PostgreSQL 是 `VARCHAR(36) PRIMARY KEY`，MySQL 是 `VARCHAR(36) NOT NULL`，SQL Server 是 `NVARCHAR(36) PRIMARY KEY`，Oracle 是 `VARCHAR2(36) PRIMARY KEY` |
+| `biz/post.go` | `Post`、`UpdatePostParams` 的 `ID`，`PostRepo` 的 `FindByID`、`Delete`，用例的 `GetPost`、`DeletePost` |
+| `biz/biztest/repo.go` | `items` 的键，`FindByID`、`Delete` 和 `SetUpdatedAt`（用了 `--with-job` 时）的参数；`Save` 里改成 `c.ID = strconv.FormatUint(r.nextID, 10)` |
+| `data/post.go` | `record.ID`，`FindByID`、`Delete`、`find` 的参数，`PurgeInactive` 的 `ids`（用了 `--with-job` 时），错误信息里的 `%d` 改成 `%s`；`Save` 里在插入前给 `rec.ID` 赋值，如标准库的 `uuid.NewV7().String()` |
+| `service/post.go` | `UpdatePostInput`、`PostOutput` 的 `ID`，`GetPost`、`DeletePost` 的参数 |
+| `service/event.go` | 用了 `--with-queue` 时：`PostCreatedEvent` 的 `ID`，消息的 `Key` 直接用 `p.ID`，错误信息里的 `%d` 改成 `%s` |
+| `entry/http.go`、`entry/cmd.go` | `parseID` 和 `get` 命令不再用 `strconv.ParseUint`，改成检查 ID 的格式和长度，不对时照样返回 `Invalid ID`；`Location` 头直接用 `out.ID` |
+| 各层的 `_test.go` | 写死的 `1`、`uint64(3)` 改成 `"1"`、`"3"`；`entry` 里“ID 不合法”的用例换成新格式下不合法的 ID |
+
+- 改完执行 `go vet ./...` 和 `go test ./...`。漏改的多数编译不过，`assert.Equal(t, uint64(3), out.ID)` 这样的要到运行测试才失败。
+- **查询和删除必须写成 `Where("id = ?", id)`**，生成的代码就是这样。写成 `First(&rec, id)`、`Delete(&record{}, id)` 时，`id` 是字符串也能编译，GORM 却把它当作 SQL 条件拼进语句，从路径传进来的 ID 就能注入 SQL。
+- 列表按 `id DESC` 排，新的在前。UUID v7 按生成的先后递增，不用改；换成 UUID v4、cuid 等不递增的 ID 时，改成 `created_at DESC, id DESC`，并给 `created_at` 加索引。
+
+**还是整数，由应用分配**（雪花算法等）：类型不变，迁移里去掉自增，在 `data` 的 `Save` 里给 `rec.ID` 赋值。这样的 ID 会超过 2^53，JavaScript 的数字存不下，浏览器读到的末几位是错的，所以在 `service` 的 `PostOutput` 里输出成字符串：
+
+```go
+ID uint64 `json:"id,string"` // {"id":"1885962205962174465"}
+```
+
+路径里的 ID 不用改。别的接口在请求体里收这种 ID 时，那个字段也写 `json:",string"`。
+
 ### 给已有的模块加一个资源
 
 模块已经在用了，后来要在它里面再加一张表和它的增删改查，如给订单模块 `order` 加订单明细 `order_item`：
