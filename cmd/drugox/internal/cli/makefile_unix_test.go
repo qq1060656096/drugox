@@ -12,18 +12,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runMake 在项目目录 dir 里执行 make args，返回它的输出。goScript 不为空时用这个 shell 脚本代替 go 命令，
+// runMake 在项目目录 dir 里执行 make args，返回它的输出。tools 是代替同名命令（如 go、docker）的 shell 脚本，
 // 不真的下载、编译；env 是另外加的环境变量。没装 make 时跳过测试。
-func runMake(t *testing.T, dir, goScript string, env []string, args ...string) (string, error) {
+func runMake(t *testing.T, dir string, tools map[string]string, env []string, args ...string) (string, error) {
 	t.Helper()
 	bin, err := exec.LookPath("make")
 	if err != nil {
 		t.Skip("make is not installed")
 	}
 	path := os.Getenv("PATH")
-	if goScript != "" {
+	if len(tools) > 0 {
 		fake := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(fake, "go"), []byte("#!/bin/sh\n"+goScript), 0o755))
+		for name, script := range tools {
+			require.NoError(t, os.WriteFile(filepath.Join(fake, name), []byte("#!/bin/sh\n"+script), 0o755))
+		}
 		path = fake + string(filepath.ListSeparator) + path
 	}
 	cmd := exec.CommandContext(t.Context(), bin, args...)
@@ -36,21 +38,21 @@ func runMake(t *testing.T, dir, goScript string, env []string, args ...string) (
 // TestMakefileToolsPathWithSpaces 检查项目路径带空格时 make run、make lint 也能把工具装到项目的 ./bin 再运行它。
 func TestMakefileToolsPathWithSpaces(t *testing.T) {
 	// 代替 go install：在 GOBIN 里放同名的脚本，脚本打印自己收到的参数
-	const install = `name=${2##*/}; name=${name%%@*}
+	tools := map[string]string{"go": `name=${2##*/}; name=${name%%@*}
 mkdir -p "$GOBIN"
 printf '#!/bin/sh\necho "ran '"$name"' $*"\n' > "$GOBIN/$name"
 chmod +x "$GOBIN/$name"
-`
+`}
 	for _, p := range []string{"empty", "hello"} {
 		t.Run(p, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "my projects", "demo")
 			_, err := run(t, "v0.1.0", "new", dir, "--mod-path", "example.com/demo", "--no-tidy", "--profile", p)
 			require.NoError(t, err)
 			for range 2 { // 第二次不再安装，直接运行
-				out, err := runMake(t, dir, install, nil, "run")
+				out, err := runMake(t, dir, tools, nil, "run")
 				require.NoError(t, err, out)
 				assert.Contains(t, out, "ran air -c .air.toml\n")
-				out, err = runMake(t, dir, install, nil, "lint")
+				out, err = runMake(t, dir, tools, nil, "lint")
 				require.NoError(t, err, out)
 				assert.Contains(t, out, "ran golangci-lint run ./...\n")
 			}
@@ -64,7 +66,7 @@ chmod +x "$GOBIN/$name"
 // 已经设置的同名环境变量优先，设成空也算设置了。
 func TestMakefileTestDSN(t *testing.T) {
 	// 代替 go test：打印收到的连接串
-	const script = `for v in MYSQL POSTGRES SQLSERVER ORACLE; do eval "echo dsn=\"\$IDB_TEST_${v}_DSN\""; done | grep . `
+	tools := map[string]string{"go": `for v in MYSQL POSTGRES SQLSERVER ORACLE; do eval "echo dsn=\"\$IDB_TEST_${v}_DSN\""; done | grep . `}
 	tests := []struct {
 		name, db, dotEnv string // dotEnv 为空时没有 .env
 		env              []string
@@ -92,7 +94,7 @@ func TestMakefileTestDSN(t *testing.T) {
 			if tt.dotEnv != "" {
 				writeText(t, dir, ".env", tt.dotEnv)
 			}
-			out, err := runMake(t, dir, script, tt.env, "test")
+			out, err := runMake(t, dir, tools, tt.env, "test")
 			require.NoError(t, err, out)
 			assert.Contains(t, out, "dsn="+tt.want+"\n")
 			if tt.want == "" {
@@ -113,21 +115,46 @@ func TestMakefileFmtSkipsVendor(t *testing.T) {
 			dir := newProject(t, "--profile", p)
 			const vendored, own = "vendor/example.com/x/x.go", "internal/my pkg/x.go"
 			writeText(t, dir, vendored, messy)
-			out, err := runMake(t, dir, "", nil, "fmt-check")
+			out, err := runMake(t, dir, nil, nil, "fmt-check")
 			require.NoError(t, err, out)
 
 			writeText(t, dir, own, messy)
-			out, err = runMake(t, dir, "", nil, "fmt-check")
+			out, err = runMake(t, dir, nil, nil, "fmt-check")
 			require.Error(t, err)
 			assert.Contains(t, out, "These files need gofmt:\n./"+own+"\n")
 			assert.NotContains(t, out, "vendor")
 
-			out, err = runMake(t, dir, "", nil, "fmt")
+			out, err = runMake(t, dir, nil, nil, "fmt")
 			require.NoError(t, err, out)
 			assert.Equal(t, "package x\n\nvar A = 1\n", readText(t, dir, own))
 			assert.Equal(t, messy, readText(t, dir, vendored), "vendored code stays as it is")
-			out, err = runMake(t, dir, "", nil, "fmt-check")
+			out, err = runMake(t, dir, nil, nil, "fmt-check")
 			require.NoError(t, err, out)
+		})
+	}
+}
+
+// TestMakefileDockerBuild 检查 make docker-build 把本机的 Go 模块代理传给 docker build，Dockerfile 在下载依赖前声明了它：
+// 没声明的 --build-arg 不起作用，访问不了默认代理的机器构建不了镜像。
+func TestMakefileDockerBuild(t *testing.T) {
+	tools := map[string]string{
+		"go":     `[ "$*" = "env GOPROXY" ] && echo "${GOPROXY:-https://proxy.example.com,direct}"`,
+		"docker": `for arg in "$@"; do echo "arg=$arg"; done`,
+	}
+	for _, p := range profiles {
+		t.Run(p.Name, func(t *testing.T) {
+			t.Setenv("GOPROXY", "")
+			dir := newProject(t, "--profile", p.Name)
+			out, err := runMake(t, dir, tools, nil, "docker-build")
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "arg=build\narg=--build-arg\narg=GOPROXY=https://proxy.example.com,direct\n")
+			out, err = runMake(t, dir, tools, nil, "docker-build", "GOPROXY=https://other.example.com")
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "arg=GOPROXY=https://other.example.com\n", "the proxy can be given on the command line")
+
+			dockerfile := readText(t, dir, "Dockerfile")
+			assert.Regexp(t, `(?m)^ARG GOPROXY\nRUN go mod download$`, dockerfile)
+			assert.Regexp(t, `(?m)^ARG GOPROXY\nARG GOSUMDB\nRUN go install github\.com/air-verse/air@`, dockerfile)
 		})
 	}
 }

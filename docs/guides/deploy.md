@@ -29,6 +29,8 @@
 - 带着 `config/` 和 `translations/`；`runtime/` 可写，放 SQLite 库和文件日志。`.env` 不打进镜像。
 - SQLite 和 Oracle 的驱动用 cgo：镜像按数据库选好了编译和运行的基础镜像，两边的 glibc 版本一致；Oracle 的运行镜像带 Instant Client。其他数据库编译成静态链接的程序。
 
+构建镜像时下载依赖用的模块代理由构建参数 `GOPROXY` 指定，`make docker-build` 传的是本机的 `go env GOPROXY`。这个地址在容器里连不上时（如 `127.0.0.1` 上的代理），执行 `make docker-build GOPROXY=<地址>`；直接用 `docker build` 时加 `--build-arg GOPROXY=<地址>`，不加就用 Go 默认的代理。
+
 只带部分自带命令的项目（[drugox new --commands](../../cmd/drugox/README.md#只要部分自带命令)），镜像里的程序没有 `migrate`、`queue` 等命令。部署步骤用 `make build-ops` 编译的程序执行，或者另做一个用 `-tags drugox_app_all_commands` 编译的镜像，见[只挂需要的自带命令](../../app/README.md#只挂需要的自带命令)。
 
 ## 配置

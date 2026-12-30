@@ -1,5 +1,8 @@
 # dev：开发环境。源码挂载到 /src，air 监听文件变化后重新编译、重启
 FROM golang:1.27 AS dev
+# Go 模块代理和校验数据库，没传时用镜像默认的，见 build 阶段
+ARG GOPROXY
+ARG GOSUMDB
 RUN go install github.com/air-verse/air@v1.67.5
 WORKDIR /src
 EXPOSE 8080
@@ -10,6 +13,8 @@ FROM golang:1.27 AS build
 WORKDIR /src
 # 先只复制 go.mod、go.sum 下载依赖，依赖不变时可以复用这一层缓存
 COPY go.mod go.sum ./
+# Go 模块代理，用 --build-arg GOPROXY=<地址> 传入，没传时用镜像默认的；make docker-build 传的是本机的 go env GOPROXY
+ARG GOPROXY
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/app
