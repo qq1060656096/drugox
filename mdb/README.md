@@ -386,6 +386,11 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 支持 URL、ADO 和 ODBC 三种连接串。切库执行 `USE [库名]`。插入使用 `clause.OnConflict` 时，驱动按 `Columns` 指定的列判断冲突。
 
+表上有 `AFTER INSERT` 触发器（如审计）时照常新建，自增 ID 等数据库生成的列也能取回。SQL Server 不允许对这种表直接返回结果，驱动收到这个错误后改成经临时表返回，每次新建多一次往返。两种情况例外：
+
+- `INSTEAD OF INSERT` 触发器自己决定怎么插入，新建成功但取不回自增 ID，值是 0。
+- 打开了 `XACT_ABORT`（默认关闭）时新建失败，报 `cannot insert into a table with triggers while XACT_ABORT is ON`：第一次的错误已经让事务回滚。
+
 ### Oracle
 
 使用 godror，编译需要 cgo，运行需要 Oracle Instant Client。连接串示例为 `user="app" password="secret" connectString="localhost:1521/FREEPDB1"`。驱动把 schema 名转成大写，例如 `shop_01` 对应 `SHOP_01`。切换 schema 不会授予额外权限。使用 OCI 会话池时，要避免复用带有其他租户 schema 状态的会话。

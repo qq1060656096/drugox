@@ -8,6 +8,7 @@
 // 底层用 gorm.io/driver/sqlserver 打开连接池，用 github.com/microsoft/go-mssqldb 解析 DSN。
 //
 // 插入时 clause.OnConflict 按 Columns 里的列判断冲突，和其他数据库一样；gorm.io/driver/sqlserver 自己只按主键判断。
+// 表上有 INSERT 触发器时也能插入并取回自增 ID，gorm.io/driver/sqlserver 自己会失败。
 package sqlserver
 
 import (

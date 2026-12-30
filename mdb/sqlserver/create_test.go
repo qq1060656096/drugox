@@ -94,3 +94,36 @@ func TestCreateSQL(t *testing.T) {
 		})
 	}
 }
+
+// TestOutputIntoTable 验证表上有触发器时换用的语句，不连数据库。
+func TestOutputIntoTable(t *testing.T) {
+	tests := []struct {
+		name, query, columns string
+		before, after        string // OUTPUT 子句前后的部分
+	}{
+		{
+			name: "insert", query: `INSERT INTO "books" ("isbn") OUTPUT INSERTED."id" VALUES (@p1),(@p2);`,
+			columns: `"id"`, before: `INSERT INTO "books" ("isbn") OUTPUT INSERTED."id"`, after: ` VALUES (@p1),(@p2);`,
+		},
+		{
+			name: "several columns", query: `INSERT INTO "books" ("isbn") OUTPUT INSERTED."id", INSERTED."a""b" VALUES (@p1);`,
+			columns: `"id", "a""b"`, before: `INSERT INTO "books" ("isbn") OUTPUT INSERTED."id", INSERTED."a""b"`, after: ` VALUES (@p1);`,
+		},
+		{
+			name: "merge", query: `SET IDENTITY_INSERT "books" ON;MERGE INTO "books" ... OUTPUT INSERTED."id",INSERTED."no";SET IDENTITY_INSERT "books" OFF;`,
+			columns: `"id","no"`, before: `SET IDENTITY_INSERT "books" ON;MERGE INTO "books" ... OUTPUT INSERTED."id",INSERTED."no"`, after: `;SET IDENTITY_INSERT "books" OFF;`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := outputIntoTable(tt.query, `"books"`)
+			require.True(t, ok)
+			assert.Equal(t, xactAbortGuard+
+				`SELECT TOP (0) IDENTITY(INT,1,1) AS drugox_row, * INTO #drugox_inserted FROM (SELECT `+tt.columns+` FROM "books" UNION ALL SELECT `+tt.columns+` FROM "books") AS t;`+
+				tt.before+` INTO #drugox_inserted (`+tt.columns+`)`+tt.after+
+				`SELECT `+tt.columns+` FROM #drugox_inserted ORDER BY drugox_row;DROP TABLE #drugox_inserted;`, got)
+		})
+	}
+	_, ok := outputIntoTable(`INSERT INTO "books" ("isbn") VALUES (@p1);`, `"books"`)
+	assert.False(t, ok)
+}

@@ -1,8 +1,12 @@
 package sqlserver
 
 import (
+	"errors"
+	"regexp"
 	"slices"
+	"strings"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	gormsqlserver "gorm.io/driver/sqlserver"
 	"gorm.io/gorm"
 	"gorm.io/gorm/callbacks"
@@ -23,11 +27,57 @@ func (d dialector) Initialize(db *gorm.DB) error {
 	return db.Callback().Create().Replace("gorm:create", create)
 }
 
-// create 执行插入。clause.OnConflict 的 Columns 不是主键时按这些列判断冲突，和其他数据库一样；其他插入交给 gorm 的方言。
+// triggerConflict 是错误码 334：目标表上有启用的触发器，语句里的 OUTPUT 又没有写 INTO。
+const triggerConflict = 334
+
+// xactAbortGuard 在 XACT_ABORT 打开时报错，不执行后面的语句：这时前一次的错误已经让整个事务回滚，
+// 再插入会落在事务外面，马上提交。这个选项默认关闭，@@OPTIONS 的 16384 是它的标志位。
+const xactAbortGuard = "IF @@OPTIONS & 16384 <> 0 THROW 50000, 'cannot insert into a table with triggers while XACT_ABORT is ON', 1;"
+
+// outputClause 匹配 gorm 的方言和 buildMerge 写的 OUTPUT 子句，列名用双引号包裹，里面的双引号写成两个。
+var outputClause = regexp.MustCompile(` OUTPUT (INSERTED\."(?:[^"]|"")+"(?:, ?INSERTED\."(?:[^"]|"")+")*)`)
+
+// create 执行插入，表上有触发器时换一种写法再执行一次。
+//
+// 取回自增 ID 等数据库生成的列要用 OUTPUT，而 SQL Server 不允许对有触发器的表直接返回结果。
+// 这个错误在编译语句时报，什么都没有执行，事务也还能用（除非打开了 XACT_ABORT，见 xactAbortGuard）。没有触发器的表只执行一次，不受影响。
+func create(db *gorm.DB) {
+	insert(db)
+	var sqlErr mssql.Error
+	if !errors.As(db.Error, &sqlErr) || sqlErr.Number != triggerConflict {
+		return
+	}
+	stmt := db.Statement
+	query, ok := outputIntoTable(stmt.SQL.String(), stmt.Quote(clause.Table{Name: clause.CurrentTable}))
+	if !ok {
+		return
+	}
+	db.Error = nil
+	stmt.SQL.Reset()
+	stmt.SQL.WriteString(query)
+	execCreate(db, true)
+}
+
+// outputIntoTable 让 query 的 OUTPUT 先写进临时表，再从临时表按顺序返回。query 里没有 OUTPUT 时返回 false。
+//
+// 临时表的列类型取自 table 本身，和模型怎么声明无关。UNION ALL 去掉自增属性，这样才能写入自增列的值。
+func outputIntoTable(query, table string) (string, bool) {
+	loc := outputClause.FindStringSubmatchIndex(query)
+	if loc == nil {
+		return "", false
+	}
+	columns := strings.ReplaceAll(query[loc[2]:loc[3]], "INSERTED.", "")
+	source := "SELECT " + columns + " FROM " + table
+	return xactAbortGuard + "SELECT TOP (0) IDENTITY(INT,1,1) AS drugox_row, * INTO #drugox_inserted FROM (" + source + " UNION ALL " + source + ") AS t;" +
+		query[:loc[1]] + " INTO #drugox_inserted (" + columns + ")" + query[loc[1]:] +
+		"SELECT " + columns + " FROM #drugox_inserted ORDER BY drugox_row;DROP TABLE #drugox_inserted;", true
+}
+
+// insert 执行插入。clause.OnConflict 的 Columns 不是主键时按这些列判断冲突，和其他数据库一样；其他插入交给 gorm 的方言。
 //
 // gorm 的方言不看 Columns，只按主键判断冲突；主键自增时插入的值里没有主键，它就当成没写 OnConflict，
 // 撞上别的唯一索引时返回错误，而不是什么都不做。
-func create(db *gorm.DB) {
+func insert(db *gorm.DB) {
 	stmt := db.Statement
 	on, ok := stmt.Clauses["ON CONFLICT"].Expression.(clause.OnConflict)
 	if db.Error != nil || !ok || len(on.Columns) == 0 || len(on.Where.Exprs)+len(on.TargetWhere.Exprs) > 0 ||
@@ -157,7 +207,7 @@ func execCreate(db *gorm.DB, output bool) {
 			return
 		}
 		defer func() { _ = db.AddError(rows.Close()) }()
-		gorm.Scan(rows, db, gorm.ScanUpdate)
+		gorm.Scan(rows, db, gorm.ScanUpdate|gorm.ScanOnConflictDoNothing) // 同 gorm 的方言
 	} else {
 		result, err := stmt.ConnPool.ExecContext(stmt.Context, stmt.SQL.String(), stmt.Vars...)
 		if db.AddError(err) != nil {
