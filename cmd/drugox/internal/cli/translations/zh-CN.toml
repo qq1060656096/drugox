@@ -380,8 +380,8 @@ other = "应用的自带命令，用逗号分隔：serve、lang、config、modul
 ["built-in commands: {{.Commands}} (make init and the other development targets build with -tags {{.Tag}} to get all of them)"]
 other = "自带命令：{{.Commands}}（make init 等开发用的目标带 -tags {{.Tag}} 编译，自带命令都有）"
 
-["business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"]
-other = "业务库：sqlite、mysql、postgres、sqlserver 或 oracle（默认 sqlite）"
+["business database: sqlite, mysql (8.0 or later), postgres, sqlserver or oracle (default sqlite)"]
+other = "业务库：sqlite、mysql（8.0 及以上）、postgres、sqlserver 或 oracle（默认 sqlite）"
 
 ["cache: none, memory or redis (default none)"]
 other = "缓存：none、memory 或 redis（默认 none）"

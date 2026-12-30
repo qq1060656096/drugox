@@ -94,7 +94,7 @@ file. With --dry-run nothing is created: it prints the files it would generate.`
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite, mysql, postgres, sqlserver or oracle (default sqlite)"))
+	f.StringVar(&opts.DB, "db", "", mlang.T(ctx, "business database: sqlite, mysql (8.0 or later), postgres, sqlserver or oracle (default sqlite)"))
 	f.StringVar(&opts.Cache, "cache", "", mlang.T(ctx, "cache: none, memory or redis (default none)"))
 	f.StringVar(&opts.Queue, "queue", "", mlang.T(ctx, "message queue: none, database or kafka (default none)"))
 	f.StringVar(&opts.Profile, "profile", "", mlang.T(ctx, "the project to start from (see drugox profile list; default empty); only empty goes with --commands or --no-commands"))

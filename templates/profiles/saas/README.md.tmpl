@@ -18,6 +18,9 @@
 ## 准备
 
 - Go 1.27 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{else if eq .DB "oracle"}}，以及 C 编译器（Oracle 驱动 godror 要 cgo）{{end}}。
+{{- if eq .DB "mysql"}}
+- MySQL 8.0 或更新版本：迁移里的排序规则 `utf8mb4_0900_ai_ci` 从 8.0 才有。要连 5.7 时，第一次执行迁移前把 `migrations/` 里的 `utf8mb4_0900_ai_ci` 都换成 `utf8mb4_unicode_520_ci`，以后 `module new` 生成的迁移也要换。不要用 `utf8mb4_general_ci`，它把不同的 emoji 当成相等。5.7 还会忽略 `CHECK` 约束，数据对不对只靠代码检查，测试 `TestAccountDeletedCheck` 和 `TestEmployeeDeletedCheck` 会失败。
+{{- end}}
 {{- if eq .DB "oracle"}}
 - [Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)：运行应用和连数据库的测试时要用，安装方法见 [godror 的说明](https://godror.github.io/godror/doc/installation.html)。macOS 上也可以在 DSN 里用 `libDir` 参数指定它的目录。
 {{- end}}

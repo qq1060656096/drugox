@@ -46,7 +46,7 @@ drugox new myshop --mod-path example.com/myshop
 
 | 参数 | 可选值 | 默认 |
 | --- | --- | --- |
-| `--db` | `sqlite`：单机文件；`mysql`、`postgres`、`sqlserver`、`oracle` | `sqlite` |
+| `--db` | `sqlite`：单机文件；`mysql`（8.0 及以上，要连 5.7 见生成的项目 `README.md` 的“准备”一节）、`postgres`、`sqlserver`、`oracle` | `sqlite` |
 | `--cache` | `none`：不缓存；`memory`：进程内；`redis`：多个实例共享 | `none` |
 | `--queue` | `none`；`database`：消息存在数据库里；`kafka` | `none` |
 
