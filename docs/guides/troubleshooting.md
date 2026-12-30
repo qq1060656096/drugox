@@ -38,6 +38,30 @@ SQLite 和 Oracle 的驱动用 cgo，编译要有 C 编译器：macOS 上 `xcode
 
 SQLite 项目编译时关掉了 cgo：没有 C 编译器时 `go build` 会自动关掉 cgo，照样编译成功，打开数据库时才报这个错。装上 C 编译器后用 `make build`，或者 `CGO_ENABLED=1 go build ...`。
 
+### 编译时报 `signal: killed`
+
+```text
+github.com/redis/go-redis/v9: /usr/local/go/pkg/tool/linux_arm64/compile: signal: killed
+```
+
+内存不够，编译进程被系统杀掉了。不管项目用不用 Redis，都要编译 Redis 客户端 go-redis，光这一个包就要约 1.6 GB。第一次 `make build` 的内存峰值约 1.7 GB，`make test`（打开了 `-race`）约 2.2 GB。机器、容器和 CI 要留出 2 GB 以上，跑 `make test` 的留 3 GB。编译过的包有缓存，以后只编译改了的。这一节的数字是在 macOS（Apple 芯片）上量的，别的系统会有出入。
+
+内存加不上去时，先一次只编译一个包、让编译器更勤地回收内存，峰值约 1.2 GB，编译慢一些：
+
+```bash
+export GOGC=20 GOFLAGS=-p=1
+make build
+```
+
+还不够时，再关掉 go-redis 这一个包的编译优化，峰值约 0.9 GB。这样编译的程序读写 Redis 会慢一些，只用于开发和测试：
+
+```bash
+export GOGC=20 GOFLAGS="-p=1 '-gcflags=github.com/redis/go-redis/v9=-N -l'"
+make build
+```
+
+构建镜像时报这个错，先把 Docker 能用的内存调大；调不了时，在 `Dockerfile` 里 `go build` 那一行前面加 `ENV GOGC=20 GOFLAGS=-p=1`。也可以在内存够的机器上构建好镜像再拿过去：这么多内存只有编译时才要。
+
 ### `DPI-1047: Cannot locate a 64-bit Oracle Client library`
 
 Oracle 驱动运行时要 Oracle Instant Client。在运行的机器上装好它；macOS 上在 DSN 里用 `libDir="..."` 指定目录。生成的 `Dockerfile` 用的是带 Instant Client 的镜像，见 [mdb：oracle](../../mdb/README.md#oracle)。

@@ -12,6 +12,8 @@ drugox 是用于构建模块化 Go 后端服务的应用框架和脚手架。生
 go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
+第一次编译生成的项目要 2 GB 以上的空闲内存，小内存的机器和 CI 见[编译时报 signal: killed](docs/guides/troubleshooting.md#编译时报-signal-killed)。
+
 第一次来，先看[从小项目到大项目](docs/grow/README.md)：一家小店怎么一步步长成大项目。
 
 想从头学，从[教程第 1 章](docs/tutorial/01-run.md)开始：生成图书示例项目，用命令行和 HTTP 跑起来。

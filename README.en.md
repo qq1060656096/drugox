@@ -14,6 +14,8 @@ You need Go 1.27 or later and a C compiler (the SQLite driver uses cgo):
 go install github.com/qq1060656096/drugox/cmd/drugox@latest
 ```
 
+The first build of a generated project needs at least 2 GB of free memory. On small machines and in CI, see [signal: killed while compiling](docs/guides/troubleshooting.md#编译时报-signal-killed) (in Chinese).
+
 New here? Read [From a small project to a big one](docs/grow/README.en.md): how a small shop grows into a big project, step by step.
 
 To learn it from the start, begin with [Chapter 1 of the tutorial](docs/tutorial/01-run.en.md): generate the book example project and run it from the command line and over HTTP.
