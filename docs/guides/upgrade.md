@@ -55,7 +55,7 @@ go run ./cmd/app version          # drugox 一行是新版本
 
 用数据库或 Kafka 做队列的项目，再用 `queue topic create --all --dry-run`、`queue consumer list` 看队列的配置是否还对得上；都没问题后启动 `serve` 访问 `/readyz`，并运行一次 `queue consumer run`。
 
-编译不过、配置校验不过时，按错误改项目的代码和配置；改名的地方在提交记录里能找到。从 0.3 升上来的项目照[从 0.3 升级到 0.4](#从-03-升级到-04) 改。
+编译不过、配置校验不过时，按错误改项目的代码和配置；改名的地方在提交记录里能找到。从 0.4.0 升上来的照[从 0.4.0 升级](#从-040-升级)改，从 0.3 升上来的先照[从 0.3 升级到 0.4](#从-03-升级到-04) 改，再看前一节。
 
 **4. 对照新版本生成的文件（按需）。** 生成的文件不会自动更新。想用新版本的 profile 里的改进（`Makefile` 的新目标、`Dockerfile` 的改动、新的配置写法）时，用新版本的命令行、同样的参数生成一个参照项目，再对比。profile 内嵌在命令行里，所以要运行新版本的 `drugox`，不能只改 `--drugox-version`：
 
@@ -76,6 +76,65 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 新的表结构在 `mqueue/database/schema/<数据库>.sql`（或者 `database.Schema("<数据库>")`），和项目里的迁移对比着写。
 
 改了列名、主键这类变化，表里还没消费的消息不能直接带过去，按这个顺序做：停掉生产者（`serve` 和发消息的任务），等消费者把积压处理完（`queue consumer lag` 为 0），停掉消费者，执行新的迁移（删掉旧表、按新结构重建，或者改列名），再 `queue topic create --all`、`queue consumer create --all`，最后用新版本启动。
+
+## 从 0.4.0 升级
+
+v0.4.0 之后有几处不兼容的改动。用 v0.4.0 生成的项目换版本后，用到数据库的都编译不过，报错都是少了 `ctx` 参数：
+
+```text
+internal/infra/idbtest/idbtest.go:31:22: not enough arguments in call to mdb.New
+	have (mdb.Config)
+	want (context.Context, mdb.Config, ...mdb.Option)
+```
+
+### 改生成的代码
+
+照上面的第 4 步用新版本生成一个参照项目，把下面的文件拷过来。自己改过这些文件时，对比着改：
+
+| 项目 | 从 `/tmp/ref` 拷过来的文件 |
+| --- | --- |
+| 有数据库的项目 | `internal/infra/idbtest/` |
+| `tenant-db` | 再加上 `internal/infra/idb/` |
+| `saas` | 再加上 `internal/infra/idb/`、`internal/module/tenants/module.go`、`migrations/schema_test.go`、`cmd/app/routes_test.go` |
+
+```bash
+cp -R /tmp/ref/internal/infra/idbtest internal/infra/
+```
+
+`hello` 和没有数据库的项目不用改。
+
+### 自己的代码
+
+| 以前 | 现在 |
+| --- | --- |
+| `app.New(opts)` | `app.New(ctx, opts)` |
+| `mdb.New(cfg, ...)` | `mdb.New(ctx, cfg, ...)` |
+| `dbs.AddConn(...)`、`AcquireConn(...)`、`ResolveConn(...)` | 第一个参数加上 `ctx`，它取消时停止连接 |
+| 自己写的 `mdb.Driver` 的 `Dialector(dsn)` | `Dialector(ctx, dsn)` |
+| `Options.PrepareMigrations` 里自己 `AddConn`，返回 `error` | 返回连接配置 `(mdb.Config, error)`，由 `migrate` 命令打开 |
+| `mmigrate` 的 `Status` 有一个库读不到就返回错误 | 接着读其他库，原因在这一项的 `Err` 里，要逐项检查 |
+| `mmigrate.Create`、`PlanCreate` 的文件名用 UTC 日期 | 用传进来的 `now` 自己的时区，要 UTC 时传 `now.UTC()` |
+
+`tb.Cleanup` 里的函数执行时，`t.Context()` 已经取消，那里要传 `context.Background()`。
+
+### 配置和运行
+
+- **时长要带单位。** `30` 以前当成 30 纳秒，现在报 `duration 30 has no unit`，改成 `30s`。`0` 不用带。
+- **一次性命令的控制台日志写到标准错误。** `serve` 和 `queue consumer run` 以外的命令都是这样，配的是 `stdout` 也一样。crontab 里只收了标准输出的，改成 `>> job.log 2>&1`。
+- **打开数据库最多等 10 秒。** 数据库不应答时启动失败，不再一直等。要等更久时设置连接的 `open_timeout`（秒）。
+- **校验更严。** `tenant.base_domain` 只能是域名，不带协议、端口和通配符；URL 形式的 DSN 里，密码的特殊字符要转义。`config check` 会指出来。
+- **请求超时返回 504。** 超过 `http.request_timeout` 的请求以前返回 500，按状态码告警的要跟着改。
+- **`/readyz` 只查启动时打开的数据库连接。** 运行中按需打开的（如 `saas` 登记的业务库）断开时，不再把整个实例摘下来。
+- **PostgreSQL 的查询写明列名**，不再用 `SELECT *`，模型里的列都要在表里。
+- **GORM 自动写的时间用 UTC。** SQLite 把时间连同时区存成文本，以前按本地时区写的行和新写的行直接比较大小会不准，有按时间筛选的表要先把旧的行换成 UTC。
+
+### 照新版本改 docker-compose.yml 时
+
+新生成的 `docker-compose.yml` 在开头用 `name` 写明项目名。已有的项目加上它，数据卷的名字会跟着变，`make up` 启动的是空的数据库。要接着用原来的数据，先用 `docker compose ls` 查到现在的名字（一般是目录名），`name` 写成它。
+
+`migrations/queue/` 里的文件名新版本是固定的，已经执行过的不要改名。要和新项目共用一个队列库时，见[多个应用共用一个后端](../../mqueue/README.md#多个应用共用一个后端)。
+
+改完后做上面第 3 步的检查。
 
 ## 从 0.3 升级到 0.4
 
