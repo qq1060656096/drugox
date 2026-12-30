@@ -244,6 +244,48 @@ func TestMigrations(t *testing.T) {
 - 记录只搬这一次。之后又退回早先的版本、执行过迁移时，那些记录只在 `mmigrate_history` 里：再升级后 `Up` 返回 `ErrLegacyRecords` 并列出它们，这个库一个迁移都不执行，免得再执行一遍；`Status` 把同样的错误放在 `Mismatch` 里。补记录的步骤见[升级 drugox：在 0.3 和 0.4 之间回退](../docs/guides/upgrade.md#在-03-和-04-之间回退)。
 - 最大序号比文件多，说明数据库比代码新（如滚动发布时还在运行的旧实例）：`Up` 跳过这个库并记一条 warn，不报错，文件里还有的那些照样核对；`Status` 返回的 `Version` 比 `Latest` 大。
 
+## 接手已有的库
+
+库里已经有表、又要用迁移管理它时，把现有的结构写成第一个迁移，叫基线：新建的库（测试、别人的开发环境）靠它建表，已有的库执行它什么都不改，只记一条记录，以后的改动都接在它后面。下面以 MySQL 库里已有的表 `t_goods` 为例。
+
+1. **写基线。** 执行 `drugox migrate new product baseline --driver mysql`，生成 `migrations/default/000001_<日期>_baseline.product.mysql.sql`。它要是分组里的第一个迁移：`drugox module new` 已经给同一张表生成了建表迁移时，趁它还没执行先删掉。对每张要用的表执行 `SHOW CREATE TABLE t_goods`，把结果贴进文件，改两处：`CREATE TABLE` 换成 `CREATE TABLE IF NOT EXISTS`，去掉 `AUTO_INCREMENT=…`。
+
+   ```sql
+   CREATE TABLE IF NOT EXISTS t_goods (
+     id int NOT NULL AUTO_INCREMENT,
+     title varchar(200) NOT NULL,
+     state varchar(16) NOT NULL DEFAULT 'active',
+     gmt_create datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     gmt_modified datetime NOT NULL,
+     PRIMARY KEY (id),
+     KEY idx_title (title)
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3;
+   ```
+
+2. **在空库上执行，逐列核对。** 新建一个空库，把连接串指向它，执行 `migrate up`，再在两个库上各执行一次 `SHOW CREATE TABLE t_goods` 对比：列的顺序、类型、默认值、索引和字符集都要一样，只有 `AUTO_INCREMENT=…` 可以不同。不一样就改基线，删掉空库重来。
+3. **在已有的库上执行。** 先备份。`migrate up --dry-run` 应该只列出基线，再执行 `migrate up`：原来的表和数据不变，多一张记录表 `mmigrate_applied`。
+4. **以后改表都加新的迁移**，不写 `IF NOT EXISTS`。
+
+`IF NOT EXISTS` 只看表名：同名的表结构不同时，照样跳过、记成执行过，`migrate status` 也没有待执行的。以后读到的是空字符串和 `0001-01-01`，写入时才报 `Unknown column 'name' in 'field list'`。所以它只用在核对过的基线里，不要为了绕开 `Table '…' already exists` 加到别的迁移上。
+
+其他数据库步骤一样，用自己的工具导出结构；单独写的 `CREATE INDEX` 也要能跳过已有的（PostgreSQL、SQLite 用 `CREATE INDEX IF NOT EXISTS`）。SQL Server 没有 `IF NOT EXISTS`，写成 `IF OBJECT_ID(N't_goods') IS NULL CREATE TABLE t_goods (…);`。
+
+列名和代码里的不一样时，只改模块的数据层，迁移和业务对象不用动。`drugox module new` 生成的模块改 `data/product.go`：
+
+```go
+type record struct {
+	ID        uint64
+	Name      string    `gorm:"column:title"`
+	Status    string    `gorm:"column:state"`
+	CreatedAt time.Time `gorm:"column:gmt_create"`
+	UpdatedAt time.Time `gorm:"column:gmt_modified"`
+}
+
+func (record) TableName() string { return "t_goods" }
+```
+
+表里没有的列（这里是 `Description`）从 `record`、`toBiz`、`toRecord` 里删掉；`Update` 用 `map` 更新，它的 key 也要换成 `title`、`state`、`gmt_modified`。MySQL 的 `DATETIME` 不带时区，连接串的 `loc` 要和老库存的时间一致，存的是北京时间就写 `loc=Asia%2FShanghai`，不然读出来差 8 小时。
+
 ## 执行过程
 
 在每个目标库上：

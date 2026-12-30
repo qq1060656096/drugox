@@ -96,6 +96,10 @@ SSE 等一直推送的响应每隔 30s 断一次也是这个原因，处理器�
 
 文件里写了 `-- +mmigrate NoTransaction` 时，PostgreSQL、SQLite、SQL Server 上也不回滚，要和 MySQL 一样先手工撤销已经生效的语句，直接重新执行会报 `column "…" of relation "…" already exists` 这类错误。PostgreSQL 的 `CREATE INDEX CONCURRENTLY` 失败后还会留下无效的索引，要先 `DROP INDEX CONCURRENTLY`，不能只加 `IF NOT EXISTS`，步骤也在上面的链接里。
 
+### 迁移报 `Table '…' already exists`
+
+库里在用迁移之前就有这张表，PostgreSQL 上报的是 `relation "…" already exists`。不要给建表迁移加 `IF NOT EXISTS` 绕过去：结构不一样时也会记成执行过，读写时才出错。照 [mmigrate：接手已有的库](../../mmigrate/README.md#接手已有的库)写一个基线迁移。如果是 MySQL、Oracle 上这个迁移上次执行到一半失败，表是它自己建的，见上一节。
+
 ### 迁移报 `applied migration does not match its file`
 
 执行过的迁移被删掉、换掉或者改过。迁移只执行一次，再改也不会生效，所以 `migrate up` 停下，这个库一个迁移都不执行。错误里写着是哪个序号：
