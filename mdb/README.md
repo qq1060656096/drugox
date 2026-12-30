@@ -165,7 +165,7 @@ func (r *orderRepo) Save(ctx context.Context, order *Order) error {
 
 普通操作直接传原来的 `ctx`。`DB(ctx)` 会为 GORM 会话附上当前上下文，复用绑定的池或事务，不保证返回同一个 Go 指针。
 
-其他角色可用 `const audit mdb.Database = "audit"` 声明。事务只覆盖子上下文中的当前角色。未绑定时返回 `ErrDatabaseNotFound`。使用 GORM 原生事务时，在回调内用 `txCtx := mdb.Default.WithDB(ctx, tx)` 显式绑定。事务或固定连接回调结束后，不能再使用相应的子上下文。
+其他角色可用 `const audit mdb.Database = "audit"` 声明。事务只覆盖子上下文中的当前角色。未绑定时返回 `ErrDatabaseNotFound`。`app` 项目里在哪些地方绑定，见 [app：用第二个数据库](../app/README.md#用第二个数据库)。使用 GORM 原生事务时，在回调内用 `txCtx := mdb.Default.WithDB(ctx, tx)` 显式绑定。事务或固定连接回调结束后，不能再使用相应的子上下文。
 
 ## 单库
 

@@ -280,7 +280,117 @@ Routes: func(r chi.Router, a *app.App) {
 
 ### 默认库和事务
 
-配置 `database.default.default` 后，`app` 在模块 Boot、HTTP、命令、定时任务和队列消费者入口绑定 `mdb.Default`。需要事务时，`service` 调用 `mdb.Default.Transaction(ctx, fn)`，`biz` 传递回调的子上下文。`data` 用 `db, err := mdb.Default.DB(ctx)` 取得当前会话或事务。只有具名连接的应用可以自行绑定角色，缺少绑定时返回 `mdb.ErrDatabaseNotFound`。详见 [mdb](../mdb/README.md#默认库和上下文)。
+配置 `database.default.default` 后，`app` 在模块 Boot、HTTP、命令、定时任务和队列消费者入口绑定 `mdb.Default`。需要事务时，`service` 调用 `mdb.Default.Transaction(ctx, fn)`，`biz` 传递回调的子上下文。`data` 用 `db, err := mdb.Default.DB(ctx)` 取得当前会话或事务。其他库由模块自己绑定，见下一节；缺少绑定时返回 `mdb.ErrDatabaseNotFound`（`mdb: database not bound`）。详见 [mdb](../mdb/README.md#默认库和上下文)。
+
+### 用第二个数据库
+
+`app` 只绑定默认库。模块用别的库时声明一个角色，在 HTTP、命令、任务、消费者四个入口各绑定一次。下面把 `drugox module new stat --with-queue --with-job` 生成的模块改成用报表库，项目的模块路径是 `myapp`。
+
+先加连接，再把模块的迁移从 `migrations/default/` 移到 `migrations/report/`，序号从 `000001` 开始（`migrations/default/` 空了就删掉，空目录编译不过）。`migrate up` 会执行所有分组。
+
+```yaml
+database:
+  default:
+    default: { driver: mysql, dsn: "${DB_DSN}" }
+  report:
+    default: { driver: mysql, dsn: "${DB_REPORT_DSN}" }
+```
+
+角色放在 `internal/infra/idb`，`service` 和 `data` 都用它：把生成的 `mdb.Default.Transaction(ctx, fn)` 改成 `idb.Report.Transaction(ctx, fn)`，`mdb.Default.DB(ctx)` 改成 `idb.Report.DB(ctx)`。
+
+```go
+package idb
+
+import "github.com/qq1060656096/drugox/mdb"
+
+// Report 是报表库，对应配置里的 database.report.default。
+const Report mdb.Database = "report"
+```
+
+`module.go` 在 `Boot` 里取连接，各个入口用 `bind` 绑定：
+
+```go
+func Module() app.Module {
+	tr, _ := fs.Sub(translations, "translations")
+	var (
+		svc    *service.StatService
+		report *gorm.DB // 报表库的连接池，Boot 时取得
+	)
+	// bind 在 ctx 里绑定报表库；默认库仍由 app 绑定，两个库可以同时用
+	bind := func(ctx context.Context) context.Context { return idb.Report.WithDB(ctx, report) }
+	return app.Module{
+		Name:         "stat",
+		Translations: tr,
+		Boot: func(_ context.Context, a *app.App) error {
+			if a.DB == nil || a.Queue == nil {
+				return errors.New("stat: database and queue must be configured (see config/config.yaml)")
+			}
+			p, err := a.Queue.MustConnection(connection).Producer(producer)
+			if err != nil {
+				return err
+			}
+			conn, err := a.DB.Conn("report", "default") // 没有配置时启动失败
+			if err != nil {
+				return err
+			}
+			report = conn.DB()
+			uc := biz.NewStatUsecase(data.NewStatRepo())
+			svc = service.NewStatService(uc, service.WithEvents(p, topicCreated))
+			return nil
+		},
+		Routes: func(r chi.Router, _ *app.App) {
+			r.Use(func(next http.Handler) http.Handler { // 只作用于本模块的路由
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					next.ServeHTTP(w, r.WithContext(bind(r.Context())))
+				})
+			})
+			entry.NewHTTP(svc).Routes(r)
+		},
+		Commands: func(lctx context.Context, _ *app.App) []*cobra.Command {
+			return []*cobra.Command{entry.Command(lctx, bind, func() *service.StatService { return svc })}
+		},
+		Consumers: func(a *app.App) []app.Consumer {
+			c := entry.NewConsumer(a.Log.Channel("stat"), func() *service.StatService { return svc })
+			return []app.Consumer{
+				{Connection: connection, GroupID: groupAudit, Handler: func(ctx context.Context, msg mqueue.TopicMessage) error {
+					return c.StatCreated(bind(ctx), msg)
+				}},
+			}
+		},
+		Jobs: func(a *app.App) []mjob.Job {
+			return []mjob.Job{{
+				Name:        "purge_inactive",
+				Description: "Delete the records that have been inactive for more than 30 days, in batches",
+				Run: func(ctx context.Context) error {
+					_, err := svc.PurgeInactiveStats(bind(ctx))
+					return err
+				},
+			}}
+		},
+	}
+}
+```
+
+命令在 `RunE` 里绑定：给 `entry.Command` 加一个参数 `bind func(context.Context) context.Context`，各子命令的 `ctx := cmd.Context()` 改成 `ctx := bind(cmd.Context())`。不能放在 `PersistentPreRun` 里，那时应用还没有 Boot，`report` 是 nil。`Boot` 里要读写报表库时，同样先取到 `report`，再用 `bind(ctx)`。
+
+测试也要自己绑定。`idbtest.Open` 只执行 `default` 分组的迁移，在 `internal/infra/idbtest` 里加一个建报表库的函数：
+
+```go
+// OpenReport 建一个临时的报表库，执行 migrations/report/ 里的迁移。
+func OpenReport(tb testing.TB) *gorm.DB {
+	tb.Helper()
+	dbs, err := mdb.New(tb.Context(), mdb.Config{"report": {"default": Conn(tb, "report")}})
+	require.NoError(tb, err)
+	tb.Cleanup(func() { require.NoError(tb, dbs.Close()) })
+	require.NoError(tb, mmigrate.New(dbs, migrations.FS).Up(tb.Context(), mmigrate.Filter{Group: "report"}))
+	return dbs.MustConn("report", "default").DB()
+}
+```
+
+- 用真实仓储的测试：`ctx := idb.Report.WithDB(t.Context(), idbtest.OpenReport(t))`。
+- 用内存仓储的测试：生成的 `idbtest.Memory`、`idbtest.MemoryMiddleware` 绑定的是默认库，换成 `idb.Report.WithDB(ctx, idbtest.MemoryDB(t))`。HTTP 测试在调用路由前绑定到请求的上下文，命令测试把同样的 `bind` 传给 `entry.Command`。
+
+两个库的事务互相独立：`idb.Report.Transaction` 失败时，回调里对默认库的写入不会回滚。只读一个库、也不需要跨仓储事务时，可以不声明角色，把 `conn.DB()` 交给仓储，每次用 `db.WithContext(ctx)` 查询。
 
 ### 模块命令
 

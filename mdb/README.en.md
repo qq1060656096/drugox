@@ -165,7 +165,7 @@ func (r *orderRepo) Save(ctx context.Context, order *Order) error {
 
 For ordinary calls, pass the original `ctx`. `DB(ctx)` attaches the current context to the bound GORM session. It preserves the pool or transaction without promising pointer identity.
 
-Define another role with `const audit mdb.Database = "audit"`. A transaction only replaces its own role in the child context. A missing binding returns `ErrDatabaseNotFound`. With a native GORM transaction, bind `txCtx := mdb.Default.WithDB(ctx, tx)` inside the callback. Never use the child context after the transaction or pinned connection callback returns.
+Define another role with `const audit mdb.Database = "audit"`. A transaction only replaces its own role in the child context. A missing binding returns `ErrDatabaseNotFound`. For the places to bind a role in an `app` project, see [app: use a second database](../app/README.md#用第二个数据库) (in Chinese). With a native GORM transaction, bind `txCtx := mdb.Default.WithDB(ctx, tx)` inside the callback. Never use the child context after the transaction or pinned connection callback returns.
 
 ## Single database
 
