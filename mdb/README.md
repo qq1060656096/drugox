@@ -393,6 +393,8 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 服务器重启、主备切换或 `KILL` 会断开池里的空闲连接。空闲超过 1 秒的连接再次使用前，驱动先检查一次，断开的换成新连接，请求不会因此失败。连续使用的连接不检查，没有额外的往返。断开时正在执行的 SQL 仍然返回错误。用 `sql.Conn.Raw` 取到的是包装后的连接，内嵌 `*mssql.Conn`，不能直接断言成 `*mssql.Conn`。批量写入用 `mssql.CopyIn`，不受影响。
 
+`ctx` 到期时，驱动通知服务器取消，再等服务器确认。慢查询和锁等待能按时取消，但网络挂起（连接没断，也收不到数据）时等不到确认，调用会一直不返回。所以在连接串里加 `connection timeout`（秒，默认不限），如 `sqlserver://...?database=shop&connection+timeout=300`。它限制每次等数据的时间：网络挂起时，调用在 `ctx` 到期后最多再等两倍的 `connection timeout` 返回。执行时间超过它的 SQL 也会被断开，报 `i/o timeout`，所以要比最慢的 SQL 长，包括迁移里建索引这样的语句。
+
 ### Oracle
 
 使用 godror，编译需要 cgo，运行需要 Oracle Instant Client。连接串示例为 `user="app" password="secret" connectString="localhost:1521/FREEPDB1"`。驱动把 schema 名转成大写，例如 `shop_01` 对应 `SHOP_01`。切换 schema 不会授予额外权限。使用 OCI 会话池时，要避免复用带有其他租户 schema 状态的会话。

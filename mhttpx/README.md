@@ -442,6 +442,8 @@ func requireLogin(next http.Handler) http.Handler {
 
 `Timeout(d)` 只给请求的 ctx 设置截止时间，不中断处理器，也不写响应。处理器调用数据库、Redis 等时要传 `r.Context()`，到时间后这些调用返回 `context.DeadlineExceeded`，处理器把错误返回即可，`WriteError` 写成 504。
 
+能不能按时返回要看被调用的驱动：SQL Server 的驱动在网络挂起时会继续等服务器，要在连接串里加 `connection timeout`，见 [mdb：SQL Server](../mdb/README.md#sql-server)。
+
 ## 健康检查
 
 ```go

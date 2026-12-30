@@ -621,7 +621,7 @@ article: { ... }              # 模块自己的配置段，段名是模块名
 | `write_timeout` | `30s` | 从读完请求头到写完响应的最长时间，包括处理的时间，0 表示不限制 |
 | `idle_timeout` | `120s` | keep-alive 连接的空闲超时时间，0 表示不限制 |
 | `shutdown_timeout` | `30s` | 优雅关闭最多等待的时间，必须大于 0 |
-| `request_timeout` | `0s` | 大于 0 时用 `mhttpx.Timeout` 给每个请求的 ctx 设置截止时间，0 表示不设置 |
+| `request_timeout` | `0s` | 大于 0 时用 `mhttpx.Timeout` 给每个请求的 ctx 设置截止时间，0 表示不设置。用 SQL Server 时，网络挂起要靠连接串里的 `connection timeout` 结束等待，见 [mdb：SQL Server](../mdb/README.md#sql-server) |
 
 超时都不能为负。所有段里的时长都要带单位，如 `30s`、`5m`、`24h`；只写数字（`0` 除外）时报错，如 `http.read_timeout: mconfig: duration 30 has no unit, write it with one, such as 30s or 24h`。`database` 段例外：它的时长是整数，单位秒，见 [mdb](../mdb/README.md#配置)。
 
