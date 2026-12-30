@@ -35,6 +35,33 @@
 
 只带部分自带命令的项目（[drugox new --commands](../../cmd/drugox/README.md#只要部分自带命令)），镜像里的程序没有 `migrate`、`queue` 等命令。部署步骤用 `make build-ops` 编译的程序执行，或者另做一个用 `-tags drugox_app_all_commands` 编译的镜像，见[只挂需要的自带命令](../../app/README.md#只挂需要的自带命令)。
 
+### 在 Mac 上编译 Linux 的程序
+
+MySQL、PostgreSQL、SQL Server 的驱动不用 cgo，直接指定平台就行，产物是静态链接的：
+
+```bash
+GOOS=linux GOARCH=amd64 make build
+```
+
+SQLite 和 Oracle 的驱动用 cgo，要有目标平台的 C 编译器，这样编译不出能用的程序。让 Docker 按目标平台构建镜像，编译就在 Linux 里做（下面的 `shop` 换成项目名，目标是 ARM 的机器时换成 `linux/arm64`）：
+
+```bash
+docker build --platform linux/amd64 -t shop .
+```
+
+`GOPROXY`、`VERSION` 要像上面说的那样用 `--build-arg` 传。目标平台和本机的 CPU 不同时，编译在模拟的 CPU 上跑，比平时慢。
+
+不用容器部署、只要程序文件时，从镜像里拷出来：
+
+```bash
+mkdir -p bin
+id=$(docker create --platform linux/amd64 shop)
+docker cp "$id":/app/app bin/shop-linux-amd64
+docker rm "$id"
+```
+
+程序启动时还要读 `config/` 和 `translations/`，一起拷到目标机器。用 cgo 编译的程序动态链接 glibc：不能放进 Alpine（它用的是 musl），目标机器的 glibc 太旧时也启动不了，见[镜像里报 `GLIBC_x.xx not found`](troubleshooting.md#镜像里报-glibc_xxx-not-found)。Oracle 项目还要在目标机器上装 Instant Client。
+
 ## 配置
 
 - 镜像里的配置是 `config/config.yaml`。按环境变的值（地址、密码）在配置里写成 `${VAR}` 或 `${VAR:-默认值}`，部署时用环境变量给。环境变量优先于 `.env`；`.env` 只在开发时用。规则见 [mconfig：环境变量](../../mconfig/README.md#环境变量)。

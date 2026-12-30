@@ -38,6 +38,17 @@ SQLite 和 Oracle 的驱动用 cgo，编译要有 C 编译器：macOS 上 `xcode
 
 SQLite 项目编译时关掉了 cgo：没有 C 编译器时 `go build` 会自动关掉 cgo，照样编译成功，打开数据库时才报这个错。装上 C 编译器后用 `make build`，或者 `CGO_ENABLED=1 go build ...`。
 
+在 Mac 上用 `GOOS=linux go build` 编译 Linux 的程序也是这样：指定别的平台时 go 默认关掉 cgo。做法见下一条。
+
+### 在 Mac 上编译 Linux 的程序时报 `implicit declaration of function` 或 `undefined`
+
+SQLite 和 Oracle 的驱动用 cgo，本机的 C 编译器编译不了 Linux 的代码，只指定 `GOOS=linux` 不行：
+
+- `GOOS=linux make build`：Makefile 打开了 cgo，编译到 `runtime/cgo` 时报 `implicit declaration of function 'setresuid'` 之类的错。
+- `GOOS=linux go build`：go 关掉了 cgo。Oracle 项目编译失败，报 godror 的 `undefined: ShutdownMode` 等；SQLite 项目编译成功，打开数据库时才报上一条的错。
+
+用 `docker build --platform` 构建镜像，只要程序文件时从镜像里拷出来，见[部署：在 Mac 上编译 Linux 的程序](deploy.md#在-mac-上编译-linux-的程序)。
+
 ### 编译时报 `signal: killed`
 
 ```text
