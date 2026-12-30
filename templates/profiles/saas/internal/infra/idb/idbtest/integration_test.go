@@ -28,29 +28,46 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/migrations"
 )
 
-// insertGoods 在 tx 上给 ctx 的租户插入一个商品 name。
-func insertGoods(ctx context.Context, tx *gorm.DB, name string) error {
+// createRows 在业务库 names 里各建一张测试自己用的表，不借用业务模块的表：模块删掉后这里的测试还要能跑。
+func createRows(t *testing.T, dbs *mdb.Manager, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		db := dbs.MustConn(idb.BusinessGroup, name).DB().WithContext(t.Context())
+		require.NoError(t, db.Exec("CREATE TABLE idbtest_rows (tenant_id INTEGER NOT NULL, name VARCHAR(64) NOT NULL)").Error)
+	}
+}
+
+// open 是建好表 idbtest_rows、放好租户的公共库和两个业务库。
+func open(t *testing.T) *mdb.Manager {
+	t.Helper()
+	dbs := idbtest.Open(t)
+	idbtest.Seed(t, dbs)
+	createRows(t, dbs, "shop_biz_01", "shop_biz_02")
+	return dbs
+}
+
+// insertRow 在 tx 上给 ctx 的租户插入一行 name。
+func insertRow(ctx context.Context, tx *gorm.DB, name string) error {
 	id, err := idb.TenantID(ctx)
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	return tx.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", id, name, now, now).Error
+	return tx.Exec("INSERT INTO idbtest_rows (tenant_id, name) VALUES (?, ?)", id, name).Error
 }
 
-// addGoods 在 ctx 对应的业务库里插入一个商品 name。
-func addGoods(t *testing.T, dbs *mdb.Manager, ctx context.Context, name string) {
+// addRow 在 ctx 对应的业务库里插入一行 name。
+func addRow(t *testing.T, dbs *mdb.Manager, ctx context.Context, name string) {
 	t.Helper()
 	ctx, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
 
 	db, err := idb.Business.DB(ctx)
 	require.NoError(t, err)
-	require.NoError(t, insertGoods(ctx, db, name))
+	require.NoError(t, insertRow(ctx, db, name))
 }
 
-// goodsNames 返回 ctx 对应的业务库里所有商品的名字，不分租户。
-func goodsNames(t *testing.T, dbs *mdb.Manager, ctx context.Context) []string {
+// rowNames 返回 ctx 对应的业务库里所有行的名字，不分租户。
+func rowNames(t *testing.T, dbs *mdb.Manager, ctx context.Context) []string {
 	t.Helper()
 	ctx, err := idb.WithBusiness(public(ctx, dbs), dbs, idb.BusinessConfig{})
 	require.NoError(t, err)
@@ -58,7 +75,7 @@ func goodsNames(t *testing.T, dbs *mdb.Manager, ctx context.Context) []string {
 	db, err := idb.Business.DB(ctx)
 	require.NoError(t, err)
 	var names []string
-	require.NoError(t, db.Raw("SELECT name FROM goods ORDER BY name").Scan(&names).Error)
+	require.NoError(t, db.Raw("SELECT name FROM idbtest_rows ORDER BY name").Scan(&names).Error)
 	return names
 }
 
@@ -102,20 +119,19 @@ func TestShared(t *testing.T) {
 
 // TestShards 检查租户 1、2 用同一个业务库，3 用另一个；idb 不过滤 tenant_id，同一个库里的行都看得到。
 func TestShards(t *testing.T) {
-	dbs := idbtest.Open(t)
-	idbtest.Seed(t, dbs)
-	addGoods(t, dbs, idbtest.Context(t, 1), "apple")
-	addGoods(t, dbs, idbtest.Context(t, 2), "banana")
-	addGoods(t, dbs, idbtest.Context(t, 3), "cherry")
+	dbs := open(t)
+	addRow(t, dbs, idbtest.Context(t, 1), "apple")
+	addRow(t, dbs, idbtest.Context(t, 2), "banana")
+	addRow(t, dbs, idbtest.Context(t, 3), "cherry")
 
-	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, dbs, idbtest.Context(t, 1)))
-	assert.Equal(t, []string{"apple", "banana"}, goodsNames(t, dbs, idbtest.Context(t, 2)))
-	assert.Equal(t, []string{"cherry"}, goodsNames(t, dbs, idbtest.Context(t, 3)))
+	assert.Equal(t, []string{"apple", "banana"}, rowNames(t, dbs, idbtest.Context(t, 1)))
+	assert.Equal(t, []string{"apple", "banana"}, rowNames(t, dbs, idbtest.Context(t, 2)))
+	assert.Equal(t, []string{"cherry"}, rowNames(t, dbs, idbtest.Context(t, 3)))
 
 	// 直接看两个业务库的连接，确认行在 db_name 记的那个库里
 	for name, want := range map[string]int64{"shop_biz_01": 2, "shop_biz_02": 1} {
 		var n int64
-		require.NoError(t, dbs.MustConn(idb.BusinessGroup, name).DB().Raw("SELECT COUNT(*) FROM goods").Scan(&n).Error)
+		require.NoError(t, dbs.MustConn(idb.BusinessGroup, name).DB().Raw("SELECT COUNT(*) FROM idbtest_rows").Scan(&n).Error)
 		assert.Equal(t, want, n, name)
 	}
 }
@@ -165,8 +181,7 @@ func TestDatabaseNotConfigured(t *testing.T) {
 
 // TestTransaction 检查公共库、业务库上的事务都是出错回滚、成功提交，回调的错误原样返回。
 func TestTransaction(t *testing.T) {
-	dbs := idbtest.Open(t)
-	idbtest.Seed(t, dbs)
+	dbs := open(t)
 	ctx := idbtest.Context(t, 1)
 
 	t.Run("business", func(t *testing.T) {
@@ -178,16 +193,16 @@ func TestTransaction(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := insertGoods(ctx, tx, name); err != nil {
+				if err := insertRow(ctx, tx, name); err != nil {
 					return err
 				}
 				return result
 			})
 		}
 		require.Equal(t, assert.AnError, add("apple", assert.AnError))
-		assert.Empty(t, goodsNames(t, dbs, ctx), "rolled back")
+		assert.Empty(t, rowNames(t, dbs, ctx), "rolled back")
 		require.NoError(t, add("banana", nil))
-		assert.Equal(t, []string{"banana"}, goodsNames(t, dbs, ctx), "committed")
+		assert.Equal(t, []string{"banana"}, rowNames(t, dbs, ctx), "committed")
 	})
 	t.Run("public", func(t *testing.T) {
 		pool, err := dbs.MustDefault().DB().DB()
@@ -236,8 +251,7 @@ func limitConns(t *testing.T, dbs *mdb.Manager) {
 // TestSingleConnectionPerDatabase 检查每个库只有一个连接时，几个租户同时读写不会互相等待：
 // 占着业务库的连接时公共库的连接是空的，说明查完租户就还回去了。
 func TestSingleConnectionPerDatabase(t *testing.T) {
-	dbs := idbtest.Open(t)
-	idbtest.Seed(t, dbs)
+	dbs := open(t)
 	limitConns(t, dbs)
 
 	timeout, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -257,7 +271,7 @@ func TestSingleConnectionPerDatabase(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if err := insertGoods(ctx, tx, "goods "+strconv.Itoa(i)); err != nil {
+				if err := insertRow(ctx, tx, "row "+strconv.Itoa(i)); err != nil {
 					return err
 				}
 
@@ -274,8 +288,8 @@ func TestSingleConnectionPerDatabase(t *testing.T) {
 	for i, err := range errs {
 		assert.NoError(t, err, "goroutine %d", i)
 	}
-	assert.Len(t, goodsNames(t, dbs, idbtest.Context(t, 1)), 8)
-	assert.Len(t, goodsNames(t, dbs, idbtest.Context(t, 3)), 4)
+	assert.Len(t, rowNames(t, dbs, idbtest.Context(t, 1)), 8)
+	assert.Len(t, rowNames(t, dbs, idbtest.Context(t, 3)), 4)
 }
 
 // currentDatabase 返回连接 cfg 连上后所在的库名（PostgreSQL、Oracle 是 schema 名）。
@@ -365,14 +379,15 @@ func TestDynamicPools(t *testing.T) {
 		require.NoError(t, err)
 	}
 	require.NoError(t, migrate.Up(t.Context(), mmigrate.Filter{Group: idb.BusinessGroup}))
+	createRows(t, dbs, one, two)
 	for i, want := range []string{"first", "first", "second"} {
 		db, err := idb.Business.DB(tenants[i])
 		require.NoError(t, err)
 		if i != 1 {
-			require.NoError(t, insertGoods(tenants[i], db, want))
+			require.NoError(t, insertRow(tenants[i], db, want))
 		}
 		var got []string
-		require.NoError(t, db.Raw("SELECT name FROM goods").Scan(&got).Error)
+		require.NoError(t, db.Raw("SELECT name FROM idbtest_rows").Scan(&got).Error)
 		assert.Equal(t, []string{want}, got)
 	}
 

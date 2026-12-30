@@ -86,6 +86,21 @@ func TestRepo(t *testing.T) {
 	})
 }
 
+// TestColumnDefaults 检查表 goods 里没写的列是迁移里定的默认值：单价是 0，已经上架。
+func TestColumnDefaults(t *testing.T) {
+	_, dbs := newRepo(t)
+	idbtest.Business(t, dbs, 1, func(ctx context.Context) {
+		db, err := idb.Business.DB(ctx)
+		require.NoError(t, err)
+		require.NoError(t, db.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, "钢笔", start, start).Error)
+		var got record
+		require.NoError(t, db.Where("tenant_id = ? AND name = ?", 1, "钢笔").First(&got).Error)
+		assert.Zero(t, got.Price)
+		assert.EqualValues(t, biz.StatusOnSale, got.Status)
+		assert.True(t, start.Equal(got.CreatedAt), "want %s, got %s", start, got.CreatedAt)
+	})
+}
+
 // TestTenantIsolation 检查 1 号租户的商品，2 号（同一个业务库）和 3 号（别的业务库）都看不到、改不了、删不掉，
 // 列表和总数里也没有。
 func TestTenantIsolation(t *testing.T) {

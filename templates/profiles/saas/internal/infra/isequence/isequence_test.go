@@ -317,7 +317,10 @@ func TestBusinessSequence(t *testing.T) {
 		return nil
 	}))
 
-	// 用商品表记录领到的号。第一次写入后回滚，重试时应拿到相同的编号。
+	// 用测试自己的表记录领到的号。第一次写入后回滚，重试时应拿到相同的编号。
+	db, err := idb.Business.DB(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("CREATE TABLE isequence_codes (code VARCHAR(64) NOT NULL)").Error)
 	write := func(ctx context.Context, abort bool) error {
 		return idb.Business.Transaction(ctx, func(ctx context.Context) error {
 			code, err := isequence.Next(ctx, idb.Business, 1, name, now)
@@ -329,7 +332,7 @@ func TestBusinessSequence(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if err := db.Exec("INSERT INTO goods (tenant_id, name, created_at, updated_at) VALUES (?, ?, ?, ?)", 1, code, now, now).Error; err != nil {
+			if err := db.Exec("INSERT INTO isequence_codes (code) VALUES (?)", code).Error; err != nil {
 				return err
 			}
 			if abort {
@@ -340,10 +343,8 @@ func TestBusinessSequence(t *testing.T) {
 	}
 	require.ErrorIs(t, write(ctx, true), assert.AnError)
 	require.NoError(t, write(ctx, false))
-	db, err := idb.Business.DB(ctx)
-	require.NoError(t, err)
 	var codes []string
-	require.NoError(t, db.Table("goods").Where("tenant_id = ?", 1).Pluck("name", &codes).Error)
+	require.NoError(t, db.Table("isequence_codes").Pluck("code", &codes).Error)
 	assert.Equal(t, []string{"B001"}, codes)
 	// 即使外层绑定了业务库，公共库事务也只推进公共库的号段。
 	assert.Equal(t, "P001", next(t, ctx, 1, name))

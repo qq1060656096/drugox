@@ -246,7 +246,7 @@ func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, c
 
 `module new` 生成的模块通过 `mdb.Default.DB(ctx)` 访问公共库。要读写租户数据，按上文“数据库和事务”改造。
 
-随租户增加而增长的业务数据可放在业务库。趁迁移还没执行，参照 `internal/module/goods` 调整以下文件。
+随租户增加而增长的业务数据可放在业务库。趁迁移还没执行，参照 `internal/module/goods` 调整以下文件。`goods` 是示例，有了自己的分租户模块后可以去掉，迁移要按有没有上线分两种处理，步骤见 README 的“去掉示例商品”；去掉后把本文件里以它为例的地方改成自己的模块。基础库的测试不要用业务模块的表，要用时自己建。
 
 | 文件 | 改什么 |
 | --- | --- |

@@ -84,6 +84,7 @@ func blanks(t *testing.T, db *gorm.DB, table, column string) int64 {
 }
 
 // TestTables 往每张表插入一行再读回来：写进去的值不变，时间是同一时刻，没写的列是迁移里定的默认值。
+// 示例模块 goods 的表由它自己的 data 层测试检查，删掉模块时不用改这里。
 func TestTables(t *testing.T) {
 	shared, business := open(t)
 	hash := strings.Repeat("0123456789abcdef", 4)
@@ -144,9 +145,6 @@ func TestTables(t *testing.T) {
 			"tenant_id": int64(7), "account_id": int64(9), "name": "张三", "mobile": "+8613800000001",
 			"email": "zhangsan@example.com", "position": "店长", "created_at": now, "updated_at": now.Add(time.Second),
 		}, map[string]int64{"is_del": 0}},
-		{business, "goods", "name", row{
-			"tenant_id": int64(7), "name": "苹果", "created_at": now, "updated_at": now.Add(time.Second),
-		}, map[string]int64{"price": 0, "status": 1}},
 	}
 	for _, tt := range tests {
 		group := sharedGroup

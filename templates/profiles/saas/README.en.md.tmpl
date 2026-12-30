@@ -464,6 +464,22 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/goods -H "Authorization:
 
 The front end must delete both tokens when it signs out.
 
+### Remove the sample goods
+
+`goods` is a sample, and the module to copy when you partition one by tenant. Write your own business modules first, then remove
+it; the other modules, the infrastructure packages and their tests do not depend on it.
+
+1. Delete the directory `internal/module/goods/`, and remove its import and `goods.Module(),` from `cmd/app/main.go`.
+2. Take care of its migration, `000001_<date>_create_goods.goods.<driver>.sql` in `migrations/business/`:
+   - **Not live yet, the migrations have only run on development machines**: delete the file and move the later migrations up by
+     one number, `000002_…` to `000001_…` and so on; the numbers must run from 1 without gaps. Then recreate the business
+     databases `shop_biz_01` and `shop_biz_02`{{if .TenantSchemas}} (schemas){{end}} on every development machine: {{if eq .DB "sqlite"}}stop the app and run `rm runtime/shop_biz_0*.db*`{{else}}drop
+     them and create them again with the SQL in `docker/{{.DB}}/`; the development data in them is lost{{end}}.
+   - **Already applied in a test or production environment**: keep the original migration file as it is, add one with
+     `go tool drugox migrate new goods drop_goods`, and write `DROP TABLE goods;` in the generated file. It deletes all goods in
+     every business database, so make sure nobody needs them; you can also leave the migration out and keep the table.
+3. Run `make init`, then `make check`.
+
 ## Add a module
 
 ```bash

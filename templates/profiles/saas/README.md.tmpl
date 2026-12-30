@@ -445,6 +445,16 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/goods -H "Authorization:
 
 前端退出时要把两个 token 都删掉。
 
+### 去掉示例商品
+
+`goods` 是示例，也是分租户模块的参照。先照它写好自己的业务模块，再把它去掉；别的模块、基础库和它们的测试都不依赖它。
+
+1. 删掉目录 `internal/module/goods/`，从 `cmd/app/main.go` 去掉它的导入和 `goods.Module(),`。
+2. 处理它的迁移，在 `migrations/business/` 里，文件名是 `000001_<日期>_create_goods.goods.<驱动>.sql`：
+   - **没有上线，迁移只在开发机上执行过**：删掉这个文件，把后面的迁移往前补一个号，如 `000002_…` 改成 `000001_…`，序号必须从 1 开始连续。再重建每台开发机上的业务库 `shop_biz_01`、`shop_biz_02`{{if eq .DB "sqlite"}}：停掉应用，执行 `rm runtime/shop_biz_0*.db*`{{else}}{{if .TenantSchemas}}（schema）{{end}}：删掉后照 `docker/{{.DB}}/` 里的 SQL 重新建，里面的开发数据会清空{{end}}。
+   - **已经在测试或生产环境执行过**：原来的迁移文件留着不动，用 `go tool drugox migrate new goods drop_goods` 新增一个迁移，在生成的文件里写上 `DROP TABLE goods;`。它会删掉每个业务库里的全部商品，执行前确认数据不要了；想留着这张表时，不加这个迁移也行。
+3. 执行 `make init`，再执行 `make check`。
+
 ## 新增模块
 
 ```bash
