@@ -62,9 +62,10 @@ CREATE DATABASE {{.Lib}} CHARACTER SET utf8mb4;
 CREATE DATABASE tenant_a CHARACTER SET utf8mb4;
 CREATE DATABASE tenant_b CHARACTER SET utf8mb4;
 {{- else}}
-CREATE DATABASE {{.Lib}};
-CREATE DATABASE tenant_a;
-CREATE DATABASE tenant_b;
+-- name a _100_ collation: the default SQL_Latin1_General_CP1_CI_AS ignores emoji and rare Chinese characters, so different values compare as equal
+CREATE DATABASE {{.Lib}} COLLATE Latin1_General_100_CI_AS_SC;
+CREATE DATABASE tenant_a COLLATE Latin1_General_100_CI_AS_SC;
+CREATE DATABASE tenant_b COLLATE Latin1_General_100_CI_AS_SC;
 {{- end}}
 ```
 {{- end}}

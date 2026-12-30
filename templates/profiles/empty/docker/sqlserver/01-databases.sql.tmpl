@@ -1,5 +1,6 @@
 {{- if eq .DB "sqlserver" -}}
 -- 开发环境的库：业务库。
 -- docker compose 的 sqlserver 容器每次做健康检查时执行，已经有的库跳过。
-IF DB_ID(N'{{.Lib}}') IS NULL CREATE DATABASE [{{.Lib}}];
+-- 指定 _100_ 的排序规则：实例默认的 SQL_Latin1_General_CP1_CI_AS 比较时忽略 emoji 和生僻字，不同的值会被当成相等。
+IF DB_ID(N'{{.Lib}}') IS NULL CREATE DATABASE [{{.Lib}}] COLLATE Latin1_General_100_CI_AS_SC;
 {{end -}}

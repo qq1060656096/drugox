@@ -62,9 +62,10 @@ CREATE DATABASE {{.Lib}} CHARACTER SET utf8mb4;
 CREATE DATABASE tenant_a CHARACTER SET utf8mb4;
 CREATE DATABASE tenant_b CHARACTER SET utf8mb4;
 {{- else}}
-CREATE DATABASE {{.Lib}};
-CREATE DATABASE tenant_a;
-CREATE DATABASE tenant_b;
+-- 指定 _100_ 的排序规则：默认的 SQL_Latin1_General_CP1_CI_AS 比较时忽略 emoji 和生僻字，不同的值会被当成相等
+CREATE DATABASE {{.Lib}} COLLATE Latin1_General_100_CI_AS_SC;
+CREATE DATABASE tenant_a COLLATE Latin1_General_100_CI_AS_SC;
+CREATE DATABASE tenant_b COLLATE Latin1_General_100_CI_AS_SC;
 {{- end}}
 ```
 {{- end}}

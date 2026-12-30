@@ -1,8 +1,9 @@
 {{- if eq .DB "sqlserver" -}}
 -- 开发环境的库：公共库和业务库（启动后用 tenants database add 登记）。
 -- docker compose 的 sqlserver 容器每次做健康检查时执行，已经有的库跳过。
+-- 指定 _100_ 的排序规则：实例默认的 SQL_Latin1_General_CP1_CI_AS 比较时忽略 emoji 和生僻字，不同的值会被当成相等。
 -- 新增业务库：在下面照着加一行（下次健康检查时建库），其余步骤见 README 的“加一个业务库”。
-IF DB_ID(N'{{.Lib}}') IS NULL CREATE DATABASE [{{.Lib}}];
-IF DB_ID(N'shop_biz_01') IS NULL CREATE DATABASE [shop_biz_01];
-IF DB_ID(N'shop_biz_02') IS NULL CREATE DATABASE [shop_biz_02];
+IF DB_ID(N'{{.Lib}}') IS NULL CREATE DATABASE [{{.Lib}}] COLLATE Latin1_General_100_CI_AS_SC;
+IF DB_ID(N'shop_biz_01') IS NULL CREATE DATABASE [shop_biz_01] COLLATE Latin1_General_100_CI_AS_SC;
+IF DB_ID(N'shop_biz_02') IS NULL CREATE DATABASE [shop_biz_02] COLLATE Latin1_General_100_CI_AS_SC;
 {{end -}}

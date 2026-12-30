@@ -33,7 +33,8 @@ func Conn(tb testing.TB, name string) mdb.ConnConfig {
 	admin, err := mdb.New(tb.Context(), mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
 	require.NoError(tb, err)
 	defer func() { _ = admin.Close() }()
-	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE DATABASE ["+db+"]").Error)
+	// 排序规则和 docker/sqlserver 里建的库一样
+	require.NoError(tb, admin.MustConn("admin", "default").DB().Exec("CREATE DATABASE ["+db+"] COLLATE Latin1_General_100_CI_AS_SC").Error)
 	tb.Cleanup(func() {
 		admin, err := mdb.New(context.Background(), mdb.Config{"admin": {"default": {Driver: sqlserver.Name, DSN: dsn}}})
 		if err == nil {

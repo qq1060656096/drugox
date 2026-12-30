@@ -51,6 +51,7 @@ app queue consumer create --all    # 给消费组定下起始位置，已有的�
 # 然后启动或滚动更新 serve 和 queue consumer run --all
 ```
 
+- **先建好库。** 迁移不建库，profile `saas`、`tenant-db` 每种数据库的建库语句在项目 `README.md` 的“初始化和运行”一节。SQL Server 上自己建库要写排序规则，如 `CREATE DATABASE app COLLATE Latin1_General_100_CI_AS_SC`：实例默认的 `SQL_Latin1_General_CP1_CI_AS` 和中文环境常见的 `Chinese_PRC_CI_AS` 比较时忽略 emoji 和生僻字，`奶瓶` 和 `奶瓶🍼` 会撞唯一索引，查询也会查到别的行。以后再改库的排序规则不影响已有的列。
 - **迁移只执行一次。** `migrate up` 不加锁，几个进程同时执行会互相冲突；放在流水线的一步或只有一个实例的 K8s Job 里，不要写进每个副本的启动命令。出错就停：PostgreSQL、SQLite、SQL Server 上失败的迁移整个回滚；MySQL、Oracle 的 DDL 自动提交，写了 `NoTransaction` 的文件在哪种数据库上都不回滚，这两种要先手工修好数据库再重新执行，见 [mmigrate：执行过程](../../mmigrate/README.md#执行过程)。
 - **一个业务库连不上，先迁移其他库。** 有多个业务库或租户库时，`migrate status` 照样列出每个库，连不上的那行 `PENDING` 写 `error`，最后打印原因、退出码 1。`migrate up` 选中的库里有连不上的，就一个迁移都不执行：用 `--group`、`--conn` 选其他库先执行，如 `app migrate up --group business --conn shop_biz_01`，那个库恢复后再执行一次 `migrate up`。profile `saas` 的业务库登记在公共库里，公共库连不上时不知道有哪些业务库，要先修好它。
 - **迁移要和正在运行的旧版本兼容。** 滚动更新时新旧两个版本同时在跑，迁移只能往前（[mmigrate：只能往前](../../mmigrate/README.md#只能往前)）。加列、加表可以先上（用 PostgreSQL 时，手写的 SQL 不要用 `SELECT *` 和 `RETURNING *`，加列后运行中的实例会短暂报错，见 [mdb：PostgreSQL](../../mdb/README.md#postgresql)）；删列、改名等旧版本都下线后，再在下一次部署里做。
@@ -124,7 +125,7 @@ app migrate status --group "$group"           # 一个库都没查到时也以�
 
 每个租户一个库（配了 `database.tenant` 分组，如 `drugox new --profile tenant-db`）的项目，开通一个租户：
 
-1. 建库：MySQL、SQL Server 上建一个库，PostgreSQL 上建 schema，Oracle 上建用户，名字是 `tenant_<租户 ID>`。生成的配置里租户分组的注释写了每种数据库的建法。
+1. 建库：MySQL、SQL Server 上建一个库（SQL Server 要写排序规则，见[部署顺序](#部署顺序)），PostgreSQL 上建 schema，Oracle 上建用户，名字是 `tenant_<租户 ID>`。具体语句照项目 `README.md` 的“初始化和运行”一节改名字。
 2. 在 `database.tenant` 下增加 `tenant_<租户 ID>` 连接，DSN 指向对应库或 schema。
 3. 运行 `app migrate up --group tenant --conn tenant_<租户 ID>`。
 4. 滚动重启所有常驻进程，让它们加载新配置：`serve` 的各个实例，以及每个 `queue consumer run`。`job run` 每次执行都重新读配置，不用重启，但要在配置更新后才执行。

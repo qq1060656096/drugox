@@ -446,7 +446,7 @@ func TestNewDatabases(t *testing.T) {
 			}},
 		{db: "sqlserver", driver: "cmd/app/driver_sqlserver.go", init: "docker/sqlserver/01-databases.sql",
 			contains: map[string]string{
-				"docker/sqlserver/01-databases.sql": "IF DB_ID(N'tenant_b') IS NULL CREATE DATABASE [tenant_b];",
+				"docker/sqlserver/01-databases.sql": "IF DB_ID(N'tenant_b') IS NULL CREATE DATABASE [tenant_b] COLLATE Latin1_General_100_CI_AS_SC;",
 				"docker-compose.yml":                "/docker/sqlserver/01-databases.sql",
 				".env.example":                      "DB_TENANT_A_DSN=sqlserver://sa:Drugox_2026@127.0.0.1:11433?database=tenant_a&encrypt=disable",
 				"README.md":                         "| 业务库 | SQL Server",

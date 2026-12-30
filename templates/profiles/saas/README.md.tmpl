@@ -59,8 +59,9 @@ CREATE USER shop_biz_01 NO AUTHENTICATION QUOTA UNLIMITED ON USERS;
 CREATE DATABASE {{.Lib}} CHARACTER SET utf8mb4;
 CREATE DATABASE shop_biz_01 CHARACTER SET utf8mb4;
 {{- else}}
-CREATE DATABASE {{.Lib}};
-CREATE DATABASE shop_biz_01;
+-- 指定 _100_ 的排序规则：默认的 SQL_Latin1_General_CP1_CI_AS 比较时忽略 emoji 和生僻字，不同的值会被当成相等
+CREATE DATABASE {{.Lib}} COLLATE Latin1_General_100_CI_AS_SC;
+CREATE DATABASE shop_biz_01 COLLATE Latin1_General_100_CI_AS_SC;
 {{- end}}
 ```
 {{- end}}
@@ -547,7 +548,7 @@ topic 是别的系统在 Kafka 上建的时候不要用 `make init`：它会把�
 
 ### 加一个业务库
 
-{{if eq .DB "sqlite"}}SQLite 在迁移时自动在默认业务库文件所在的目录里创建文件。{{else}}在目标实例上执行 {{if eq .DB "postgres"}}`CREATE SCHEMA shop_biz_03`{{else if eq .DB "oracle"}}`CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`{{else if eq .DB "mysql"}}`CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`{{else}}`CREATE DATABASE shop_biz_03`{{end}}，给 `database.business.default` 配置的账号授权。把下面的主机和端口换成所有服务实例都能访问的地址。{{end}}
+{{if eq .DB "sqlite"}}SQLite 在迁移时自动在默认业务库文件所在的目录里创建文件。{{else}}在目标实例上执行 {{if eq .DB "postgres"}}`CREATE SCHEMA shop_biz_03`{{else if eq .DB "oracle"}}`CREATE USER shop_biz_03 NO AUTHENTICATION QUOTA UNLIMITED ON USERS`{{else if eq .DB "mysql"}}`CREATE DATABASE shop_biz_03 CHARACTER SET utf8mb4`{{else}}`CREATE DATABASE shop_biz_03 COLLATE Latin1_General_100_CI_AS_SC`{{end}}，给 `database.business.default` 配置的账号授权。把下面的主机和端口换成所有服务实例都能访问的地址。{{end}}
 
 先登记，迁移成功后才开放注册。全程不用重启服务。
 
