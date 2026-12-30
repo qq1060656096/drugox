@@ -134,16 +134,20 @@ func TestMakefileFmtSkipsVendor(t *testing.T) {
 	}
 }
 
-// TestMakefileDockerBuild 检查 make docker-build 把本机的 Go 模块代理传给 docker build，Dockerfile 在下载依赖前声明了它：
-// 没声明的 --build-arg 不起作用，访问不了默认代理的机器构建不了镜像。
+// TestMakefileDockerBuild 检查 make docker-build 把本机的 Go 模块代理和项目的版本传给 docker build，Dockerfile 声明并
+// 使用了它们：没声明的 --build-arg 不起作用。访问不了默认代理的机器会构建不了镜像，镜像里的程序会说不出自己的版本。
 func TestMakefileDockerBuild(t *testing.T) {
 	tools := map[string]string{
 		"go":     `[ "$*" = "env GOPROXY" ] && echo "${GOPROXY:-https://proxy.example.com,direct}"`,
 		"docker": `for arg in "$@"; do echo "arg=$arg"; done`,
 	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
 	for _, p := range profiles {
 		t.Run(p.Name, func(t *testing.T) {
 			t.Setenv("GOPROXY", "")
+			t.Setenv("VERSION", "")
 			dir := newProject(t, "--profile", p.Name)
 			out, err := runMake(t, dir, tools, nil, "docker-build")
 			require.NoError(t, err, out)
@@ -151,10 +155,33 @@ func TestMakefileDockerBuild(t *testing.T) {
 			out, err = runMake(t, dir, tools, nil, "docker-build", "GOPROXY=https://other.example.com")
 			require.NoError(t, err, out)
 			assert.Contains(t, out, "arg=GOPROXY=https://other.example.com\n", "the proxy can be given on the command line")
+			assert.Contains(t, out, "arg=--build-arg\narg=VERSION=\narg=-t\n", "not a git repository")
+
+			git := func(args ...string) {
+				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...)
+				cmd.Dir = dir
+				out, err := cmd.CombinedOutput()
+				require.NoError(t, err, string(out))
+			}
+			git("init", "-q")
+			git("add", ".")
+			git("commit", "-q", "-m", "init")
+			git("tag", "v1.2.0")
+			out, err = runMake(t, dir, tools, nil, "docker-build")
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "arg=VERSION=v1.2.0\n")
+			writeText(t, dir, "go.mod", readText(t, dir, "go.mod")+"\n")
+			out, err = runMake(t, dir, tools, nil, "docker-build")
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "arg=VERSION=v1.2.0-dirty\n", "changes that are not committed are visible")
+			out, err = runMake(t, dir, tools, nil, "docker-build", "VERSION=v1.3.0")
+			require.NoError(t, err, out)
+			assert.Contains(t, out, "arg=VERSION=v1.3.0\n", "the version can be given on the command line")
 
 			dockerfile := readText(t, dir, "Dockerfile")
 			assert.Regexp(t, `(?m)^ARG GOPROXY\nRUN go mod download$`, dockerfile)
 			assert.Regexp(t, `(?m)^ARG GOPROXY\nARG GOSUMDB\nRUN go install github\.com/air-verse/air@`, dockerfile)
+			assert.Regexp(t, `(?m)^ARG VERSION\nRUN CGO_ENABLED=[01] go build .*\$\{VERSION\}`, dockerfile)
 		})
 	}
 }

@@ -1278,6 +1278,7 @@ go:     go1.27.0
 发布的程序要显示能追溯的版本：
 
 - `app`：在 git 仓库里用 `go build`（`make build`）编译，Go 会把版本写进程序。提交打了 tag 时是 tag，如 `v1.2.0`；没打 tag 时是带提交时间和哈希的伪版本，如 `v0.0.0-20261216235847-c6b135f556fa`；有没提交的改动时后面加 `+dirty`。不在 git 仓库里、`go run`、用 `-buildvcs=false` 编译时是 `(devel)`。所以发布前先提交、打 tag，再编译：`git tag v1.2.0 && make build`。
+- `app`（镜像）：镜像的构建上下文里没有 `.git`，生成的 `Dockerfile` 用构建参数 `VERSION` 写入版本。`make docker-build` 传的是 `git describe --tags --always --dirty` 的结果，如 `v1.2.0`、`v1.2.0-3-gc6b135f`（tag 之后 3 个提交）、没有 tag 时的 `c6b135f`，有没提交的改动时后面加 `-dirty`；直接用 `docker build` 时加 `--build-arg VERSION=<版本>`，不加就是 `(devel)`。自己写的编译命令也可以这样写入，它优先于 Go 写进程序的版本：`go build -ldflags "-X github.com/qq1060656096/drugox/app.buildVersion=v1.2.0" ./cmd/app`。
 - `drugox`：是项目 `go.mod` 里 drugox 的版本，`go list -m github.com/qq1060656096/drugox` 可以查看。`drugox new --replace` 生成的项目用 `replace` 指向本地的 drugox，显示 `(devel)`；发布前去掉 `replace`，依赖正式发布的版本，见[升级 drugox](../docs/guides/upgrade.md)。
 
 ## 驱动

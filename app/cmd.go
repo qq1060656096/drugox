@@ -28,6 +28,11 @@ const drugoxPath = "github.com/qq1060656096/drugox"
 // 不会出现在依赖里，测试替换它来模拟 drugox 作为依赖、被 replace、没有编译信息等情况。
 var readBuildInfo = debug.ReadBuildInfo
 
+// buildVersion 是应用的版本，不为空时 version 命令显示它，不看编译信息里主模块的版本。代码里不赋值，编译时用
+// -ldflags "-X github.com/qq1060656096/drugox/app.buildVersion=<版本>" 写入：生成项目的 Dockerfile 就这样写，
+// 镜像的构建上下文里没有 .git，Go 自己取不到版本。
+var buildVersion string
+
 // Main 执行根命令（见 Command），出错时把错误打印到标准错误并以状态码 1 退出。
 // 项目的 main.go 里只调用它，传入注册的模块和项目的迁移：
 //
@@ -280,7 +285,7 @@ func versionCommand(lctx context.Context) *cobra.Command {
 				}
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "app:    %s %s\n", appPath, appVersion)
+			fmt.Fprintf(out, "app:    %s %s\n", appPath, cmp.Or(buildVersion, appVersion))
 			fmt.Fprintf(out, "drugox: %s\n", drugoxVersion)
 			fmt.Fprintf(out, "go:     %s\n", runtime.Version())
 			return nil

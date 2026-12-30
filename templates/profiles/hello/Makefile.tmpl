@@ -62,7 +62,9 @@ tidy:
 lang:
 	go run ./cmd/app lang extract
 
-# 镜像里下载依赖用本机的 Go 模块代理；它在容器里连不上时（如 127.0.0.1）另外指定：make docker-build GOPROXY=<地址>
+# 镜像里下载依赖用本机的 Go 模块代理；它在容器里连不上时（如 127.0.0.1）另外指定：make docker-build GOPROXY=<地址>。
+# 镜像里 version 命令显示的版本取自 git：tag 或提交的哈希，有没提交的改动时带 -dirty；要自己定时加上 VERSION=<版本>
 ## docker-build: Build the production image (the image name is the app name)
 docker-build:
-	docker build --build-arg GOPROXY="$$(go env GOPROXY)" -t $(APP_NAME) .
+	docker build --build-arg GOPROXY="$$(go env GOPROXY)" \
+		--build-arg VERSION="$${VERSION:-$$(git describe --tags --always --dirty 2>/dev/null)}" -t $(APP_NAME) .

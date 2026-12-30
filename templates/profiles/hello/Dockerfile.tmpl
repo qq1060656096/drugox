@@ -17,7 +17,10 @@ COPY go.mod go.sum ./
 ARG GOPROXY
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/app
+# version 命令显示的应用版本，用 --build-arg VERSION=<版本> 传入，没传时显示 (devel)；make docker-build 传的是 git describe 的结果。
+# 不靠构建上下文里的 .git：带上它，每次都要多传整个历史，不改代码的 git 操作也会让下面的编译缓存失效
+ARG VERSION
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X 'github.com/qq1060656096/drugox/app.buildVersion=${VERSION}'" -o /out/app ./cmd/app
 # 项目级翻译目录 translations/ 是可选的，没有时建一个空的，最终阶段的 COPY 才不会失败；
 # runtime/ 是运行时写文件（如文件日志）的目录，最终阶段改成 nonroot 用户可写
 RUN mkdir -p translations /out/runtime

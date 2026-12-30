@@ -496,6 +496,29 @@ func TestVersionBuildInfo(t *testing.T) {
 	}
 }
 
+// TestVersionFromLDFlags 检查编译时写进 buildVersion 的版本优先于编译信息里的，而且生成项目的 Dockerfile 写的就是这个变量：
+// 名字不对时链接器不报错，镜像里的程序只会显示 (devel)。测试替换了包级变量，不能并行。
+func TestVersionFromLDFlags(t *testing.T) {
+	origInfo, origVersion := readBuildInfo, buildVersion
+	t.Cleanup(func() { readBuildInfo, buildVersion = origInfo, origVersion })
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: "(devel)"}}, true
+	}
+	buildVersion = "v1.2.0"
+	out, _, err := execute(t, testContext(t), nil, "version")
+	require.NoError(t, err)
+	assert.Contains(t, out, "app:    example.com/shop v1.2.0\n")
+
+	files, err := filepath.Glob("../templates/profiles/*/Dockerfile.tmpl")
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	for _, f := range files {
+		text, err := os.ReadFile(f)
+		require.NoError(t, err)
+		assert.Contains(t, string(text), "-X '"+drugoxPath+"/app.buildVersion=${VERSION}'", f)
+	}
+}
+
 func TestServe(t *testing.T) {
 	rec := &recorder{}
 	booted := make(chan struct{})

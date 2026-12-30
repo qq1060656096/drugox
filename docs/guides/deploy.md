@@ -31,6 +31,8 @@
 
 构建镜像时下载依赖用的模块代理由构建参数 `GOPROXY` 指定，`make docker-build` 传的是本机的 `go env GOPROXY`。这个地址在容器里连不上时（如 `127.0.0.1` 上的代理），执行 `make docker-build GOPROXY=<地址>`；直接用 `docker build` 时加 `--build-arg GOPROXY=<地址>`，不加就用 Go 默认的代理。
 
+`make docker-build` 还把 git 的 tag 或提交写进镜像里的程序，用 `docker run --rm <镜像> version` 查看部署的是哪个版本；CI 浅克隆的仓库里没有 tag，执行 `make docker-build VERSION=<版本>` 指定，见 [version](../../app/README.md#version)。
+
 只带部分自带命令的项目（[drugox new --commands](../../cmd/drugox/README.md#只要部分自带命令)），镜像里的程序没有 `migrate`、`queue` 等命令。部署步骤用 `make build-ops` 编译的程序执行，或者另做一个用 `-tags drugox_app_all_commands` 编译的镜像，见[只挂需要的自带命令](../../app/README.md#只挂需要的自带命令)。
 
 ## 配置
