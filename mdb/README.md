@@ -391,6 +391,8 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 - `INSTEAD OF INSERT` 触发器自己决定怎么插入，新建成功但取不回自增 ID，值是 0。
 - 打开了 `XACT_ABORT`（默认关闭）时新建失败，报 `cannot insert into a table with triggers while XACT_ABORT is ON`：第一次的错误已经让事务回滚。
 
+服务器重启、主备切换或 `KILL` 会断开池里的空闲连接。空闲超过 1 秒的连接再次使用前，驱动先检查一次，断开的换成新连接，请求不会因此失败。连续使用的连接不检查，没有额外的往返。断开时正在执行的 SQL 仍然返回错误。用 `sql.Conn.Raw` 取到的是包装后的连接，内嵌 `*mssql.Conn`，不能直接断言成 `*mssql.Conn`。批量写入用 `mssql.CopyIn`，不受影响。
+
 ### Oracle
 
 使用 godror，编译需要 cgo，运行需要 Oracle Instant Client。连接串示例为 `user="app" password="secret" connectString="localhost:1521/FREEPDB1"`。驱动把 schema 名转成大写，例如 `shop_01` 对应 `SHOP_01`。切换 schema 不会授予额外权限。使用 OCI 会话池时，要避免复用带有其他租户 schema 状态的会话。

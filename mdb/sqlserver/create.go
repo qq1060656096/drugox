@@ -1,6 +1,7 @@
 package sqlserver
 
 import (
+	"database/sql"
 	"errors"
 	"regexp"
 	"slices"
@@ -14,13 +15,18 @@ import (
 	"gorm.io/gorm/schema"
 )
 
-// dialector 是 gorm 的 SQL Server 方言，只换掉插入：见 create。
+// dialector 是 gorm 的 SQL Server 方言，换掉插入（见 create）和建立连接的方式（见 conn）。
 type dialector struct {
 	*gormsqlserver.Dialector
 }
 
-// Initialize 初始化 gorm 的方言，再把插入换成 create。
+// Initialize 用 connector 建连接池，初始化 gorm 的方言，再把插入换成 create。
 func (d dialector) Initialize(db *gorm.DB) error {
+	c, err := mssql.NewConnector(d.DSN)
+	if err != nil {
+		return err
+	}
+	d.Conn = sql.OpenDB(connector{c})
 	if err := d.Dialector.Initialize(db); err != nil {
 		return err
 	}

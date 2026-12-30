@@ -5,10 +5,11 @@ package sqlserver_test
 import (
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
-	_ "github.com/microsoft/go-mssqldb" // 注册 database/sql 的 sqlserver 驱动，建、删库用
+	mssql "github.com/microsoft/go-mssqldb" // 也注册 database/sql 的 sqlserver 驱动，建、删库用
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -209,4 +210,84 @@ func TestIntegrationInsertTrigger(t *testing.T) {
 		}
 		require.NoError(t, db.Create(&[]code{{"x", "a"}, {"y", "b"}}).Error)
 	})
+}
+
+// TestIntegrationKilledIdleConnections 验证服务器断开空闲的连接后（重启、主备切换、KILL），请求换一条连接执行，不返回错误。
+func TestIntegrationKilledIdleConnections(t *testing.T) {
+	dsn := testutil.SQLServerDSN(t)
+	admin := openAdmin(t, dsn)
+	name := newDatabase(t, admin)
+	dsn, err := sqlserver.Driver{}.DSNWithDatabase(dsn, name)
+	require.NoError(t, err)
+	const conns = 3
+	m, err := mdb.New(t.Context(), mdb.Config{"default": {"default": {Driver: sqlserver.Name, DSN: dsn, MaxOpenConns: conns, MaxIdleConns: conns}}},
+		mdb.WithLogger(slog.New(slog.DiscardHandler)))
+	require.NoError(t, err)
+	defer m.Close()
+	db := m.MustDefault().DB()
+	pool, err := db.DB()
+	require.NoError(t, err)
+
+	pinned := make([]*sql.Conn, conns)
+	spids := make([]int, conns)
+	for i := range pinned {
+		pinned[i], err = pool.Conn(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, pinned[i].QueryRowContext(t.Context(), "SELECT @@SPID").Scan(&spids[i]))
+	}
+	for _, c := range pinned {
+		require.NoError(t, c.Close()) // 放回池里
+	}
+	require.Equal(t, conns, pool.Stats().Idle)
+	for _, id := range spids {
+		_, err = admin.Exec(fmt.Sprintf("KILL %d", id))
+		require.NoError(t, err)
+	}
+	time.Sleep(1200 * time.Millisecond) // 空闲不到 1 秒的连接不检查
+
+	require.NoError(t, m.Ping(t.Context()))
+	for i := range conns + 1 {
+		require.NoError(t, db.Create(&mdbtest.Item{Owner: fmt.Sprint(i)}).Error)
+	}
+	var n int64
+	require.NoError(t, db.Model(&mdbtest.Item{}).Count(&n).Error)
+	require.EqualValues(t, 1+conns+1, n)
+}
+
+// TestIntegrationDriverFeatures 验证包装后的连接照样支持事务隔离级别、命名参数、输出参数和批量写入。
+func TestIntegrationDriverFeatures(t *testing.T) {
+	dsn := testutil.SQLServerDSN(t)
+	name := newDatabase(t, openAdmin(t, dsn))
+	dsn, err := sqlserver.Driver{}.DSNWithDatabase(dsn, name)
+	require.NoError(t, err)
+	db, err := gorm.Open(sqlserver.Driver{}.Dialector(t.Context(), dsn))
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pool.Close() })
+
+	tx, err := pool.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelSerializable})
+	require.NoError(t, err)
+	var level int
+	require.NoError(t, tx.QueryRow("SELECT transaction_isolation_level FROM sys.dm_exec_sessions WHERE session_id = @@SPID").Scan(&level))
+	assert.Equal(t, 4, level, "serializable")
+	stmt, err := tx.Prepare(mssql.CopyIn("items", mssql.BulkOptions{}, "owner"))
+	require.NoError(t, err)
+	for _, owner := range []string{"bulk 1", "bulk 2"} {
+		_, err = stmt.Exec(owner)
+		require.NoError(t, err)
+	}
+	_, err = stmt.Exec()
+	require.NoError(t, err)
+	require.NoError(t, stmt.Close())
+	require.NoError(t, tx.Commit())
+
+	var count int
+	require.NoError(t, pool.QueryRow("SELECT COUNT(*) FROM items WHERE owner IN (@first, @second)",
+		sql.Named("second", "bulk 2"), sql.Named("first", mssql.VarChar("bulk 1"))).Scan(&count))
+	assert.Equal(t, 2, count)
+	var out int
+	_, err = pool.Exec("SET @out = @in * 2", sql.Named("in", 21), sql.Named("out", sql.Out{Dest: &out}))
+	require.NoError(t, err)
+	assert.Equal(t, 42, out)
 }

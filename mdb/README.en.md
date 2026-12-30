@@ -391,6 +391,8 @@ Creating rows works on tables with an `AFTER INSERT` trigger, such as one for au
 - An `INSTEAD OF INSERT` trigger does the insert itself. The create succeeds, but the identity value cannot be read back and stays 0.
 - With `XACT_ABORT` on (it is off by default), the create fails with `cannot insert into a table with triggers while XACT_ABORT is ON`, because the first error has already rolled back the transaction.
 
+A server restart, a failover, or `KILL` closes idle connections in the pool. Before reusing a connection that has been idle for more than one second, the driver checks it and replaces it if it is closed, so requests do not fail because of it. Connections in constant use are not checked and need no extra round trip. A statement running at the moment of the disconnect still returns an error. `sql.Conn.Raw` gives you a wrapper that embeds `*mssql.Conn`, so it cannot be asserted to `*mssql.Conn` directly. Bulk inserts through `mssql.CopyIn` work as before.
+
 ### Oracle
 
 The driver uses godror and requires cgo at build time and Oracle Instant Client at runtime. A typical DSN is `user="app" password="secret" connectString="localhost:1521/FREEPDB1"`. The driver converts schema names to uppercase, so `shop_01` selects `SHOP_01`. Switching schemas grants no additional privileges. When using an OCI session pool, guard against reusing sessions that still have another tenant's schema selected.
