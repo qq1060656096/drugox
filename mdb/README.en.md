@@ -128,6 +128,18 @@ func openManager(ctx context.Context, cfg mdb.Config) (*mdb.Manager, error) {
 
 - `WithLogger` sets the logger for SQL statements. The last call wins. Omitting the option or passing `nil` in the last call selects `slog.Default()`.
 - Failed statements are logged at ERROR and those slower than 200 milliseconds at WARN. Record-not-found does not count as a failure. Everything else is logged at DEBUG and appears only when the logger has DEBUG enabled. In an application, set `log.level` to `debug` in the configuration; see [mlog: levels](../mlog/README.md#级别). To see a single statement, call `db.Debug()`, which logs it at INFO.
+- The SQL in the log includes parameter values, which helps with troubleshooting. For a statement that writes sensitive data such as ID or phone numbers, turn logging off with `logger.Discard` (`gorm.io/gorm/logger`). Other statements are still logged:
+
+  ```go
+  // The parameters include an ID number, so keep this statement out of the SQL log
+  err = db.Session(&gorm.Session{Logger: logger.Discard}).Create(&rec).Error
+  if mdb.IsDuplicatedKey(db, err) {
+      return biz.ErrIDNumberTaken
+  }
+  return err
+  ```
+
+  This only turns off the SQL log. The error itself can contain values too. On MySQL and SQL Server, a unique key conflict spells out the duplicate value, for example `Duplicate entry '110101199001011234' for key ...`. If you return it as is, it ends up in the logs of the layers above, such as `error.msg` of `http request failed`. Replace it with a business error as shown, without wrapping the original error with `%w`. See [Duplicate keys](#duplicate-keys).
 - Each entry includes `group` and `connection`. The switch statement and subsequent queries in that session also include `database`.
 - Each pool gets a fresh `gorm.Config`. The manager runs `WithGormConfig` callbacks in order, skipping `nil` callbacks. Switching databases preserves a custom `Logger`. Avoid calling `AddConn`, `AcquireConn`, `ResolveConn` or `Close` on the same manager from a callback.
 - Times that GORM writes on its own (`CreatedAt`, `UpdatedAt`, `gorm.DeletedAt`) are in UTC, whatever the time zone of the process. Set `NowFunc` in a callback to use a different clock.

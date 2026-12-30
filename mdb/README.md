@@ -128,6 +128,18 @@ func openManager(ctx context.Context, cfg mdb.Config) (*mdb.Manager, error) {
 
 - `WithLogger` 指定 SQL 日志的接收者。多次设置以最后一次为准，省略或最后传入 `nil` 时使用 `slog.Default()`。
 - 失败的 SQL 按 ERROR 记，超过 200 毫秒的按 WARN 记，记录不存在不算失败。其余的按 DEBUG 记，接收者启用 DEBUG 时才写出来，应用里是把配置的 `log.level` 改成 `debug`，见 [mlog：级别](../mlog/README.md#级别)。只看某一条时调用 `db.Debug()`，它按 INFO 记。
+- 日志里的 SQL 带参数值，方便排查。写入身份证号、手机号等敏感数据的语句，用 `logger.Discard`（`gorm.io/gorm/logger`）单独不记，其他语句照常记：
+
+  ```go
+  // 参数里有身份证号，这条语句不写 SQL 日志
+  err = db.Session(&gorm.Session{Logger: logger.Discard}).Create(&rec).Error
+  if mdb.IsDuplicatedKey(db, err) {
+      return biz.ErrIDNumberTaken
+  }
+  return err
+  ```
+
+  这样只关掉 SQL 日志，错误本身也可能带值。MySQL、SQL Server 的唯一键冲突会写出重复的值，如 `Duplicate entry '110101199001011234' for key ...`，原样返回时会出现在上层的日志里，如 `http request failed` 的 `error.msg`。所以要像上面这样换成业务错误，不要用 `%w` 包住原来的错误，见[唯一键冲突](#唯一键冲突)。
 - 日志带有 `group` 和 `connection`。切库语句和切库后的会话还带有 `database`。
 - 每次开池都会创建独立的 `gorm.Config`，按顺序执行 `WithGormConfig` 回调，跳过 `nil`。自定义的 `Logger` 在切库时保留。回调内不要对同一管理器调用 `AddConn`、`AcquireConn`、`ResolveConn` 或 `Close`。
 - GORM 自动写的时间（`CreatedAt`、`UpdatedAt`、`gorm.DeletedAt`）用 UTC，和进程的时区无关。要换成别的时钟时在回调里设置 `NowFunc`。
