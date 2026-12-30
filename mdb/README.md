@@ -407,6 +407,8 @@ func buyInShop(ctx context.Context, m *mdb.Manager, database string, id uint) er
 
 文件库有多个进程并发写入时，先读后写的事务可能在升级写锁时失败。可以在 DSN 中使用 `_txlock=immediate`，让写事务在开始时就申请写锁，配合 `_busy_timeout` 限制等待时间。
 
+生成的 SQLite 项目把 `max_open_conns` 设为 1，避免一个进程的几条连接同时写入。读也共用这一条连接：没有关闭 `Rows` 或没有结束事务之前，其他读写和 `Ping` 都在等。所以不要边读 `Rows` 边往客户端写，也不要在事务里往客户端写：客户端收得慢时，整个服务都会停住。按主键分批查，每批读完再写给客户端。必须边读边写时，把 `max_open_conns` 调大，在 WAL 模式下读不会挡住写。
+
 ### 自定义驱动
 
 实现 [`mdb.Driver`](driver.go)，在驱动包的 `init` 中调用 `mdb.Register(name, driver)`。`Dialector` 提供 GORM 方言，初始化时要访问数据库的方言应随传入的 `ctx` 停止。`UseStatement` 生成切库语句，`DSNWithDatabase` 派生连接串。驱动负责校验并正确转义目标名，切换到不存在的目标时应报错。不支持的操作返回 `mdb.ErrUseNotSupported`。

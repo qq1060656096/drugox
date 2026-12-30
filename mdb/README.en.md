@@ -407,6 +407,8 @@ SQLite requires cgo. The parent directory of a database file must already exist.
 
 When several processes write to one file, a transaction that reads before writing can fail when it tries to upgrade its lock. Set `_txlock=immediate` in the DSN to request a write lock at the start of the transaction. Use `_busy_timeout` to limit how long SQLite waits.
 
+Generated SQLite projects set `max_open_conns` to 1 so that connections in one process do not write at the same time. Reads share that single connection too. Until `Rows` is closed or the transaction ends, all other reads and writes, and `Ping`, have to wait. Do not write to a client while reading `Rows` or inside a transaction, because one slow client stalls the whole service. Query in batches by primary key and write each batch after reading it. If you must stream, raise `max_open_conns`; in WAL mode, reads do not block writes.
+
 ### Custom drivers
 
 Implement [`mdb.Driver`](driver.go) and call `mdb.Register(name, driver)` in the driver package's `init` function. `Dialector` supplies the GORM dialect and should stop any database access during initialization when its `ctx` ends, `UseStatement` generates the SQL to switch targets, and `DSNWithDatabase` derives a DSN. Validate and escape target names according to the database's rules. Switching to a missing target should fail. Return `mdb.ErrUseNotSupported` for unsupported operations.

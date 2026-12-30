@@ -47,6 +47,8 @@ database:
       # WAL 让读不挡写；busy_timeout 让几个进程（serve、命令行、消费者）写同一个文件时排队等待
       # _txlock=immediate 让事务一开始就排队拿写锁：先查后写的事务不会因为别的进程刚写过而失败（database is locked）
       dsn: "runtime/app.db?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate"
+      # 读也共用下面这一个连接：拿着 Rows 或事务时，其他请求（包括 /readyz）都在等，
+      # 所以不要边读 Rows 边往客户端写，先分批读出来再写
       max_open_conns: 1         # 每个进程只用一个连接，避免多个连接同时写入
 {{- else}}
     default:
