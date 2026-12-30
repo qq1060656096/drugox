@@ -1,6 +1,7 @@
 // Package database 是 mqueue 的数据库后端：消息、消费组提交的位置都存在 database 段里的一个库里，
 // 支持 SQLite、MySQL、PostgreSQL、SQL Server、Oracle。导入本包时注册驱动 database，app 已经导入。
-// 没有 Kafka 的项目用它就能收发消息；以后换成 Kafka 只改配置，代码不动。
+// 没有 Kafka 的项目用它就能收发消息；以后换成 Kafka 只改配置，代码不动，但库里没处理的消息和死信不会搬过去，
+// 先处理完再换，步骤见仓库里 docs/guides/deploy.md 的“更换队列后端”。
 //
 // # 配置
 //

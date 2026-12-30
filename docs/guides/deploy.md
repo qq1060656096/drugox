@@ -145,6 +145,21 @@ app migrate status --group "$group"           # 一个库都没查到时也以�
 
 每个业务库在 `business` 下有唯一连接名。已有租户仍使用原库，要换库见[把一家商家搬到另一个业务库](../saas/08-database.md#把一家商家搬到另一个业务库)。迁移同名库时，先安排数据同步，再[更换已有业务库的地址](../saas/08-database.md#更换已有业务库的地址)。除 SQLite 外，SaaS 模板默认每个进程的公共库池最多保留 50 条空闲连接，每个业务库池最多保留 25 条，空闲上限与打开上限相同。切换期间新旧池可能同时存在。每个进程、每个连接都有自己的 `max_open_conns`，加起来不能超过数据库的上限，算法和各数据库的默认上限见 [SaaS 教程：连接数怎么算](../saas/08-database.md#连接数怎么算)。
 
+## 更换队列后端
+
+把队列从数据库换成 Kafka（或者反过来）只改配置，但**不会搬消息**：原来的后端里没处理的消息、死信和消费进度都留在那里。直接改配置重启，`queue status` 看到的是新后端，积压和死信都是 0，不会提醒旧后端里还有没处理的消息。它们没有丢，把配置改回去还能处理。所以先在原来的后端上处理完，再换：
+
+1. 停掉会发消息的进程：`serve`、发消息的定时任务和命令。消费者继续运行。
+2. 执行 `queue status`，等每个消费组的 `LAG` 都是 0。处理函数自己也发消息时，全部是 0 才算完。
+3. 处理死信，直到 `DEAD_LETTERS` 都是 0：`queue dead-letter show <消费组>` 看原因，修好后 `queue dead-letter replay <消费组> --all` 重放，不要的 `queue dead-letter skip <消费组> --all` 跳过。重放时处理函数可能又发了消息，最后再执行一次 `queue status`，两列都是 0 才往下做。换过以后死信命令也只看新后端。
+4. 停掉消费者。
+5. 改配置里队列连接的 `connection` 块。生产者的参数也要跟着改：Kafka 的 `acks`、`enable_idempotence`、`compression_type` 都必填，数据库没有这三项。topic、消费组和代码都不用动。用 `config check` 检查，漏改的会列出来。换成数据库时，还要有 `database` 段的 `queue` 分组和 `migrations/queue/` 里的建表迁移。
+6. 按[部署顺序](#部署顺序)执行 `migrate up`、`queue topic create --all`、`queue consumer create --all`，再启动消费者和 `serve`。
+
+项目根目录的 `.drugox.yaml` 里的 `queue` 也改成新的后端（`database` 或 `kafka`），之后 `drugox module new --with-queue` 才按新后端生成生产者的参数。
+
+不能停下来等时，让两个后端并存一段时间：原来的连接在 `queue` 段里改名留着（如 `old`，只留 `topics` 和 `consumers`），`main` 换成新后端；模块的 `Consumers` 给 `old` 上的同一个消费组也注册同一个处理函数。新版本全部换上以后，等 `old` 那几行的 `LAG` 和 `DEAD_LETTERS` 都是 0（死信命令加 `--connection old`），再去掉这个连接。并存期间同一个 key 的消息分在两边，不保证先后顺序。
+
 ## 日常运维
 
 | 要做什么 | 命令 |

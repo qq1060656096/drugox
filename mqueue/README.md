@@ -1,6 +1,6 @@
 # mqueue
 
-`mqueue` 包是概念、配置名和处理模型都和 Kafka 一致的消息队列：业务代码只写发什么、怎么处理。后端是 Kafka 或数据库，两种后端共用一套代码，换后端只改配置。
+`mqueue` 包是概念、配置名和处理模型都和 Kafka 一致的消息队列：业务代码只写发什么、怎么处理。后端是 Kafka 或数据库，两种后端共用一套代码，换后端只改配置；没处理的消息和死信不会跟着搬过去，要先处理完，步骤见[更换队列后端](../docs/guides/deploy.md#更换队列后端)。
 
 ```go
 import "github.com/qq1060656096/drugox/mqueue"
@@ -14,7 +14,7 @@ import "github.com/qq1060656096/drugox/mqueue"
 ## 特点
 
 - **和 Kafka 一致**：topic、分区、offset、消费组、`auto_offset_reset`、`session_timeout` 都是 Kafka 的概念和配置名。Kafka 连接上，消费组就是 Kafka 的消费组，用 Kafka 自带的工具看到的积压和 `queue consumer lag` 一样。
-- **换后端只改配置**：重试、死信、header、租户、校验都只做一份，后端只管读写、分区和消费组，两种后端跑同一套一致性测试。
+- **换后端不改代码**：重试、死信、header、租户、校验都只做一份，后端只管读写、分区和消费组，两种后端跑同一套一致性测试。
 - **配置写全**：每一项都必填，没有默认值。写错、多写、少写都在启动时失败，错误一次报全，每条指出是哪一项。
 - **代码只给名字**：生产者按名字取，消费者只给 `group_id` 和处理函数；订阅哪些 topic、失败了怎么办都在配置里，运维照着配置建 topic 和消费组。
 - **至少一次**：一次处理一条，分区内按顺序，处理完才提交 offset。失败原地重试，次数用完后进死信或丢弃。
@@ -27,7 +27,7 @@ import "github.com/qq1060656096/drugox/mqueue"
 ```yaml
 queue:
   - name: main                              # 连接名：按用途起名，代码、命令行、日志里用它
-    connection:                             # 后端和它自己的参数，换后端只改这一块
+    connection:                             # 后端和它自己的参数；换后端改这一块和 producers 的参数
       driver: kafka
       bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"
       client_id: shop
