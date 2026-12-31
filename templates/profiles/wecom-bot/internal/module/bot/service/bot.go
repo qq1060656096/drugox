@@ -86,17 +86,42 @@ func (s *BotService) AskQuestion(ctx context.Context, in *AskQuestionInput) (*As
 
 // SubmitQuestion 把一个问题发到队列，返回时消息已经持久化。key 是会话：同一个会话的问题按顺序回答。
 func (s *BotService) SubmitQuestion(ctx context.Context, in *SubmitQuestionInput) error {
-	if in.ResponseURL == "" {
-		return errors.New("bot: the message has no response_url, there is no way to answer it")
+	return s.SubmitQuestions(ctx, []SubmitQuestionInput{*in})[0]
+}
+
+// SubmitQuestions 按会话保序发送，返回值按输入顺序逐条对应。无效的问题不影响其他问题。
+// 发送失败时后端可能已收到部分消息，这里不自动重发，也不向用户确认成功。
+func (s *BotService) SubmitQuestions(ctx context.Context, inputs []SubmitQuestionInput) []error {
+	errs := make([]error, len(inputs))
+	msgs := make([]mqueue.Message, 0, len(inputs))
+	now := time.Now()
+	for j, in := range inputs {
+		if in.ResponseURL == "" {
+			errs[j] = errors.New("bot: the message has no response_url, there is no way to answer it")
+			continue
+		}
+		value, err := json.Marshal(Question{MsgID: in.MsgID, Text: in.Text, ResponseURL: in.ResponseURL, AskedAt: now})
+		if err != nil {
+			errs[j] = err
+			continue
+		}
+		if len(in.ChatID)+len(value) > mqueue.MaxMessageBytes {
+			errs[j] = mqueue.ErrMessageTooLarge
+			continue
+		}
+		msgs = append(msgs, mqueue.Message{Key: in.ChatID, Value: value})
 	}
-	value, err := json.Marshal(Question{MsgID: in.MsgID, Text: in.Text, ResponseURL: in.ResponseURL, AskedAt: time.Now()})
-	if err != nil {
-		return err
+	if len(msgs) == 0 {
+		return errs
 	}
-	if _, err := s.producer.Send(ctx, s.topic, mqueue.Message{Key: in.ChatID, Value: value}); err != nil {
-		return fmt.Errorf("bot: send: %w", err)
+	if _, err := s.producer.Send(ctx, s.topic, msgs...); err != nil {
+		for j := range errs {
+			if errs[j] == nil {
+				errs[j] = fmt.Errorf("bot: send: %w", err)
+			}
+		}
 	}
-	return nil
+	return errs
 }
 
 // HandleQuestion 回答队列里的一个问题 q。CLI 出错时告诉用户暂时答不了，不算失败；

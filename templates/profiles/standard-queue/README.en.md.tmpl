@@ -73,6 +73,8 @@ returns it. The code is in
 `internal/module/notice`, lending in `internal/module/lending`; the settings are the `notice` and `queue` sections of
 `config/config.yaml`.
 
+SQLite allows up to 32 concurrent lending writes per process by default. Additional requests wait before acquiring a database connection. Set `lending.max_concurrent_writes` to adjust the limit or use 0 to disable it.
+
 After `make init`, add a book with a single copy and three readers:
 
 ```bash
@@ -104,6 +106,11 @@ itself) and do another round: Carol borrows (loans 2, 3 and 4 in turn), Alice an
 After each round `curl -s 'localhost:8080/notifications?reader_id=1'` and `reader_id=2` show exactly one more notice, and
 `reader_id=3` shows none. That repeated deliveries of one message never notify twice is covered by the tests in
 `internal/module/notice/service` (`make test`). Restore the `notice` defaults when you are done.
+
+Queue `LAG` counts only messages that reached the queue. Run `go run ./cmd/app notice outbox --status` to see the pending count (`pending`), how many of those have failed (`failed`) and the oldest wait in seconds (`oldest_pending_seconds`).
+By default `notice outbox` prints up to 100 pending events and writes the total to stderr if there are more. Add `--page 1 --size 20` to get `items`, `total`, `page`, `size` and `has_more`. With `--all`, pages include sent events and start with the latest page. Each page is in ascending ID order.
+
+After commit, a return sends only its own event. Schedule `go run ./cmd/app job run notice:relay` to relay existing events in batches of 100. It stops on the first send failure. If a sender exits unexpectedly, run the job again after its one-minute lease expires. A crash between sending and recording success can still cause redelivery. The consumer deduplicates by event and reader.
 
 ## Add a module
 

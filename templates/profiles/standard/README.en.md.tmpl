@@ -64,6 +64,8 @@ loan in one transaction, so when two requests borrow the last copy at the same t
 return and puts the copy back in one transaction, and a failure on the way rolls both back. The code is in `internal/module/book`
 (catalog and stock) and `internal/module/lending` (lending); no message queue is needed.
 
+SQLite allows up to 32 concurrent lending writes per process by default. Additional requests wait before acquiring a database connection. Set `lending.max_concurrent_writes` to adjust the limit or use 0 to disable it.
+
 The outputs below are in English. The generated config sets `lang.default_language: zh-CN`, so requests without
 `Accept-Language` get Chinese; set it to `en` for English.
 

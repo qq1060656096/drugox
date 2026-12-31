@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 // fake 同时是假的 CLI、生产者和企业微信：记下收到的提示、消息和回答，各自的 err 不为空时出错。
 type fake struct {
+	sends                           int
 	prompt, answer                  string
 	sent                            []mqueue.Message
 	replies                         map[string]string // response_url → 回答
@@ -29,6 +31,7 @@ func (f *fake) Run(_ context.Context, prompt string, _ io.Writer) (string, error
 }
 
 func (f *fake) Send(_ context.Context, _ string, msgs ...mqueue.Message) ([]mqueue.SendResult, error) {
+	f.sends++
 	f.sent = append(f.sent, msgs...)
 	return nil, f.producerErr
 }
@@ -84,4 +87,37 @@ func TestHandleFailures(t *testing.T) {
 	f, s = newFake()
 	require.ErrorIs(t, s.HandleQuestion(t.Context(), &Question{Text: "How many?", AskedAt: time.Now().Add(-responseTTL - time.Minute)}), ErrExpired)
 	assert.Empty(t, f.prompt)
+}
+
+// TestSubmitQuestions 检查混合批次保序，错误只返回给对应的问题，发送失败不重试。
+func TestSubmitQuestions(t *testing.T) {
+	f, s := newFake()
+	in := []SubmitQuestionInput{
+		{ChatID: "group", MsgID: "first", ResponseURL: "https://first"},
+		{ChatID: "group", MsgID: "invalid"},
+		{ChatID: "group", MsgID: "large", ResponseURL: "https://large", Text: strings.Repeat("x", mqueue.MaxMessageBytes)},
+		{ChatID: "group", MsgID: "last", ResponseURL: "https://last"},
+	}
+	errs := s.SubmitQuestions(t.Context(), in)
+	require.Len(t, errs, 4)
+	require.NoError(t, errs[0])
+	require.ErrorContains(t, errs[1], "response_url")
+	require.ErrorIs(t, errs[2], mqueue.ErrMessageTooLarge)
+	require.NoError(t, errs[3])
+	require.Equal(t, 1, f.sends)
+	require.Len(t, f.sent, 2)
+	for j, id := range []string{"first", "last"} {
+		var q Question
+		require.NoError(t, json.Unmarshal(f.sent[j].Value, &q))
+		assert.Equal(t, id, q.MsgID)
+		assert.Equal(t, "group", f.sent[j].Key)
+	}
+	f.producerErr = errors.New("queue unavailable")
+	errs = s.SubmitQuestions(t.Context(), in)
+	require.ErrorIs(t, errs[0], f.producerErr)
+	require.ErrorContains(t, errs[1], "response_url")
+	require.ErrorIs(t, errs[2], mqueue.ErrMessageTooLarge)
+	require.ErrorIs(t, errs[3], f.producerErr)
+	s.SubmitQuestions(t.Context(), in[1:3])
+	require.Equal(t, 2, f.sends)
 }

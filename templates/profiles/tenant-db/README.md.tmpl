@@ -89,6 +89,8 @@ curl -s localhost:8080/healthz
 处理、重试和重放死信时回到消息所属的馆。HTTP 请求用请求头 `x-tenant-id` 指定馆，命令行用 `--tenant-id`。
 模块和 profile `standard-queue` 相同：`internal/module/book`、`lending`、`notice`。
 
+SQLite 默认每个进程最多同时执行 32 个借阅写操作，其余请求在取数据库连接前等待。用 `lending.max_concurrent_writes` 调整，0 表示不限制。
+
 `make init` 之后准备两个馆的数据，ID 相同、书名和借阅规则不同：
 
 ```bash
@@ -142,6 +144,11 @@ curl -s -H 'x-tenant-id: zzz' localhost:8080/books/1  # 400，"detail":"租户�
 比如 `fail_reader_ids: [1]`、`fail_attempts: 0` 时两馆各有一条消息进死信，改回 `[]` 后一次
 `go run ./cmd/app queue dead-letter replay notice.notifier --all` 把两条都重放到各自的馆；
 `go run ./cmd/app job run notice:relay` 逐个馆补发发件箱。新馆的加法见下面的“租户”一节。
+
+队列的 `LAG` 只统计已经入队的消息。用 `go run ./cmd/app notice outbox --tenant-id a --status` 查看待发数 `pending`、其中失败过的条数 `failed` 和最长等待秒数 `oldest_pending_seconds`。
+`notice outbox --tenant-id a` 默认只打印前 100 条待发事件，超过一页时在标准错误提示总数。加 `--page 1 --size 20` 返回 `items`、`total`、`page`、`size` 和 `has_more`。加 `--all` 包含已发送的事件，从最近一页开始，页内按 ID 递增。
+
+提交后只发本次还书的事件。定期运行 `go run ./cmd/app job run notice:relay`，一次按每批 100 条补发任务开始时已存在的事件，遇到发送失败就停在该条。发送进程中断后，最长等一分钟租约到期，再运行任务即可补发。发出后、确认前中断仍可能重复入队，消费端按事件和读者去重。
 
 ## 新增模块
 

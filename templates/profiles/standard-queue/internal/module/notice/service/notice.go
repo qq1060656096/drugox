@@ -37,7 +37,9 @@ type CreateSubscriptionInput struct {
 // ListOutboxInput 是 ListOutbox 的输入：要发件箱里的哪些事件。
 type ListOutboxInput struct {
 	// All 为 true 时返回最近的事件，已经发出的也算（SentAt 是发出的时间）；为 false 时只返回还没发出的。
-	All bool `json:"all"`
+	All  bool `json:"all"`
+	Page int  `json:"page"`
+	Size int  `json:"size"`
 }
 
 // SubscriptionOutput 是返回给调用方的一条订阅。
@@ -93,7 +95,19 @@ type ListNotificationOutput struct {
 
 // ListOutboxOutput 是 ListOutbox 的输出：发件箱里的事件，按 ID 排序。
 type ListOutboxOutput struct {
-	Items []OutboxEntryOutput `json:"items"`
+	Items   []OutboxEntryOutput `json:"items"`
+	Total   int64               `json:"total"`
+	Page    int                 `json:"page"`
+	Size    int                 `json:"size"`
+	HasMore bool                `json:"has_more"`
+}
+
+// OutboxStatusOutput 是待发事件总数、其中失败过的条数和最早一条的等待时间。
+type OutboxStatusOutput struct {
+	Pending              int64      `json:"pending"`
+	Failed               int64      `json:"failed"`
+	OldestPendingAt      *time.Time `json:"oldest_pending_at"`
+	OldestPendingSeconds int64      `json:"oldest_pending_seconds"`
 }
 
 // toSubscriptionOutput 把 biz.Subscription 转成 SubscriptionOutput。两者字段相同，可以直接转换。
@@ -156,16 +170,30 @@ func (s *NoticeService) ListNotification(ctx context.Context, readerID uint64) (
 	return &ListNotificationOutput{Items: convert(ns, toNotificationOutput)}, nil
 }
 
-// ListOutbox 返回发件箱里还没发到队列的事件，in.All 为 true 时返回最近的事件、已经发出的也算；最多 100 条。
+// ListOutbox 返回一页待发事件，All 时包含已发事件。
 func (s *NoticeService) ListOutbox(ctx context.Context, in *ListOutboxInput) (*ListOutboxOutput, error) {
-	es, err := s.uc.ListOutbox(ctx, biz.ListOutboxParams{All: in.All})
+	page, err := s.uc.ListOutbox(ctx, biz.ListOutboxParams(*in))
 	if err != nil {
 		return nil, err
 	}
-	return &ListOutboxOutput{Items: convert(es, toOutboxEntryOutput)}, nil
+	return &ListOutboxOutput{Items: convert(page.Items, toOutboxEntryOutput), Total: page.Total,
+		Page: page.Page, Size: page.Size, HasMore: page.HasMore}, nil
 }
 
-// convert 把 items 逐个转换。
+// OutboxStatus 查看当前库中尚未确认已发送的事件。
+func (s *NoticeService) OutboxStatus(ctx context.Context) (*OutboxStatusOutput, error) {
+	status, err := s.uc.OutboxStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &OutboxStatusOutput{Pending: status.Pending, Failed: status.Failed, OldestPendingAt: status.OldestPendingAt}
+	if status.OldestPendingAt != nil {
+		out.OldestPendingSeconds = max(0, int64(time.Since(*status.OldestPendingAt)/time.Second))
+	}
+	return out, nil
+}
+
+// convert 逐项转换，空列表编码成 JSON 数组。
 func convert[T, U any](items []T, f func(T) U) []U {
 	out := make([]U, len(items))
 	for i, it := range items {

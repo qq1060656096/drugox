@@ -114,6 +114,8 @@ var only = map[string][]string{
 	"cmd/app/routes_test.go": {"saas"},
 	// 公共库和业务库的约束、默认值的测试
 	"migrations/schema_test.go": {"saas"},
+	// 借阅写操作、密码计算和续期的并发控制
+	"internal/infra/ilimit/": {"standard", "standard-queue", "tenant-db", "saas"},
 	// 按租户选库的 idb（连同它的测试辅助 idb/idbtest）：别的 profile 和模块样板不分租户，直接用应用的默认库
 	"internal/infra/idb/": {"tenant-db", "saas"},
 	// 注册、登录用的基础库：密码和 token、整理手机号、发号

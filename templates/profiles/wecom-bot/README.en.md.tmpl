@@ -95,7 +95,8 @@ It usually takes tens of seconds. Standard output has only the answer; what the 
 
 - It handles only text, and voice messages that WeCom has turned into text. It replies "Only text is supported for now" to images and the like.
 - It answers each question on its own and does not remember earlier ones.
-- The questions of one chat are answered in order. The number of partitions of topic `bot.question`, 3 by default, limits how many CLIs run at the same time.
+- When messages arrive together, `bot run` sends up to 32 at a time without waiting to fill a batch. It acknowledges each question only after the queue confirms the write.
+- The questions of one chat are answered in order. The number of partitions of topic `bot.question`, 4 by default, limits how many CLIs run at the same time. After the drill, start the consumer before `bot run` so questions can be handled right away. Size the partition count for your CLI resource usage and concurrency quota.
 - When the CLI fails or times out, the user sees "Unable to answer right now, please try again later"; the reason is in the consumer's log (`agent failed`). The log has no questions, answers or CLI output; ask with `bot ask` to see the details.
 - When an answer cannot be sent, for example without a network, it tries 3 times in all and runs the CLI again each time.
 - A `response_url` expires after 1 hour; a question that waited longer in the queue is dropped.

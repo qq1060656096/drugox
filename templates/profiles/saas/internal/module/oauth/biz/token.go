@@ -201,8 +201,8 @@ func (uc *TokenUsecase) Now() time.Time {
 const dummyPassword = "drugox dummy password"
 
 // dummyPasswordHash 返回一个固定的假哈希：登录时租户或账号找不到、账号没有密码，也拿它验一次密码，
-// 让这几种情况和密码不对花的时间差不多，从响应的快慢试不出哪些租户、哪些账号存在。
-// bcrypt 慢，整个进程只算一次。
+// 让这几种情况和新账号密码不对时都计算一次 Argon2id。旧账号使用 bcrypt，耗时可能不同。
+// 密码哈希计算慢，整个进程只算一次。
 var dummyPasswordHash = sync.OnceValues(func() (string, error) {
 	return iauth.HashPassword(dummyPassword)
 })

@@ -77,6 +77,10 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 
 改了列名、主键这类变化，表里还没消费的消息不能直接带过去，按这个顺序做：停掉生产者（`serve` 和发消息的任务），等消费者把积压处理完（`queue consumer lag` 为 0），停掉消费者，执行新的迁移（删掉旧表、按新结构重建，或者改列名），再 `queue topic create --all`、`queue consumer create --all`，最后用新版本启动。
 
+**同步图书示例的通知模块时。** 只更新框架依赖不会改动项目里的模块。已经生成的 `standard-queue`、`tenant-db` 要同步新版 `notice` 时，先把对应驱动的 `add_outbox_lease.notice` 迁移追加到项目的 `migrations/default/` 或 `migrations/tenant/`，序号接在本组最后。暂停旧版的还书和补发，执行 `migrate up` 给每个业务库的 `notice_outbox` 增加 `lease_until_ms`，再一起切换服务和补发任务。原有记录的租约初值为 0，未发出的事件可以继续补发。用 `notice outbox --status` 查看剩余条数，分馆项目加 `--tenant-id <馆>`。
+
+**同步 SaaS 的密码实现时。** 新项目用带随机盐的 Argon2id 写入密码，仍能读取原有 bcrypt 记录，无需改表。已经生成的项目若要同步，先让所有登录实例都支持这两种格式，再切换注册和创建员工的写入逻辑。旧版程序无法校验新格式，一旦写入新密码，回滚时也要保留双格式校验。每次 Argon2id 计算需要 12 MiB 工作内存，启动前请按进程资源设置 `GOMEMLIMIT`，并为应用其他操作留出余量。
+
 ## 从 0.4.0 升级
 
 v0.4.0 之后有几处不兼容的改动。用 v0.4.0 生成的项目换版本后，用到数据库的都编译不过，报错都是少了 `ctx` 参数：

@@ -28,6 +28,7 @@ import (
 
 // fakeProducer 记下发送的消息，fail 为 true、ctx 已经结束时发送失败。before 不为空时在发送前调用。
 type fakeProducer struct {
+	mu     sync.Mutex
 	sent   []mqueue.Message
 	fail   bool
 	before func()
@@ -43,6 +44,8 @@ func (p *fakeProducer) Send(ctx context.Context, _ string, msgs ...mqueue.Messag
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.sent = append(p.sent, msgs...)
 	return make([]mqueue.SendResult, len(msgs)), nil
 }
@@ -223,6 +226,11 @@ func TestOutbox(t *testing.T) {
 	require.Len(t, pending, 1)
 	assert.Equal(t, 1, pending[0].Attempts)
 	assert.Equal(t, "return:1", pending[0].EventID)
+	status, err := l.svc.OutboxStatus(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, status.Pending)
+	assert.EqualValues(t, 1, status.Failed)
+	assert.NotNil(t, status.OldestPendingAt)
 
 	l.producer.fail = false
 	sent, err := l.svc.FlushOutbox(ctx)
@@ -236,6 +244,95 @@ func TestOutbox(t *testing.T) {
 	assert.NotNil(t, out.Items[0].SentAt)
 	require.NoError(t, l.deliver(ctx, 0, 1))
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
+}
+
+// TestOutboxPagesAndRelay 检查超过一批时回调只发自己的事件，补发任务一次能处理多批。
+func TestOutboxPagesAndRelay(t *testing.T) {
+	_, db := idbtest.Open(t)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	producer := &fakeProducer{}
+	svc, repo := newNoticeService(producer, Config{PublishAfterCommit: true})
+	for i := uint64(1); i <= 105; i++ {
+		require.NoError(t, repo.AddOutbox(ctx, event.Return{LoanID: i, BookID: i, Available: 1}))
+	}
+	hook := svc.ReturnHook()
+	hook.Committed(ctx, event.Return{LoanID: 105, BookID: 105, Available: 1})
+	require.Len(t, producer.sent, 1)
+	assert.Contains(t, string(producer.sent[0].Value), "return:105")
+	first, err := svc.ListOutbox(ctx, &ListOutboxInput{})
+	require.NoError(t, err)
+	assert.Len(t, first.Items, 100)
+	assert.True(t, first.HasMore)
+	assert.EqualValues(t, 104, first.Total)
+	last, err := svc.ListOutbox(ctx, &ListOutboxInput{Page: 2})
+	require.NoError(t, err)
+	require.Len(t, last.Items, 4)
+	assert.Equal(t, "return:101", last.Items[0].EventID)
+	assert.False(t, last.HasMore)
+	all, err := svc.ListOutbox(ctx, &ListOutboxInput{All: true, Size: 2, Page: 2})
+	require.NoError(t, err)
+	require.Len(t, all.Items, 2)
+	assert.Equal(t, "return:102", all.Items[0].EventID)
+	assert.EqualValues(t, 105, all.Total)
+
+	// 补发期间新写入的事件留给下一轮，避免任务在不断还书时无法结束。
+	producer.before = func() {
+		producer.before = nil
+		require.NoError(t, repo.AddOutbox(ctx, event.Return{LoanID: 106, BookID: 106, Available: 1}))
+	}
+	n, err := svc.FlushOutbox(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 104, n)
+	n, err = svc.FlushOutbox(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	require.Len(t, producer.sent, 106)
+	status, err := svc.OutboxStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, &OutboxStatusOutput{}, status)
+}
+
+// TestOutboxLease 检查多个提交回调和补发任务争用同一事件，持有者退出后能重新领取，迟到的结果不能覆盖新租约。
+func TestOutboxLease(t *testing.T) {
+	_, db := idbtest.Open(t)
+	ctx := mdb.Default.WithDB(t.Context(), db)
+	producer := &fakeProducer{}
+	svc, repo := newNoticeService(producer, Config{PublishAfterCommit: true})
+	other, _ := newNoticeService(producer, Config{})
+	ev := event.Return{LoanID: 1, BookID: 1, Available: 1}
+	require.NoError(t, repo.AddOutbox(ctx, ev))
+	entry, err := repo.PendingReturn(ctx, ev.LoanID)
+	require.NoError(t, err)
+	require.NotNil(t, entry)
+	lease, err := repo.ClaimOutbox(ctx, entry.ID)
+	require.NoError(t, err)
+	require.Positive(t, lease)
+	n, err := other.FlushOutbox(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	svc.ReturnHook().Committed(ctx, ev)
+	assert.Empty(t, producer.sent)
+
+	// 模拟租约过期，不用让测试等待一分钟。
+	conn, err := mdb.Default.DB(ctx)
+	require.NoError(t, err)
+	require.NoError(t, conn.Exec("UPDATE notice_outbox SET lease_until_ms = 1 WHERE id = ?", entry.ID).Error)
+	producer.before = func() {
+		assert.Error(t, repo.MarkOutboxSent(ctx, entry.ID, 1))
+		assert.Error(t, repo.MarkOutboxFailed(ctx, entry.ID, 1, errors.New("old failure")))
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { svc.ReturnHook().Committed(ctx, ev) })
+		wg.Go(func() { _, err := other.FlushOutbox(ctx); assert.NoError(t, err) })
+	}
+	wg.Wait()
+	require.Len(t, producer.sent, 1)
+	out, err := svc.ListOutbox(ctx, &ListOutboxInput{All: true})
+	require.NoError(t, err)
+	require.Len(t, out.Items, 1)
+	assert.NotNil(t, out.Items[0].SentAt)
+	assert.Zero(t, out.Items[0].Attempts)
 }
 
 // TestReturnClientDisconnects 检查客户端在还书提交后断开（请求的 ctx 取消）时，事件照常发出、标成已发送。

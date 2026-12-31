@@ -28,7 +28,7 @@ const (
 	StatusNotified = "notified"
 )
 
-// outboxBatch 是 ListOutbox 一次最多返回的事件数，也就是发件箱一次最多发送的事件数。
+// outboxBatch 是查看发件箱的默认页大小，也是补发时每次取出的事件数。
 const outboxBatch = 100
 
 // Subscription 是读者对一本书的可借订阅。新订阅由 NoticeRepo.SaveSubscription 建：读者已经在等这本书时
@@ -100,14 +100,21 @@ type NoticeRepo interface {
 	// AddOutbox 在还书的事务里把还书事件 ev 写进发件箱，和还书一起提交或回滚（见 event.Hook）。同一个事件只写一次。
 	// 同时记下这时在等这本书的订阅里最大的 ID（OutboxEntry.LastSubscriptionID）。
 	AddOutbox(ctx context.Context, ev event.Return) error
-	// ListPendingOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
-	ListPendingOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error)
-	// ListRecentOutbox 返回发件箱里最近的 limit 条事件，已经发出的也算，按 ID 排序。
-	ListRecentOutbox(ctx context.Context, limit int) ([]*OutboxEntry, error)
-	// MarkOutboxSent 把发件箱里的事件 id 标成已发送。
-	MarkOutboxSent(ctx context.Context, id uint64) error
-	// MarkOutboxFailed 记下发件箱里的事件 id 发送失败一次和原因。
-	MarkOutboxFailed(ctx context.Context, id uint64, cause error) error
+	// ListOutbox 返回一页事件和符合条件的总数。
+	ListOutbox(ctx context.Context, all bool, offset, limit int) ([]*OutboxEntry, int64, error)
+	// OutboxStatus 汇总未发送的事件，包含已领取但还没有确认发送的事件。
+	OutboxStatus(ctx context.Context) (*OutboxStatus, error)
+	// PendingReturn 只查本次还书的待发事件，已经发出或不存在时返回 nil。
+	PendingReturn(ctx context.Context, loanID uint64) (*OutboxEntry, error)
+	// LastPendingID 返回当前待发事件最大的 ID，没有时返回 0。
+	LastPendingID(ctx context.Context) (uint64, error)
+	// RelayBatch 按 ID 升序列出 (after, through] 范围内的待发事件。
+	RelayBatch(ctx context.Context, after, through uint64, limit int) ([]*OutboxEntry, error)
+	// ClaimOutbox 仅在还没发出且无人持有有效租约时领取，返回租约到期时间（Unix 毫秒），没领到返回 0。
+	ClaimOutbox(ctx context.Context, id uint64) (int64, error)
+	// MarkOutboxSent 和 MarkOutboxFailed 只更新本次领取的事件，避免覆盖接手补发的进程写入的结果。
+	MarkOutboxSent(ctx context.Context, id uint64, lease int64) error
+	MarkOutboxFailed(ctx context.Context, id uint64, lease int64, cause error) error
 }
 
 // CreateSubscriptionParams 是 CreateSubscription 的参数：哪位读者订阅哪本书。
@@ -122,7 +129,24 @@ type CreateSubscriptionParams struct {
 // ListOutboxParams 是 ListOutbox 的参数：要发件箱里的哪些事件。
 type ListOutboxParams struct {
 	// All 为 true 时要最近的事件，已经发出的也算（SentAt 是发出的时间）；为 false 时只要还没发出的。
-	All bool `json:"all"`
+	All  bool `json:"all"`
+	Page int  `json:"page" validate:"omitempty,min=1,max=1000000"`
+	Size int  `json:"size" validate:"omitempty,min=1,max=100"`
+}
+
+// OutboxPage 是一页发件箱事件。
+type OutboxPage struct {
+	Items      []*OutboxEntry
+	Total      int64
+	Page, Size int
+	HasMore    bool
+}
+
+// OutboxStatus 是发件箱积压情况。Failed 只算仍未发出的失败事件。
+type OutboxStatus struct {
+	Pending         int64
+	Failed          int64
+	OldestPendingAt *time.Time
 }
 
 // Drill 是演练用的发送失败：给 ReaderIDs 里的读者发提醒时模拟失败，消息第 1~Attempts 次处理时失败，之后成功；
@@ -170,23 +194,58 @@ func (uc *NoticeUsecase) ListNotification(ctx context.Context, readerID uint64) 
 	return uc.repo.ListNotifications(ctx, readerID)
 }
 
-// ListOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 100 条；p.All 为 true 时返回最近的 100 条事件，
-// 已经发出的也算，用来查一个事件什么时候发出（SentAt）。
-func (uc *NoticeUsecase) ListOutbox(ctx context.Context, p ListOutboxParams) ([]*OutboxEntry, error) {
-	if p.All {
-		return uc.repo.ListRecentOutbox(ctx, outboxBatch)
+// ListOutbox 默认从最早的待发事件开始。All 时从最新的记录分页，每页内仍按 ID 升序返回。
+func (uc *NoticeUsecase) ListOutbox(ctx context.Context, p ListOutboxParams) (*OutboxPage, error) {
+	if err := mvalid.Validate(ctx, p); err != nil {
+		return nil, err
 	}
-	return uc.repo.ListPendingOutbox(ctx, outboxBatch)
+	if p.Page == 0 {
+		p.Page = 1
+	}
+	if p.Size == 0 {
+		p.Size = outboxBatch
+	}
+	offset := (p.Page - 1) * p.Size
+	entries, total, err := uc.repo.ListOutbox(ctx, p.All, offset, p.Size)
+	if err != nil {
+		return nil, err
+	}
+	return &OutboxPage{Items: entries, Total: total, Page: p.Page, Size: p.Size, HasMore: int64(offset+p.Size) < total}, nil
 }
 
-// MarkOutboxSent 把发件箱里的事件 id 标成已发送。
-func (uc *NoticeUsecase) MarkOutboxSent(ctx context.Context, id uint64) error {
-	return uc.repo.MarkOutboxSent(ctx, id)
+// OutboxStatus 查看当前库的待发和失败情况。
+func (uc *NoticeUsecase) OutboxStatus(ctx context.Context) (*OutboxStatus, error) {
+	return uc.repo.OutboxStatus(ctx)
 }
 
-// MarkOutboxFailed 记下发件箱里的事件 id 发送失败一次和原因，留到下次发送。
-func (uc *NoticeUsecase) MarkOutboxFailed(ctx context.Context, id uint64, cause error) error {
-	return uc.repo.MarkOutboxFailed(ctx, id, cause)
+// PendingReturn 查这次还书留下的待发事件。
+func (uc *NoticeUsecase) PendingReturn(ctx context.Context, loanID uint64) (*OutboxEntry, error) {
+	return uc.repo.PendingReturn(ctx, loanID)
+}
+
+// LastPendingID 确定本轮补发的上界，避免持续还书时任务一直不退出。
+func (uc *NoticeUsecase) LastPendingID(ctx context.Context) (uint64, error) {
+	return uc.repo.LastPendingID(ctx)
+}
+
+// RelayBatch 返回下一批待补发的事件。
+func (uc *NoticeUsecase) RelayBatch(ctx context.Context, after, through uint64) ([]*OutboxEntry, error) {
+	return uc.repo.RelayBatch(ctx, after, through, outboxBatch)
+}
+
+// ClaimOutbox 尝试领取一条待发事件。
+func (uc *NoticeUsecase) ClaimOutbox(ctx context.Context, id uint64) (int64, error) {
+	return uc.repo.ClaimOutbox(ctx, id)
+}
+
+// MarkOutboxSent 把本次领取的事件标成已发送。
+func (uc *NoticeUsecase) MarkOutboxSent(ctx context.Context, id uint64, lease int64) error {
+	return uc.repo.MarkOutboxSent(ctx, id, lease)
+}
+
+// MarkOutboxFailed 记下本次发送失败的原因，归还事件供下次补发。
+func (uc *NoticeUsecase) MarkOutboxFailed(ctx context.Context, id uint64, lease int64, cause error) error {
+	return uc.repo.MarkOutboxFailed(ctx, id, lease, cause)
 }
 
 // RecordReturn 在还书的事务里处理还书 ev：书从没有可借变成可借时（BookBecameAvailable）把还书事件写进发件箱，

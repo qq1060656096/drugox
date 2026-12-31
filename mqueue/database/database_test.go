@@ -409,6 +409,19 @@ func TestSendCanceled(t *testing.T) {
 	assert.ErrorIs(t, c.Send(ctx, "default", recordsOf("orders", "k", 1)), context.Canceled)
 }
 
+// TestSQLiteSendWait 检查等待写入时响应取消，前一个发送完成后可以继续发送。
+func TestSQLiteSendWait(t *testing.T) {
+	c := newConn(t, testDBs[0], map[string]int{"orders": 1}, 0)
+	c.writer <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, c.Send(ctx, "default", recordsOf("orders", "k", 1)), context.Canceled)
+	<-c.writer
+	recs := recordsOf("orders", "k", 1)
+	require.NoError(t, c.Send(t.Context(), "default", recs))
+	assert.Zero(t, recs[0].Offset)
+}
+
 func TestInitOffsetsAndLag(t *testing.T) {
 	eachDB(t, func(t *testing.T, db testDB) {
 		c := newConn(t, db, map[string]int{"orders": 2}, 0)

@@ -213,3 +213,33 @@ func TestReply(t *testing.T) {
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "response_code")
 }
+
+// TestRunBatch 检查连续帧的回复各自带着正确的请求号，处理到断开事件为止。
+func TestRunBatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c := server(t, func(ctx context.Context, ws *websocket.Conn) {
+		subscribe(ctx, t, ws, "0")
+		for _, id := range []string{"a", "b", "c"} {
+			write(ctx, t, ws, `{"cmd":"aibot_msg_callback","headers":{"req_id":"`+id+`"},"body":{"msgid":"`+id+`"}}`)
+		}
+		write(ctx, t, ws, kick)
+		for _, id := range []string{"a", "b", "c"} {
+			f := read(ctx, t, ws)
+			assert.Equal(t, id, f.Headers["req_id"])
+			assert.Contains(t, string(f.Body), `"content":"`+id+`"`)
+		}
+	})
+	var got []string
+	err := c.RunBatch(ctx, func(_ context.Context, messages []*Message) []Result {
+		var out []Result
+		for _, m := range messages {
+			got = append(got, m.ID)
+			out = append(out, Result{Reply: m.ID})
+		}
+		return out
+	})
+	require.NoError(t, err)
+	require.NoError(t, ctx.Err())
+	assert.Equal(t, []string{"a", "b", "c"}, got)
+}

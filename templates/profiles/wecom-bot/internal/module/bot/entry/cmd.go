@@ -52,7 +52,9 @@ func Command(lctx context.Context, svc func() *service.BotService, client func()
 			// 框架不给模块的命令处理信号，常驻的命令要自己处理
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return client().Run(ctx, func(ctx context.Context, m *iwecom.Message) (string, error) { return receive(ctx, svc(), m) })
+			return client().RunBatch(ctx, func(ctx context.Context, messages []*iwecom.Message) []iwecom.Result {
+				return receive(ctx, svc(), messages)
+			})
 		},
 	}
 
@@ -60,14 +62,26 @@ func Command(lctx context.Context, svc func() *service.BotService, client func()
 	return cmd
 }
 
-// receive 把企业微信的一条消息发到队列，返回马上回给用户的文字。图片等没有文字的消息不处理。
-func receive(ctx context.Context, svc *service.BotService, m *iwecom.Message) (string, error) {
-	if m.Text == "" {
-		return mlang.T(ctx, "Only text is supported for now"), nil
+// receive 把文字问题一起送到队列，等持久化成功后才回执。图片等没有文字的消息单独提示。
+func receive(ctx context.Context, svc *service.BotService, messages []*iwecom.Message) []iwecom.Result {
+	out := make([]iwecom.Result, len(messages))
+	inputs := make([]service.SubmitQuestionInput, 0, len(messages))
+	var positions []int
+	for i, m := range messages {
+		if m.Text == "" {
+			out[i].Reply = mlang.T(ctx, "Only text is supported for now")
+			continue
+		}
+		positions = append(positions, i)
+		inputs = append(inputs, service.SubmitQuestionInput{ChatID: m.ChatID, MsgID: m.ID, Text: m.Text, ResponseURL: m.ResponseURL})
 	}
-	err := svc.SubmitQuestion(ctx, &service.SubmitQuestionInput{ChatID: m.ChatID, MsgID: m.ID, Text: m.Text, ResponseURL: m.ResponseURL})
-	if err != nil {
-		return mlang.T(ctx, "Unable to answer right now, please try again later"), err
+	for j, err := range svc.SubmitQuestions(ctx, inputs) {
+		i := positions[j]
+		if err != nil {
+			out[i] = iwecom.Result{Reply: mlang.T(ctx, "Unable to answer right now, please try again later"), Err: err}
+		} else {
+			out[i].Reply = mlang.T(ctx, "Got it, thinking...")
+		}
 	}
-	return mlang.T(ctx, "Got it, thinking..."), nil
+	return out
 }

@@ -32,6 +32,8 @@ var translations embed.FS
 
 // Config 是配置段 lending。
 type Config struct {
+	// MaxConcurrentWrites 是本进程同时执行的借阅写操作上限，0 不限制。
+	MaxConcurrentWrites int `mapstructure:"max_concurrent_writes"`
 	// FailReturn 为 true 时还书在提交前失败，演练回滚。
 	FailReturn bool `mapstructure:"fail_return"`
 }
@@ -56,7 +58,7 @@ func Module(hooks ...event.HookFactory) app.Module {
 			if err != nil {
 				return err
 			}
-			opts := service.Options{FailReturn: cfg.FailReturn}
+			opts := service.Options{FailReturn: cfg.FailReturn, MaxConcurrentWrites: cfg.MaxConcurrentWrites}
 			for _, f := range hooks {
 				h, err := f(a)
 				if err != nil {
@@ -82,6 +84,9 @@ func loadConfig(a *app.App) (Config, error) {
 	var cfg Config
 	if err := a.Config.Decode("lending", &cfg); err != nil {
 		return Config{}, err
+	}
+	if cfg.MaxConcurrentWrites < 0 {
+		return Config{}, errors.New("lending.max_concurrent_writes: must not be negative")
 	}
 	return cfg, nil
 }

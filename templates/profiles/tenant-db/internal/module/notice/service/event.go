@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/qq1060656096/drugox/mqueue"
 	"github.com/qq1060656096/drugox/mtenant"
@@ -19,30 +20,62 @@ type Producer interface {
 	Send(ctx context.Context, topic string, msgs ...mqueue.Message) ([]mqueue.SendResult, error)
 }
 
-// FlushOutbox 把发件箱里还没发的事件按顺序发到队列，返回发出的条数，一次最多 100 条（biz.NoticeUsecase.ListOutbox
-// 返回的条数）。一条发送失败时记下原因、停止，留到下次。
-// 同一个事件可能被发出多次（如服务和任务 notice:relay 同时发送），消费者按 (event_id, reader_id) 去重。
+// FlushOutbox 分批补发任务开始时已存在的事件。每次只领取将要发送的一条，
+// 发送失败就停止，保留已经完成的进度。其他请求或进程正在发的事件由领取它的一方负责。
 func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
-	entries, err := s.uc.ListOutbox(ctx, biz.ListOutboxParams{})
+	through, err := s.uc.LastPendingID(ctx)
 	if err != nil {
 		return 0, err
 	}
-	for i, e := range entries {
-		value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID, LastSubscriptionID: &e.LastSubscriptionID})
+	sent := 0
+	for after := uint64(0); after < through; {
+		entries, err := s.uc.RelayBatch(ctx, after, through)
 		if err != nil {
-			return i, err
+			return sent, err
 		}
-		if _, err := s.producer.Send(ctx, s.topic, mqueue.Message{Key: Key(ctx, e.BookID), Value: value}); err != nil {
-			if merr := s.uc.MarkOutboxFailed(ctx, e.ID, err); merr != nil {
-				s.log.ErrorContext(ctx, "record outbox failure failed", "event_id", e.EventID, "error", merr)
+		if len(entries) == 0 {
+			break
+		}
+		for _, e := range entries {
+			ok, err := s.publish(ctx, e)
+			if err != nil {
+				return sent, err
 			}
-			return i, fmt.Errorf("notice: send %s: %w", e.EventID, err)
-		}
-		if err := s.uc.MarkOutboxSent(ctx, e.ID); err != nil {
-			return i, fmt.Errorf("notice: mark %s sent: %w", e.EventID, err)
+			if ok {
+				sent++
+			}
+			after = e.ID
 		}
 	}
-	return len(entries), nil
+	return sent, nil
+}
+
+// publish 与提交回调、其他补发任务竞争同一条事件。发送成功到记账之间进程退出仍可能重复投递，
+// 消费者按 (event_id, reader_id) 去重。
+func (s *NoticeService) publish(ctx context.Context, e *biz.OutboxEntry) (bool, error) {
+	value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID, LastSubscriptionID: &e.LastSubscriptionID})
+	if err != nil {
+		return false, err
+	}
+	lease, err := s.uc.ClaimOutbox(ctx, e.ID)
+	if err != nil || lease == 0 {
+		return false, err
+	}
+
+	// 生产者有自己的超时，同时在租约结束前留出记账时间。
+	sendCtx, cancel := context.WithDeadline(ctx, time.UnixMilli(lease).Add(-5*time.Second))
+	_, err = s.producer.Send(sendCtx, s.topic, mqueue.Message{Key: Key(ctx, e.BookID), Value: value})
+	cancel()
+	if err != nil {
+		if merr := s.uc.MarkOutboxFailed(ctx, e.ID, lease, err); merr != nil {
+			s.log.ErrorContext(ctx, "record outbox failure failed", "event_id", e.EventID, "error", merr)
+		}
+		return false, fmt.Errorf("notice: send %s: %w", e.EventID, err)
+	}
+	if err := s.uc.MarkOutboxSent(ctx, e.ID, lease); err != nil {
+		return false, fmt.Errorf("notice: mark %s sent: %w", e.EventID, err)
+	}
+	return true, nil
 }
 
 // Key 返回图书 bookID 的可借消息的 key：同一本书的事件在同一个分区里按顺序处理。
@@ -102,12 +135,17 @@ func (h returnHook) Returned(ctx context.Context, ev event.Return) error {
 }
 
 // Committed 在还书提交成功后按配置尝试发送通知。客户端这时断开不影响发送和标成已发送：不跟着请求的 ctx 取消，
-// 发送最多等生产者的 delivery_timeout。
+// 只处理这次还书的事件，不抢其他请求的工作。
 func (h returnHook) Committed(ctx context.Context, ev event.Return) {
 	if !biz.BookBecameAvailable(ev) || !h.s.cfg.PublishAfterCommit {
 		return
 	}
-	if _, err := h.s.FlushOutbox(context.WithoutCancel(ctx)); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	e, err := h.s.uc.PendingReturn(ctx, ev.LoanID)
+	if err == nil && e != nil {
+		_, err = h.s.publish(ctx, e)
+	}
+	if err != nil {
 		h.s.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", ev.LoanID, "error", err)
 	}
 }

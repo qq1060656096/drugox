@@ -10,13 +10,12 @@ import (
 	"github.com/qq1060656096/drugox/mvalid"
 )
 
-// recordingRepo 是只记录调用的 NoticeRepo：SaveSubscription 记下收到的订阅，ListPendingOutbox、ListRecentOutbox
-// 记下要的条数。其他行为由 service 包的测试连着数据库覆盖。
+// recordingRepo 记录保存的订阅和查询发件箱的参数。
 type recordingRepo struct {
 	NoticeRepo
-	subs    []Subscription
-	pending []int
-	recent  []int
+	subs          []Subscription
+	all           bool
+	offset, limit int
 }
 
 func (r *recordingRepo) SaveSubscription(_ context.Context, s *Subscription) (*Subscription, bool, error) {
@@ -24,14 +23,9 @@ func (r *recordingRepo) SaveSubscription(_ context.Context, s *Subscription) (*S
 	return s, true, nil
 }
 
-func (r *recordingRepo) ListPendingOutbox(_ context.Context, limit int) ([]*OutboxEntry, error) {
-	r.pending = append(r.pending, limit)
-	return []*OutboxEntry{{ID: 1, EventID: "return:1"}}, nil
-}
-
-func (r *recordingRepo) ListRecentOutbox(_ context.Context, limit int) ([]*OutboxEntry, error) {
-	r.recent = append(r.recent, limit)
-	return []*OutboxEntry{{ID: 1, EventID: "return:1"}, {ID: 2, EventID: "return:2"}}, nil
+func (r *recordingRepo) ListOutbox(_ context.Context, all bool, offset, limit int) ([]*OutboxEntry, int64, error) {
+	r.all, r.offset, r.limit = all, offset, limit
+	return nil, 101, nil
 }
 
 // fieldRules 返回校验错误 err 里的各个“字段:规则”，err 不是 *mvalid.Error 时测试失败。
@@ -77,21 +71,21 @@ func TestCreateSubscription(t *testing.T) {
 	assert.Len(t, repo.subs, 1, "invalid subscriptions are not saved")
 }
 
-// TestListOutbox 检查查发件箱：默认只要还没发出的，All 时要最近的、已经发出的也算，都最多 100 条。
+// TestListOutbox 检查默认值、翻页和分页参数的上限。
 func TestListOutbox(t *testing.T) {
 	ctx := t.Context()
 	repo := &recordingRepo{}
 	uc := NewNoticeUsecase(repo, Drill{}, nil)
-
-	es, err := uc.ListOutbox(ctx, ListOutboxParams{})
+	page, err := uc.ListOutbox(ctx, ListOutboxParams{})
 	require.NoError(t, err)
-	assert.Len(t, es, 1)
-	assert.Equal(t, []int{100}, repo.pending)
-	assert.Empty(t, repo.recent)
-
-	es, err = uc.ListOutbox(ctx, ListOutboxParams{All: true})
+	assert.False(t, repo.all)
+	assert.Equal(t, [2]int{0, 100}, [2]int{repo.offset, repo.limit})
+	assert.True(t, page.HasMore)
+	page, err = uc.ListOutbox(ctx, ListOutboxParams{All: true, Page: 3, Size: 50})
 	require.NoError(t, err)
-	assert.Len(t, es, 2)
-	assert.Equal(t, []int{100}, repo.recent)
-	assert.Equal(t, []int{100}, repo.pending, "the pending events are not listed again")
+	assert.True(t, repo.all)
+	assert.Equal(t, [2]int{100, 50}, [2]int{repo.offset, repo.limit})
+	assert.False(t, page.HasMore)
+	_, err = uc.ListOutbox(ctx, ListOutboxParams{Page: 1000001, Size: 101})
+	assert.ElementsMatch(t, []string{"page:max", "size:max"}, fieldRules(t, err))
 }

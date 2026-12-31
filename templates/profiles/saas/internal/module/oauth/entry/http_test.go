@@ -90,7 +90,7 @@ func (c *clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// 密码的哈希算得慢（bcrypt），同一个密码整个测试进程只算一次。
+// 密码的哈希算得慢（Argon2id），同一个密码整个测试进程只算一次。
 var (
 	hashMu sync.Mutex
 	hashes = map[string]string{}

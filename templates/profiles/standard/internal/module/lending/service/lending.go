@@ -6,6 +6,7 @@ import (
 
 	"github.com/qq1060656096/drugox/mdb"
 
+	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/infra/ilimit"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/standard/internal/module/lending/event"
 )
@@ -81,6 +82,8 @@ func toPolicyOutput(p *biz.Policy) PolicyOutput { return PolicyOutput(*p) }
 
 // Options 是 NewLendingService 的可选项。
 type Options struct {
+	// MaxConcurrentWrites 是本进程同时执行的借阅写操作上限，0 不限制。
+	MaxConcurrentWrites int
 	// Hooks 是还书钩子，按顺序调用。
 	Hooks []event.Hook
 	// FailReturn 打开时还书在调用完钩子、提交之前返回 biz.ErrDrill，演练回滚。
@@ -89,17 +92,24 @@ type Options struct {
 
 // LendingService 是借阅的应用层，在模块的 Boot 里创建，交给 entry 包的各个入口使用。
 type LendingService struct {
-	uc   *biz.LendingUsecase
-	opts Options
+	writes ilimit.Slots
+	uc     *biz.LendingUsecase
+	opts   Options
 }
 
 // NewLendingService 创建 LendingService。
 func NewLendingService(uc *biz.LendingUsecase, opts Options) *LendingService {
-	return &LendingService{uc: uc, opts: opts}
+	return &LendingService{uc: uc, opts: opts, writes: ilimit.New(opts.MaxConcurrentWrites)}
 }
 
 // CreateReader 登记读者，返回登记后的读者。
 func (s *LendingService) CreateReader(ctx context.Context, in *CreateReaderInput) (*ReaderOutput, error) {
+	release, err := s.writes.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	r, err := s.uc.CreateReader(ctx, biz.CreateReaderParams{Name: in.Name})
 	if err != nil {
 		return nil, err
@@ -120,8 +130,14 @@ func (s *LendingService) GetReader(ctx context.Context, id uint64) (*ReaderOutpu
 
 // BorrowBook 借书，返回借阅记录。
 func (s *LendingService) BorrowBook(ctx context.Context, in *BorrowBookInput) (*LoanOutput, error) {
+	release, err := s.writes.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	var l *biz.Loan
-	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+	err = mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
 		var err error
 		l, err = s.uc.BorrowBook(txCtx, biz.BorrowBookParams{ReaderID: in.ReaderID, BookID: in.BookID})
 		return err
@@ -135,9 +151,15 @@ func (s *LendingService) BorrowBook(ctx context.Context, in *BorrowBookInput) (*
 
 // ReturnBook 还借阅记录 loanID 借的书，返回还书后的借阅记录。
 func (s *LendingService) ReturnBook(ctx context.Context, loanID uint64) (*LoanOutput, error) {
+	release, err := s.writes.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	var l *biz.Loan
 	var ev event.Return
-	err := mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
+	err = mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
 		loan, available, err := s.uc.ReturnBook(txCtx, loanID)
 		if err != nil {
 			return err
@@ -189,6 +211,12 @@ func (s *LendingService) GetPolicy(ctx context.Context) (*PolicyOutput, error) {
 
 // UpdatePolicy 修改借阅规则，返回修改后的规则。
 func (s *LendingService) UpdatePolicy(ctx context.Context, in *UpdatePolicyInput) (*PolicyOutput, error) {
+	release, err := s.writes.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	p, err := s.uc.UpdatePolicy(ctx, biz.UpdatePolicyParams{MaxLoans: in.MaxLoans, LoanDays: in.LoanDays})
 	if err != nil {
 		return nil, err

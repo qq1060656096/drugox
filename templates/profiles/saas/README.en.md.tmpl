@@ -194,6 +194,8 @@ curl -s localhost:8080/oauth/token -d grant_type=password -d tenant_code=GS00000
 
 `access_token` is for calling the APIs and expires in 1 hour; `refresh_token` gets a new pair and expires in 30 days. A wrong password answers 400, `"code":"INVALID_CREDENTIALS"`.
 
+New passwords use Argon2id with a random salt. Existing bcrypt passwords still work. Sign-up, employee creation and password login share a concurrency limit. Each Argon2id operation uses 12 MiB of working memory. At startup the process allows 1 to 16 concurrent operations based on CPU parallelism and the Go memory limit. SQLite also defaults to 32 concurrent token refreshes. Set `oauth.max_concurrent_refresh` to 0 to remove that limit.
+
 Signing in and refreshing come up several times below, so put them in functions, then keep the access tokens of the three shops in variables:
 
 ```bash

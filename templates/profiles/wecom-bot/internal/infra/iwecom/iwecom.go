@@ -72,6 +72,15 @@ type Message struct {
 // Handler 处理一条消息，返回马上回给用户的文字，如“正在思考”；出错时也可以有回复，错误只写日志。
 type Handler func(ctx context.Context, m *Message) (reply string, err error)
 
+// Result 是一条消息的即时回复和处理错误。
+type Result struct {
+	Reply string
+	Err   error
+}
+
+// BatchHandler 按顺序处理一批已收到的消息，每条消息对应一个同序的结果。
+type BatchHandler func(ctx context.Context, messages []*Message) []Result
+
 // Client 是一个智能机器人的长连接客户端，用 New 创建。
 type Client struct {
 	cfg          Config
@@ -90,6 +99,17 @@ func New(cfg Config, log *slog.Logger) *Client {
 // 第一次就没连上（如 Secret 填错）时返回错误。被新连接踢掉时不重连，写一条日志后返回 nil：
 // 这是别的进程接手了，重连的话两个进程会互相踢。
 func (c *Client) Run(ctx context.Context, handle Handler) error {
+	return c.RunBatch(ctx, func(ctx context.Context, messages []*Message) []Result {
+		out := make([]Result, len(messages))
+		for j, m := range messages {
+			out[j].Reply, out[j].Err = handle(ctx, m)
+		}
+		return out
+	})
+}
+
+// RunBatch 与 Run 一样，但允许把已收到的连续消息一起处理，不为凑批次等待下一条。
+func (c *Client) RunBatch(ctx context.Context, handle BatchHandler) error {
 	if c.cfg.BotID == "" || c.cfg.Secret == "" {
 		return errors.New("iwecom: bot_id or secret is empty, set WECOM_BOT_ID and WECOM_BOT_SECRET in .env")
 	}
@@ -142,7 +162,7 @@ type inFrame struct {
 }
 
 // serve 建一条连接，订阅后一直收帧，直到断开。返回订阅成功没有、为什么断开。
-func (c *Client) serve(ctx context.Context, handle Handler) (subscribed bool, err error) {
+func (c *Client) serve(ctx context.Context, handle BatchHandler) (subscribed bool, err error) {
 	ws, _, err := websocket.Dial(ctx, c.cfg.URL, &websocket.DialOptions{HTTPClient: dialClient})
 	if err != nil {
 		return false, fmt.Errorf("iwecom: connect: %w", err)
@@ -154,55 +174,113 @@ func (c *Client) serve(ctx context.Context, handle Handler) (subscribed bool, er
 	if err := send(ctx, ws, cmdSubscribe, subscribeID, map[string]string{"bot_id": c.cfg.BotID, "secret": c.cfg.Secret}); err != nil {
 		return false, err
 	}
-	pingCtx, stopPing := context.WithCancel(ctx)
-	defer stopPing()
-	go c.ping(pingCtx, ws)
+	// 正在处理的一批应当回复完再退出。单独控制读取的取消，避免外部取消时读操作先关掉连接。
+	connCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	go c.ping(connCtx, ws)
+	const batchSize = 32
+	frames := make(chan frameResult, batchSize)
+	go c.readFrames(connCtx, ws, frames)
 
 	for {
-		// 连着的时候，至少每次心跳都有回执；三次都没有就当断线
-		f, err := receive(ctx, ws, 3*c.pingInterval)
-		if err != nil {
-			return subscribed, err
+		var first frameResult
+		select {
+		case <-ctx.Done():
+			return subscribed, ctx.Err()
+		case first = <-frames:
 		}
-		switch {
-		case f.Cmd == cmdMessage:
-			// 去掉取消：正在处理的这条要处理完、回复完再退出
-			if err := c.respond(context.WithoutCancel(ctx), ws, f, handle); err != nil {
-				return subscribed, err
+		batch := []frameResult{first}
+		for range min(len(frames), batchSize-1) {
+			batch = append(batch, <-frames)
+		}
+		for len(batch) > 0 {
+			next := batch[0]
+			batch = batch[1:]
+			if next.err != nil {
+				return subscribed, next.err
 			}
-		case f.Cmd == cmdEvent && f.Body.Event.EventType == "disconnected_event":
-			return subscribed, errKicked
-		case f.Cmd == "" && f.ErrCode != 0:
-			err := &APIError{Code: f.ErrCode, Msg: f.ErrMsg}
-			if f.Headers.ReqID == subscribeID {
-				return false, fmt.Errorf("%w (while subscribing)", err)
+			f := next.frame
+			switch {
+			case f.Cmd == cmdMessage:
+				group := []*inFrame{f}
+				for len(batch) > 0 && batch[0].err == nil && batch[0].frame.Cmd == cmdMessage {
+					group = append(group, batch[0].frame)
+					batch = batch[1:]
+				}
+				if err := c.respond(connCtx, ws, group, handle); err != nil {
+					return subscribed, err
+				}
+			case f.Cmd == cmdEvent && f.Body.Event.EventType == "disconnected_event":
+				return subscribed, errKicked
+			case f.Cmd == "" && f.ErrCode != 0:
+				err := &APIError{Code: f.ErrCode, Msg: f.ErrMsg}
+				if f.Headers.ReqID == subscribeID {
+					return false, fmt.Errorf("%w (while subscribing)", err)
+				}
+				c.log.WarnContext(ctx, "wecom rejected a request", mlog.Err(err))
+			case f.Cmd == "" && f.Headers.ReqID == subscribeID:
+				subscribed = true
+				c.log.InfoContext(ctx, "connected to wecom")
 			}
-			c.log.WarnContext(ctx, "wecom rejected a request", mlog.Err(err))
-		case f.Cmd == "" && f.Headers.ReqID == subscribeID:
-			subscribed = true
-			c.log.InfoContext(ctx, "connected to wecom")
+		}
+		if ctx.Err() != nil {
+			return subscribed, ctx.Err()
 		}
 	}
 }
 
-// respond 把消息交给 handle，把它返回的文字回给用户。
-func (c *Client) respond(ctx context.Context, ws *websocket.Conn, f *inFrame, handle Handler) error {
-	b := f.Body
-	m := &Message{ID: b.MsgID, ChatID: b.ChatID, Text: b.Text.Content + b.Voice.Content, ResponseURL: b.ResponseURL}
-	if m.ChatID == "" {
-		m.ChatID = b.From.UserID
+type frameResult struct {
+	frame *inFrame
+	err   error
+}
+
+// readFrames 只读不处理。缓冲区满时停止读取，断线错误排在已收的消息之后。
+func (c *Client) readFrames(ctx context.Context, ws *websocket.Conn, out chan<- frameResult) {
+	for {
+		// 三次心跳都没收到回执就当断线。
+		f, err := receive(ctx, ws, 3*c.pingInterval)
+		select {
+		case <-ctx.Done():
+			return
+		case out <- frameResult{frame: f, err: err}:
+			if err != nil {
+				return
+			}
+		}
 	}
-	reply, err := handle(ctx, m)
-	if err != nil {
-		c.log.ErrorContext(ctx, "message not handled", slog.String("msg_id", m.ID), mlog.Err(err))
-	} else {
-		c.log.InfoContext(ctx, "message received", slog.String("msg_id", m.ID))
+}
+
+// respond 在处理函数返回后，再按原始请求的顺序一条一条回复。
+func (c *Client) respond(ctx context.Context, ws *websocket.Conn, frames []*inFrame, handle BatchHandler) error {
+	messages := make([]*Message, len(frames))
+	for j, f := range frames {
+		b := f.Body
+		m := &Message{ID: b.MsgID, ChatID: b.ChatID, Text: b.Text.Content + b.Voice.Content, ResponseURL: b.ResponseURL}
+		if m.ChatID == "" {
+			m.ChatID = b.From.UserID
+		}
+		messages[j] = m
 	}
-	// 长连接里回复文字只能用流式消息，finish 表示已经发完
-	return send(ctx, ws, cmdRespond, f.Headers.ReqID, map[string]any{
-		"msgtype": "stream",
-		"stream":  map[string]any{"id": rand.Text(), "finish": true, "content": reply},
-	})
+	results := handle(ctx, messages)
+	if len(results) != len(frames) {
+		return fmt.Errorf("iwecom: got %d results for %d messages", len(results), len(frames))
+	}
+	for j, result := range results {
+		id := slog.String("msg_id", messages[j].ID)
+		if result.Err != nil {
+			c.log.ErrorContext(ctx, "message not handled", id, mlog.Err(result.Err))
+		} else {
+			c.log.InfoContext(ctx, "message received", id)
+		}
+		// 长连接里回复文字只能用流式消息，finish 表示已经发完。
+		if err := send(ctx, ws, cmdRespond, frames[j].Headers.ReqID, map[string]any{
+			"msgtype": "stream",
+			"stream":  map[string]any{"id": rand.Text(), "finish": true, "content": result.Reply},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ping 定时发心跳，直到 ctx 取消或者连接断开。

@@ -473,3 +473,106 @@ func TestE2ETenantDB(t *testing.T) {
 	expect(t, http.StatusNotFound, http.MethodGet, s.url+"/products/1", nil, h("b")...)
 	expect(t, http.StatusBadRequest, http.MethodGet, s.url+"/products/1", nil)
 }
+
+// TestE2EConcurrentReturns 两个应用进程并发还书，先查实际入队条数，再启动消费者逐本核对提醒和库存。
+// 两个馆的借阅 ID 相同，收件人不同，既能发现少发和重复入队，也能发现串馆。
+func TestE2EConcurrentReturns(t *testing.T) {
+	for _, profile := range []string{"standard-queue", "tenant-db"} {
+		t.Run(profile, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t, "--profile", profile)
+			p.init()
+			p.build()
+			servers := []*server{p.serve(), p.serve()}
+			url := servers[0].url
+			tenants := []string{""}
+			if profile == "tenant-db" {
+				tenants = []string{"a", "b"}
+			}
+			type delivery struct {
+				header   []string
+				event    notification
+				endpoint string
+			}
+			const books = 16
+			var deliveries []delivery
+			for branch, tn := range tenants {
+				var header []string
+				if tn != "" {
+					header = []string{"x-tenant-id", tn}
+				}
+				create := func(path string, body map[string]any) string {
+					return expect(t, http.StatusCreated, http.MethodPost, url+path, body, header...)
+				}
+				for i := range books + 1 {
+					create("/readers", map[string]any{"name": fmt.Sprintf("Reader %d", i)})
+				}
+				for i := range books {
+					b := decode[book](t, create("/books", map[string]any{"isbn": isbn13(i + 1), "title": "Test"}))
+					l := decode[loan](t, create("/loans", map[string]any{"book_id": b.ID, "reader_id": i + 1}))
+					recipient := uint64((i+1+branch)%(books+1) + 1)
+					create("/subscriptions", map[string]any{"book_id": b.ID, "reader_id": recipient})
+					deliveries = append(deliveries, delivery{header, notification{fmt.Sprintf("return:%d", l.ID), recipient, b.ID}, fmt.Sprintf("/loans/%d/return", l.ID)})
+				}
+			}
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for i, d := range deliveries {
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, servers[i%2].url+d.endpoint, nil)
+				require.NoError(t, err)
+				if len(d.header) != 0 {
+					req.Header.Set(d.header[0], d.header[1])
+				}
+				wg.Go(func() {
+					<-start
+					res, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+					if assert.NoError(t, err) {
+						res.Body.Close()
+						assert.Equal(t, http.StatusOK, res.StatusCode)
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			for _, tn := range tenants {
+				args := []string{"notice", "outbox"}
+				if tn != "" {
+					args = append(args, "--tenant-id", tn)
+				}
+				status := decode[struct {
+					Pending int
+					Failed  int
+				}](t, p.app(append(args, "--status")...))
+				require.Zero(t, status.Pending)
+				require.Zero(t, status.Failed)
+				page := decode[struct {
+					Total   int
+					HasMore bool `json:"has_more"`
+					Items   []notification
+				}](t, p.app(append(args, "--all", "--page", "2", "--size", "5")...))
+				require.Equal(t, books, page.Total)
+				assert.True(t, page.HasMore)
+				require.Len(t, page.Items, 5)
+			}
+			// 尚无消费者，队列消息总数必须和还书次数一致，补发不能再增加消息。
+			p.job("notice:relay")
+			var count int
+			require.NoError(t, p.openDB("runtime/queue.db").QueryRow("SELECT COUNT(*) FROM mqueue_records WHERE topic = 'notice.available'").Scan(&count))
+			require.Equal(t, len(deliveries), count)
+			c := p.consume()
+			waitFor(t, time.Minute, func() (bool, string) {
+				for _, d := range deliveries {
+					got := notices(t, url, d.event.ReaderID, d.header)
+					if len(got) != 1 || got[0] != d.event {
+						return false, fmt.Sprintf("got %v, want %v\n%s", got, d.event, c.output())
+					}
+				}
+				return true, ""
+			})
+			for _, d := range deliveries {
+				b := decode[book](t, expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("%s/books/%d", url, d.event.BookID), nil, d.header...))
+				assert.Equal(t, 1, b.Available)
+			}
+		})
+	}
+}

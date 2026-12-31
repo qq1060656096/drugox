@@ -106,7 +106,7 @@ func TestMigrateNewDefaultGroup(t *testing.T) {
 		return out.String()
 	}
 	// 有租户库时示例模块的迁移在 tenant，接在它后面；没有迁移的模块默认在 default
-	assert.Contains(t, create("book"), "  migrations/tenant/000004_20261220_change_book.book._.sql\n")
+	assert.Contains(t, create("book"), "  migrations/tenant/000005_20261220_change_book.book._.sql\n")
 	assert.Contains(t, create("report"), "  migrations/default/000001_20261220_change_report.report._.sql\n")
 	assert.Contains(t, create("report"), "  migrations/default/000002_20261220_change_report.report._.sql\n")
 }

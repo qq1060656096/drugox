@@ -7,7 +7,9 @@ import (
 
 	"github.com/qq1060656096/drugox/mtenant"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/ilimit"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/oauth/biz"
 	tenantsbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/tenants/biz"
@@ -78,14 +80,27 @@ type Tenants interface {
 
 // TokenService 是登录模块的应用层，在模块的 Boot 里创建，交给 entry 包使用。
 type TokenService struct {
-	uc       *biz.TokenUsecase
-	accounts Accounts
-	tenants  Tenants
+	refreshSlots ilimit.Slots
+	uc           *biz.TokenUsecase
+	accounts     Accounts
+	tenants      Tenants
+}
+
+// TokenOption 是创建 TokenService 时的可选项。
+type TokenOption func(*TokenService)
+
+// WithRefreshLimit 设置同时续期的请求数上限，0 不限制。密码登录和退出不占用续期的名额。
+func WithRefreshLimit(n int) TokenOption {
+	return func(s *TokenService) { s.refreshSlots = ilimit.New(n) }
 }
 
 // NewTokenService 创建 TokenService。
-func NewTokenService(uc *biz.TokenUsecase, accounts Accounts, tenants Tenants) *TokenService {
-	return &TokenService{uc: uc, accounts: accounts, tenants: tenants}
+func NewTokenService(uc *biz.TokenUsecase, accounts Accounts, tenants Tenants, opts ...TokenOption) *TokenService {
+	s := &TokenService{uc: uc, accounts: accounts, tenants: tenants}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // IssueToken 用密码登录，或者用 refresh token 续期，返回一对新的 token。
@@ -109,6 +124,12 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 
 // passwordLogin 找不到租户或账号时也交给用例验一次密码。
 func (s *TokenService) passwordLogin(ctx context.Context, p biz.IssueTokenParams) (*biz.TokenPair, error) {
+	release, err := iauth.AcquirePasswordSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	tenant, err := s.tenants.GetTenantByCode(ctx, p.TenantCode)
 	if errors.Is(err, tenantsbiz.ErrNotFound) {
 		return s.uc.PasswordLogin(ctx, nil, nil, p.Password)
@@ -128,6 +149,12 @@ func (s *TokenService) passwordLogin(ctx context.Context, p biz.IssueTokenParams
 
 // refresh 先查旧凭证、账号和租户，只有轮换凭证时才开事务。
 func (s *TokenService) refresh(ctx context.Context, plain string) (*biz.TokenPair, error) {
+	release, err := s.refreshSlots.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	now := s.uc.Now()
 	old, err := s.uc.CheckRefreshToken(ctx, plain, now)
 	if err != nil {

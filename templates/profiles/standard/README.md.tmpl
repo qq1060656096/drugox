@@ -63,6 +63,8 @@ curl -s localhost:8080/healthz
 还书在一个事务里写还书时间、还回一册，中途失败时一起回滚。
 代码在 `internal/module/book`（馆藏和库存）和 `internal/module/lending`（借阅），不需要消息队列。
 
+SQLite 默认每个进程最多同时执行 32 个借阅写操作，其余请求在取数据库连接前等待。用 `lending.max_concurrent_writes` 调整，0 表示不限制。
+
 `make init` 之后准备一本只有一册的书和两位读者：
 
 ```bash

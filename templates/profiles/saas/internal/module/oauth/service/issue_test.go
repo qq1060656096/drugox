@@ -43,7 +43,7 @@ const (
 // errStorage 模拟数据库故障。
 var errStorage = errors.New("storage is down")
 
-// testPasswordHash 返回 testPassword 的哈希；bcrypt 慢，整个测试进程只算一次。
+// testPasswordHash 返回 testPassword 的哈希；密码哈希计算慢，整个测试进程只算一次。
 var testPasswordHash = sync.OnceValues(func() (string, error) {
 	return iauth.HashPassword(testPassword)
 })

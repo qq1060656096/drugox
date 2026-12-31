@@ -155,7 +155,7 @@ func TestModuleNewVariants(t *testing.T) {
 		// 示例的模块每个租户一个库；新生成的模块不分租户，表在默认库
 		dir := newProject(t, "--profile", "tenant-db")
 		before := migrationFiles(t, dir, "tenant")
-		require.Len(t, before, 3)
+		require.Len(t, before, 4)
 		out, err := moduleNew(t, dir, moduleNewOptions{Name: "product"}, "v0.1.0")
 		require.NoError(t, err)
 		_, err = moduleNew(t, dir, moduleNewOptions{Name: "setting"}, "v0.1.0")

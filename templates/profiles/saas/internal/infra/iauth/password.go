@@ -1,10 +1,20 @@
 package iauth
 
 import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
 	"fmt"
+	"runtime"
+	"runtime/debug"
+	"strings"
 	"unicode/utf8"
 
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/ilimit"
 )
 
 // PasswordProblem 的返回值。
@@ -22,26 +32,71 @@ const (
 	maxPasswordBytes = 72
 )
 
-// HashPassword 用 bcrypt 算出密码的哈希，强度是 bcrypt.DefaultCost。
-// 哈希里带着随机的盐，同一个密码每次算出来都不一样，验的时候用 CheckPassword。
-// 密码超过 72 个字节时返回错；先用 PasswordProblem 检查过的密码不会遇到。
-func HashPassword(plain string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
-	if err != nil {
-		return "", fmt.Errorf("iauth: hash password: %w", err)
-	}
-	return string(hash), nil
+// 新密码采用 Argon2id。参数固定在代码中，不能按数据库里的数字分配内存。
+// 每次计算分配 12 MiB，单个进程最多同时计算 16 个，另受 CPU 和 Go 内存软上限约束。
+const (
+	passwordMemoryKiB = 12 * 1024
+	passwordTime      = 3
+	passwordThreads   = 1
+	saltBytes         = 16
+	keyBytes          = 32
+)
+
+var (
+	passwordPrefix   = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, passwordMemoryKiB, passwordTime, passwordThreads)
+	passwordEncoding = base64.RawStdEncoding.Strict()
+	passwordSlots    = ilimit.New(passwordConcurrency())
+)
+
+// passwordConcurrency 只读启动时的内存软上限，最多拿四分之一给密码计算，至少允许一次。
+func passwordConcurrency() int {
+	byMemory := debug.SetMemoryLimit(-1) / (4 * passwordMemoryKiB * 1024)
+	return min(runtime.GOMAXPROCS(0), int(min(16, max(1, byMemory))))
 }
 
-// CheckPassword 验密码 plain 和哈希 hash 对不对得上，对上返回 true。
-// hash 是空串或者不是 bcrypt 的哈希时返回 false，不会 panic。
-// plain 超过 72 个字节时也返回 false：HashPassword 不收这么长的密码，它不可能是对的；
-// 而 bcrypt 验的时候只看前 72 个字节，不拦的话，在一个 72 个字节的密码后面多写几个字也能验过。
+// AcquirePasswordSlot 给注册、新建员工和密码登录申请共用的名额。退出时由调用方释放。
+func AcquirePasswordSlot(ctx context.Context) (func(), error) {
+	return passwordSlots.Acquire(ctx)
+}
+
+// HashPassword 使用随机盐和 Argon2id，返回带版本和参数的 PHC 字符串。
+// 与旧账号保持相同的 72 字节上限。
+func HashPassword(plain string) (string, error) {
+	if len(plain) > maxPasswordBytes {
+		return "", fmt.Errorf("iauth: hash password: %w", bcrypt.ErrPasswordTooLong)
+	}
+	salt := make([]byte, saltBytes)
+	rand.Read(salt)
+	key := argon2.IDKey([]byte(plain), salt, passwordTime, passwordMemoryKiB, passwordThreads, keyBytes)
+	return passwordPrefix + passwordEncoding.EncodeToString(salt) + "$" + passwordEncoding.EncodeToString(key), nil
+}
+
+// CheckPassword 校验新格式或旧版 bcrypt 密码。格式不支持或密码超过 72 个字节时返回 false。
 func CheckPassword(hash, plain string) bool {
 	if len(plain) > maxPasswordBytes {
 		return false
 	}
-	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain)) == nil
+	if strings.HasPrefix(hash, "$2") {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain)) == nil
+	}
+	body, ok := strings.CutPrefix(hash, passwordPrefix)
+	if !ok {
+		return false
+	}
+	saltText, keyText, ok := strings.Cut(body, "$")
+	if !ok || len(saltText) != passwordEncoding.EncodedLen(saltBytes) || len(keyText) != passwordEncoding.EncodedLen(keyBytes) {
+		return false
+	}
+	salt, err := passwordEncoding.DecodeString(saltText)
+	if err != nil || len(salt) != saltBytes {
+		return false
+	}
+	key, err := passwordEncoding.DecodeString(keyText)
+	if err != nil || len(key) != keyBytes {
+		return false
+	}
+	got := argon2.IDKey([]byte(plain), salt, passwordTime, passwordMemoryKiB, passwordThreads, keyBytes)
+	return subtle.ConstantTimeCompare(got, key) == 1
 }
 
 // PasswordProblem 检查密码合不合格，合格返回 PasswordOK，不合格返回是哪一种。

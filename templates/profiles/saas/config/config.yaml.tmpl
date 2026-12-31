@@ -163,6 +163,9 @@ tenants:
 
 # 登录（oauth 模块）
 oauth:
+{{- if eq .DB "sqlite"}}
+  max_concurrent_refresh: 32    # 限制并发续期，避免大量请求交替争用公共库的单个连接，0 不限制
+{{- end}}
   signing_secret: "${OAUTH_SIGNING_SECRET}"  # access token 的签名密钥，至少 32 个字节，值在 .env 里；换掉它，已经发出的 access token 都失效
   access_ttl: 1h                # access token 多久过期，过期后用 refresh token 续期
   refresh_ttl: 720h             # refresh token 多久过期（30 天），过期后要重新登录

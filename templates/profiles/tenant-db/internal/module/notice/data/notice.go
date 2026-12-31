@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -241,15 +242,96 @@ func (r *noticeRepo) AddOutbox(ctx context.Context, ev event.Return) error {
 // EventID 返回借阅记录 loanID 的还书事件 ID。
 func EventID(loanID uint64) string { return "return:" + strconv.FormatUint(loanID, 10) }
 
-// ListPendingOutbox 返回发件箱里还没发到队列的事件，按 ID 排序，最多 limit 条。
-func (r *noticeRepo) ListPendingOutbox(ctx context.Context, limit int) ([]*biz.OutboxEntry, error) {
+// ListOutbox 默认按待发顺序分页。查全部时从最近的事件开始分，页内仍按正序展示。
+func (r *noticeRepo) ListOutbox(ctx context.Context, all bool, offset, limit int) ([]*biz.OutboxEntry, int64, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	q := db.Model(&outboxRecord{})
+	order := "id"
+	if all {
+		order = "id DESC"
+	} else {
+		q = q.Where("sent_at IS NULL")
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	entries, err := readOutbox(q.Order(order).Offset(offset).Limit(limit))
+	if err != nil {
+		return nil, 0, err
+	}
+	if all {
+		slices.Reverse(entries)
+	}
+	return entries, total, nil
+}
+
+// OutboxStatus 汇总当前库待发、失败的事件数，另取最早的时间以保留各数据库的时间类型。
+func (r *noticeRepo) OutboxStatus(ctx context.Context) (*biz.OutboxStatus, error) {
 	db, err := Tenancy.DB(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var recs []outboxRecord
-	err = db.Where("sent_at IS NULL").Order("id").Limit(limit).Find(&recs).Error
+	var counts struct{ Pending, Failed int64 }
+	err = db.Model(&outboxRecord{}).Where("sent_at IS NULL").
+		Select("COUNT(*) AS pending, COUNT(CASE WHEN attempts > 0 THEN 1 END) AS failed").Scan(&counts).Error
 	if err != nil {
+		return nil, err
+	}
+	out := &biz.OutboxStatus{Pending: counts.Pending, Failed: counts.Failed}
+	if out.Pending > 0 {
+		var oldest outboxRecord
+		res := db.Select("created_at").Where("sent_at IS NULL").Order("created_at").Limit(1).Find(&oldest)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected != 0 {
+			out.OldestPendingAt = utc(&oldest.CreatedAt)
+		}
+	}
+	return out, nil
+}
+
+// PendingReturn 按还书事件的唯一索引查找，提交回调无需扫描其他请求的事件。
+func (r *noticeRepo) PendingReturn(ctx context.Context, loanID uint64) (*biz.OutboxEntry, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rec outboxRecord
+	res := db.Where("event_id = ? AND sent_at IS NULL", EventID(loanID)).Limit(1).Find(&rec)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return nil, res.Error
+	}
+	return rec.toBiz(), nil
+}
+
+// LastPendingID 返回待发事件最大的 ID。
+func (r *noticeRepo) LastPendingID(ctx context.Context) (uint64, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var id uint64
+	err = db.Model(&outboxRecord{}).Where("sent_at IS NULL").Select("COALESCE(MAX(id), 0)").Scan(&id).Error
+	return id, err
+}
+
+// RelayBatch 用 ID 翻页，前一批发出后待发集合缩小也不会跳过记录。
+func (r *noticeRepo) RelayBatch(ctx context.Context, after, through uint64, limit int) ([]*biz.OutboxEntry, error) {
+	db, err := Tenancy.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return readOutbox(db.Where("sent_at IS NULL AND id > ? AND id <= ? AND lease_until_ms <= ?", after, through, now().UnixMilli()).Order("id").Limit(limit))
+}
+
+func readOutbox(q *gorm.DB) ([]*biz.OutboxEntry, error) {
+	var recs []outboxRecord
+	if err := q.Find(&recs).Error; err != nil {
 		return nil, fmt.Errorf("notice: list outbox: %w", err)
 	}
 	out := make([]*biz.OutboxEntry, len(recs))
@@ -259,41 +341,47 @@ func (r *noticeRepo) ListPendingOutbox(ctx context.Context, limit int) ([]*biz.O
 	return out, nil
 }
 
-// ListRecentOutbox 返回发件箱里最近的 limit 条事件，已经发出的也算，按 ID 排序。
-func (r *noticeRepo) ListRecentOutbox(ctx context.Context, limit int) ([]*biz.OutboxEntry, error) {
+// ClaimOutbox 一条条件更新领取事件，不在发消息时持有数据库事务。租约过期后可以重新领取，
+// 新的到期时间一定大于旧值，完成时用它辨别是否还是原来的发送者。
+func (r *noticeRepo) ClaimOutbox(ctx context.Context, id uint64) (int64, error) {
 	db, err := Tenancy.DB(ctx)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	var recs []outboxRecord
-	err = db.Order("id DESC").Limit(limit).Find(&recs).Error
-	if err != nil {
-		return nil, fmt.Errorf("notice: list outbox: %w", err)
+	at := now()
+	lease := at.Add(time.Minute).UnixMilli()
+	res := db.Model(&outboxRecord{}).Where("id = ? AND sent_at IS NULL AND lease_until_ms <= ?", id, at.UnixMilli()).
+		Update("lease_until_ms", lease)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return 0, res.Error
 	}
-	out := make([]*biz.OutboxEntry, len(recs))
-	for i, rec := range recs {
-		out[len(recs)-1-i] = rec.toBiz() // 倒序取出最近的，再按 ID 正序返回
-	}
-	return out, nil
+	return lease, nil
 }
 
-// MarkOutboxSent 把发件箱里的事件 id 标成已发送。
-func (r *noticeRepo) MarkOutboxSent(ctx context.Context, id uint64) error {
+// MarkOutboxSent 确认发送并释放租约。
+func (r *noticeRepo) MarkOutboxSent(ctx context.Context, id uint64, lease int64) error {
+	return r.finishOutbox(ctx, id, lease, map[string]any{"sent_at": now()})
+}
+
+// MarkOutboxFailed 记下发送失败的原因，允许立即重试。
+func (r *noticeRepo) MarkOutboxFailed(ctx context.Context, id uint64, lease int64, cause error) error {
+	return r.finishOutbox(ctx, id, lease, map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": truncate(cause.Error())})
+}
+
+func (r *noticeRepo) finishOutbox(ctx context.Context, id uint64, lease int64, values map[string]any) error {
 	db, err := Tenancy.DB(ctx)
 	if err != nil {
 		return err
 	}
-	return db.Model(&outboxRecord{}).Where("id = ?", id).Update("sent_at", now()).Error
-}
-
-// MarkOutboxFailed 记下发件箱里的事件 id 发送失败一次和原因。
-func (r *noticeRepo) MarkOutboxFailed(ctx context.Context, id uint64, cause error) error {
-	db, err := Tenancy.DB(ctx)
-	if err != nil {
-		return err
+	values["lease_until_ms"] = 0
+	res := db.Model(&outboxRecord{}).Where("id = ? AND sent_at IS NULL AND lease_until_ms = ? AND lease_until_ms > 0", id, lease).Updates(values)
+	if res.Error != nil {
+		return res.Error
 	}
-	return db.Model(&outboxRecord{}).Where("id = ?", id).
-		Updates(map[string]any{"attempts": gorm.Expr("attempts + 1"), "last_error": truncate(cause.Error())}).Error
+	if res.RowsAffected == 0 {
+		return fmt.Errorf("notice: lost lease for outbox entry %d", id)
+	}
+	return nil
 }
 
 // truncate 把失败原因截到 maxErrorLen 字节以内，不截断 UTF-8 字符。

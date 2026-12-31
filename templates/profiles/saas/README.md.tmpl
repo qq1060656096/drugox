@@ -188,6 +188,8 @@ curl -s localhost:8080/oauth/token -d grant_type=password -d tenant_code=GS00000
 
 `access_token` 用来调接口，1 小时后过期；`refresh_token` 用来换新的一对，30 天后过期。密码不对时返回 400，`"code":"INVALID_CREDENTIALS"`。
 
+新密码用带随机盐的 Argon2id 保存，仍能校验旧版 bcrypt 密码。注册、创建员工和密码登录共用并发上限，每次 Argon2id 计算用 12 MiB 工作内存。每进程最多并行 16 次，启动时还会根据 CPU 并行度和 Go 内存软上限调低，至少允许一次。SQLite 默认另限制同时续期的请求为 32 个，配置项 `oauth.max_concurrent_refresh` 设为 0 可取消续期限流。
+
 后面要多次用到登录和续期，写成三个函数，再把三家的 access token 存进变量：
 
 ```bash

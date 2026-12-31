@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
@@ -55,6 +56,12 @@ func NewRegisterService(tenants *biz.RegisterUsecase, verification *verification
 // RegisterTenant 注册一家租户，返回它的编号。in 不合法、验证码不对时返回 *mvalid.Error；
 // 号注册过返回 biz.ErrContactRegistered，编号被占返回 biz.ErrCodeTaken，没有业务库能分返回 biz.ErrNoDatabase。
 func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenantInput) (*TenantOutput, error) {
+	release, err := iauth.AcquirePasswordSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	reg, err := s.tenants.PrepareRegistration(ctx, biz.RegisterTenantParams{
 		Mobile: in.Mobile, Code: in.Code, TenantName: in.TenantName, Name: in.Name,
 		Password: in.Password, TenantCode: in.TenantCode, TimeZone: in.TimeZone,

@@ -11,9 +11,10 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/standard-queue/internal/module/notice/service"
 )
 
-// Command 返回 notice 命令，打印的是 service 输出里的列表（Items）：
+// Command 返回 notice 命令，默认只打印列表，指定分页参数时还打印总数和是否有下一页：
 //
-//	notice outbox [--all]               打印发件箱里还没发到队列的还书事件，--all 时也打印已经发出的（最近的 100 条）
+//	notice outbox [--all] [--page <n>] [--size <n>]  打印待发事件，--all 时包含已发送的
+//	notice outbox --status              查看当前库的待发、失败条数和最长等待时间
 //	notice subscriptions [--book <id>]  打印订阅：status、attempts、last_error 看发送情况
 //	notice list [--reader <id>]         打印已发出的通知
 //
@@ -21,22 +22,42 @@ import (
 func Command(lctx context.Context, svc func() *service.NoticeService) *cobra.Command {
 	cmd := &cobra.Command{Use: "notice", Short: mlang.T(lctx, "Inspect book-available notices")}
 
-	var all bool
+	var in service.ListOutboxInput
+	var status bool
 	outbox := &cobra.Command{
 		Use:   "outbox",
 		Short: mlang.T(lctx, "Print the return events not yet sent to the queue"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			out, err := svc().ListOutbox(ctx, &service.ListOutboxInput{All: all})
+			if status {
+				out, err := svc().OutboxStatus(ctx)
+				if err != nil {
+					return bookentry.CommandError(ctx, err)
+				}
+				return bookentry.PrintJSON(cmd, out)
+			}
+			out, err := svc().ListOutbox(ctx, &in)
 			if err != nil {
 				return bookentry.CommandError(ctx, err)
+			}
+			if cmd.Flags().Changed("page") || cmd.Flags().Changed("size") {
+				return bookentry.PrintJSON(cmd, out)
+			}
+			if out.HasMore {
+				cmd.PrintErrln(mlang.T(lctx, "Showing 100 of {{.Total}} events. Use --page 2 to see more.", map[string]any{"Total": out.Total}))
 			}
 			return bookentry.PrintJSON(cmd, out.Items)
 		},
 	}
 
-	outbox.Flags().BoolVar(&all, "all", false, mlang.T(lctx, "also print the events already sent, the latest 100; sent_at is when each was sent"))
+	outbox.Flags().BoolVar(&in.All, "all", false, mlang.T(lctx, "include sent events, starting with the latest page"))
+	outbox.Flags().BoolVar(&status, "status", false, mlang.T(lctx, "show pending count, failed count and oldest pending age"))
+	outbox.Flags().IntVar(&in.Page, "page", 0, mlang.T(lctx, "page number, 1 to 1000000; include total and has_more"))
+	outbox.Flags().IntVar(&in.Size, "size", 0, mlang.T(lctx, "events per page, 1 to 100; default 100"))
+	for _, name := range []string{"all", "page", "size"} {
+		outbox.MarkFlagsMutuallyExclusive("status", name)
+	}
 
 	var bookID uint64
 	subs := &cobra.Command{

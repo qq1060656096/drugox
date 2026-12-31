@@ -92,8 +92,10 @@ var errExampleSecret = errors.New("oauth.signing_secret: the development secret 
 //go:embed translations
 var translations embed.FS
 
-// Config 是配置段 oauth。三项都要配，没有默认值。
+// Config 是配置段 oauth。密钥和两项有效期必填。
 type Config struct {
+	// MaxConcurrentRefresh 是本进程同时执行的续期操作上限，0 不限制。
+	MaxConcurrentRefresh int `mapstructure:"max_concurrent_refresh"`
 	// SigningSecret 是 access token 的签名密钥，至少 32 个字节。换掉它，已经发出的 access token 都失效。
 	SigningSecret string `mapstructure:"signing_secret"`
 	// AccessTTL 是 access token 多久过期，大于 0，如 1h。
@@ -102,10 +104,13 @@ type Config struct {
 	RefreshTTL time.Duration `mapstructure:"refresh_ttl"`
 }
 
-// Validate 检查三项配置，有问题的项一次都列出来，每条以配置的路径开头。
+// Validate 检查配置，有问题的项一次都列出来，每条以配置的路径开头。
 // 错误里只说密钥有几个字节，不带密钥的值。
 func (c Config) Validate() error {
 	var errs []error
+	if c.MaxConcurrentRefresh < 0 {
+		errs = append(errs, errors.New("oauth.max_concurrent_refresh: must not be negative"))
+	}
 	if n := len(c.SigningSecret); n < minSigningSecretBytes {
 		errs = append(errs, fmt.Errorf("oauth.signing_secret: must be at least %d bytes, got %d", minSigningSecretBytes, n))
 	}
@@ -139,7 +144,7 @@ func Module() app.Module {
 
 			repo := data.NewRefreshTokenRepo()
 			uc := biz.NewTokenUsecase(repo, d.signer, d.cfg.RefreshTTL, a.Log.Channel(moduleName))
-			svc = service.NewTokenService(uc, d.accounts, d.tenants)
+			svc = service.NewTokenService(uc, d.accounts, d.tenants, service.WithRefreshLimit(d.cfg.MaxConcurrentRefresh))
 			return nil
 		},
 		Routes: func(r chi.Router, a *app.App) {

@@ -192,6 +192,10 @@ func (driver) Open(cfg mqueue.DriverConfig) (mqueue.Conn, error) {
 		topics:          cfg.Topics,
 		logger:          log,
 	}
+	if d == sqlite {
+		// SQLite 同时只有一个写者，先排队再读分区，避免大量发送占满连接池、阻塞消费和续租。
+		c.writer = make(chan struct{}, 1)
+	}
 	c.clock.query = d.timeSQL()
 	c.watch = newWatcher(c)
 	return c, nil
@@ -228,6 +232,7 @@ type conn struct {
 	watch           *watcher
 	next            atomic.Uint64 // 没有 key 的记录轮流写入的分区计数
 
+	writer  chan struct{} // 仅 SQLite 使用，控制同一连接的并发发送
 	readyMu sync.Mutex
 	isReady bool // 设置和表都检查过了
 }

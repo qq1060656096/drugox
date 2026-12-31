@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
@@ -206,6 +207,12 @@ func NewEmployeeService(uc *biz.EmployeeUsecase, accounts Accounts, roles Roles,
 
 // CreateEmployee 在同一事务中创建账号和员工资料。
 func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployeeInput) (*EmployeeOutput, error) {
+	release, err := iauth.AcquirePasswordSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	e, hash, err := s.uc.PrepareEmployee(ctx, biz.CreateEmployeeParams{
 		LoginName: in.LoginName, Password: in.Password, Name: in.Name,
 		Mobile: in.Mobile, Email: in.Email, Position: in.Position,

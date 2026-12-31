@@ -164,6 +164,9 @@ queue:
 
 # 借阅（lending 模块）
 lending:
+{{- if eq .DB "sqlite"}}
+  max_concurrent_writes: 32     # 单连接库在进入借阅写流程前排队，避免大量事务和提交后的发件箱操作争用连接，0 不限制
+{{- end}}
   fail_return: false            # 演练：为 true 时还书在提交前失败（HTTP 500），库存、借阅记录和可借提醒一起回滚
 
 # 可借提醒（notice 模块）

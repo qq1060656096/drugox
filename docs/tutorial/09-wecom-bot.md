@@ -44,13 +44,15 @@
 4. 读代码：一个问题怎么走。
 
    ```text
-   bot run         entry/cmd.go       收到消息，马上回复“收到，正在思考……”
-                   → service 的 SubmitQuestion    发到 topic bot.question，key 是会话
+   bot run         entry/cmd.go       收到消息，入队后回复“收到，正在思考……”
+                   → service 的 SubmitQuestions   发到 topic bot.question，key 是会话
    make consumer   entry/consumer.go  取出问题
                    → service 的 HandleQuestion    执行 CLI，把回答发到 response_url
    ```
 
-   **为什么要放进队列**：执行一次 CLI 要几十秒，在收消息的地方直接执行，后面的消息就得等着；进程这时重启，问题也丢了。放进队列以后，`bot run` 只收不答，重启消费者不丢问题，忙不过来时可以多开消费者。同时最多执行几个 CLI 不用自己写代码控制：一个分区一次只处理一条，`bot.question` 有 3 个分区，最多就是 3 个。
+   集中收到消息时，`bot run` 最多一次发送 32 条，不等凑满。队列确认写入后再逐条回复已收到。
+
+   **为什么要放进队列**：执行一次 CLI 要几十秒，在收消息的地方直接执行，后面的消息就得等着；进程这时重启，问题也丢了。放进队列以后，`bot run` 只收不答，重启消费者不丢问题，忙不过来时可以多开消费者。同时最多执行几个 CLI 不用自己写代码控制：一个分区一次只处理一条，`bot.question` 默认有 4 个分区，最多就是 4 个。
 
    **为什么消费者能在另一个进程里回答**：企业微信的每条消息都带一个 `response_url`，往里 POST 一次就能回答，不用那条长连接。它 1 小时后失效，所以等了更久的问题直接丢弃（`ErrExpired`）。
 

@@ -1,11 +1,13 @@
 package iauth_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 )
@@ -84,4 +86,41 @@ func TestPasswordProblemValues(t *testing.T) {
 	assert.Equal(t, "", iauth.PasswordOK)
 	assert.Equal(t, "too_short", iauth.PasswordTooShort)
 	assert.Equal(t, "too_long", iauth.PasswordTooLong)
+}
+
+// TestPasswordSlots 检查请求取消不会消耗名额，释放后其他请求可以继续。
+func TestPasswordSlots(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	release, err := iauth.AcquirePasswordSlot(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, release)
+	release, err = iauth.AcquirePasswordSlot(t.Context())
+	require.NoError(t, err)
+	release()
+}
+
+// TestPasswordFormats 检查旧账号仍能登录，新格式只接受约定的版本、参数和编码。
+func TestPasswordFormats(t *testing.T) {
+	plain := strings.Repeat("a", 72)
+	old, err := bcrypt.GenerateFromPassword([]byte(plain), bcrypt.DefaultCost)
+	require.NoError(t, err)
+	require.True(t, iauth.CheckPassword(string(old), plain))
+	require.False(t, iauth.CheckPassword(string(old), plain+"x"))
+	require.False(t, iauth.CheckPassword(string(old), "wrong-password"))
+	hash, err := iauth.HashPassword(plain)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(hash, "$argon2id$v=19$m=12288,t=3,p=1$"))
+	fields := strings.Split(hash, "$")
+	require.Len(t, fields, 6)
+	for _, bad := range []string{
+		strings.Replace(hash, "v=19", "v=18", 1),
+		strings.Replace(hash, "m=12288", "m=8192", 1),
+		strings.Replace(hash, fields[4], "!", 1),
+		strings.Replace(hash, fields[4], strings.Repeat("!", len(fields[4])), 1),
+		hash[:len(hash)-1] + "!",
+		hash[:len(hash)-1], hash + "$",
+	} {
+		require.False(t, iauth.CheckPassword(bad, plain))
+	}
 }

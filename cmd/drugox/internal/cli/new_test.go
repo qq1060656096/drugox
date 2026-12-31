@@ -505,7 +505,9 @@ func TestNewDatabases(t *testing.T) {
 
 			// 示例的迁移在租户库的分组，队列的表和 mqueue database 驱动给出的一致
 			tenant := migrationFiles(t, dir, "tenant")
-			assert.Len(t, tenant, 3)
+			require.Len(t, tenant, 4)
+			assert.Equal(t, "000004_"+today()+"_add_outbox_lease.notice."+tt.db+".sql", tenant[3])
+			assert.Contains(t, readText(t, dir, "migrations/tenant/"+tenant[3]), "lease_until_ms")
 			for _, name := range tenant {
 				assert.True(t, strings.HasSuffix(name, "."+tt.db+".sql"), name)
 			}

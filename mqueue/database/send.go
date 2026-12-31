@@ -31,6 +31,14 @@ func (c *conn) send(ctx context.Context, records []mqueue.Record) error {
 	if len(records) == 0 {
 		return nil
 	}
+	if c.writer != nil {
+		select {
+		case c.writer <- struct{}{}:
+			defer func() { <-c.writer }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if err := c.ready(ctx); err != nil {
 		return err
 	}
