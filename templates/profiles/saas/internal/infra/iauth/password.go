@@ -46,7 +46,8 @@ var (
 	passwordPrefix   = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, passwordMemoryKiB, passwordTime, passwordThreads)
 	passwordEncoding = base64.RawStdEncoding.Strict()
 	passwordSlots    = ilimit.New(passwordConcurrency())
-	passwordRequests = ilimit.New(passwordRequestLimit(cap(passwordSlots)))
+	passwordRequests = ilimit.New(2 * cap(passwordSlots))
+	passwordWrites   = ilimit.New(passwordWriteLimit(cap(passwordSlots)))
 )
 
 // passwordIDKey 只在包初始化时选择实现。注册、员工创建和登录共用相同参数和格式。
@@ -56,9 +57,9 @@ func passwordKey(plain string, salt []byte) []byte {
 	return passwordIDKey([]byte(plain), salt, passwordTime, passwordMemoryKiB, passwordThreads, keyBytes)
 }
 
-// passwordRequestLimit 在计算名额之外为查库和提交留出余量。SQLite 公共库默认只有一个连接，
+// passwordWriteLimit 只限制注册和创建员工。SQLite 公共库默认只有一个连接，
 // 最多多放行四个请求，避免核验验证码的查询长时间排在注册事务后面。小实例最多多放行一批。
-func passwordRequestLimit(workers int) int {
+func passwordWriteLimit(workers int) int {
 	return workers + min(workers, 4)
 }
 
@@ -68,10 +69,28 @@ func passwordConcurrency() int {
 	return min(runtime.GOMAXPROCS(0), int(min(16, max(1, byMemory))))
 }
 
-// AcquirePasswordRequest 限制同时处理的注册、创建员工和密码登录请求数，避免数据库前堆积大量请求。
-// 计算密码时还要取单独的名额，调用方不应在事务内排队。
-func AcquirePasswordRequest(ctx context.Context) (func(), error) {
+// AcquireLoginRequest 申请密码登录请求名额。允许一批请求查库或保存凭证，
+// 同时另一批计算密码。两批共用原来的计算上限，排队时不持有数据库连接。
+func AcquireLoginRequest(ctx context.Context) (func(), error) {
 	return passwordRequests.Acquire(ctx)
+}
+
+// AcquirePasswordRequest 为注册和创建员工申请名额。先限制多次写入的请求，
+// 再加入与登录共用的队列，避免等待写入名额的请求占满登录队列。
+func AcquirePasswordRequest(ctx context.Context) (func(), error) {
+	writeDone, err := passwordWrites.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	done, err := passwordRequests.Acquire(ctx)
+	if err != nil {
+		writeDone()
+		return nil, err
+	}
+	return func() {
+		done()
+		writeDone()
+	}, nil
 }
 
 // AcquirePasswordSlot 只为一次密码计算申请名额。计算结束立即归还。
@@ -98,14 +117,6 @@ func HashPasswordContext(ctx context.Context, plain string) (string, error) {
 
 // CheckPasswordContext 与注册共用计算名额，不存在的账号也要用假哈希走一遍。
 func CheckPasswordContext(ctx context.Context, hash, plain string) (bool, error) {
-	if loginChecks != nil {
-		if err := loginChecks.acquire(ctx); err != nil {
-			return false, err
-		}
-		defer func() {
-			loginChecks.release(len(passwordRequests) == cap(passwordRequests))
-		}()
-	}
 	release, err := AcquirePasswordSlot(ctx)
 	if err != nil {
 		return false, err

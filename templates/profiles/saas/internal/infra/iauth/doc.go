@@ -6,7 +6,7 @@
 //	access token    TokenSigner 签发和验 JWT（HS256 签名），验的时候不查表。
 //	refresh token   NewRefreshToken 生成随机字符串，库里只存 HashRefreshToken 算出来的哈希。
 //
-// 凭证的业务时间由调用方传进来（参数 now）。登录调度单独测量耗时，不参与凭证时间判断。
+// 现在的时间由调用方传进来（参数 now），本包不取系统时间，测试能换成任意时间。
 // 每次登录开一条链，之后的续期都在这条链上；链的编号（ULID）由 oauth 模块生成，本包只把它原样写进 access token。
 //
 // 包名里的 i 表示 infra：项目自己的基础库都放在 internal/infra/，包名以 i 开头。

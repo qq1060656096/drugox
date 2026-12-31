@@ -85,7 +85,9 @@ func (r *refreshTokenRepo) Save(ctx context.Context, t *biz.RefreshToken) (*biz.
 	if err != nil {
 		return nil, err
 	}
-	return create(db, t)
+	// 密码登录只插入一条记录，省去 GORM 为这次写入额外开启的事务。
+	// 已有的外层事务仍由调用方控制。续期的多步写入由 Rotate 单独处理。
+	return create(db.Session(&gorm.Session{SkipDefaultTransaction: true}), t)
 }
 
 // FindByHash 按哈希找一张 refresh token；找不到返回 biz.ErrNotFound。哈希有唯一键，最多一行。

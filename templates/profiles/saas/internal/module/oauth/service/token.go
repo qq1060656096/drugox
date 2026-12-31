@@ -124,7 +124,7 @@ func (s *TokenService) IssueToken(ctx context.Context, in *IssueTokenInput) (*To
 
 // passwordLogin 找不到租户或账号时也交给用例验一次密码。
 func (s *TokenService) passwordLogin(ctx context.Context, p biz.IssueTokenParams) (*biz.TokenPair, error) {
-	release, err := iauth.AcquirePasswordRequest(ctx)
+	release, err := iauth.AcquireLoginRequest(ctx)
 	if err != nil {
 		return nil, err
 	}

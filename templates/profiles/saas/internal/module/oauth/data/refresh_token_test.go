@@ -417,3 +417,27 @@ func rotate(ctx context.Context, repo biz.RefreshTokenRepo, oldID uint64, at tim
 	}
 	return saved, nil
 }
+
+// TestRefreshTokenRepoSaveRollback 检查单条插入仍受外层事务约束。
+func TestRefreshTokenRepoSaveRollback(t *testing.T) {
+	dbs, _ := plain.Open(t)
+	repo := data.NewRefreshTokenRepo()
+	idbtest.Public(t, dbs, func(ctx context.Context) {
+		db, err := idb.Public.DB(ctx)
+		require.NoError(t, err)
+		before := count(t, db)
+		stop := fmt.Errorf("roll back token insert")
+		err = idb.Public.Transaction(ctx, func(txCtx context.Context) error {
+			token, err := repo.Save(txCtx, newToken(1, ulid.Make().String()))
+			if err != nil {
+				return err
+			}
+			if token.ID == 0 {
+				return fmt.Errorf("missing inserted token ID")
+			}
+			return stop
+		})
+		require.ErrorIs(t, err, stop)
+		require.Equal(t, before, count(t, db))
+	})
+}
