@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/qq1060656096/drugox/internal/clilang"
 	"github.com/qq1060656096/drugox/mconfig"
@@ -496,6 +497,7 @@ func TestNewDatabases(t *testing.T) {
 
 			config := readText(t, dir, "config/config.yaml")
 			conns := 4 // 默认库、两个租户库和队列库
+			assert.Equal(t, tt.db == "sqlite", strings.Contains(config, "max_concurrent_writes: 32"), "only SQLite limits lending writes by default")
 			assert.Equal(t, conns, strings.Count(config, "driver: "+tt.db), "business, tenant and queue use %s", tt.db)
 			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Makefile"), "CGO_ENABLED := 1"))
 			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Dockerfile"), "CGO_ENABLED=1"))
@@ -629,7 +631,9 @@ func TestNewProfiles(t *testing.T) {
 	config := readText(t, dir, "config/config.yaml")
 	assert.Contains(t, config, "      - group_id: notice.notifier")
 	assert.Contains(t, config, "\nnotice:\n  publish_after_commit: true")
-	assert.Contains(t, config, "\nlending:\n  fail_return: false")
+	lending := profileConfigSection(t, config, "lending")
+	assert.Equal(t, false, lending["fail_return"])
+	assert.Equal(t, 32, lending["max_concurrent_writes"])
 	assert.NotContains(t, config, "book.import", "only the profile's own modules")
 	dir = newProject(t, "--profile", "queue", "--db", "mysql")
 	config = readText(t, dir, "config/config.yaml")
@@ -647,6 +651,16 @@ func TestNewProfiles(t *testing.T) {
 			assert.Contains(t, config, line, ex)
 		}
 	}
+}
+
+// profileConfigSection 只读生成的配置段，保留环境变量占位符，不要求键按固定顺序出现。
+func profileConfigSection(t *testing.T, config, name string) map[string]any {
+	t.Helper()
+	var sections map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(config), &sections))
+	section, ok := sections[name].(map[string]any)
+	require.True(t, ok, "missing configuration section %s", name)
+	return section
 }
 
 // TestNewSaaS 检查 profile saas：八个模块按依赖的顺序注册，一个公共库加两个业务库，租户不从请求头来，
@@ -729,7 +743,9 @@ func TestNewSaaS(t *testing.T) {
 	assert.Equal(t, 3, strings.Count(config, "\n      driver: sqlite"), "one shared database and two business databases")
 	assert.Contains(t, config, "\nverification:\n  overseas_codes: []")
 	assert.Contains(t, config, "\ntenants:\n  default_time_zone: Asia/Shanghai")
-	assert.Contains(t, config, "\noauth:\n  signing_secret: \"${OAUTH_SIGNING_SECRET}\"")
+	oauth := profileConfigSection(t, config, "oauth")
+	assert.Equal(t, "${OAUTH_SIGNING_SECRET}", oauth["signing_secret"])
+	assert.Equal(t, 32, oauth["max_concurrent_refresh"])
 	assert.NotContains(t, config, "\ntenant:\n", "the tenant comes from the token, not from the request header")
 	assert.NotContains(t, config, "\n    tenant:\n", "no cache bin by tenant")
 	assert.NotContains(t, config, "\nqueue:")
@@ -770,6 +786,7 @@ func TestNewSaaS(t *testing.T) {
 		assert.Contains(t, readText(t, dir, "docker-compose.yml"), "./docker/mysql:/docker-entrypoint-initdb.d:ro")
 		config := readText(t, dir, "config/config.yaml")
 		assert.NotContains(t, config, "db_names:")
+		assert.NotContains(t, profileConfigSection(t, config, "oauth"), "max_concurrent_refresh")
 		env := readText(t, dir, ".env.example")
 		assert.NotContains(t, config, "shop_biz_01:")
 		assert.Contains(t, config, "\n      max_idle_conns: 50 ")
