@@ -8,6 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestPasswordRequestLimit 检查单核和多核进程为数据库操作保留的请求数。
+func TestPasswordRequestLimit(t *testing.T) {
+	require.Equal(t, 2, passwordRequestLimit(1))
+	require.Equal(t, 8, passwordRequestLimit(4))
+	require.Equal(t, 20, passwordRequestLimit(16))
+	require.Equal(t, passwordRequestLimit(cap(passwordSlots)), cap(passwordRequests))
+}
+
 // TestPasswordScheduling 检查请求与计算的名额互不占用，等待取消后能继续工作。
 func TestPasswordScheduling(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

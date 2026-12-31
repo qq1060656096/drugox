@@ -46,9 +46,14 @@ var (
 	passwordPrefix   = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, passwordMemoryKiB, passwordTime, passwordThreads)
 	passwordEncoding = base64.RawStdEncoding.Strict()
 	passwordSlots    = ilimit.New(passwordConcurrency())
-	// 下一批可以查账号或验证码，上一批可以提交事务，取库和提交都不占用计算名额。
-	passwordRequests = ilimit.New(2 * cap(passwordSlots))
+	passwordRequests = ilimit.New(passwordRequestLimit(cap(passwordSlots)))
 )
+
+// passwordRequestLimit 在计算名额之外为查库和提交留出余量。SQLite 公共库默认只有一个连接，
+// 最多多放行四个请求，避免核验验证码的查询长时间排在注册事务后面。小实例最多多放行一批。
+func passwordRequestLimit(workers int) int {
+	return workers + min(workers, 4)
+}
 
 // passwordConcurrency 只读启动时的内存软上限，最多拿四分之一给密码计算，至少允许一次。
 func passwordConcurrency() int {
