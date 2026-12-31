@@ -51,22 +51,16 @@ func (g *loginGate) acquire(ctx context.Context) error {
 	}
 }
 
-func (g *loginGate) release() {
+// release 以请求名额是否用完判断是否仍在排队。查库、签发凭证时不占计算名额，
+// 即使有大量登录排队，同时计算的数量也会短暂下降。
+func (g *loginGate) release(busy bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	free := len(g.free)
-	switch {
-	case free == g.limit-1:
-		// 这一批已结束，下一批从启动上限开始，避免沿用上一次的负载。
+	if !busy {
 		g.since = time.Time{}
 		g.target = cap(g.free)
-	case free > 0:
-		// 允许交接时短暂空出少量名额。空出四分之一时中断采样，避免把轻载当作争用。
-		if free*4 >= g.limit {
-			g.since = time.Time{}
-		}
-	case g.limit == g.target:
+	} else if g.limit == g.target {
 		g.sample(time.Now())
 	}
 

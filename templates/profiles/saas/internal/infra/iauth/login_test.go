@@ -18,25 +18,25 @@ func TestLoginGateLoad(t *testing.T) {
 		for range 16 {
 			require.NoError(t, g.acquire(t.Context()))
 		}
-		g.release()
+		g.release(true)
 		require.NoError(t, g.acquire(t.Context()))
 		time.Sleep(loginSamplePeriod)
 		cpu += 460 * time.Millisecond
 		for range 11 {
-			g.release()
+			g.release(true)
 			require.Empty(t, g.free)
 		}
 		require.Equal(t, 5, g.limit)
-		g.release()
+		g.release(true)
 		require.NoError(t, g.acquire(t.Context()))
 
 		time.Sleep(loginSamplePeriod)
 		cpu += 490 * time.Millisecond
-		g.release()
+		g.release(true)
 		require.Equal(t, 6, g.limit)
 		require.Len(t, g.free, 2)
 		for range 4 {
-			g.release()
+			g.release(false)
 		}
 		require.Len(t, g.free, 16)
 		require.True(t, g.since.IsZero())
@@ -57,24 +57,24 @@ func TestLoginGateSampling(t *testing.T) {
 		for range 2 {
 			require.NoError(t, g.acquire(t.Context()))
 		}
-		g.release()
+		g.release(false)
 		require.Zero(t, calls)
 		for range 7 {
 			require.NoError(t, g.acquire(t.Context()))
 		}
-		g.release()
+		g.release(true)
 		require.NoError(t, g.acquire(t.Context()))
 		time.Sleep(loginSamplePeriod / 2)
-		g.release()
+		g.release(true)
 		require.Equal(t, 1, calls)
 		require.NoError(t, g.acquire(t.Context()))
 		time.Sleep(loginSamplePeriod / 2)
 		for range 4 {
-			g.release()
+			g.release(true)
 		}
 		require.Equal(t, minLoginChecks, g.limit)
 		time.Sleep(loginSamplePeriod)
-		g.release()
+		g.release(true)
 		require.Equal(t, 8, g.limit)
 		require.Len(t, g.free, 5)
 	})
@@ -100,10 +100,36 @@ func TestLoginGateCancel(t *testing.T) {
 			require.ErrorIs(t, <-results, context.Canceled)
 		}
 		for range 8 {
-			go g.release()
+			go g.release(false)
 		}
 		synctest.Wait()
 		require.ErrorIs(t, g.acquire(ctx), context.Canceled)
 		require.Len(t, g.free, 8)
+	})
+}
+
+// TestLoginGateDatabaseOverlap 检查请求排满、只有部分请求在验密码时仍能识别 CPU 争用。
+func TestLoginGateDatabaseOverlap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var cpu time.Duration
+		g := newLoginGate(16, func() (time.Duration, bool) { return cpu, true })
+		for range 10 {
+			require.NoError(t, g.acquire(t.Context()))
+		}
+		g.release(true)
+		require.NoError(t, g.acquire(t.Context()))
+		time.Sleep(loginSamplePeriod)
+		cpu += 460 * time.Millisecond
+		g.release(true)
+		require.Equal(t, 5, g.target)
+		require.Equal(t, 15, g.limit)
+		// 仍在回收时请求队列已经退去，下一次归还就要补齐名额。
+		g.release(false)
+		require.Equal(t, 16, g.limit)
+		require.Len(t, g.free, 8)
+		for range 8 {
+			g.release(false)
+		}
+		require.Len(t, g.free, 16)
 	})
 }

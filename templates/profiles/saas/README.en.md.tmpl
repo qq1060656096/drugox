@@ -196,7 +196,7 @@ curl -s localhost:8080/oauth/token -d grant_type=password -d tenant_code=GS00000
 
 New passwords use Argon2id with a random salt. Existing bcrypt passwords still work. Sign-up, employee creation and password login share a limit on password computations. Database access and commits do not occupy a computation slot. The total request limit allows up to four additional requests beyond the computation limit. Sign-up verifies the SMS code before hashing the password. Each Argon2id operation uses 12 MiB of working memory. At startup the process allows 1 to 16 concurrent operations based on CPU parallelism and the Go memory limit.
 
-On Linux and macOS, when password checks stay at capacity but the process gets too little CPU time, login temporarily reduces concurrent checks to as few as four. Limits of four or fewer stay unchanged. Concurrency increases as CPU time recovers and resets when idle. Waiting can be canceled. Each login still verifies its own password.
+On Linux and macOS, when the shared request limit stays full but the process gets too little CPU time, login temporarily reduces concurrent checks to as few as four. Limits of four or fewer stay unchanged. Concurrency increases as CPU time recovers and resets when idle. Waiting can be canceled. Each login still verifies its own password.
 
 On ARM64, builds with the standard Go compiler use the NEON implementation from `github.com/go-encryptions/argon2` for registration and password login. Other architectures and builds with `-tags purego` use `golang.org/x/crypto/argon2`. Both implementations read and write the same password records. Switching between them requires no password resets.
 

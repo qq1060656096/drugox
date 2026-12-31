@@ -102,7 +102,9 @@ func CheckPasswordContext(ctx context.Context, hash, plain string) (bool, error)
 		if err := loginChecks.acquire(ctx); err != nil {
 			return false, err
 		}
-		defer loginChecks.release()
+		defer func() {
+			loginChecks.release(len(passwordRequests) == cap(passwordRequests))
+		}()
 	}
 	release, err := AcquirePasswordSlot(ctx)
 	if err != nil {
