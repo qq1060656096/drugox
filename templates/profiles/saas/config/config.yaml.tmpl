@@ -160,10 +160,14 @@ verification:
 # 租户（tenants 模块）
 tenants:
   default_time_zone: Asia/Shanghai  # 注册时没填时区的租户用它；写地区名，不能写 Local
+{{- if eq .DB "sqlite"}}
+  max_concurrent_registration_db: 2  # 同时进行的验证码核验和注册写入总数，不含计算密码，0 不限制
+{{- end}}
 
 # 登录（oauth 模块）
 oauth:
 {{- if eq .DB "sqlite"}}
+  max_concurrent_auth: 8        # 每个登录中间件同时核验身份的请求数，0 不限制
   max_concurrent_refresh: 32    # 限制并发续期，避免大量请求交替争用公共库的单个连接，0 不限制
 {{- end}}
   signing_secret: "${OAUTH_SIGNING_SECRET}"  # access token 的签名密钥，至少 32 个字节，值在 .env 里；换掉它，已经发出的 access token 都失效

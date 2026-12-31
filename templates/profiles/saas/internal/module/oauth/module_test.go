@@ -45,11 +45,12 @@ func source(t *testing.T, secret, accessTTL, refreshTTL string) *mconfig.Source 
 func TestConfigValidate(t *testing.T) {
 	require.NoError(t, Config{SigningSecret: secret32, AccessTTL: 1, RefreshTTL: 1}.Validate())
 
-	err := Config{SigningSecret: secret31, AccessTTL: 0, RefreshTTL: -1}.Validate()
+	err := Config{SigningSecret: secret31, AccessTTL: 0, RefreshTTL: -1, MaxConcurrentAuth: -1}.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "oauth.signing_secret")
 	assert.Contains(t, err.Error(), "oauth.access_ttl")
 	assert.Contains(t, err.Error(), "oauth.refresh_ttl")
+	assert.Contains(t, err.Error(), "oauth.max_concurrent_auth")
 	assert.NotContains(t, err.Error(), secret31, "the secret is not in the error")
 
 	err = Config{}.Validate()

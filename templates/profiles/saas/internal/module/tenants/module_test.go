@@ -59,6 +59,12 @@ func loadConfig(t *testing.T, content string) *mconfig.Source {
 	return src
 }
 
+// TestRegistrationLimitConfig 检查注册数据库并发数不能为负。
+func TestRegistrationLimitConfig(t *testing.T) {
+	_, err := readConfig(&app.App{Config: loadConfig(t, "tenants:\n  max_concurrent_registration_db: -1\n")})
+	require.ErrorContains(t, err, "tenants.max_concurrent_registration_db")
+}
+
 // TestModule 检查模块的声明，以及 Boot 之后命令和注册接口用的都是应用的库；没填的时区用配置里的。
 // 验证码从应用的日志里取，和开发时一样。
 func TestModule(t *testing.T) {
@@ -70,7 +76,7 @@ func TestModule(t *testing.T) {
 	logger, err := mlog.New(mlog.Config{Outputs: []mlog.OutputConfig{{Driver: "file", Format: "json", Options: map[string]any{"path": logFile}}}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, logger.Close()) })
-	a := &app.App{DB: idbtest.Open(t), Log: logger, Config: loadConfig(t, "tenants:\n  default_time_zone: Asia/Tokyo\n")}
+	a := &app.App{DB: idbtest.Open(t), Log: logger, Config: loadConfig(t, "tenants:\n  default_time_zone: Asia/Tokyo\n  max_concurrent_registration_db: 1\n")}
 	require.NoError(t, m.Boot(t.Context(), a))
 
 	cmds := m.Commands(t.Context(), a)

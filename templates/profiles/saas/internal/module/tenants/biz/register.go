@@ -201,23 +201,23 @@ func NewRegisterUsecase(repo RegisterRepo, defaultTimeZone string, opts ...Optio
 	return uc
 }
 
-// now 返回时钟给的当前时间，换成 UTC、截到微秒：和表里时间列的精度一致，存进去的和之后读出来的相同。
-func (uc *RegisterUsecase) now() time.Time {
+// Now 返回时钟给的当前时间，换成 UTC、截到微秒：和表里时间列的精度一致，存进去的和之后读出来的相同。
+func (uc *RegisterUsecase) Now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
 // PrepareRegistration 校验并整理注册资料。验证码通过后再调用 SetRegistrationPassword。
 func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTenantParams) (*Registration, error) {
-	return NewRegistration(ctx, p, uc.defaultTimeZone, uc.now())
+	return NewRegistration(ctx, p, uc.defaultTimeZone, uc.Now())
 }
 
-// SetRegistrationPassword 在事务外计算已校验密码的哈希。以计算结束的时间判断事务内验证码是否过期。
+// SetRegistrationPassword 在事务外计算已校验密码的哈希。
 func (uc *RegisterUsecase) SetRegistrationPassword(ctx context.Context, reg *Registration, password string) error {
 	hash, err := iauth.HashPasswordContext(ctx, password)
 	if err != nil {
 		return err
 	}
-	reg.PasswordHash, reg.Now = hash, uc.now()
+	reg.PasswordHash = hash
 	return nil
 }
 

@@ -64,7 +64,7 @@ func newRegisterTest(t *testing.T) *registerTest {
 	_, err = data.NewDatabaseRepo().Save(ctx, d)
 	require.NoError(t, err)
 	svc := NewRegisterService(
-		biz.NewRegisterUsecase(data.NewRegisterRepo(cfg), "Asia/Shanghai"),
+		biz.NewRegisterUsecase(data.NewRegisterRepo(cfg), "Asia/Shanghai", biz.WithClock(func() time.Time { return at.Add(time.Minute) })),
 		verificationbiz.NewCodeUsecase(verificationdata.NewCodeRepo(), &biztest.Sender{}),
 		accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()),
 		rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo()),
@@ -151,6 +151,29 @@ func (rt *registerTest) hideDuplicates(t *testing.T) {
 			*n = 0
 		}
 	}))
+}
+
+// TestRegistrationDBLimit 检查两次数据库操作在同一处排队，取消时不能开始事务或核验。
+func TestRegistrationDBLimit(t *testing.T) {
+	rt := newRegisterTest(t)
+	WithRegistrationDBLimit(1)(rt.svc)
+	reg := rt.registration(t, "13800000001", "")
+	release, err := rt.svc.dbSlots.Acquire(t.Context())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = rt.svc.checkCode(ctx, reg.Mobile, "000000")
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = rt.svc.register(ctx, reg.Registration, reg.CodeID)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, rt.svc.dbSlots, 1)
+	release()
+	// 模拟在取连接前记录了较早的时间。真正消费验证码和创建租户用同一事务开始时的时间。
+	reg.Now = at
+	tenant, err := rt.register(t, reg)
+	require.NoError(t, err)
+	require.Equal(t, at.Add(time.Minute), tenant.CreatedAt)
+	require.Empty(t, rt.svc.dbSlots)
 }
 
 // TestRegister 检查注册成功后各张表里的内容：租户分到了业务库，有第一个账号，这个账号分了系统角色、有员工资料，

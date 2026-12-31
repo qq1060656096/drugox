@@ -9,7 +9,8 @@
 //   - 登记业务库：命令 tenants database add/list/open/close，登记业务库地址，决定哪些库收新租户。
 //     一个收新租户的库都没有时，注册接口响应 503。
 //
-// 配置段 tenants（config/config.yaml）：default_time_zone 是注册时没填时区用的时区，见 Config。
+// 配置段 tenants（config/config.yaml）：default_time_zone 是注册时没填时区用的时区，
+// max_concurrent_registration_db 限制核验验证码和注册写入的并发数，见 Config。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。在 Boot 里按 data → biz → service 组装。
 package tenants
@@ -58,6 +59,8 @@ var errNoDatabase = errors.New("tenants: database must be configured (see config
 
 // Config 是配置段 tenants。
 type Config struct {
+	// MaxConcurrentRegistrationDB 限制核验验证码和注册写入的并发数，0 不限制。
+	MaxConcurrentRegistrationDB int `mapstructure:"max_concurrent_registration_db"`
 	// DefaultTimeZone 是注册时没填时区用的时区，写地区名，不写时是 Asia/Shanghai；读不出来时启动失败。
 	DefaultTimeZone string `mapstructure:"default_time_zone"`
 }
@@ -110,6 +113,7 @@ func Module() app.Module {
 				accountbiz.NewAccountUsecase(accountdata.NewAccountRepo()),
 				rolesbiz.NewRoleUsecase(rolesdata.NewRoleRepo()),
 				employeesbiz.NewEmployeeUsecase(employeesdata.NewEmployeeRepo()),
+				service.WithRegistrationDBLimit(cfg.MaxConcurrentRegistrationDB),
 			)
 			return nil
 		},
@@ -140,6 +144,9 @@ func readConfig(a *app.App) (Config, error) {
 	cfg := Config{DefaultTimeZone: defaultTimeZone}
 	if err := a.Config.Decode(moduleName, &cfg); err != nil {
 		return Config{}, err
+	}
+	if cfg.MaxConcurrentRegistrationDB < 0 {
+		return Config{}, errors.New("tenants.max_concurrent_registration_db: must not be negative")
 	}
 	if err := biz.CheckTimeZone(cfg.DefaultTimeZone); err != nil {
 		return Config{}, fmt.Errorf("tenants.default_time_zone: %w", err)

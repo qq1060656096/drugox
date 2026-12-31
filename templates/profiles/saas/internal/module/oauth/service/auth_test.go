@@ -42,10 +42,21 @@ func TestAuthenticate(t *testing.T) {
 		ID: 1001, TenantID: 7, LoginName: "13800000000", Code: "00000001", Status: accountbiz.StatusEnabled, CredentialVersion: 1,
 	}
 	tenant := &tenantsbiz.Tenant{ID: 7, Code: "GS000001", Status: tenantsbiz.StatusEnabled}
-	svc := NewAuthService(biz.NewAuthUsecase(signer), authAccounts{account: account}, authTenants{tenant: tenant})
+	svc := NewAuthService(biz.NewAuthUsecase(signer), authAccounts{account: account}, authTenants{tenant: tenant}, WithAuthLimit(1))
 	token, _ := signer.Sign(iauth.Claims{AccountID: 1001, TenantID: 7, CredentialVersion: 1}, time.Now())
 
-	out, err := svc.Authenticate(t.Context(), token)
+	// 名额已满时取消的调用不能查库，也不能归还其他请求的名额。
+	release, err := svc.slots.Acquire(t.Context())
+	require.NoError(t, err)
+	wait, cancel := context.WithCancel(t.Context())
+	cancel()
+	out, err := svc.Authenticate(wait, token)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, out)
+	require.Len(t, svc.slots, 1)
+	release()
+
+	out, err = svc.Authenticate(t.Context(), token)
 	require.NoError(t, err)
 	assert.Equal(t, &IdentityOutput{AccountID: 1001, TenantID: 7, LoginName: "13800000000", AccountCode: "00000001"}, out)
 

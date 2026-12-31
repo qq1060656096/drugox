@@ -46,7 +46,8 @@
 //
 // 登录、鉴权要找账号、看租户能不能用，所以依赖 account 和 tenants 模块。
 // 配置段 oauth（config/config.yaml）：signing_secret 是 access token 的签名密钥，
-// access_ttl、refresh_ttl 是 access token、refresh token 多久过期，见 Config。
+// access_ttl、refresh_ttl 是 access token、refresh token 多久过期，
+// max_concurrent_auth、max_concurrent_refresh 分别限制同时鉴权、续期的请求数，见 Config。
 //
 // 按 entry → service → biz ← data 分层，各层放什么见各个子包的 doc.go。在 Boot 和 RequireLogin 里按 data → biz → service 组装。
 package oauth
@@ -94,6 +95,8 @@ var translations embed.FS
 
 // Config 是配置段 oauth。密钥和两项有效期必填。
 type Config struct {
+	// MaxConcurrentAuth 是每个鉴权中间件同时核验身份的上限，0 不限制。
+	MaxConcurrentAuth int `mapstructure:"max_concurrent_auth"`
 	// MaxConcurrentRefresh 是本进程同时执行的续期操作上限，0 不限制。
 	MaxConcurrentRefresh int `mapstructure:"max_concurrent_refresh"`
 	// SigningSecret 是 access token 的签名密钥，至少 32 个字节。换掉它，已经发出的 access token 都失效。
@@ -108,6 +111,9 @@ type Config struct {
 // 错误里只说密钥有几个字节，不带密钥的值。
 func (c Config) Validate() error {
 	var errs []error
+	if c.MaxConcurrentAuth < 0 {
+		errs = append(errs, errors.New("oauth.max_concurrent_auth: must not be negative"))
+	}
 	if c.MaxConcurrentRefresh < 0 {
 		errs = append(errs, errors.New("oauth.max_concurrent_refresh: must not be negative"))
 	}
@@ -160,7 +166,8 @@ func RequireLogin(a *app.App) (func(http.Handler) http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return entry.RequireLogin(service.NewAuthService(biz.NewAuthUsecase(d.signer), d.accounts, d.tenants)), nil
+	svc := service.NewAuthService(biz.NewAuthUsecase(d.signer), d.accounts, d.tenants, service.WithAuthLimit(d.cfg.MaxConcurrentAuth))
+	return entry.RequireLogin(svc), nil
 }
 
 // deps 是登录（Module 的 Boot）和鉴权（RequireLogin）都要用的东西，用 newDeps 准备。

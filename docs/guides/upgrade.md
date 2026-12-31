@@ -83,6 +83,8 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 
 **同步并发配置时。** 新项目中 SQLite 的 `lending.max_concurrent_writes` 默认为 8。已有项目要采用这个上限，需同时修改配置。同步还书通知时，配套更新 `lending/event`、借阅服务和通知模块。普通钩子仍然适用，新增的 `PreparedHook` 可把事务内准备的事件和租约交给本次提交后的回调。回调只接收外层上下文，不能保留事务句柄。
 
+SaaS 的 SQLite 项目可在全部实例更新后设置 `tenants.max_concurrent_registration_db: 2` 和 `oauth.max_concurrent_auth: 8`。前者限制注册时同时核验验证码和写入事务的总数，后者限制每个鉴权中间件同时核验的请求数。旧配置不加这两项时沿用原来的行为。
+
 **同步企业微信机器人时。** 新建的 `bot.question` 主题默认使用 8 个分区，同一会话仍然顺序处理。已有主题不会自动改变。按机器资源和 CLI 配额决定是否扩容，变更分区前停收新消息并等原队列消费完毕，避免尚未处理的同一会话在两个分区上执行。
 
 ## 从 0.4.0 升级

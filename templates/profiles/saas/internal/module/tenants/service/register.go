@@ -6,6 +6,7 @@ import (
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/iauth"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/icontact"
 	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/idb"
+	"github.com/qq1060656096/drugox/templates/profiles/saas/internal/infra/ilimit"
 	accountbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/account/biz"
 	employeesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/employees/biz"
 	rolesbiz "github.com/qq1060656096/drugox/templates/profiles/saas/internal/module/roles/biz"
@@ -39,6 +40,7 @@ type TenantOutput struct {
 
 // RegisterService 组织租户和第一个管理员的创建。
 type RegisterService struct {
+	dbSlots      ilimit.Slots
 	tenants      *biz.RegisterUsecase
 	verification *verificationbiz.CodeUsecase
 	accounts     *accountbiz.AccountUsecase
@@ -46,11 +48,24 @@ type RegisterService struct {
 	employees    *employeesbiz.EmployeeUsecase
 }
 
+// RegisterOption 是创建 RegisterService 时的可选项。
+type RegisterOption func(*RegisterService)
+
+// WithRegistrationDBLimit 让验证码核验和写入事务共享名额，不在计算密码时占用。
+func WithRegistrationDBLimit(n int) RegisterOption {
+	return func(s *RegisterService) { s.dbSlots = ilimit.New(n) }
+}
+
 // NewRegisterService 创建注册服务。
 func NewRegisterService(tenants *biz.RegisterUsecase, verification *verificationbiz.CodeUsecase,
 	accounts *accountbiz.AccountUsecase, roles *rolesbiz.RoleUsecase, employees *employeesbiz.EmployeeUsecase,
+	opts ...RegisterOption,
 ) *RegisterService {
-	return &RegisterService{tenants: tenants, verification: verification, accounts: accounts, roles: roles, employees: employees}
+	s := &RegisterService{tenants: tenants, verification: verification, accounts: accounts, roles: roles, employees: employees}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // RegisterTenant 注册一家租户，返回它的编号。in 不合法、验证码不对时返回 *mvalid.Error；
@@ -71,7 +86,7 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 	}
 
 	// 验证码输错次数独立提交，不能随注册失败回滚。
-	codeID, err := s.verification.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, in.Code)
+	codeID, err := s.checkCode(ctx, reg.Mobile, in.Code)
 	if err != nil {
 		return nil, biz.RegistrationError(ctx, err)
 	}
@@ -86,10 +101,28 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 	return &TenantOutput{TenantCode: tenant.Code}, nil
 }
 
+// checkCode 核验结束就归还名额，避免等待密码计算时阻塞其他注册事务。
+func (s *RegisterService) checkCode(ctx context.Context, mobile, code string) (uint64, error) {
+	release, err := s.dbSlots.Acquire(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	return s.verification.CheckCode(ctx, mobile, verificationbiz.PurposeRegister, code)
+}
+
 // register 使用已核验的验证码注册租户，所有写入共享公共库事务。
 func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, codeID uint64) (*biz.Tenant, error) {
+	release, err := s.dbSlots.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	var tenant *biz.Tenant
-	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
+	err = idb.Public.Transaction(ctx, func(ctx context.Context) error {
+		// 取得连接后再确定本次注册的时间，排队期间过期的验证码不能使用。
+		reg.Now = s.tenants.Now()
 		if err := s.verification.ConsumeCode(ctx, codeID, reg.Now); err != nil {
 			return err
 		}
