@@ -190,6 +190,8 @@ curl -s localhost:8080/oauth/token -d grant_type=password -d tenant_code=GS00000
 
 新密码用带随机盐的 Argon2id 保存，仍能校验旧版 bcrypt 密码。注册、创建员工和密码登录共用密码计算名额。查库和提交事务不占计算名额，同时处理的请求总数最多比计算名额多 4 个。注册先核对验证码，通过后才计算密码哈希。每次 Argon2id 计算用 12 MiB 工作内存。每进程最多并行 16 次，启动时还会根据 CPU 并行度和 Go 内存软上限调低，至少允许一次。
 
+在 Linux 和 macOS 上，如果密码校验持续占满名额，但进程实际分到的 CPU 不足，登录会临时降低并行校验数，最低降到 4 个。原上限不超过 4 时不调整。负载恢复后逐步增加，空闲后重置。等待可以取消，每次登录仍独立校验密码。
+
 ARM64 上使用 Go 默认编译器构建时，注册和登录使用 `github.com/go-encryptions/argon2` 的 NEON 实现。其他架构以及 `-tags purego` 构建使用 `golang.org/x/crypto/argon2`。两种构建可以读写相同的密码记录，切换时不必重设密码。
 
 SQLite 默认只用一个公共库连接。注册核验验证码和写入事务共享 2 个名额（`tenants.max_concurrent_registration_db`），计算密码时归还名额。每个鉴权中间件最多同时核验 8 个请求（`oauth.max_concurrent_auth`），每次仍查询租户和账号。最多同时续期 32 个请求（`oauth.max_concurrent_refresh`）。各项设为 0 可单独取消对应限制。

@@ -98,6 +98,12 @@ func HashPasswordContext(ctx context.Context, plain string) (string, error) {
 
 // CheckPasswordContext 与注册共用计算名额，不存在的账号也要用假哈希走一遍。
 func CheckPasswordContext(ctx context.Context, hash, plain string) (bool, error) {
+	if loginChecks != nil {
+		if err := loginChecks.acquire(ctx); err != nil {
+			return false, err
+		}
+		defer loginChecks.release()
+	}
 	release, err := AcquirePasswordSlot(ctx)
 	if err != nil {
 		return false, err
