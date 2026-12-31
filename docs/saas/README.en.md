@@ -51,7 +51,7 @@ These words come up again and again:
 
 ## Before you start
 
-- You need Go 1.27 or later, a C compiler, and curl 7.82 or later (for `--json`). The first eight chapters need nothing else; chapter 9 needs Docker.
+- You need Go 1.27.1 or later, a C compiler, and curl 7.82 or later (for `--json`). The first eight chapters need nothing else; chapter 9 needs Docker.
 - Every chapter continues from the one before, so follow them in order.
 - Open two terminals, both in the root of the project, `shop/`: **terminal 1** runs the service, and **terminal 2** runs the other commands. Later commands use variables set earlier, so keep using the same terminal 2.
 - `...` in the output stands for parts left out.

@@ -153,14 +153,26 @@ func (r *goodsRepo) Update(ctx context.Context, g *biz.Goods) (*biz.Goods, error
 }
 ```
 
+#### 密码计算
+
+注册、创建员工和密码登录都走 `internal/infra/iauth`，计算名额只包住密码计算。ARM64 实现在 `password_arm64.go` 里选择。可以分别用 `go test -count=1 ./internal/infra/iauth` 和 `go test -count=1 -tags purego ./internal/infra/iauth`，确认新旧记录能互读。
+
 #### 注册租户的事务边界
 
 `internal/module/tenants/service/register.go` 的 `RegisterTenant` 先调用 `PrepareRegistration` 校验输入，接着用 `CheckCode` 验证验证码，输错次数单独保存。验证码通过后，`SetRegistrationPassword` 在事务外计算密码哈希并归还计算名额，`register` 才在公共库开启事务。取得连接后确定注册时间，再次检查并消费验证码。验证码核验和写入事务共享并发名额，计算密码时不占用。
 
 ```go
 func (s *RegisterService) register(ctx context.Context, reg *biz.Registration, codeID uint64) (*biz.Tenant, error) {
+	release, err := s.dbSlots.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	var tenant *biz.Tenant
-	err := idb.Public.Transaction(ctx, func(ctx context.Context) error {
+	err = idb.Public.Transaction(ctx, func(ctx context.Context) error {
+		// 取得连接后再确定本次注册的时间，排队期间过期的验证码不能使用。
+		reg.Now = s.tenants.Now()
 		if err := s.verification.ConsumeCode(ctx, codeID, reg.Now); err != nil {
 			return err
 		}

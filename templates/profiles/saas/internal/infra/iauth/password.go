@@ -49,6 +49,13 @@ var (
 	passwordRequests = ilimit.New(passwordRequestLimit(cap(passwordSlots)))
 )
 
+// passwordIDKey 只在包初始化时选择实现。注册、员工创建和登录共用相同参数和格式。
+var passwordIDKey = argon2.IDKey
+
+func passwordKey(plain string, salt []byte) []byte {
+	return passwordIDKey([]byte(plain), salt, passwordTime, passwordMemoryKiB, passwordThreads, keyBytes)
+}
+
 // passwordRequestLimit 在计算名额之外为查库和提交留出余量。SQLite 公共库默认只有一个连接，
 // 最多多放行四个请求，避免核验验证码的查询长时间排在注册事务后面。小实例最多多放行一批。
 func passwordRequestLimit(workers int) int {
@@ -111,7 +118,7 @@ func HashPassword(plain string) (string, error) {
 	}
 	salt := make([]byte, saltBytes)
 	rand.Read(salt)
-	key := argon2.IDKey([]byte(plain), salt, passwordTime, passwordMemoryKiB, passwordThreads, keyBytes)
+	key := passwordKey(plain, salt)
 	return passwordPrefix + passwordEncoding.EncodeToString(salt) + "$" + passwordEncoding.EncodeToString(key), nil
 }
 
@@ -139,7 +146,7 @@ func CheckPassword(hash, plain string) bool {
 	if err != nil || len(key) != keyBytes {
 		return false
 	}
-	got := argon2.IDKey([]byte(plain), salt, passwordTime, passwordMemoryKiB, passwordThreads, keyBytes)
+	got := passwordKey(plain, salt)
 	return subtle.ConstantTimeCompare(got, key) == 1
 }
 

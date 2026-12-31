@@ -694,6 +694,10 @@ func TestNewSaaS(t *testing.T) {
 	for _, pkg := range []string{"idb", "iauth", "icontact", "isequence"} {
 		assert.Contains(t, files, "internal/infra/"+pkg+"/doc.go")
 	}
+	// 在其他架构上生成的项目也要保留 ARM64 文件和构建条件，由目标平台选择实现。
+	assert.Contains(t, files, "internal/infra/iauth/password_arm64.go")
+	assert.Contains(t, readText(t, dir, "internal/infra/iauth/password_arm64.go"), "//go:build arm64 && gc && !purego")
+	assert.Contains(t, readText(t, dir, "go.mod"), "github.com/go-encryptions/argon2 v0.2.0")
 	assert.Contains(t, files, "internal/infra/idbtest/sqlite.go")
 
 	// 公共库八个迁移、业务库两个，各从 1 编号，只有项目用的那种数据库的文件

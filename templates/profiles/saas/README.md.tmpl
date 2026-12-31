@@ -17,7 +17,7 @@
 
 ## 准备
 
-- Go 1.27 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{else if eq .DB "oracle"}}，以及 C 编译器（Oracle 驱动 godror 要 cgo）{{end}}。
+- Go 1.27.1 或更新版本{{if eq .DB "sqlite"}}，以及 C 编译器（SQLite 驱动要 cgo）{{else if eq .DB "oracle"}}，以及 C 编译器（Oracle 驱动 godror 要 cgo）{{end}}。
 {{- if eq .DB "mysql"}}
 - MySQL 8.0 或更新版本：迁移里的排序规则 `utf8mb4_0900_ai_ci` 从 8.0 才有。要连 5.7 时，第一次执行迁移前把 `migrations/` 里的 `utf8mb4_0900_ai_ci` 都换成 `utf8mb4_unicode_520_ci`，以后 `module new` 生成的迁移也要换。不要用 `utf8mb4_general_ci`，它把不同的 emoji 当成相等。5.7 还会忽略 `CHECK` 约束，数据对不对只靠代码检查，测试 `TestAccountDeletedCheck` 和 `TestEmployeeDeletedCheck` 会失败。
 {{- end}}
@@ -189,6 +189,8 @@ curl -s localhost:8080/oauth/token -d grant_type=password -d tenant_code=GS00000
 `access_token` 用来调接口，1 小时后过期；`refresh_token` 用来换新的一对，30 天后过期。密码不对时返回 400，`"code":"INVALID_CREDENTIALS"`。
 
 新密码用带随机盐的 Argon2id 保存，仍能校验旧版 bcrypt 密码。注册、创建员工和密码登录共用密码计算名额。查库和提交事务不占计算名额，同时处理的请求总数最多比计算名额多 4 个。注册先核对验证码，通过后才计算密码哈希。每次 Argon2id 计算用 12 MiB 工作内存。每进程最多并行 16 次，启动时还会根据 CPU 并行度和 Go 内存软上限调低，至少允许一次。
+
+ARM64 上使用 Go 默认编译器构建时，注册和登录使用 `github.com/go-encryptions/argon2` 的 NEON 实现。其他架构以及 `-tags purego` 构建使用 `golang.org/x/crypto/argon2`。两种构建可以读写相同的密码记录，切换时不必重设密码。
 
 SQLite 默认只用一个公共库连接。注册核验验证码和写入事务共享 2 个名额（`tenants.max_concurrent_registration_db`），计算密码时归还名额。每个鉴权中间件最多同时核验 8 个请求（`oauth.max_concurrent_auth`），每次仍查询租户和账号。最多同时续期 32 个请求（`oauth.max_concurrent_refresh`）。各项设为 0 可单独取消对应限制。
 

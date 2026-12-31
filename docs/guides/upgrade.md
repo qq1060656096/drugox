@@ -81,6 +81,8 @@ go tool drugox migrate new mqueue <迁移名> --group queue --driver <数据库>
 
 **同步 SaaS 的密码实现时。** 新项目用带随机盐的 Argon2id 写入密码，仍能读取原有 bcrypt 记录，无需改表。已经生成的项目若要同步，先让所有登录实例都支持这两种格式，再切换注册和创建员工的写入逻辑。旧版程序无法校验新格式，一旦写入新密码，回滚时也要保留双格式校验。每次 Argon2id 计算需要 12 MiB 工作内存，启动前请按进程资源设置 `GOMEMLIMIT`，并为应用其他操作留出余量。
 
+ARM64 上使用 Go 默认编译器的 SaaS 项目可以同步新生成项目中的 `internal/infra/iauth/password.go`、`password_arm64.go` 和 `password_test.go`。项目的最低 Go 版本为 1.27.1，用 `go get github.com/go-encryptions/argon2@v0.2.0` 和 `go mod tidy` 同步依赖。原有 Argon2id 参数和记录格式不变。用 `-tags purego` 构建可以切回 `golang.org/x/crypto/argon2`。其他架构继续使用原实现。
+
 **同步并发配置时。** 新项目中 SQLite 的 `lending.max_concurrent_writes` 默认为 8。已有项目要采用这个上限，需同时修改配置。同步还书通知时，配套更新 `lending/event`、借阅服务和通知模块。普通钩子仍然适用，新增的 `PreparedHook` 可把事务内准备的事件和租约交给本次提交后的回调。回调只接收外层上下文，不能保留事务句柄。
 
 SaaS 的 SQLite 项目可在全部实例更新后设置 `tenants.max_concurrent_registration_db: 2` 和 `oauth.max_concurrent_auth: 8`。前者限制注册时同时核验验证码和写入事务的总数，后者限制每个鉴权中间件同时核验的请求数。旧配置不加这两项时沿用原来的行为。

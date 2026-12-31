@@ -43,7 +43,7 @@ var different = map[string][]string{
 	// 取舍的条件，没有迁移、消费者、module 这些 make 目标，go.mod 里没有 drugox 的 tool 指令，冒烟测试不提连库
 	"Dockerfile.tmpl":      {"hello"},
 	"Makefile.tmpl":        {"hello"},
-	"go.mod.tmpl":          {"hello"},
+	"go.mod.tmpl":          {"hello", "saas"}, // saas 单独固定 ARM64 密码计算依赖
 	"cmd/app/main_test.go": {"hello"},
 	// tenant-db 的租户库、saas 的业务库：环境变量（saas 还有签名密钥）、开发环境的服务和建库脚本；
 	// hello 的环境变量只有 APP_ENV、HTTP_ADDR，给 AI 的说明讲怎么照 hello 模块手写；
