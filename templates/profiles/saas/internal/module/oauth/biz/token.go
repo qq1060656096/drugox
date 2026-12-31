@@ -229,7 +229,6 @@ func (p *IssueTokenParams) Validate(ctx context.Context) error {
 //
 // 一定是先验密码，再看状态：密码不对的时候不说账号、租户停没停用，免得被人试出哪些账号存在。
 func (uc *TokenUsecase) PasswordLogin(ctx context.Context, tenant *tenantsbiz.Tenant, account *accountbiz.Account, password string) (*TokenPair, error) {
-	now := uc.Now()
 	// 不管找没找到账号都验一次密码：找不到、没有密码时拿假哈希验，结果不用
 	hash, err := dummyPasswordHash()
 	if err != nil {
@@ -239,13 +238,19 @@ func (uc *TokenUsecase) PasswordLogin(ctx context.Context, tenant *tenantsbiz.Te
 	if hasPassword {
 		hash = account.PasswordHash
 	}
-	if matched := iauth.CheckPassword(hash, password); !hasPassword || !matched {
+	matched, err := iauth.CheckPasswordContext(ctx, hash, password)
+	if err != nil {
+		return nil, err
+	}
+	if !hasPassword || !matched {
 		return nil, ErrInvalidCredentials
 	}
 
 	if account.Status == accountbiz.StatusDisabled {
 		return nil, ErrAccountDisabled
 	}
+	// 排队和密码计算完成后才判断到期时间、确定凭证的签发时间。
+	now := uc.Now()
 	if err := tenantUsable(tenant, now); err != nil {
 		return nil, err
 	}

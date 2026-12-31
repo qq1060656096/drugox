@@ -70,6 +70,13 @@ func TestConsume(t *testing.T) {
 	assert.True(t, now.Equal(got.Time), "used_at: want %s, got %s", now, got.Time)
 }
 
+// TestConsumeAfterWaiting 检查核验通过后在等待密码计算期间过期的验证码不能再用。
+func TestConsumeAfterWaiting(t *testing.T) {
+	ctx, db, _, id := setup(t)
+	require.ErrorIs(t, consume(ctx, id, now.Add(biz.CodeTTL)), biz.ErrInvalidCode)
+	require.False(t, usedAt(t, db, id).Valid)
+}
+
 // TestConsumeRollback 检查调用方的事务回滚后，验证码变回没用过，还能验过、还能用。
 func TestConsumeRollback(t *testing.T) {
 	ctx, db, check, id := setup(t)

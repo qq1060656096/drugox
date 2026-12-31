@@ -157,6 +157,12 @@ func TestRegisterTenant(t *testing.T) {
 	p.Mobile = "+86 138 0000 0000"
 	reg, err := uc.PrepareRegistration(t.Context(), p)
 	require.NoError(t, err)
+	require.Empty(t, reg.PasswordHash)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, uc.SetRegistrationPassword(canceled, reg, p.Password), context.Canceled)
+	require.Empty(t, reg.PasswordHash)
+	require.NoError(t, uc.SetRegistrationPassword(t.Context(), reg, p.Password))
 	tenant, err := uc.CreateTenant(t.Context(), reg)
 	require.NoError(t, err)
 	assert.Equal(t, "GS000001", tenant.Code)

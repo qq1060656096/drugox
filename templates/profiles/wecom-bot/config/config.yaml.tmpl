@@ -124,7 +124,7 @@ queue:
       driver: database                      # 消息存在数据库里（上面 database 段的 queue 分组）
       database_group: queue
       database_connection: default
-      poll_interval: 200ms                  # 多久看一次有没有新消息，别的进程发送的消息最多晚这么久被读到
+      poll_interval: 100ms                  # 多久看一次有没有新消息，别的进程发送的消息最多晚这么久被读到
 {{- else}}
       driver: kafka
       bootstrap_servers: "${KAFKA_BOOTSTRAP_SERVERS}"  # broker 地址，多个用逗号分隔，值在 .env 里
@@ -134,7 +134,7 @@ queue:
     # 这个连接上程序读写的所有 topic；make init 用 queue topic create --all 建出来。
     topics:
       - name: bot.question                  # 用户的问题：每个一条，key 是会话，同一个会话的问题按顺序回答
-        partitions: 4                       # 所有消费者加起来最多同时执行几个 CLI；建好以后改这里不生效，见 README
+        partitions: 8                       # 所有消费者加起来最多同时执行几个 CLI；建好以后改这里不生效，见 README
         retention: 24h                      # 保留 1 天；超过 1 小时的问题已经没法回答，会丢弃
     producers:
       - name: bot                           # 生产者名，代码里用它取生产者

@@ -65,7 +65,10 @@ func (rec notificationRecord) toBiz() *biz.Notification {
 	return &n
 }
 
+const outboxLease = time.Minute
+
 type outboxRecord struct {
+	LeaseUntilMS       int64 `gorm:"column:lease_until_ms"`
 	ID                 uint64
 	EventID            string
 	BookID             uint64
@@ -80,9 +83,10 @@ type outboxRecord struct {
 func (outboxRecord) TableName() string { return "notice_outbox" }
 
 func (rec outboxRecord) toBiz() *biz.OutboxEntry {
-	e := biz.OutboxEntry(rec)
-	e.CreatedAt, e.SentAt = rec.CreatedAt.UTC(), utc(rec.SentAt)
-	return &e
+	return &biz.OutboxEntry{
+		ID: rec.ID, EventID: rec.EventID, BookID: rec.BookID, LastSubscriptionID: rec.LastSubscriptionID,
+		CreatedAt: rec.CreatedAt.UTC(), SentAt: utc(rec.SentAt), Attempts: rec.Attempts, LastError: rec.LastError,
+	}
 }
 
 // noticeRepo 是 biz.NoticeRepo 的实现。
@@ -223,22 +227,43 @@ func (r *noticeRepo) ListNotifications(ctx context.Context, readerID uint64) ([]
 // AddOutbox 在还书的事务里把还书事件写进发件箱，和还书一起提交或回滚。同一个事件只写一次。
 // 同时记下这时在等这本书的订阅里最大的 ID：事件只通知到它为止，之后才来的订阅等下一次还书。
 func (r *noticeRepo) AddOutbox(ctx context.Context, ev event.Return) error {
+	_, _, err := r.insertOutbox(ctx, ev, false)
+	return err
+}
+
+// ReserveOutbox 在 SQLite 插入新事件时直接写入租约，提交后不必重新读事件和争用写锁。
+// 其他数据库沿用提交后按唯一索引查询、条件更新的方式，不依赖驱动返回自增 ID 或冲突行数的差异。
+func (r *noticeRepo) ReserveOutbox(ctx context.Context, ev event.Return) (*biz.OutboxEntry, int64, error) {
+	return r.insertOutbox(ctx, ev, true)
+}
+
+func (r *noticeRepo) insertOutbox(ctx context.Context, ev event.Return, reserve bool) (*biz.OutboxEntry, int64, error) {
 	tx, err := mdb.Default.DB(ctx)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	var last uint64
 	err = tx.Model(&subscriptionRecord{}).Where("book_id = ? AND status = ?", ev.BookID, biz.StatusWaiting).
 		Select("COALESCE(MAX(id), 0)").Scan(&last).Error
 	if err != nil {
-		return fmt.Errorf("notice: add to outbox: %w", err)
+		return nil, 0, fmt.Errorf("notice: add to outbox: %w", err)
 	}
 	rec := outboxRecord{EventID: EventID(ev.LoanID), BookID: ev.BookID, LastSubscriptionID: last, CreatedAt: now()}
-	err = tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(&rec).Error
-	if err != nil {
-		return fmt.Errorf("notice: add to outbox: %w", err)
+	if reserve && tx.Name() == "sqlite" {
+		rec.LeaseUntilMS = rec.CreatedAt.Add(outboxLease).UnixMilli()
 	}
-	return nil
+	res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "event_id"}}, DoNothing: true}).Create(&rec)
+	if res.Error != nil {
+		return nil, 0, fmt.Errorf("notice: add to outbox: %w", res.Error)
+	}
+	// 已有事件的租约属于原来的发送者。冲突时不能拿当前内存里的值当作领取凭据。
+	if res.RowsAffected == 0 || rec.LeaseUntilMS == 0 {
+		return nil, 0, nil
+	}
+	if rec.ID == 0 {
+		return nil, 0, fmt.Errorf("notice: missing id for reserved outbox event %s", rec.EventID)
+	}
+	return rec.toBiz(), rec.LeaseUntilMS, nil
 }
 
 // EventID 返回借阅记录 loanID 的还书事件 ID。
@@ -351,7 +376,7 @@ func (r *noticeRepo) ClaimOutbox(ctx context.Context, id uint64) (int64, error) 
 		return 0, err
 	}
 	at := now()
-	lease := at.Add(time.Minute).UnixMilli()
+	lease := at.Add(outboxLease).UnixMilli()
 	res := db.Model(&outboxRecord{}).Where("id = ? AND sent_at IS NULL AND lease_until_ms <= ?", id, at.UnixMilli()).
 		Update("lease_until_ms", lease)
 	if res.Error != nil || res.RowsAffected == 0 {

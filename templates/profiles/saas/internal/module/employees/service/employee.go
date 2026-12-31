@@ -207,7 +207,7 @@ func NewEmployeeService(uc *biz.EmployeeUsecase, accounts Accounts, roles Roles,
 
 // CreateEmployee 在同一事务中创建账号和员工资料。
 func (s *EmployeeService) CreateEmployee(ctx context.Context, in *CreateEmployeeInput) (*EmployeeOutput, error) {
-	release, err := iauth.AcquirePasswordSlot(ctx)
+	release, err := iauth.AcquirePasswordRequest(ctx)
 	if err != nil {
 		return nil, err
 	}

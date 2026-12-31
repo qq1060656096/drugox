@@ -497,7 +497,7 @@ func TestNewDatabases(t *testing.T) {
 
 			config := readText(t, dir, "config/config.yaml")
 			conns := 4 // 默认库、两个租户库和队列库
-			assert.Equal(t, tt.db == "sqlite", strings.Contains(config, "max_concurrent_writes: 32"), "only SQLite limits lending writes by default")
+			assert.Equal(t, tt.db == "sqlite", strings.Contains(config, "max_concurrent_writes: 8"), "only SQLite limits lending writes by default")
 			assert.Equal(t, conns, strings.Count(config, "driver: "+tt.db), "business, tenant and queue use %s", tt.db)
 			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Makefile"), "CGO_ENABLED := 1"))
 			assert.Equal(t, tt.cgo, strings.Contains(readText(t, dir, "Dockerfile"), "CGO_ENABLED=1"))
@@ -633,7 +633,7 @@ func TestNewProfiles(t *testing.T) {
 	assert.Contains(t, config, "\nnotice:\n  publish_after_commit: true")
 	lending := profileConfigSection(t, config, "lending")
 	assert.Equal(t, false, lending["fail_return"])
-	assert.Equal(t, 32, lending["max_concurrent_writes"])
+	assert.Equal(t, 8, lending["max_concurrent_writes"])
 	assert.NotContains(t, config, "book.import", "only the profile's own modules")
 	dir = newProject(t, "--profile", "queue", "--db", "mysql")
 	config = readText(t, dir, "config/config.yaml")
@@ -1007,6 +1007,8 @@ func TestNewWeComBot(t *testing.T) {
 	config := readText(t, dir, "config/config.yaml")
 	assert.Contains(t, config, "\nbot:\n")
 	assert.Contains(t, config, "      - name: bot.question ")
+	assert.Contains(t, config, "        partitions: 8 ")
+	assert.Contains(t, config, "      poll_interval: 100ms ")
 	assert.Contains(t, config, "      - group_id: bot.answerer ")
 	assert.Contains(t, readText(t, dir, ".env.example"), "\nWECOM_BOT_ID=\nWECOM_BOT_SECRET=\n", "the values are left for the user to fill in")
 	assert.Contains(t, readText(t, dir, "cmd/app/main.go"), "\t\t\tbot.Module(),\n")

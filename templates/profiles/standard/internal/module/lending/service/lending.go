@@ -158,17 +158,21 @@ func (s *LendingService) ReturnBook(ctx context.Context, loanID uint64) (*LoanOu
 	defer release()
 
 	var l *biz.Loan
-	var ev event.Return
+	var callbacks []event.AfterCommit
 	err = mdb.Default.Transaction(ctx, func(txCtx context.Context) error {
 		loan, available, err := s.uc.ReturnBook(txCtx, loanID)
 		if err != nil {
 			return err
 		}
 		l = loan
-		ev = event.Return{LoanID: loan.ID, ReaderID: loan.ReaderID, BookID: loan.BookID, Available: available, ReturnedAt: *loan.ReturnedAt}
+		ev := event.Return{LoanID: loan.ID, ReaderID: loan.ReaderID, BookID: loan.BookID, Available: available, ReturnedAt: *loan.ReturnedAt}
 		for _, h := range s.opts.Hooks {
-			if err := h.Returned(txCtx, ev); err != nil {
+			after, err := event.Prepare(txCtx, h, ev)
+			if err != nil {
 				return err
+			}
+			if after != nil {
+				callbacks = append(callbacks, after)
 			}
 		}
 		if s.opts.FailReturn {
@@ -179,8 +183,8 @@ func (s *LendingService) ReturnBook(ctx context.Context, loanID uint64) (*LoanOu
 	if err != nil {
 		return nil, err
 	}
-	for _, h := range s.opts.Hooks {
-		h.Committed(ctx, ev)
+	for _, after := range callbacks {
+		after(ctx)
 	}
 	out := toLoanOutput(l)
 	return &out, nil

@@ -173,14 +173,14 @@ func (r *codeRepo) ReturnAttempt(ctx context.Context, id uint64) error {
 	return nil
 }
 
-// Consume 在调用方的公共库事务里把验证码 codeID 标成在 now 用掉。已经用掉了，或者没有这一条，返回 biz.ErrInvalidCode。
+// Consume 在调用方的公共库事务里把验证码 codeID 标成在 now 用掉。已经用掉、已过期或不存在时返回 biz.ErrInvalidCode。
 // 用一条带条件的 UPDATE 完成：两个事务同时用同一条验证码，后到的等前一个提交后改不到行，只有一个成功。
 func (r *codeRepo) Consume(ctx context.Context, codeID uint64, now time.Time) error {
 	db, err := idb.Public.DB(ctx)
 	if err != nil {
 		return err
 	}
-	res := db.Exec("UPDATE verification_code SET used_at = ? WHERE verification_code_id = ? AND used_at IS NULL", now.UTC(), codeID)
+	res := db.Exec("UPDATE verification_code SET used_at = ? WHERE verification_code_id = ? AND used_at IS NULL AND expires_at > ?", now.UTC(), codeID, now.UTC())
 	if res.Error != nil {
 		return fmt.Errorf("verification: consume code %d: %w", codeID, res.Error)
 	}

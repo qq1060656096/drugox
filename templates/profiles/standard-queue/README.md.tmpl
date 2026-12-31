@@ -69,7 +69,7 @@ curl -s localhost:8080/healthz
 重试和重放死信只补发失败的读者，还书之后才来的订阅等下一次还书。一位读者对一本书只有一条在等的订阅，重复订阅返回原来的那条。代码在 `internal/module/notice`，借阅在 `internal/module/lending`，
 配置在 `config/config.yaml` 的 `notice` 段和 `queue` 段。
 
-SQLite 默认每个进程最多同时执行 32 个借阅写操作，其余请求在取数据库连接前等待。用 `lending.max_concurrent_writes` 调整，0 表示不限制。
+SQLite 默认每个进程最多同时执行 8 个借阅写操作，其余请求在取数据库连接前等待。用 `lending.max_concurrent_writes` 调整，0 表示不限制。
 
 `make init` 之后准备一本只有一册的书和三位读者：
 
@@ -104,7 +104,7 @@ curl -s localhost:8080/notifications
 队列的 `LAG` 只统计已经入队的消息。用 `go run ./cmd/app notice outbox --status` 查看待发数 `pending`、其中失败过的条数 `failed` 和最长等待秒数 `oldest_pending_seconds`。
 `notice outbox` 默认只打印前 100 条待发事件，超过一页时在标准错误提示总数。加 `--page 1 --size 20` 返回 `items`、`total`、`page`、`size` 和 `has_more`。加 `--all` 包含已发送的事件，从最近一页开始，页内按 ID 递增。
 
-提交后只发本次还书的事件。定期运行 `go run ./cmd/app job run notice:relay`，一次按每批 100 条补发任务开始时已存在的事件，遇到发送失败就停在该条。发送进程中断后，最长等一分钟租约到期，再运行任务即可补发。发出后、确认前中断仍可能重复入队，消费端按事件和读者去重。
+提交后只发本次还书的事件。启用提交后发送时，SQLite 在还书事务里写入新事件和租约，提交成功后才发消息。其他数据库在提交后领取。定期运行 `go run ./cmd/app job run notice:relay`，一次按每批 100 条补发任务开始时已存在的事件，遇到发送失败就停在该条。发送进程中断后，最长等一分钟租约到期，再运行任务即可补发。发出后、确认前中断仍可能重复入队，消费端按事件和读者去重。
 
 ## 新增模块
 

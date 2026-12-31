@@ -310,7 +310,7 @@ func (uc *EmployeeUsecase) PrepareEmployee(ctx context.Context, p CreateEmployee
 	if err != nil {
 		return nil, "", err
 	}
-	hash, err := iauth.HashPassword(p.Password)
+	hash, err := iauth.HashPasswordContext(ctx, p.Password)
 	if err != nil {
 		return nil, "", err
 	}

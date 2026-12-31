@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/qq1060656096/drugox/mqueue"
@@ -37,7 +38,7 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 			break
 		}
 		for _, e := range entries {
-			ok, err := s.publish(ctx, e)
+			ok, err := s.publish(ctx, e, 0)
 			if err != nil {
 				return sent, err
 			}
@@ -52,14 +53,17 @@ func (s *NoticeService) FlushOutbox(ctx context.Context) (int, error) {
 
 // publish 与提交回调、其他补发任务竞争同一条事件。发送成功到记账之间进程退出仍可能重复投递，
 // 消费者按 (event_id, reader_id) 去重。
-func (s *NoticeService) publish(ctx context.Context, e *biz.OutboxEntry) (bool, error) {
+func (s *NoticeService) publish(ctx context.Context, e *biz.OutboxEntry, lease int64) (bool, error) {
 	value, err := json.Marshal(BookAvailableEvent{EventID: e.EventID, BookID: e.BookID, LastSubscriptionID: &e.LastSubscriptionID})
 	if err != nil {
 		return false, err
 	}
-	lease, err := s.uc.ClaimOutbox(ctx, e.ID)
-	if err != nil || lease == 0 {
-		return false, err
+	// 提交耗时过长时原租约可能已失效，必须重新竞争，不能用过期凭据发送。
+	if lease == 0 || time.Now().UnixMilli() >= lease {
+		lease, err = s.uc.ClaimOutbox(ctx, e.ID)
+		if err != nil || lease == 0 {
+			return false, err
+		}
 	}
 
 	// 生产者有自己的超时，同时在租约结束前留出记账时间。
@@ -129,6 +133,29 @@ func (s *NoticeService) ReturnHook() event.Hook { return returnHook{s} }
 
 type returnHook struct{ s *NoticeService }
 
+// PrepareReturn 在事务内写发件箱。回调只带上这次还书的事件值和租约，提交后才允许发消息。
+func (h returnHook) PrepareReturn(ctx context.Context, ev event.Return) (event.AfterCommit, error) {
+	if !h.s.cfg.PublishAfterCommit {
+		return nil, h.Returned(ctx, ev)
+	}
+	if !biz.BookBecameAvailable(ev) {
+		return nil, nil
+	}
+	e, lease, err := h.s.uc.ReserveReturn(ctx, ev)
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return func(outer context.Context) { h.Committed(outer, ev) }, nil
+	}
+	var once sync.Once
+	return func(outer context.Context) {
+		once.Do(func() {
+			h.send(context.WithoutCancel(outer), ev.LoanID, e, lease)
+		})
+	}, nil
+}
+
 // Returned 在还书事务中记录待发送的通知。
 func (h returnHook) Returned(ctx context.Context, ev event.Return) error {
 	return h.s.uc.RecordReturn(ctx, ev)
@@ -141,11 +168,18 @@ func (h returnHook) Committed(ctx context.Context, ev event.Return) {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	e, err := h.s.uc.PendingReturn(ctx, ev.LoanID)
+	h.send(ctx, ev.LoanID, nil, 0)
+}
+
+func (h returnHook) send(ctx context.Context, loanID uint64, e *biz.OutboxEntry, lease int64) {
+	var err error
+	if e == nil {
+		e, err = h.s.uc.PendingReturn(ctx, loanID)
+	}
 	if err == nil && e != nil {
-		_, err = h.s.publish(ctx, e)
+		_, err = h.s.publish(ctx, e, lease)
 	}
 	if err != nil {
-		h.s.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", ev.LoanID, "error", err)
+		h.s.log.WarnContext(ctx, "send outbox after return failed; run job notice:relay to retry", "loan_id", loanID, "error", err)
 	}
 }

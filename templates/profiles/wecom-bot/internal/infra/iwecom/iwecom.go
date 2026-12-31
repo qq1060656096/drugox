@@ -342,6 +342,19 @@ func (standardNames) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(req)
 }
 
+// 每个分区都可能向同一主机发送回答。保留足够的空闲连接，不改其他模块的 HTTP 连接池。
+var replyClient = newReplyClient()
+
+func newReplyClient() *http.Client {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultClient
+	}
+	pool := transport.Clone()
+	pool.MaxIdleConnsPerHost = max(8, pool.MaxIdleConnsPerHost)
+	return &http.Client{Transport: pool}
+}
+
 // Reply 用消息带的 responseURL 回答，markdown 是回答的内容，太长时截断。群里会自动引用提问人的那条消息。
 //
 // 企业微信拒绝时（如地址过期了、已经用过）返回 *APIError。
@@ -360,7 +373,7 @@ func Reply(ctx context.Context, responseURL, markdown string) error {
 		return errors.New("iwecom: reply: invalid response_url")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := replyClient.Do(req)
 	if err != nil {
 		if e, ok := errors.AsType[*url.Error](err); ok {
 			err = e.Err // 去掉地址：拿到它的人就能替机器人回答，不能写进日志

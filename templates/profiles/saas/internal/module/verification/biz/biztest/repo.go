@@ -108,12 +108,12 @@ func (r *Repo) item(id uint64) *biz.Code {
 	return &r.items[id-1]
 }
 
-// Consume 标记未使用的验证码，重复使用时返回错误。
+// Consume 只标记未使用且还未过期的验证码。
 func (r *Repo) Consume(_ context.Context, id uint64, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.item(id)
-	if c == nil || c.UsedAt != nil {
+	if c == nil || c.UsedAt != nil || !c.ExpiresAt.After(now) {
 		return biz.ErrInvalidCode
 	}
 	c.UsedAt = &now

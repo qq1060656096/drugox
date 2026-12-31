@@ -52,7 +52,7 @@ This chapter does not continue the previous ones, so you can read it on its own.
 
    When messages arrive together, `bot run` sends up to 32 at a time without waiting to fill a batch. It acknowledges each question only after the queue confirms the write.
 
-   **Why a queue**: one run of the CLI takes tens of seconds. If it ran where the messages come in, the next messages would have to wait, and a restart would lose the question. With a queue `bot run` only receives, restarting the consumer loses no question, and you can run more consumers when it is busy. You need no code to limit how many CLIs run at the same time: a partition handles one message at a time, and `bot.question` has 4 partitions by default, so at most 4 run.
+   **Why a queue**: one run of the CLI takes tens of seconds. If it ran where the messages come in, the next messages would have to wait, and a restart would lose the question. With a queue `bot run` only receives, restarting the consumer loses no question, and you can run more consumers when it is busy. You need no code to limit how many CLIs run at the same time: a partition handles one message at a time, and `bot.question` starts with 8 partitions by default, so at most 8 run. Adjust this number to your machine and CLI limits before creating the topic. Existing topics do not change automatically.
 
    **Why a consumer can answer from another process**: every WeCom message carries a `response_url`; one POST to it sends the answer, without the long connection. It expires after 1 hour, so a question that waited longer is dropped (`ErrExpired`).
 

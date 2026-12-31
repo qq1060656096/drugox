@@ -32,5 +32,25 @@ type Hook interface {
 	Committed(ctx context.Context, ev Return)
 }
 
+// AfterCommit 在提交成功后接收外层上下文，不能保留事务上下文或数据库句柄。
+type AfterCommit func(context.Context)
+
+// PreparedHook 允许钩子在事务里准备本次还书独有的回调。实现后由 PrepareReturn 代替原来的两步调用。
+type PreparedHook interface {
+	Hook
+	PrepareReturn(ctx context.Context, ev Return) (AfterCommit, error)
+}
+
+// Prepare 在还书事务里执行钩子。普通钩子仍依次调用 Returned 和 Committed。
+func Prepare(ctx context.Context, h Hook, ev Return) (AfterCommit, error) {
+	if prepared, ok := h.(PreparedHook); ok {
+		return prepared.PrepareReturn(ctx, ev)
+	}
+	if err := h.Returned(ctx, ev); err != nil {
+		return nil, err
+	}
+	return func(outer context.Context) { h.Committed(outer, ev) }, nil
+}
+
 // HookFactory 用应用创建钩子，lending 模块在 Boot 里调用，这时其他模块还没有 Boot，只能用 a 的组件。
 type HookFactory func(a *app.App) (Hook, error)

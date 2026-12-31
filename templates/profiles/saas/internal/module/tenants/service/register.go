@@ -56,7 +56,7 @@ func NewRegisterService(tenants *biz.RegisterUsecase, verification *verification
 // RegisterTenant 注册一家租户，返回它的编号。in 不合法、验证码不对时返回 *mvalid.Error；
 // 号注册过返回 biz.ErrContactRegistered，编号被占返回 biz.ErrCodeTaken，没有业务库能分返回 biz.ErrNoDatabase。
 func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenantInput) (*TenantOutput, error) {
-	release, err := iauth.AcquirePasswordSlot(ctx)
+	release, err := iauth.AcquirePasswordRequest(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,6 +74,10 @@ func (s *RegisterService) RegisterTenant(ctx context.Context, in *RegisterTenant
 	codeID, err := s.verification.CheckCode(ctx, reg.Mobile, verificationbiz.PurposeRegister, in.Code)
 	if err != nil {
 		return nil, biz.RegistrationError(ctx, err)
+	}
+	// 验证码错误时不消耗密码计算名额。计算结束才开启事务，事务中仍需原子消费验证码。
+	if err := s.tenants.SetRegistrationPassword(ctx, reg, in.Password); err != nil {
+		return nil, err
 	}
 	tenant, err := s.register(ctx, reg, codeID)
 	if err != nil {

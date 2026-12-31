@@ -113,7 +113,7 @@ func NewCode(ctx context.Context, p SendCodeParams, now time.Time) (c *Code, pla
 
 // CodeRepo 是验证码的存取接口（接口定义在使用方），data 包实现它。时间都由调用方给，实现不取当前时间。
 type CodeRepo interface {
-	// Consume 只在验证码未使用时标记为已使用。
+	// Consume 只在验证码未使用且未过期时标记为已使用。
 	Consume(ctx context.Context, codeID uint64, now time.Time) error
 	// Save 保存新验证码 c（NewCode 造的），返回填上 ID 的整条记录，不修改 c。
 	// 号 c.Contact 上一条的发出时间离 c.CreatedAt 不到 interval 时什么都不存，返回 ErrTooFrequent，不分用途。
@@ -236,7 +236,7 @@ func (uc *CodeUsecase) CheckCode(ctx context.Context, mobile string, purpose int
 	return c.ID, nil
 }
 
-// ConsumeCode 在注册事务中消费验证码，重复使用时返回 ErrInvalidCode。
+// ConsumeCode 在注册事务中消费验证码，已过期或重复使用时返回 ErrInvalidCode。
 func (uc *CodeUsecase) ConsumeCode(ctx context.Context, codeID uint64, now time.Time) error {
 	return uc.repo.Consume(ctx, codeID, now)
 }

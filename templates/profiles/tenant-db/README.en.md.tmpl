@@ -91,7 +91,7 @@ carry `x-tenant-id`, and handling, retries and dead letter replays go back to th
 library with header `x-tenant-id`; commands use `--tenant-id`. The modules are those of the profile `standard-queue`:
 `internal/module/book`, `lending` and `notice`.
 
-SQLite allows up to 32 concurrent lending writes per process by default. Additional requests wait before acquiring a database connection. Set `lending.max_concurrent_writes` to adjust the limit or use 0 to disable it.
+SQLite allows up to 8 concurrent lending writes per process by default. Additional requests wait before acquiring a database connection. Set `lending.max_concurrent_writes` to adjust the limit or use 0 to disable it.
 
 The outputs below are in English. The generated config sets `lang.default_language: zh-CN`, so requests without
 `Accept-Language` get Chinese; set it to `en` for English.
@@ -155,7 +155,7 @@ Tenants section below.
 Queue `LAG` counts only messages that reached the queue. Run `go run ./cmd/app notice outbox --tenant-id a --status` to see the pending count (`pending`), how many of those have failed (`failed`) and the oldest wait in seconds (`oldest_pending_seconds`).
 By default `notice outbox --tenant-id a` prints up to 100 pending events and writes the total to stderr if there are more. Add `--page 1 --size 20` to get `items`, `total`, `page`, `size` and `has_more`. With `--all`, pages include sent events and start with the latest page. Each page is in ascending ID order.
 
-After commit, a return sends only its own event. Schedule `go run ./cmd/app job run notice:relay` to relay existing events in batches of 100. It stops on the first send failure. If a sender exits unexpectedly, run the job again after its one-minute lease expires. A crash between sending and recording success can still cause redelivery. The consumer deduplicates by event and reader.
+After commit, a return sends only its own event. With immediate publishing enabled, SQLite inserts the new event and its lease together in the return transaction. Delivery starts only after commit. Other databases claim the event after commit. Schedule `go run ./cmd/app job run notice:relay` to relay existing events in batches of 100. It stops on the first send failure. If a sender exits unexpectedly, run the job again after its one-minute lease expires. A crash between sending and recording success can still cause redelivery. The consumer deduplicates by event and reader.
 
 ## Add a module
 

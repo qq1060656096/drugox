@@ -100,6 +100,8 @@ type NoticeRepo interface {
 	// AddOutbox 在还书的事务里把还书事件 ev 写进发件箱，和还书一起提交或回滚（见 event.Hook）。同一个事件只写一次。
 	// 同时记下这时在等这本书的订阅里最大的 ID（OutboxEntry.LastSubscriptionID）。
 	AddOutbox(ctx context.Context, ev event.Return) error
+	// ReserveOutbox 写入事件，能在插入时领取就返回本次事件及其租约。没有领取时返回空事件和零租约。
+	ReserveOutbox(ctx context.Context, ev event.Return) (*OutboxEntry, int64, error)
 	// ListOutbox 返回一页事件和符合条件的总数。
 	ListOutbox(ctx context.Context, all bool, offset, limit int) ([]*OutboxEntry, int64, error)
 	// OutboxStatus 汇总未发送的事件，包含已领取但还没有确认发送的事件。
@@ -255,6 +257,14 @@ func (uc *NoticeUsecase) RecordReturn(ctx context.Context, ev event.Return) erro
 		return nil
 	}
 	return uc.repo.AddOutbox(ctx, ev)
+}
+
+// ReserveReturn 只在图书变成可借时写入发件箱，并尝试随还书事务一并领取。
+func (uc *NoticeUsecase) ReserveReturn(ctx context.Context, ev event.Return) (*OutboxEntry, int64, error) {
+	if !BookBecameAvailable(ev) {
+		return nil, 0, nil
+	}
+	return uc.repo.ReserveOutbox(ctx, ev)
 }
 
 // SaveNotification 记录通知并结束订阅，返回是否首次通知。

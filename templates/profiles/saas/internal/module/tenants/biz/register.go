@@ -206,16 +206,19 @@ func (uc *RegisterUsecase) now() time.Time {
 	return uc.clock().UTC().Truncate(time.Microsecond)
 }
 
-// PrepareRegistration 在开启事务前校验输入并计算密码哈希。
+// PrepareRegistration 校验并整理注册资料。验证码通过后再调用 SetRegistrationPassword。
 func (uc *RegisterUsecase) PrepareRegistration(ctx context.Context, p RegisterTenantParams) (*Registration, error) {
-	reg, err := NewRegistration(ctx, p, uc.defaultTimeZone, uc.now())
+	return NewRegistration(ctx, p, uc.defaultTimeZone, uc.now())
+}
+
+// SetRegistrationPassword 在事务外计算已校验密码的哈希。以计算结束的时间判断事务内验证码是否过期。
+func (uc *RegisterUsecase) SetRegistrationPassword(ctx context.Context, reg *Registration, password string) error {
+	hash, err := iauth.HashPasswordContext(ctx, password)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if reg.PasswordHash, err = iauth.HashPassword(p.Password); err != nil {
-		return nil, err
-	}
-	return reg, nil
+	reg.PasswordHash, reg.Now = hash, uc.now()
+	return nil
 }
 
 // CreateTenant 保存租户，分配业务库和租户编号。

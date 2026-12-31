@@ -243,3 +243,15 @@ func TestRunBatch(t *testing.T) {
 	require.NoError(t, ctx.Err())
 	assert.Equal(t, []string{"a", "b", "c"}, got)
 }
+
+// TestReplyPool 检查机器人可以复用多个连接，其他模块的默认连接池保持不变。
+func TestReplyPool(t *testing.T) {
+	original := http.DefaultTransport.(*http.Transport)
+	prev := original.MaxIdleConnsPerHost
+	client := newReplyClient()
+	defer client.CloseIdleConnections()
+	pool := client.Transport.(*http.Transport)
+	require.NotSame(t, original, pool)
+	require.GreaterOrEqual(t, pool.MaxIdleConnsPerHost, 8)
+	require.Equal(t, prev, original.MaxIdleConnsPerHost)
+}

@@ -46,6 +46,8 @@ var (
 	passwordPrefix   = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, passwordMemoryKiB, passwordTime, passwordThreads)
 	passwordEncoding = base64.RawStdEncoding.Strict()
 	passwordSlots    = ilimit.New(passwordConcurrency())
+	// 下一批可以查账号或验证码，上一批可以提交事务，取库和提交都不占用计算名额。
+	passwordRequests = ilimit.New(2 * cap(passwordSlots))
 )
 
 // passwordConcurrency 只读启动时的内存软上限，最多拿四分之一给密码计算，至少允许一次。
@@ -54,9 +56,46 @@ func passwordConcurrency() int {
 	return min(runtime.GOMAXPROCS(0), int(min(16, max(1, byMemory))))
 }
 
-// AcquirePasswordSlot 给注册、新建员工和密码登录申请共用的名额。退出时由调用方释放。
+// AcquirePasswordRequest 限制同时处理的注册、创建员工和密码登录请求数，避免数据库前堆积大量请求。
+// 计算密码时还要取单独的名额，调用方不应在事务内排队。
+func AcquirePasswordRequest(ctx context.Context) (func(), error) {
+	return passwordRequests.Acquire(ctx)
+}
+
+// AcquirePasswordSlot 只为一次密码计算申请名额。计算结束立即归还。
 func AcquirePasswordSlot(ctx context.Context) (func(), error) {
 	return passwordSlots.Acquire(ctx)
+}
+
+// HashPasswordContext 排队计算密码哈希，等待期间可以取消。不在拿到名额前生成盐或分配工作内存。
+func HashPasswordContext(ctx context.Context, plain string) (string, error) {
+	release, err := AcquirePasswordSlot(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	hash, err := HashPassword(plain)
+	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return hash, nil
+}
+
+// CheckPasswordContext 与注册共用计算名额，不存在的账号也要用假哈希走一遍。
+func CheckPasswordContext(ctx context.Context, hash, plain string) (bool, error) {
+	release, err := AcquirePasswordSlot(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	matched := CheckPassword(hash, plain)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return matched, nil
 }
 
 // HashPassword 使用随机盐和 Argon2id，返回带版本和参数的 PHC 字符串。

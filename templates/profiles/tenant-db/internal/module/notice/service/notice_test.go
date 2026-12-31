@@ -563,3 +563,48 @@ func TestNotificationRollback(t *testing.T) {
 	require.NoError(t, l.deliver(ctx, 0, 2))
 	assert.Equal(t, [3]int{1, 1, 0}, l.notified(t, ctx))
 }
+
+// TestPrepareReturn 检查租约随发件箱一起提交。回调之前补发任务不能抢走，重复回调也不能多发。
+func TestPrepareReturn(t *testing.T) {
+	db := idbtest.Open(t, bookdata.Tenancy)
+	ctx := idbtest.Context(t, db, bookdata.Tenancy)
+	producer := &fakeProducer{}
+	svc, repo := newNoticeService(producer, Config{PublishAfterCommit: true})
+	other, _ := newNoticeService(producer, Config{})
+	ev := event.Return{LoanID: 1, BookID: 1, Available: 1}
+	var after event.AfterCommit
+	require.NoError(t, data.Tenancy.Transaction(ctx, func(txCtx context.Context) error {
+		var err error
+		after, err = event.Prepare(txCtx, svc.ReturnHook(), ev)
+		return err
+	}))
+	require.NotNil(t, after)
+	require.Empty(t, producer.sent)
+	conn, err := data.Tenancy.DB(ctx)
+	require.NoError(t, err)
+	if conn.Name() != "sqlite" {
+		// 其他驱动在提交后才尝试领取，先执行补发也只能发一次。
+		n, err := other.FlushOutbox(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+		after(ctx)
+		require.Len(t, producer.sent, 1)
+		return
+	}
+	entry, err := repo.PendingReturn(ctx, ev.LoanID)
+	require.NoError(t, err)
+	require.NotNil(t, entry)
+	otherEntry, lease, err := repo.ReserveOutbox(ctx, ev)
+	require.NoError(t, err)
+	require.Nil(t, otherEntry)
+	require.Zero(t, lease)
+	n, err := other.FlushOutbox(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	after(ctx)
+	after(ctx)
+	require.Len(t, producer.sent, 1)
+	entry, err = repo.PendingReturn(ctx, ev.LoanID)
+	require.NoError(t, err)
+	require.Nil(t, entry)
+}
